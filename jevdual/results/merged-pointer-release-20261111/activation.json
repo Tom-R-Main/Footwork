@@ -1,0 +1,10 @@
+{
+  "merged_source": "eded45c48d550b6867e1ce1314de64c41cbcfae8",
+  "source_tree": "8b659466d187b782083da0505dd6aacf519f77ca",
+  "active_release": "/Users/thomasmain/.local/share/footwork/releases/eded45c48d550b6867e1ce1314de64c41cbcfae8",
+  "previous_release": "/Users/thomasmain/.local/share/footwork/releases/2930faf4bfa5818fb33bd3369e92f843810ded13",
+  "launcher_unchanged": true,
+  "offline_install": true,
+  "runtime_equivalence": "passed",
+  "native_result": "15/15 carried forward by identical wheels/dependency versions; no new native input"
+}
