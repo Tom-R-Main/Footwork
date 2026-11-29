@@ -195,7 +195,7 @@ def test_a_drag_between_two_points_approaches_presses_drags_and_releases_once(de
     assert said["pressed"] is True and said["approach_moves"] == len(moves) and said["drags"] == len(drags)
     assert said["start"] == list(START) and said["end"] == list(END) and said["escape_sent"] is False
     # what a caller sets beside its page's own pointerdown and pointerup: where and when, on a named clock
-    assert said["pressed_at"] == list(START) and said["clock"] in ("CLOCK_UPTIME_RAW", "CLOCK_MONOTONIC_RAW")
+    assert said["pressed_at"] == list(START) and said["clock"] in ("CLOCK_UPTIME_RAW", "CLOCK_MONOTONIC")
     assert isinstance(said["pressed_ns"], int) and isinstance(said["released_ns"], int)
     assert said["pressed_ns"] < said["released_ns"] <= said["clock_pair"]["ns"] and said["clock_pair"]["unix_s"] > 0
     assert said["planned_motion_s"] > 0.3 and said["press_hold_s"] == 0.12 and said["settle_s"] == 0.15

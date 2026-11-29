@@ -7,17 +7,34 @@ import time
 from pathlib import Path
 from typing import Any
 
-#: macOS raw uptime (the mach_absolute_time epoch); hosts without it record their raw monotonic clock
-CLOCK = "CLOCK_UPTIME_RAW" if hasattr(time, "CLOCK_UPTIME_RAW") else "CLOCK_MONOTONIC_RAW"
+#: macOS raw uptime (the mach_absolute_time epoch); Linux uses CLOCK_MONOTONIC ns (timebase 1/1)
+#: matching Linux capture-helper (CaptureRecord, frames.json, page-clock, spa_meta_header.pts).
+CLOCK = (
+    "CLOCK_UPTIME_RAW"
+    if sys.platform == "darwin" and hasattr(time, "CLOCK_UPTIME_RAW")
+    else "CLOCK_MONOTONIC"
+)
 
 
 def uptime_raw_ns() -> int:
-    """Raw uptime in nanoseconds on the clock named by ``CLOCK`` (no process offset)."""
+    """Monotonic timestamp in nanoseconds on the clock named by ``CLOCK``."""
     return time.clock_gettime_ns(getattr(time, CLOCK))
 
 
+def _coordinate_space() -> dict[str, str]:
+    if sys.platform == "linux":
+        return {'coordinates': 'compositor_logical', 'origin': 'top_left', 'unit': 'logical_px'}
+    return {'coordinates': 'global_screen_points', 'origin': 'top_left', 'unit': 'pt'}
+
+
 def display_geometry() -> list[dict[str, Any]]:
-    """Read each active display's actual backing scale, including non-main displays."""
+    """Read each active display's logical bounds and backing scale."""
+    if sys.platform == "linux":
+        from jevdual.linux_pointer import linux_display_geometry
+
+        return linux_display_geometry()
+    if sys.platform != "darwin":
+        raise RuntimeError(f"display geometry unavailable on platform {sys.platform!r}")
     import AppKit
     import Quartz
 
@@ -48,7 +65,7 @@ class GestureTrace:
             'recording_started_ns': started_ns, 't0_ns': None, 'playback_started_ns': None,
             'planned_samples': [], 'posted_samples': [],
             'final_location': None, 'outcome': 'exception', 'completeness': completeness,
-            'space': {'coordinates': 'global_screen_points', 'origin': 'top_left', 'unit': 'pt'},
+            'space': _coordinate_space(),
             'window_origin': list(filmed.window[:2]), 'content_origin': list(filmed.content[:2]),
             'displays': [], 'backing_scale': None,
             'posted_basis': 'poster_call_entry; post_returned_ns bounds the call; not OS delivery',
@@ -99,7 +116,9 @@ class GestureTrace:
         trace = self
         if hasattr(poster, "record_posts"):
             poster.record_posts(self)
-            self.record['posted_basis'] = 'CGEventPost call entry/return; not OS delivery'
+            self.record['posted_basis'] = getattr(
+                poster, "posted_basis", 'CGEventPost call entry/return; not OS delivery'
+            )
             return poster
 
         class RecordingPoster:

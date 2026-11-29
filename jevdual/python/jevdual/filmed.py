@@ -145,7 +145,7 @@ class Filmed:
         from jevdual import drag
 
         self.check()
-        here = drag.QuartzPoster().location()
+        here = drag.default_poster().location()
         self._continuity(here)
         return here
 
@@ -173,7 +173,7 @@ class Filmed:
         from jevdual import drag
 
         self.check()
-        poster, clock = drag.QuartzPoster(), drag.MonotonicClock()
+        poster, clock = drag.default_poster(), drag.MonotonicClock()
         here = poster.location()
         self._continuity(here)
         record: dict[str, Any] = {"kind": kind, "label": label, "from": here, "to": end}
@@ -244,7 +244,7 @@ class Filmed:
         target = point if point is not None else self.rest
         if target is None:
             raise FilmedRefusal("rest_unset", "no rest position; start the take with --rest X,Y")
-        poster = drag.QuartzPoster()
+        poster = drag.default_poster()
         here = poster.location()
         from jevdual.pointer_trace import GestureTrace
 
@@ -280,7 +280,7 @@ class Filmed:
         from jevdual import drag
         from jevdual.pointer_trace import GestureTrace, uptime_raw_ns
 
-        poster = drag.QuartzPoster()
+        poster = drag.default_poster()
         trace = GestureTrace(self, kind, label, poster.location(), target,
                              completeness="unavailable_sdk_samples")
         trace.record['planned_samples'] = None

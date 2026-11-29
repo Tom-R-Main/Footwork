@@ -81,10 +81,16 @@ def _on_a_display(point: Point, displays: list[Rect]) -> bool:
 
 
 def app_at(point: Point) -> str:
-    """The application a system-wide accessibility hit test finds at a screen point: the nearest thing
+    """The application a system-wide hit test finds at a screen point: the nearest thing
     to "what would take a press here" that can be read without posting one. It is not the window
     server's list: a window that only overlaps the point and passes input through is not found, and a
     system prompt in front of everything is (PTD15). Raises ``LookupError`` when it cannot say."""
+    if sys.platform == "linux":
+        from jevdual.linux_pointer import linux_app_at
+
+        return linux_app_at(point)
+    if sys.platform != "darwin":
+        raise LookupError(f"recipient hit test unavailable on platform {sys.platform!r}")
     import AppKit
     from ApplicationServices import (
         AXUIElementCopyElementAtPosition,
@@ -328,7 +334,7 @@ async def cmd_drag_points(args: Any) -> int:
         if stopped():
             return refused("cancelled", f"told to stop ({stop['by']}) before anything was posted")
         with activated(claim):
-            poster, clock = d.QuartzPoster(), d.MonotonicClock()
+            poster, clock = d.default_poster(), d.MonotonicClock()
             if poster.left_button_down():
                 return refused("button_down", "the left button is already down; a press now would end "
                                "that press, not begin a drag")
