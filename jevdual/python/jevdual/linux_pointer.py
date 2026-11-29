@@ -413,9 +413,12 @@ def create_linux_poster() -> Any:
 
     Selection order:
     1. Wayland wlroots / Hyprland: ``WlrVirtualPointerPoster`` (``zwlr_virtual_pointer_manager_v1``),
-       falling back to ``HyprctlFallbackPoster`` *only* when the Wayland global is absent.
-    2. GNOME / KDE Wayland RemoteDesktop portal (FW-L4) and X11 XTest (FW-L5) plug in here.
+       falling back to ``HyprctlFallbackPoster`` *only* when the Wayland global is absent on Hyprland.
+    2. GNOME / KDE Wayland: ``PortalRemoteDesktopPoster`` (``ConnectToEIS`` + ``libei``, with D-Bus
+       ``NotifyPointer*`` fallback).
+    3. X11 fallback: ``XTestPoster`` (``XTestFakeMotionEvent`` / ``XTestFakeButtonEvent``).
     """
+    from jevdual.linux_portal_pointer import PortalRemoteDesktopPoster, portal_remote_desktop_available
     from jevdual.linux_wayland_pointer import (
         HyprctlFallbackPoster,
         WlrVirtualPointerPoster,
@@ -429,7 +432,10 @@ def create_linux_poster() -> Any:
         except WlrVirtualPointerUnavailable:
             if hyprland_socket_path() is not None:
                 return HyprctlFallbackPoster()
-            raise
+            if portal_remote_desktop_available():
+                return PortalRemoteDesktopPoster()
+            if not os.environ.get("DISPLAY"):
+                raise
     if hyprland_socket_path() is not None:
         return HyprctlFallbackPoster()
     if os.environ.get("DISPLAY"):
