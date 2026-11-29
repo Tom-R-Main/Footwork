@@ -26,3 +26,25 @@ Test: Unit tests covering `omarchy`'s exact `j/monitors` payload (`HDMI-A-1` + `
 Predicts: `linux_display_geometry()` on `omarchy` returns exact logical bounds matching `hyprland.rs` (`[0,0,1920,1080]` at `1.0` and `[1920,0,2048,1152]` at `1.25`), `scale_at((2500, 500)) == 1.25`, `scale_at((500, 500)) == 1.0`, and round-trip logical->virtual-pointer extent mapping has <= 0.5 logical px quantization error.
 Against: Logical bounds disagree with `hyprctl -j clients` `at`/`size` ranges on `DP-1`, rotated monitors fail to swap width/height, or negative-offset layouts produce out-of-range uint32 coordinates for `motion_absolute`.
 Refs: Siftable `[FW-L2]` (`e73645bd-a972-42d7-b925-0b95a22396ec`); `demogeek/capture/crates/capture-helper/src/linux/hyprland.rs`.
+
+## LPTU1 · update · 2026-11-29 16:55
+Resolves: LPT1 = held
+Observed: On macOS (`fc14b957`), `ruff` passed, `pointer_trace.CLOCK == "CLOCK_UPTIME_RAW"`, and all 384 pointer/drag/filmed tests passed unchanged (including all `QuartzPoster` monkeypatches). On `omarchy` (`f8057bc4`), `ruff` passed, `pointer_trace.CLOCK == "CLOCK_MONOTONIC"` (bracketed within `time.clock_gettime_ns(time.CLOCK_MONOTONIC)`), and 372 pointer/drag/filmed/seam tests passed with 0 failures.
+Inferred: `drag.default_poster()` + `CLOCK_MONOTONIC` on Linux provides a clean cross-platform seam with zero macOS regressions.
+Next: Close `[FW-L1]` and proceed to `[FW-L3]`.
+Refs: commits `fc14b957`, `f8057bc4`; `jevdual/tests/test_linux_pointer_seam.py`.
+
+## LPTU2 · update · 2026-11-29 16:55
+Resolves: LPT2 = held
+Observed: On `omarchy` (`f8057bc4`), live `pointer_trace.display_geometry()` returned `HDMI-A-1` `[0,0,1920,1080]` (`backing_scale=1.0`) and `DP-1` `[1920,0,2048,1152]` (`backing_scale=1.25`), `desktop_extent` returned `3968x1152`, and `logical_to_virtual_pointer` round-tripped `(500,500)` and `(2500,500)` with 0.0 logical px error. All 14 deterministic unit tests (including rotated transforms, disabled monitors, negative offsets, and out-of-bounds refusals) passed on both macOS and `omarchy`.
+Inferred: The logical HiDPI display model and bounding-box virtual-pointer mapping match Hyprland's compositor space cleanly.
+Next: Close `[FW-L2]` and implement `[FW-L3]`.
+Refs: commit `f8057bc4`; `jevdual/python/jevdual/linux_pointer.py`; `jevdual/tests/test_linux_hidpi_geometry.py`.
+
+## LPT3 · prediction · 2026-11-29 16:55
+Question: Can a pure-Python Wayland wire-protocol client binding `zwlr_virtual_pointer_manager_v1` (with `zwp_virtual_keyboard_manager_v1` for Escape and guarded `hyprctl dispatch movecursor` fallback only when the protocol global is absent) drive the real Hyprland hardware cursor on `omarchy` across both `HDMI-A-1` (1.0x) and `DP-1` (1.25x) in compositor logical coordinates and pass `play_move` acknowledgement?
+Hypothesis: Binding `wl_seat` + `zwlr_virtual_pointer_manager_v1.create_virtual_pointer`, posting `motion_absolute(time_ms, vx, vy, x_extent, y_extent)` + `frame()` with a `wl_display.sync` roundtrip, reading back logical cursor position via Hyprland IPC `j/cursorpos`, and matching within 1 logical px quantization via `location_matches` moves the real cursor accurately on both 1.0x and 1.25x displays without root `/dev/uinput` or extra pip dependencies.
+Test: Unit tests with an in-process mock Wayland `AF_UNIX` server + mock Hyprland IPC socket (verifying exact wire opcodes for `motion_absolute`, `button`, `frame`, `destroy`, `Escape`, and protocol-absent `hyprctl` fallback with explicit `posted_basis`), followed by a live `omarchy` verification moving the real cursor on `HDMI-A-1` and `DP-1` and restoring its original position.
+Predicts: Mock Wayland wire-protocol and fallback unit tests pass on macOS and `omarchy`; on live `omarchy`, `WlrVirtualPointerPoster` moves the real cursor to target logical coordinates on both `HDMI-A-1` (1.0x) and `DP-1` (1.25x) within <= 1 logical px readback error via `hyprctl -j cursorpos`, completes `drag.play_move` with `outcome == "arrived"`, and tears down cleanly.
+Against: Hyprland rejects the wire-protocol message (`wl_display.error`), `motion_absolute` lands off-target by the `1.25x` monitor scale factor on `DP-1`, `play_move` aborts with `playback_stall`, or fallback silently engages when `zwlr_virtual_pointer_manager_v1` is present.
+Refs: Siftable `[FW-L3]` (`4186bad9-ae11-4979-a49f-0ccdc5283aa2`); `jevdual/python/jevdual/linux_pointer.py`.
