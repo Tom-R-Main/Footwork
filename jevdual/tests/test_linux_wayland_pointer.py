@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import struct
+import tempfile
 import threading
 from pathlib import Path
 
@@ -184,89 +185,95 @@ class _MockWaylandServer:
         self._thread.join(timeout=2)
 
 
-def test_wlr_virtual_pointer_poster_drives_move_drag_escape_and_teardown(tmp_path: Path) -> None:
-    hypr = _MockHyprlandServer(tmp_path / "hypr.sock")
-    wl = _MockWaylandServer(tmp_path / "wayland-1", hypr, advertise_vp=True)
-    try:
-        poster = WlrVirtualPointerPoster(wayland_socket=wl.path, hypr_socket=hypr.path)
-        assert "zwlr_virtual_pointer_v1" in poster.posted_basis
-        assert poster.location() == (500.0, 500.0)
+def test_wlr_virtual_pointer_poster_drives_move_drag_escape_and_teardown() -> None:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="fw-wl-") as td:
+        base = Path(td)
+        hypr = _MockHyprlandServer(base / "h.sock")
+        wl = _MockWaylandServer(base / "w-1", hypr, advertise_vp=True)
+        try:
+            poster = WlrVirtualPointerPoster(wayland_socket=wl.path, hypr_socket=hypr.path)
+            assert "zwlr_virtual_pointer_v1" in poster.posted_basis
+            assert poster.location() == (500.0, 500.0)
 
-        # Play a smooth move onto fractional-scale DP-1 (x=2500.4, y=600.6)
-        plan = drag.DragPlan(
-            start=(500.0, 500.0),
-            end=(2500.4, 600.6),
-            samples=(
-                drag.Sample(0.0, 500.0, 500.0),
-                drag.Sample(0.01, 1500.2, 550.3),
-                drag.Sample(0.02, 2500.4, 600.6),
-            ),
-            seed="wlr",
-            max_step_pt=1200.0,
-        )
+            # Play a smooth move onto fractional-scale DP-1 (x=2500.4, y=600.6)
+            plan = drag.DragPlan(
+                start=(500.0, 500.0),
+                end=(2500.4, 600.6),
+                samples=(
+                    drag.Sample(0.0, 500.0, 500.0),
+                    drag.Sample(0.01, 1500.2, 550.3),
+                    drag.Sample(0.02, 2500.4, 600.6),
+                ),
+                seed="wlr",
+                max_step_pt=1200.0,
+            )
 
-        class FakeClock:
-            def __init__(self) -> None:
-                self.t = 0.0
+            class FakeClock:
+                def __init__(self) -> None:
+                    self.t = 0.0
 
-            def now(self) -> float:
-                return self.t
+                def now(self) -> float:
+                    return self.t
 
-            def sleep_until(self, target: float) -> None:
-                self.t = max(self.t, target)
+                def sleep_until(self, target: float) -> None:
+                    self.t = max(self.t, target)
 
-        res = drag.play_move(plan, poster, FakeClock(), drag.DragSettings())
-        assert res.outcome == "arrived" and res.posted_drags == 2
-        assert poster.location() == (2500.0, 601.0)
+            res = drag.play_move(plan, poster, FakeClock(), drag.DragSettings())
+            assert res.outcome == "arrived" and res.posted_drags == 2
+            assert poster.location() == (2500.0, 601.0)
 
-        # Button press -> drag -> Escape -> release
-        poster.down(2500.0, 601.0)
-        assert poster.left_button_down() is True
-        poster.drag(2600.0, 620.0)
-        poster.escape()
-        poster.up(2600.0, 620.0)
-        assert poster.left_button_down() is False
-        poster.close()
+            # Button press -> drag -> Escape -> release
+            poster.down(2500.0, 601.0)
+            assert poster.left_button_down() is True
+            poster.drag(2600.0, 620.0)
+            poster.escape()
+            poster.up(2600.0, 620.0)
+            assert poster.left_button_down() is False
+            poster.close()
 
-        button_events = [args for kind, args in wl.events if kind == "button"]
-        assert [(b, s) for _, b, s in button_events] == [(BTN_LEFT, 1), (BTN_LEFT, 0)]
-        key_events = [args for kind, args in wl.events if kind == "key"]
-        assert [(k, s) for _, k, s in key_events] == [(KEY_ESC, 1), (KEY_ESC, 0)]
-        assert any(kind == "destroy_pointer" for kind, _ in wl.events)
-        assert any(kind == "destroy_keyboard" for kind, _ in wl.events)
-    finally:
-        wl.close()
-        hypr.close()
+            button_events = [args for kind, args in wl.events if kind == "button"]
+            assert [(b, s) for _, b, s in button_events] == [(BTN_LEFT, 1), (BTN_LEFT, 0)]
+            key_events = [args for kind, args in wl.events if kind == "key"]
+            assert [(k, s) for _, k, s in key_events] == [(KEY_ESC, 1), (KEY_ESC, 0)]
+            assert any(kind == "destroy_pointer" for kind, _ in wl.events)
+            assert any(kind == "destroy_keyboard" for kind, _ in wl.events)
+        finally:
+            wl.close()
+            hypr.close()
 
 
 def test_wlr_absent_falls_back_explicitly_to_hyprctl_movecursor_motion_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rt = tmp_path / "rt"
-    (rt / "hypr" / "sig1").mkdir(parents=True)
-    hypr = _MockHyprlandServer(rt / "hypr" / "sig1" / ".socket.sock")
-    wl = _MockWaylandServer(rt / "wayland-1", hypr, advertise_vp=False)
-    try:
-        # Direct WlrVirtualPointerPoster refuses cleanly when protocol is absent
-        with pytest.raises(WlrVirtualPointerUnavailable, match="zwlr_virtual_pointer_manager_v1"):
-            WlrVirtualPointerPoster(wayland_socket=wl.path, hypr_socket=hypr.path)
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="fw-wl-") as td:
+        rt = Path(td)
+        (rt / "hypr" / "sig1").mkdir(parents=True)
+        hypr = _MockHyprlandServer(rt / "hypr" / "sig1" / ".socket.sock")
+        wl = _MockWaylandServer(rt / "wayland-1", hypr, advertise_vp=False)
+        try:
+            # Direct WlrVirtualPointerPoster refuses cleanly when protocol is absent
+            with pytest.raises(WlrVirtualPointerUnavailable, match="zwlr_virtual_pointer_manager_v1"):
+                WlrVirtualPointerPoster(wayland_socket=wl.path, hypr_socket=hypr.path)
 
-        # create_linux_poster selects guarded HyprctlFallbackPoster with explicit posted_basis
-        monkeypatch.setenv("XDG_RUNTIME_DIR", str(rt))
-        monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
-        monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "sig1")
-        poster = linux_pointer.create_linux_poster()
-        assert isinstance(poster, HyprctlFallbackPoster)
-        assert "fallback" in poster.posted_basis and "zwlr_virtual_pointer_manager_v1 unavailable" in poster.posted_basis
+            # create_linux_poster selects guarded HyprctlFallbackPoster with explicit posted_basis
+            monkeypatch.setenv("XDG_RUNTIME_DIR", str(rt))
+            monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+            monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "sig1")
+            poster = linux_pointer.create_linux_poster()
+            assert isinstance(poster, HyprctlFallbackPoster)
+            assert (
+                "fallback" in poster.posted_basis
+                and "zwlr_virtual_pointer_manager_v1 unavailable" in poster.posted_basis
+            )
 
-        poster.move(2500.4, 600.6)
-        assert poster.location() == (2500.0, 601.0)
-        assert "dispatch movecursor 2500 601" in hypr.commands
+            poster.move(2500.4, 600.6)
+            assert poster.location() == (2500.0, 601.0)
+            assert "dispatch movecursor 2500 601" in hypr.commands
 
-        # Motion-only fallback explicitly refuses press/drag/release rather than faking clicks
-        for op in (poster.down, poster.drag, poster.up):
-            with pytest.raises(linux_pointer.LinuxPointerUnavailable, match="motion only"):
-                op(2500.0, 601.0)
-    finally:
-        wl.close()
-        hypr.close()
+            # Motion-only fallback explicitly refuses press/drag/release rather than faking clicks
+            for op in (poster.down, poster.drag, poster.up):
+                with pytest.raises(linux_pointer.LinuxPointerUnavailable, match="motion only"):
+                    op(2500.0, 601.0)
+        finally:
+            wl.close()
+            hypr.close()
