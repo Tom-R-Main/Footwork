@@ -388,5 +388,27 @@ def linux_app_at(point: tuple[float, float]) -> str:
 
 
 def create_linux_poster() -> Any:
-    """Create the appropriate Linux real-pointer poster for the active session."""
-    raise LinuxPointerUnavailable("Linux real-pointer poster backend not yet implemented (see FW-L3/L4/L5)")
+    """Create the appropriate Linux real-pointer poster for the active session.
+
+    Selection order:
+    1. Wayland wlroots / Hyprland: ``WlrVirtualPointerPoster`` (``zwlr_virtual_pointer_manager_v1``),
+       falling back to ``HyprctlFallbackPoster`` *only* when the Wayland global is absent.
+    2. GNOME / KDE Wayland RemoteDesktop portal (FW-L4) and X11 XTest (FW-L5) plug in here.
+    """
+    from jevdual.linux_wayland_pointer import (
+        HyprctlFallbackPoster,
+        WlrVirtualPointerPoster,
+        WlrVirtualPointerUnavailable,
+        wayland_socket_path,
+    )
+
+    if wayland_socket_path() is not None:
+        try:
+            return WlrVirtualPointerPoster()
+        except WlrVirtualPointerUnavailable:
+            if hyprland_socket_path() is not None:
+                return HyprctlFallbackPoster()
+            raise
+    if hyprland_socket_path() is not None:
+        return HyprctlFallbackPoster()
+    raise LinuxPointerUnavailable("no supported Linux real-pointer backend available for this session")
