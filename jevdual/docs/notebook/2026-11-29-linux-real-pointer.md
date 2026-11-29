@@ -79,3 +79,24 @@ Test: Contract test suite (`tests/test_linux_portal_pointer.py`) covering primar
 Predicts: All contract tests pass on macOS and `omarchy` with zero token leakage and explicit `posted_basis` distinction between EIS and D-Bus fallback; `create_linux_poster()` keeps `zwlr_virtual_pointer_manager_v1` primary on Hyprland and selects portal only when wlroots is absent and `RemoteDesktop` is present.
 Against: Restore tokens appear in any repr/error/trace string, EIS failure crashes instead of falling back to D-Bus `NotifyPointer*`, or portal probing breaks Hyprland/X11 poster selection.
 Refs: Siftable `[FW-L4]` (`dae7f271-db8f-417c-a38a-6c2336aabda8`); `demogeek/design/LINUX-CAPTURE.md`.
+
+## LPTU6 · update · 2026-11-29 17:11
+Resolves: LPT6 = held
+Observed: On macOS and `omarchy` (`bf3079fd`), all 5 unit/negative-control tests in `tests/test_linux_guards.py` passed (active-workspace exclusion, z-order precedence, blocking `overlay` layer surface -> `point_covered`, empty desktop -> `LookupError`, `HyprlandInputGuard` focus-change & overlay-appearance detection, and `WlrVirtualPointerPoster` fail-closed `button_state_unreadable` on errored `up()`). Live read-only probe on `omarchy` resolved `point_drag.app_at((3413.5, 583.5))` on `DP-1` (`monitor=1`, `workspace=11`) to `'demogeek'` and `HyprlandInputGuard().foreign_input()` returned `None` with zero cursor/window disruption.
+Inferred: Linux recipient hit-testing, window-bounds verification, mid-gesture focus/overlay guards, and fail-closed button-release state cover Footwork's macOS safety invariants cleanly on Hyprland and X11.
+Next: Submit `[FW-L6]` for review.
+Refs: commit `1617885f`; `jevdual/python/jevdual/linux_guards.py`; `jevdual/tests/test_linux_guards.py`.
+
+## LPTU5 · update · 2026-11-29 17:11
+Resolves: LPT5 = held
+Observed: On `omarchy` (`bf3079fd`), both tests in `tests/test_linux_x11_pointer.py` passed (including `test_xtest_poster_live_under_isolated_xvfb` against a real isolated `Xvfb` display: `move`, `play_move` `arrived`, `play_drag` `dropped` with real `XQueryPointer` `Button1Mask` down/up verification, and aborted drag `aborted:cancelled` with `escape_sent=True` and `left_button_down() == False`). Unit mock test also passed on macOS.
+Inferred: `XTestPoster` provides a verified, self-contained X11 real-pointer fallback with real OS button-state readback and foreign-input detection.
+Next: Submit `[FW-L5]` for review.
+Refs: commit `a5460c8e`; `jevdual/python/jevdual/linux_x11_pointer.py`; `jevdual/tests/test_linux_x11_pointer.py`.
+
+## LPTU4 · update · 2026-11-29 17:11
+Resolves: LPT4 = held
+Observed: On macOS and `omarchy` (`bf3079fd`), all 3 contract tests in `tests/test_linux_portal_pointer.py` passed (primary `ConnectToEIS` + `libei` path, explicit D-Bus `NotifyPointer*` fallback on `PortalEisUnavailable`, 0600 atomic restore-token custody with zero token leakage across `repr`/`str`/`GestureTrace`, fail-closed uncertain button release, and GNOME/KDE Wayland selection in `create_linux_poster()`). Live probe on `omarchy` confirmed `portal_remote_desktop_available() == False` without raising.
+Inferred: GNOME/KDE Wayland `RemoteDesktop` portal backend (EIS primary + D-Bus fallback) is contract-verified and cleanly isolated from Hyprland's wlroots primary path.
+Next: Submit `[FW-L4]` for review; await acceptance of `[FW-L3]`, `[FW-L5]`, `[FW-L6]` to unlock `[FW-L7]` live Hyprland `ScreenCast` v6 acceptance take on `omarchy`.
+Refs: commit `bf3079fd`; `jevdual/python/jevdual/linux_portal_pointer.py`; `jevdual/tests/test_linux_portal_pointer.py`.
