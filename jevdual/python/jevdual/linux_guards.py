@@ -1,0 +1,449 @@
+"""Linux safety guards for filmed/real-pointer delivery (FW-L6).
+
+Provides Linux equivalents of macOS recipient hit-testing (``app_at``), window-bounds lookup,
+and mid-gesture foreign-input / focus-change / overlay-prompt detection for Hyprland Wayland
+and X11 sessions.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import re
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from jevdual.linux_pointer import (
+    LinuxPointerUnavailable,
+    hyprland_ipc_query,
+    hyprland_socket_path,
+)
+
+_X_LOCK = threading.Lock()
+_IS_VIEWABLE = 2
+
+
+@dataclass(frozen=True)
+class HyprClient:
+    """One mapped Hyprland window client in compositor logical coordinates."""
+
+    address: str
+    mapped: bool
+    hidden: bool
+    x: float
+    y: float
+    width: float
+    height: float
+    monitor: int
+    workspace_id: int | None
+    floating: bool
+    fullscreen: bool
+    focus_history_id: int
+    app_class: str
+    pid: int
+    stable_id: str
+
+    @property
+    def bounds(self) -> tuple[float, float, float, float]:
+        return (self.x, self.y, self.width, self.height)
+
+    def contains(self, x: float, y: float) -> bool:
+        return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
+
+    def numeric_window_id(self) -> int:
+        return hypr_numeric_window_id(self.stable_id, self.address)
+
+
+@dataclass(frozen=True)
+class HyprLayerSurface:
+    """One Hyprland layer-shell surface in compositor logical coordinates."""
+
+    namespace: str
+    level: int  # 0=background, 1=bottom, 2=top, 3=overlay
+    x: float
+    y: float
+    width: float
+    height: float
+
+    def contains(self, x: float, y: float) -> bool:
+        return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
+
+
+def hypr_numeric_window_id(stable_id: str, address: str) -> int:
+    """Match DemoGeek's ``hyprland.rs`` numeric window ID fold."""
+    if stable_id:
+        try:
+            v = int(stable_id.removeprefix("0x"), 16)
+            if 0 < v < 2**32:
+                return v
+        except ValueError:
+            pass
+    if address:
+        try:
+            v = int(address.removeprefix("0x"), 16)
+            folded = ((v ^ (v >> 32)) & 0xFFFFFFFF) or 1
+            return folded
+        except ValueError:
+            pass
+    return 1
+
+
+def normalize_linux_app_name(raw_class: str) -> str:
+    """Normalize Linux app class names for ``point_drag.same_app`` without conflating distinct browsers."""
+    cleaned = raw_class.strip()
+    lowered = cleaned.casefold()
+    if lowered in ("google-chrome", "google-chrome-stable"):
+        return "Google Chrome"
+    return cleaned
+
+
+def parse_hyprland_clients(payload: Any) -> list[HyprClient]:
+    """Parse ``hyprctl -j clients`` into ``HyprClient`` records."""
+    data = json.loads(payload) if isinstance(payload, (str, bytes, bytearray)) else payload
+    if not isinstance(data, list):
+        raise TypeError("Hyprland clients payload must be a JSON array")
+    clients: list[HyprClient] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        at = item.get("at")
+        size = item.get("size")
+        pid = item.get("pid")
+        if (
+            not isinstance(at, list)
+            or len(at) < 2
+            or not isinstance(size, list)
+            or len(size) < 2
+            or isinstance(pid, bool)
+            or not isinstance(pid, int)
+            or pid <= 0
+        ):
+            continue
+        w, h = float(size[0]), float(size[1])
+        if w <= 0 or h <= 0:
+            continue
+        ws = item.get("workspace")
+        ws_id = ws.get("id") if isinstance(ws, dict) and isinstance(ws.get("id"), int) else None
+        raw_fullscreen = item.get("fullscreen", 0)
+        fullscreen = bool(raw_fullscreen) if isinstance(raw_fullscreen, (bool, int)) else False
+        focus_id = item.get("focusHistoryID", 999999)
+        focus_rank = int(focus_id) if isinstance(focus_id, int) and not isinstance(focus_id, bool) else 999999
+        monitor = item.get("monitor", 0)
+        mon_id = int(monitor) if isinstance(monitor, int) and not isinstance(monitor, bool) else 0
+        app_class = str(item.get("class") or item.get("initialClass") or "").strip()
+        clients.append(
+            HyprClient(
+                address=str(item.get("address") or ""),
+                mapped=bool(item.get("mapped", False)),
+                hidden=bool(item.get("hidden", True)),
+                x=float(at[0]),
+                y=float(at[1]),
+                width=w,
+                height=h,
+                monitor=mon_id,
+                workspace_id=ws_id,
+                floating=bool(item.get("floating", False)),
+                fullscreen=fullscreen,
+                focus_history_id=focus_rank,
+                app_class=app_class,
+                pid=pid,
+                stable_id=str(item.get("stableId") or ""),
+            )
+        )
+    return clients
+
+
+def active_workspace_ids_by_monitor(monitors_payload: Any) -> dict[int, int]:
+    """Map monitor ID -> activeWorkspace ID from ``j/monitors``."""
+    data = json.loads(monitors_payload) if isinstance(monitors_payload, (str, bytes, bytearray)) else monitors_payload
+    if not isinstance(data, list):
+        return {}
+    out: dict[int, int] = {}
+    for item in data:
+        if not isinstance(item, dict) or item.get("disabled", False):
+            continue
+        mid = item.get("id")
+        aw = item.get("activeWorkspace")
+        if isinstance(mid, int) and not isinstance(mid, bool) and isinstance(aw, dict):
+            wid = aw.get("id")
+            if isinstance(wid, int) and not isinstance(wid, bool):
+                out[mid] = wid
+    return out
+
+
+def parse_hyprland_overlay_layers(layers_payload: Any) -> list[HyprLayerSurface]:
+    """Parse ``hyprctl -j layers`` and return blocking ``overlay`` (level 3) layer surfaces."""
+    data = json.loads(layers_payload) if isinstance(layers_payload, (str, bytes, bytearray)) else layers_payload
+    if not isinstance(data, dict):
+        return []
+    overlays: list[HyprLayerSurface] = []
+    for mon_info in data.values():
+        if not isinstance(mon_info, dict):
+            continue
+        levels = mon_info.get("levels")
+        if not isinstance(levels, dict):
+            continue
+        for level_key, surfaces in levels.items():
+            try:
+                level = int(level_key)
+            except (TypeError, ValueError):
+                continue
+            if level < 3 or not isinstance(surfaces, list):
+                continue
+            for surf in surfaces:
+                if not isinstance(surf, dict):
+                    continue
+                w = float(surf.get("w", 0))
+                h = float(surf.get("h", 0))
+                if w <= 0 or h <= 0:
+                    continue
+                overlays.append(
+                    HyprLayerSurface(
+                        namespace=str(surf.get("namespace") or "overlay"),
+                        level=level,
+                        x=float(surf.get("x", 0)),
+                        y=float(surf.get("y", 0)),
+                        width=w,
+                        height=h,
+                    )
+                )
+    return overlays
+
+
+def resolve_hyprland_app_at(
+    point: tuple[float, float],
+    clients: list[HyprClient],
+    *,
+    active_workspaces: dict[int, int] | None = None,
+    overlay_layers: list[HyprLayerSurface] | None = None,
+) -> str:
+    """Resolve the topmost application or blocking overlay covering logical ``point``."""
+    x, y = point
+    if overlay_layers:
+        for layer in overlay_layers:
+            if layer.contains(x, y):
+                return f"overlay:{layer.namespace}"
+    candidates: list[HyprClient] = []
+    for client in clients:
+        if not client.mapped or client.hidden or not client.app_class:
+            continue
+        if (
+            active_workspaces
+            and client.workspace_id is not None
+            and client.monitor in active_workspaces
+            and client.workspace_id != active_workspaces[client.monitor]
+        ):
+            continue
+        if client.contains(x, y):
+            candidates.append(client)
+    if not candidates:
+        raise LookupError(f"no active Hyprland window covers logical point {x:g},{y:g}")
+    candidates.sort(key=lambda c: (not c.fullscreen, not c.floating, c.focus_history_id))
+    return normalize_linux_app_name(candidates[0].app_class)
+
+
+def hyprland_app_at(point: tuple[float, float], *, socket_path: Path | None = None) -> str:
+    """Query live Hyprland IPC and return the topmost recipient app/overlay at logical ``point``."""
+    sock = socket_path if socket_path is not None else hyprland_socket_path()
+    if sock is None:
+        raise LookupError("Hyprland IPC socket unavailable for hit test")
+    try:
+        clients = parse_hyprland_clients(hyprland_ipc_query("j/clients", socket_path=sock))
+        active_ws = active_workspace_ids_by_monitor(hyprland_ipc_query("j/monitors", socket_path=sock))
+    except (OSError, ValueError, TypeError, LinuxPointerUnavailable) as exc:
+        raise LookupError(f"Hyprland hit-test query failed: {exc}") from exc
+    overlays: list[HyprLayerSurface] = []
+    try:
+        overlays = parse_hyprland_overlay_layers(hyprland_ipc_query("j/layers", socket_path=sock))
+    except (OSError, ValueError, TypeError, LinuxPointerUnavailable):
+        overlays = []
+    return resolve_hyprland_app_at(point, clients, active_workspaces=active_ws, overlay_layers=overlays)
+
+
+def hyprland_window_bounds(
+    pid: int, window_id: int, *, socket_path: Path | None = None
+) -> tuple[float, float, float, float]:
+    """Return logical ``(x, y, w, h)`` for a mapped Hyprland client matching ``pid`` and ``window_id``."""
+    sock = socket_path if socket_path is not None else hyprland_socket_path()
+    if sock is None:
+        raise LookupError("Hyprland IPC socket unavailable for window bounds")
+    clients = parse_hyprland_clients(hyprland_ipc_query("j/clients", socket_path=sock))
+    for client in clients:
+        if client.mapped and not client.hidden and client.pid == pid and client.numeric_window_id() == window_id:
+            return client.bounds
+    raise LookupError(f"Hyprland window {window_id} for pid {pid} not found or not mapped")
+
+
+class HyprlandInputGuard:
+    """Mid-gesture focus-change and overlay-prompt detector backed by Hyprland IPC."""
+
+    def __init__(self, *, socket_path: Path | None = None) -> None:
+        self._socket_path = socket_path if socket_path is not None else hyprland_socket_path()
+        self._initial_active_address: str | None = None
+        self._initial_overlays: set[str] = set()
+        if self._socket_path is not None:
+            self._initial_active_address = self._read_active_address()
+            self._initial_overlays = self._read_overlay_namespaces()
+
+    def _read_active_address(self) -> str | None:
+        if self._socket_path is None:
+            return None
+        try:
+            raw = hyprland_ipc_query("j/activewindow", socket_path=self._socket_path)
+            data = json.loads(raw)
+        except (OSError, ValueError, LinuxPointerUnavailable):
+            return None
+        if isinstance(data, dict) and data.get("address"):
+            return str(data["address"])
+        return None
+
+    def _read_overlay_namespaces(self) -> set[str]:
+        if self._socket_path is None:
+            return set()
+        try:
+            layers = parse_hyprland_overlay_layers(hyprland_ipc_query("j/layers", socket_path=self._socket_path))
+        except (OSError, ValueError, TypeError, LinuxPointerUnavailable):
+            return set()
+        return {layer.namespace for layer in layers}
+
+    def foreign_input(self) -> str | None:
+        """Return a contention cause if a new overlay appeared or the active window unexpectedly changed."""
+        if self._socket_path is None:
+            return None
+        current_overlays = self._read_overlay_namespaces()
+        new_overlays = current_overlays - self._initial_overlays
+        if new_overlays:
+            return f"overlay_appeared:{min(new_overlays)}"
+        if self._initial_active_address is not None:
+            current_active = self._read_active_address()
+            if current_active is not None and current_active != self._initial_active_address:
+                return f"focus_changed:{current_active}"
+        return None
+
+
+# ---- X11 Recipient Hit-Test Fallback ------------------------------------------------------------
+
+
+class _XWindowAttributes(ctypes.Structure):
+    _fields_ = [
+        ("x", ctypes.c_int),
+        ("y", ctypes.c_int),
+        ("width", ctypes.c_int),
+        ("height", ctypes.c_int),
+        ("border_width", ctypes.c_int),
+        ("depth", ctypes.c_int),
+        ("visual", ctypes.c_void_p),
+        ("root", ctypes.c_ulong),
+        ("c_class", ctypes.c_int),
+        ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int),
+        ("backing_store", ctypes.c_int),
+        ("backing_planes", ctypes.c_ulong),
+        ("backing_pixel", ctypes.c_ulong),
+        ("save_under", ctypes.c_int),
+        ("colormap", ctypes.c_ulong),
+        ("map_installed", ctypes.c_int),
+        ("map_state", ctypes.c_int),
+        ("all_event_masks", ctypes.c_long),
+        ("your_event_mask", ctypes.c_long),
+        ("do_not_propagate_mask", ctypes.c_long),
+        ("override_redirect", ctypes.c_int),
+        ("screen", ctypes.c_void_p),
+    ]
+
+
+class _XClassHint(ctypes.Structure):
+    _fields_ = [("res_name", ctypes.c_char_p), ("res_class", ctypes.c_char_p)]
+
+
+def x11_app_at(point: tuple[float, float]) -> str:
+    """Return the topmost viewable X11 window's WM_CLASS covering ``point``."""
+    display_name = os.environ.get("DISPLAY", "")
+    if not re.fullmatch(r"(?:unix)?:\d+(?:\.\d+)?", display_name):
+        raise LookupError("no local X11 DISPLAY available for hit test")
+    try:
+        x11 = ctypes.CDLL("libX11.so.6")
+    except OSError as exc:
+        raise LookupError("libX11.so.6 is unavailable") from exc
+
+    ptr, ulong, uint, integer = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_uint, ctypes.c_int
+    x11.XOpenDisplay.argtypes, x11.XOpenDisplay.restype = [ctypes.c_char_p], ptr
+    x11.XCloseDisplay.argtypes = [ptr]
+    x11.XDefaultRootWindow.argtypes, x11.XDefaultRootWindow.restype = [ptr], ulong
+    x11.XQueryTree.argtypes = [
+        ptr, ulong, ctypes.POINTER(ulong), ctypes.POINTER(ulong),
+        ctypes.POINTER(ctypes.POINTER(ulong)), ctypes.POINTER(uint),
+    ]
+    x11.XQueryTree.restype = integer
+    x11.XGetWindowAttributes.argtypes = [ptr, ulong, ctypes.POINTER(_XWindowAttributes)]
+    x11.XGetWindowAttributes.restype = integer
+    x11.XGetClassHint.argtypes = [ptr, ulong, ctypes.POINTER(_XClassHint)]
+    x11.XGetClassHint.restype = integer
+    x11.XFree.argtypes = [ptr]
+
+    px, py = point
+    with _X_LOCK:
+        dpy = x11.XOpenDisplay(None)
+        if not dpy:
+            raise LookupError("could not open X11 display for hit test")
+        try:
+            root = x11.XDefaultRootWindow(dpy)
+            found = _x11_topmost_class(x11, dpy, root, px, py)
+            if found:
+                return normalize_linux_app_name(found)
+            raise LookupError(f"no viewable X11 window with WM_CLASS covers {px:g},{py:g}")
+        finally:
+            x11.XCloseDisplay(dpy)
+
+
+def _x11_read_class(x11: Any, dpy: Any, win: int) -> str | None:
+    hint = _XClassHint()
+    if x11.XGetClassHint(dpy, win, ctypes.byref(hint)):
+        try:
+            raw = hint.res_class or hint.res_name
+            if raw:
+                return raw.decode("utf-8", errors="replace").strip() or None
+        finally:
+            if hint.res_name:
+                x11.XFree(ctypes.cast(hint.res_name, ctypes.c_void_p))
+            if hint.res_class:
+                x11.XFree(ctypes.cast(hint.res_class, ctypes.c_void_p))
+    return None
+
+
+def _x11_topmost_class(x11: Any, dpy: Any, parent: int, px: float, py: float, depth: int = 0) -> str | None:
+    if depth > 4:
+        return None
+    root_ret, parent_ret = ctypes.c_ulong(), ctypes.c_ulong()
+    children = ctypes.POINTER(ctypes.c_ulong)()
+    nchildren = ctypes.c_uint(0)
+    if not x11.XQueryTree(
+        dpy, parent, ctypes.byref(root_ret), ctypes.byref(parent_ret),
+        ctypes.byref(children), ctypes.byref(nchildren),
+    ):
+        return None
+    try:
+        # Stacking order is bottom-to-top; walk reversed for topmost hit first.
+        for idx in range(nchildren.value - 1, -1, -1):
+            child = int(children[idx])
+            attrs = _XWindowAttributes()
+            if not x11.XGetWindowAttributes(dpy, child, ctypes.byref(attrs)):
+                continue
+            if attrs.map_state != _IS_VIEWABLE or attrs.width <= 0 or attrs.height <= 0:
+                continue
+            if not (attrs.x <= px < attrs.x + attrs.width and attrs.y <= py < attrs.y + attrs.height):
+                continue
+            cls = _x11_read_class(x11, dpy, child)
+            if cls:
+                return cls
+            # Reparenting WMs (like Openbox) wrap client windows inside a frame window.
+            nested = _x11_topmost_class(x11, dpy, child, px - attrs.x, py - attrs.y, depth + 1)
+            if nested:
+                return nested
+        return None
+    finally:
+        if children:
+            x11.XFree(children)

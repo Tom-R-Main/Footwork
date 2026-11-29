@@ -384,7 +384,28 @@ def linux_display_geometry() -> list[dict[str, Any]]:
 
 def linux_app_at(point: tuple[float, float]) -> str:
     """Return the application covering logical ``point`` on Linux, or raise LookupError."""
-    raise LookupError(f"Linux recipient hit test not yet implemented at {point[0]:g},{point[1]:g} (see FW-L6)")
+    from jevdual.linux_guards import hyprland_app_at, x11_app_at
+
+    if hyprland_socket_path() is not None:
+        return hyprland_app_at(point)
+    if os.environ.get("DISPLAY"):
+        return x11_app_at(point)
+    raise LookupError(f"no Hyprland IPC or X11 display available for hit test at {point[0]:g},{point[1]:g}")
+
+
+def linux_window_bounds(pid: int, window_id: int) -> tuple[float, float, float, float]:
+    """Return logical ``(x, y, w, h)`` for a verified Linux window owned by ``pid``."""
+    from jevdual.linux_guards import hyprland_window_bounds
+
+    if hyprland_socket_path() is not None:
+        return hyprland_window_bounds(pid, window_id)
+    if os.environ.get("DISPLAY"):
+        from jevdual import linux_x11
+
+        report = linux_x11.query(pid, window_id)
+        x, y, w, h = report["client"]
+        return (float(x), float(y), float(w), float(h))
+    raise LookupError(f"no Hyprland IPC or X11 display available for window {window_id}")
 
 
 def create_linux_poster() -> Any:

@@ -286,11 +286,17 @@ class WlrVirtualPointerPoster:
         self._client = WaylandWireClient(wl_path, timeout_s=timeout_s)
         self._pointer_trace: Any = None
         self._left_down = False
+        self._button_uncertain = False
         self._closed = False
         self._last_posted: tuple[float, float] | None = None
         self._vptr_mgr_id: int | None = None
         self._vptr_id: int | None = None
         self._vkbd_id: int | None = None
+        from jevdual.linux_guards import HyprlandInputGuard
+
+        self._input_guard: Any = (
+            HyprlandInputGuard(socket_path=self._hypr_socket) if self._hypr_socket is not None else None
+        )
 
         try:
             if "zwlr_virtual_pointer_manager_v1" not in self._client.globals:
@@ -373,8 +379,13 @@ class WlrVirtualPointerPoster:
         self._post_motion_absolute(x, y, event_name="drag")
 
     def up(self, x: float, y: float) -> None:
-        self._post_motion_absolute(x, y, event_name="up", button_state=0)
+        try:
+            self._post_motion_absolute(x, y, event_name="up", button_state=0)
+        except Exception:
+            self._button_uncertain = True
+            raise
         self._left_down = False
+        self._button_uncertain = False
 
     def escape(self) -> None:
         if self._closed:
@@ -400,9 +411,13 @@ class WlrVirtualPointerPoster:
         return abs(loc[0] - expected[0]) <= 1.0 and abs(loc[1] - expected[1]) <= 1.0
 
     def foreign_input(self) -> str | None:
+        if self._input_guard is not None:
+            return self._input_guard.foreign_input()
         return None
 
     def left_button_down(self) -> bool:
+        if self._button_uncertain:
+            raise RuntimeError("button_state_unreadable: release post failed; physical button state unknown")
         return self._left_down
 
     def close(self) -> None:
