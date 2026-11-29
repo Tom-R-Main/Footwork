@@ -432,4 +432,8 @@ def create_linux_poster() -> Any:
             raise
     if hyprland_socket_path() is not None:
         return HyprctlFallbackPoster()
+    if os.environ.get("DISPLAY"):
+        from jevdual.linux_x11_pointer import XTestPoster
+
+        return XTestPoster()
     raise LinuxPointerUnavailable("no supported Linux real-pointer backend available for this session")
