@@ -13,30 +13,40 @@ Each line has `schema: "pointer_gesture/1"`. This is the D1 series subset of the
 pointer-motion plan's proposed record, not a claim that all of plan section 3.6
 is implemented (planner provenance and series hash remain future work).
 
-- `clock`: `CLOCK_UPTIME_RAW`; `timestamp_unit`: `ns`. These are macOS raw uptime
-  nanoseconds, convertible to mach host ticks with the machine's timebase.
+- `clock`: `CLOCK_UPTIME_RAW` on macOS (convertible to mach host ticks with the
+  machine's timebase) and `CLOCK_MONOTONIC` on Linux (matching DemoGeek Linux
+  `capture-helper` `frames.json` `timebase = 1/1` host ticks directly with zero
+  epoch offset; see the
+  [Linux real-pointer acceptance report](../results/linux-real-pointer-acceptance-20261129/report.md));
+  `timestamp_unit`: `ns`.
 - `recording_started_ns`: recording-context start before display metadata reads.
   `playback_started_ns`: scheduler start for a planned move, or the first owned
   post boundary for a drag/one-shot. It is null for no-input and opaque SDK rows.
   `t0_ns`: scheduler motion-start anchor; for a drag, this is **after** its
   button-down/press hold; for an owned one-shot, the first post boundary. The scheduler still uses its original
-  `time.monotonic()` clock; a bracketed clock pairing maps its start into raw
-  uptime. `clock_mapping_uncertainty_ns` is the width of that pairing interval.
-- `planned_samples`: objects `{t_ns,x,y}` at absolute scheduled raw times. The
+  `time.monotonic()` clock; a bracketed clock pairing maps its start into the
+  platform trace clock (`CLOCK_UPTIME_RAW` on macOS, `CLOCK_MONOTONIC` on Linux).
+  `clock_mapping_uncertainty_ns` is the width of that pairing interval.
+- `planned_samples`: objects `{t_ns,x,y}` at absolute scheduled trace-clock times. The
   initial start sample is admitted but is not posted again. `posted_samples`:
-  `{t_ns,post_returned_ns,x,y,event,backing_scale}`. For the real Quartz poster,
-  entry/return bracket **CGEventPost**; fake posters bracket the fixture method.
-  `posted_basis` says which. Events include `move`, `down`, `drag`, `up`, `warp`.
-  They prove posting calls, not OS delivery or the continuous physical path.
-- `start`, `requested_target`, `final_location`: `[x,y]` in global screen points;
+  `{t_ns,post_returned_ns,x,y,event,backing_scale}`. For the real macOS Quartz
+  poster, entry/return bracket **CGEventPost**; for Linux real-pointer posters
+  (`WlrVirtualPointerPoster`, `PortalRemoteDesktopPoster`, `XTestPoster`), they
+  bracket the native Wayland/portal/XTest post call; fake posters bracket the
+  fixture method. `posted_basis` says which. Events include `move`, `down`,
+  `drag`, `up`, `warp`. They prove posting calls, not OS delivery or the
+  continuous physical path.
+- `start`, `requested_target`, `final_location`: `[x,y]` in global screen points
+  (macOS global points or Linux compositor logical coordinates);
   `final_measured_ns` dates the fresh final pointer read. Moves measure after
   their existing dwell; drag measures after its existing settle/release. No new
   wait or pointer correction is introduced. A final read is not arrival proof.
 - `space`: `{coordinates:"global_screen_points",origin:"top_left",unit:"pt"}`;
   `window_origin`, `content_origin`: recorded filmed geometry used for viewport
   CSS-pixel conversion at 100% zoom. `displays`: actual active display IDs,
-  global point bounds and each `NSScreen.backingScaleFactor`; root
-  `backing_scale` is the requested target's display scale, and each posted sample
+  global logical bounds and each display's backing scale (`NSScreen.backingScaleFactor`
+  on macOS; compositor output scale such as `1.25` on fractional-HiDPI Wayland on Linux);
+  root `backing_scale` is the requested target's display scale, and each posted sample
   names its own scale. These metadata are read before playback, not per post.
 - `outcome`, `posted`, `max_gap_s`, `lateness_s`, `causes` retain player results;
   `post_errors` means a call raised and delivery of that attempt is unknown.
@@ -100,9 +110,13 @@ stop signals when it is not on its process's main thread.
 ### Where the press goes
 
 `--app NAME` is required. It names the application both points are in. The command
-presses only when a system-wide accessibility hit test at the start point and at the end
-point both find that application. It reads them before anything is posted and again
-immediately before the press.
+presses only when a recipient hit test at the start point and at the end
+point both find that application (system-wide accessibility on macOS; Hyprland
+active-workspace window/overlay-layer IPC or X11 stacking geometry on Linux). It
+reads them before anything is posted and again immediately before the press. On
+Wayland/portal backends that cannot query global OS button state after an errored
+release, `left_button_down()` fails closed (`button_state_unreadable`) so exit 8
+retains the desktop claim until manual recovery.
 
 | Refusal | When |
 |---|---|
