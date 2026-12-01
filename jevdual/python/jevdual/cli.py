@@ -179,6 +179,14 @@ def _step_line(o: Any) -> str:
     return f"step {o.step:>2} {o.system}: {head}{tgt}{eff} | {what} | {times}"
 
 
+async def cmd_llm_probe(_: argparse.Namespace) -> int:
+    """Cost-free readiness check for Track 1 coding-agent CLIs and Track 2 BYOK API keys."""
+    from jevdual.providers import probe_providers_detailed
+
+    print(json.dumps(probe_providers_detailed(), indent=2, sort_keys=True))
+    return 0
+
+
 async def cmd_run(args: argparse.Namespace) -> int:
     from jevdual.effectors import desktop_effector, require_available
 
@@ -188,10 +196,11 @@ async def cmd_run(args: argparse.Namespace) -> int:
     from jevdual.arbiter import Arbiter, ArbiterPolicy
     from jevdual.authorize import Authorizer
     from jevdual.desktop import NativeAgent
-    from jevdual.desktop_s2 import NativeS2, meta_chat_from_env
+    from jevdual.desktop_s2 import NativeS2
     from jevdual.keys import load_keys
     from jevdual.native import NativeBridge, find_window
     from jevdual.policy import JevPolicy
+    from jevdual.providers import chat_fn, cost_basis
     from jevdual.trace import TraceWriter
     from jevdual.verify import ArbiterHook, Verifier
 
@@ -245,17 +254,24 @@ async def cmd_run(args: argparse.Namespace) -> int:
             verifier = Verifier(client)
             hook = ArbiterHook(verifier, requirements, use_trajectory=True)
             s2 = None
+            llm_spec = getattr(args, "llm", None)
             if arm != "s1_only":
-                chat = meta_chat_from_env()
+                chat = chat_fn(llm_spec)
                 if chat is None and arm == "guarded":
-                    print(
-                        "MODEL_API_KEY missing: the guarded arm needs System 2 (or pass --arm s1_only)",
-                        file=sys.stderr,
-                    )
+                    if llm_spec is None:
+                        print(
+                            "MODEL_API_KEY missing: the guarded arm needs System 2 (or pass --llm / --arm s1_only)",
+                            file=sys.stderr,
+                        )
+                    else:
+                        print(
+                            f"--llm {llm_spec!r} could not supply System 2 for the guarded arm",
+                            file=sys.stderr,
+                        )
                     return 2
                 if chat is None:
                     print(
-                        "MODEL_API_KEY missing: running System 1 only (escalations end the run)",
+                        "System 2 unavailable: running System 1 only (escalations end the run)",
                         file=sys.stderr,
                     )
                 else:
@@ -312,6 +328,8 @@ async def cmd_run(args: argparse.Namespace) -> int:
                 "task": args.task,
                 "app": args.app,
                 "url": args.url,
+                "llm": llm_spec or "meta",
+                "cost_basis": cost_basis(llm_spec or "meta"),
                 "requirements": requirements,
                 "authorized": authorized,
                 "status": run.status,
@@ -375,6 +393,13 @@ def build_parser() -> argparse.ArgumentParser:
         "dual: Jev as System 1, System 2 on escalation; s1_only: Jev alone",
     )
     r.add_argument("--no-s2", action="store_true", help="same as --arm s1_only")
+    r.add_argument(
+        "--llm",
+        default=None,
+        help="System 2 provider (default: legacy meta/MODEL_API_KEY): claude-code, codex, antigravity, "
+        "opencode, anthropic (claude-haiku-5-5), sonnet (claude-sonnet-5-5), openai, openrouter, gemini, "
+        "custom:<url>|<model>, meta",
+    )
     r.add_argument("--out", help="run directory (default runs/<timestamp>)")
     r.add_argument(
         "--mode",
@@ -394,6 +419,10 @@ def build_parser() -> argparse.ArgumentParser:
     windows = sub.add_parser("windows", help="read-only on-screen window IDs/titles for one PID, including untitled panels")
     windows.add_argument("--pid", type=_positive_pid, required=True, help="inventory only this exact positive process ID")
     windows.set_defaults(fn=cmd_windows)
+    llm_p = sub.add_parser("llm", help="inspect configured System 2 coding-agent and API providers")
+    llm_sub = llm_p.add_subparsers(dest="llm_cmd", required=True)
+    llm_probe = llm_sub.add_parser("probe", help="cost-free readiness check for local CLIs and API keys")
+    llm_probe.set_defaults(fn=cmd_llm_probe)
 
     from jevdual import session as S
 

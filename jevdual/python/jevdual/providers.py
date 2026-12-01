@@ -1,13 +1,13 @@
 """Dual-track System 2 provider registry at parity with DemoGeek.
 
 Track 1 — User coding-agent subscriptions (zero third-party credential scraping):
-  - ``claude-code``  (``claude -p --output-format json --tools "" --strict-mcp-config --setting-sources user``)
-  - ``codex``        (``codex exec --sandbox read-only`` with isolated ``0700`` ``CODEX_HOME``)
-  - ``antigravity``  (``agy --sandbox --disable-telemetry --include-default-customizations=false``)
-  - ``opencode``     (``opencode run --format json`` with isolated ``0700`` ``XDG_CONFIG_HOME``)
+  - ``claude-code``  (``claude -p --output-format json --no-session-persistence --disable-slash-commands --permission-mode dontAsk --tools "" --strict-mcp-config --setting-sources user``)
+  - ``codex``        (``codex exec --ignore-user-config --ephemeral --skip-git-repo-check --sandbox read-only -c approval_policy=never -c web_search=disabled --json -o <file> -`` using real ``CODEX_HOME`` so refresh-token rotation never logs the user out)
+  - ``antigravity``  (``agy -p --output-format json --disable-slash-commands --sandbox --print-timeout <N>s``)
+  - ``opencode``     (``opencode run --format json --archived`` with isolated ``0700`` ``XDG_CONFIG_HOME`` and NDJSON event parsing)
 
 Track 2 — Direct BYOK APIs (pinned HTTPS origins, or loopback-only for ``custom``):
-  - ``anthropic``    (default ``claude-haiku-5-5``; also ``haiku``, ``claude-haiku-5-5``, ``anthropic:<model>``)
+  - ``anthropic``    (default ``claude-haiku-5-5``; also ``haiku``, ``sonnet``, ``claude-haiku-5-5``, ``claude-sonnet-5-5``, ``anthropic:<model>``)
   - ``openai``       (``openai`` or ``openai:<model>``)
   - ``openrouter``   (``openrouter`` or ``openrouter:<model>``, pinned ``https://openrouter.ai/api/v1``)
   - ``gemini``       (``gemini`` or ``gemini:<model>``)
@@ -23,13 +23,15 @@ import json
 import os
 import re
 import shutil
+import signal
+import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
-from jevdual.keys import DEFAULT_ANTHROPIC_MODEL, META_BASE_URL, MUSE_CONTRIBUTOR
+from jevdual.keys import DEFAULT_ANTHROPIC_MODEL, META_BASE_URL, MUSE_CONTRIBUTOR, load_keys
 
 T = TypeVar("T")
 
@@ -81,6 +83,18 @@ def validate_custom_base_url(url: str) -> str:
     )
 
 
+def cost_basis(spec: str | None) -> str:
+    """Return ``'subscription'`` for Track 1 coding agents, ``'api'`` for Track 2, or ``'none'``."""
+    if not spec or spec.strip().lower() == "none":
+        return "none"
+    low = spec.strip().lower()
+    alias = "antigravity" if (low == "agy" or low.startswith("agy:")) else low
+    for agent in CODING_AGENT_PROVIDERS:
+        if alias == agent or alias.startswith(agent + ":"):
+            return "subscription"
+    return "api"
+
+
 def estimate_llm_cost(model: str | None, usage: Any) -> float:
     """Return browser-use's calculated cost, falling back to verified per-MTok rates when missing."""
     if usage is None:
@@ -105,12 +119,108 @@ def probe_coding_agents() -> dict[str, dict[str, Any]]:
     return {name: {"binary": binary, "path": shutil.which(binary)} for name, binary in bins.items()}
 
 
+def _run_probe_cmd(argv: list[str], *, timeout_s: float = 10.0) -> tuple[int | None, str]:
+    """Run a bounded read-only CLI probe with stripped env; never discloses credentials."""
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            env=stripped_env({"CODEX_HOME": os.environ["CODEX_HOME"]} if "CODEX_HOME" in os.environ else None),
+            check=False,
+        )
+        out = (proc.stdout or proc.stderr or "").strip()
+        return proc.returncode, out.splitlines()[0][:160] if out else ""
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"{type(exc).__name__}: {exc}"[:160]
+
+
+def probe_providers_detailed(*, timeout_s: float = 10.0) -> dict[str, Any]:
+    """Cost-free readiness probe for Track 1 coding agents and Track 2 BYOK API keys."""
+    agents: dict[str, dict[str, Any]] = {}
+    bins = {"claude-code": "claude", "codex": "codex", "antigravity": "agy", "opencode": "opencode"}
+    for name, binary in bins.items():
+        path = shutil.which(binary)
+        entry: dict[str, Any] = {
+            "binary": binary,
+            "installed": path is not None,
+            "path": path,
+            "version": None,
+            "auth": "unknown",
+            "cost_basis": "subscription",
+        }
+        if path is not None:
+            rc, ver = _run_probe_cmd([path, "--version"], timeout_s=timeout_s)
+            entry["version"] = ver if rc == 0 else None
+            if name == "claude-code":
+                try:
+                    proc = subprocess.run(
+                        [path, "auth", "status", "--json"],
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout_s,
+                        env=stripped_env(),
+                        check=False,
+                    )
+                    data = json.loads(proc.stdout or "{}") if proc.returncode == 0 else {}
+                    logged_in = bool(data.get("loggedIn"))
+                    entry["auth"] = "authenticated" if logged_in else "unauthenticated"
+                    if data.get("authMethod"):
+                        entry["auth_method"] = str(data["authMethod"])
+                except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+                    entry["auth"] = "probe_failed"
+            elif name == "codex":
+                rc_a, line_a = _run_probe_cmd([path, "login", "status"], timeout_s=timeout_s)
+                low_a = line_a.lower()
+                if rc_a == 0 and ("logged in" in low_a or "api key configured" in low_a):
+                    entry["auth"] = "authenticated"
+                elif rc_a is not None:
+                    entry["auth"] = "unauthenticated"
+                else:
+                    entry["auth"] = "probe_failed"
+            else:
+                entry["auth"] = "cli_installed"
+        agents[name] = entry
+
+    key_presence = load_keys()
+    return {
+        "coding_agents": agents,
+        "api_keys_present": {k: bool(v) for k, v in key_presence.items()},
+    }
+
+
+def _split_system_messages(messages: list[Any]) -> tuple[str | None, list[Any]]:
+    """Separate leading/system messages from conversational turns so adapters like ``claude-code``
+    can pass them via ``--system-prompt`` instead of embedding ``[system]`` inside user stdin."""
+    sys_parts: list[str] = []
+    rest: list[Any] = []
+    for m in messages:
+        role = (
+            str(m.get("role", "user")).lower()
+            if isinstance(m, dict)
+            else str(getattr(m, "role", type(m).__name__.replace("Message", "").lower())).lower()
+        )
+        if role == "system":
+            content = m.get("content", "") if isinstance(m, dict) else getattr(m, "content", "")
+            text = content if isinstance(content, str) else _flatten_messages([m])
+            if text:
+                sys_parts.append(text)
+        else:
+            rest.append(m)
+    return ("\n\n".join(sys_parts) if sys_parts else None), rest
+
+
 def _flatten_messages(messages: list[Any]) -> str:
-    """Serialize browser-use message objects into a clean text transcript for stdin."""
+    """Serialize dict or browser-use message objects into a clean text transcript for stdin."""
     parts: list[str] = []
     for m in messages:
-        role = getattr(m, "role", type(m).__name__.replace("Message", "").lower())
-        content = getattr(m, "content", "")
+        if isinstance(m, dict):
+            role = str(m.get("role", "user"))
+            content = m.get("content", "")
+        else:
+            role = getattr(m, "role", type(m).__name__.replace("Message", "").lower())
+            content = getattr(m, "content", "")
         if isinstance(content, list):
             chunks = []
             for item in content:
@@ -144,12 +254,189 @@ def _extract_json_object(raw: str) -> str:
     return text
 
 
+def _parse_opencode_ndjson(stdout: str) -> tuple[str, int, int]:
+    """Parse ``opencode run --format json`` NDJSON event streams without mangling across events."""
+    chunks: list[str] = []
+    prompt_tokens = 0
+    completion_tokens = 0
+    parsed_any = False
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        parsed_any = True
+        part = ev.get("part")
+        if isinstance(part, dict):
+            if isinstance(part.get("text"), str) and part.get("type") in (None, "text", "output_text"):
+                chunks.append(part["text"])
+            tokens = part.get("tokens")
+            if isinstance(tokens, dict):
+                prompt_tokens += int(tokens.get("input") or 0)
+                completion_tokens += int(tokens.get("output") or 0)
+        elif ev.get("type") in ("text", "message", "assistant") and isinstance(ev.get("text"), str):
+            chunks.append(ev["text"])
+        elif isinstance(ev.get("result"), str):
+            chunks.append(ev["result"])
+    if parsed_any and chunks:
+        return "".join(chunks), prompt_tokens, completion_tokens
+    return stdout, prompt_tokens, completion_tokens
+
+
+def _parse_codex_jsonl_usage(stdout: str) -> tuple[int, int, int]:
+    """Extract token usage from ``codex exec --json`` NDJSON events if present."""
+    prompt_tokens = 0
+    cached_tokens = 0
+    completion_tokens = 0
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(ev, dict) and isinstance(ev.get("usage"), dict):
+            u = ev["usage"]
+            prompt_tokens += int(u.get("input_tokens") or 0)
+            cached_tokens += int(u.get("cached_input_tokens") or 0)
+            completion_tokens += int(u.get("output_tokens") or 0)
+    return prompt_tokens, cached_tokens, completion_tokens
+
+
+_JSON_SCHEMA_KEY_ALIASES: dict[str, str] = {
+    "min_items": "minItems",
+    "max_items": "maxItems",
+    "unique_items": "uniqueItems",
+    "min_length": "minLength",
+    "max_length": "maxLength",
+}
+
+
+def _normalize_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Normalize Pydantic snake_case JSON Schema extras (e.g. browser-use's ``min_items``) into
+    standard Draft-07/2020-12 keywords so strict Ajv validators accept ``--json-schema``."""
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, list):
+            return [walk(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        out: dict[str, Any] = {}
+        for k, v in node.items():
+            target = _JSON_SCHEMA_KEY_ALIASES.get(k, k)
+            out[target] = walk(v)
+        return out
+
+    return walk(schema)
+
+
+def _strict_openai_schema(schema: dict[str, Any]) -> dict[str, Any] | None:
+    """Normalize a JSON Schema for OpenAI/Codex strict ``--output-schema`` mode.
+
+    Returns ``None`` if the schema contains an open dictionary (``additionalProperties: true`` or
+    untyped object without ``properties``), in which case Codex falls back to prompt instructions
+    plus local Pydantic validation.
+    """
+    import copy
+
+    out = copy.deepcopy(schema)
+
+    def walk(node: Any) -> bool:
+        if isinstance(node, list):
+            return all(walk(item) for item in node)
+        if not isinstance(node, dict):
+            return True
+        if node.get("type") == "object":
+            props = node.get("properties")
+            if not isinstance(props, dict) or node.get("additionalProperties") is True:
+                return False
+            node["additionalProperties"] = False
+            node["required"] = list(props.keys())
+        for key in ("properties", "$defs", "definitions"):
+            sub = node.get(key)
+            if isinstance(sub, dict):
+                for val in sub.values():
+                    if not walk(val):
+                        return False
+        for key in ("items", "additionalProperties"):
+            sub = node.get(key)
+            if isinstance(sub, dict) and not walk(sub):
+                return False
+        for key in ("anyOf", "oneOf", "allOf"):
+            sub = node.get(key)
+            if isinstance(sub, list) and not walk(sub):
+                return False
+        return True
+
+    return out if walk(out) else None
+
+
+def _parse_agy_json(stdout: str) -> tuple[str, int, int, int]:
+    """Parse ``agy`` JSON or ``stream-json`` NDJSON output; returns ``(text, in_tok, cache_read, out_tok)``."""
+    text = stdout
+    prompt_tokens = 0
+    cached_tokens = 0
+    completion_tokens = 0
+
+    def _extract_result(obj: dict[str, Any]) -> bool:
+        nonlocal text, prompt_tokens, cached_tokens, completion_tokens
+        if obj.get("structured_output") is not None:
+            text = json.dumps(obj["structured_output"])
+        else:
+            found = False
+            for key in ("result", "response", "text", "content"):
+                val = obj.get(key)
+                if isinstance(val, str):
+                    text = val
+                    found = True
+                    break
+            if not found:
+                return False
+        u = obj.get("usage")
+        if isinstance(u, dict):
+            prompt_tokens = int(u.get("input_tokens") or u.get("prompt_tokens") or 0)
+            cached_tokens = int(u.get("cache_read_tokens") or u.get("cache_read_input_tokens") or 0)
+            completion_tokens = int(u.get("output_tokens") or u.get("completion_tokens") or 0)
+        return True
+
+    try:
+        envelope = json.loads(stdout)
+        if isinstance(envelope, dict) and _extract_result(envelope):
+            return text, prompt_tokens, cached_tokens, completion_tokens
+    except json.JSONDecodeError:
+        pass
+
+    for line in reversed(stdout.splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(ev, dict)
+            and ev.get("event") == "result"
+            and isinstance(ev.get("result"), dict)
+            and _extract_result(ev["result"])
+        ):
+            return text, prompt_tokens, cached_tokens, completion_tokens
+    return text, prompt_tokens, cached_tokens, completion_tokens
+
+
 @dataclass(frozen=True)
 class LaunchSpec:
     argv: tuple[str, ...]
     stdin_text: str
     env: dict[str, str]
     cwd: Path
+    output_file: Path | None = None
 
 
 def build_coding_agent_launch(
@@ -159,7 +446,9 @@ def build_coding_agent_launch(
     session_dir: Path,
     model: str | None = None,
     schema: dict[str, Any] | None = None,
+    system_prompt: str | None = None,
     binary: str | None = None,
+    timeout_s: float = 60.0,
 ) -> LaunchSpec:
     """Construct an isolated subprocess LaunchSpec matching DemoGeek's coding-agent custody rules."""
     session_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -174,6 +463,10 @@ def build_coding_agent_launch(
             "-p",
             "--output-format",
             "json",
+            "--no-session-persistence",
+            "--disable-slash-commands",
+            "--permission-mode",
+            "dontAsk",
             "--tools",
             "",
             "--strict-mcp-config",
@@ -182,69 +475,70 @@ def build_coding_agent_launch(
         ]
         if model:
             argv += ["--model", model]
+        if system_prompt:
+            argv += ["--system-prompt", system_prompt]
         if schema is not None:
-            argv += ["--json-schema", json.dumps(schema, separators=(",", ":"))]
+            argv += ["--json-schema", json.dumps(_normalize_json_schema(schema), separators=(",", ":"))]
         return LaunchSpec(tuple(argv), prompt, stripped_env(), work_dir)
 
     if adapter == "codex":
         exe = binary or shutil.which("codex") or "codex"
-        codex_home = session_dir / "codex_home"
-        codex_home.mkdir(exist_ok=True, mode=0o700)
-        os.chmod(codex_home, 0o700)
-        src_auth = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "auth.json"
-        dst_auth = codex_home / "auth.json"
-        if src_auth.exists() and not dst_auth.exists():
-            dst_auth.symlink_to(src_auth)
-        cfg = codex_home / "config.toml"
-        cfg.write_text(
-            'sandbox_mode = "read-only"\napproval_policy = "never"\nweb_search = "disabled"\n',
-            encoding="utf-8",
-        )
-        os.chmod(cfg, 0o600)
-        argv = [exe, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never"]
+        # Use the real CODEX_HOME with --ignore-user-config --ephemeral so OAuth refresh-token
+        # rotation persists safely instead of being discarded with a temporary symlinked directory.
+        out_file = session_dir / "last_message.txt"
+        argv = [
+            exe,
+            "exec",
+            "--ignore-user-config",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+            "-c",
+            "approval_policy=never",
+            "-c",
+            "web_search=disabled",
+            "--color",
+            "never",
+            "--json",
+            "-o",
+            str(out_file),
+        ]
         if model:
             argv += ["-m", model]
         if schema is not None:
-            schema_file = session_dir / "output_schema.json"
-            schema_file.write_text(json.dumps(schema), encoding="utf-8")
-            os.chmod(schema_file, 0o600)
-            argv += ["--output-schema", str(schema_file)]
+            strict_schema = _strict_openai_schema(_normalize_json_schema(schema))
+            if strict_schema is not None:
+                schema_file = session_dir / "output_schema.json"
+                schema_file.write_text(json.dumps(strict_schema), encoding="utf-8")
+                os.chmod(schema_file, 0o600)
+                argv += ["--output-schema", str(schema_file)]
         argv.append("-")
-        return LaunchSpec(tuple(argv), prompt, stripped_env({"CODEX_HOME": str(codex_home)}), work_dir)
+        extra = {"CODEX_HOME": os.environ["CODEX_HOME"]} if "CODEX_HOME" in os.environ else None
+        return LaunchSpec(tuple(argv), prompt, stripped_env(extra), work_dir, output_file=out_file)
 
     if adapter == "antigravity":
         exe = binary or shutil.which("agy") or "agy"
-        gemini_dir = session_dir / "agy_home"
-        cfg_dir = gemini_dir / "config"
-        cfg_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(gemini_dir, 0o700)
-        cfg = cfg_dir / "config.json"
-        cfg.write_text(
-            json.dumps(
-                {
-                    "autoExecutionPolicy": "off",
-                    "enableTerminalSandbox": True,
-                    "nonWorkspaceFileAccessPolicy": "always_ask",
-                    "remoteControlEnabled": False,
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        os.chmod(cfg, 0o600)
         argv = [
             exe,
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--disable-slash-commands",
             "--sandbox",
-            "--disable-telemetry",
-            "--include-default-customizations=false",
-            "--gemini-dir",
-            str(gemini_dir),
-            "--app-data-dir",
-            "session",
+            "--print-timeout",
+            f"{max(5, int(timeout_s))}s",
         ]
         if model:
             argv += ["--model", model]
-        return LaunchSpec(tuple(argv), prompt, stripped_env(), work_dir)
+        if schema is not None:
+            schema_file = session_dir / "output_schema.json"
+            schema_file.write_text(json.dumps(_normalize_json_schema(schema)), encoding="utf-8")
+            os.chmod(schema_file, 0o600)
+            argv += ["--json-schema", str(schema_file)]
+        stdin_line = json.dumps({"event": "user", "message": {"role": "user", "content": prompt}}) + "\n"
+        return LaunchSpec(tuple(argv), stdin_line, stripped_env(), work_dir)
 
     if adapter == "opencode":
         exe = binary or shutil.which("opencode") or "opencode"
@@ -270,7 +564,7 @@ def build_coding_agent_launch(
             encoding="utf-8",
         )
         os.chmod(oc_cfg, 0o600)
-        argv = [exe, "run", "--format", "json"]
+        argv = [exe, "run", "--format", "json", "--archived"]
         if model:
             argv += ["-m", model]
         env = stripped_env({"XDG_CONFIG_HOME": str(xdg_cfg), "OPENCODE_CONFIG": str(oc_cfg)})
@@ -281,16 +575,57 @@ def build_coding_agent_launch(
     raise ValueError(f"unsupported coding-agent adapter: {adapter!r}")
 
 
+async def _terminate_process_group(proc: asyncio.subprocess.Process, grace_s: float = 2.0) -> None:
+    """Confirmed Stop: terminate the entire subprocess session/group and reap it on any abort."""
+    if proc.returncode is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            pass
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=grace_s)
+        return
+    except TimeoutError:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=5.0)
+    except (TimeoutError, ProcessLookupError):
+        pass
+
+
 class CodingAgentChatModel:
     """``browser-use``-compatible ``BaseChatModel`` backed by a user coding-agent CLI subscription."""
 
-    def __init__(self, adapter: str, *, model: str | None = None, timeout_s: float = 120.0):
+    def __init__(
+        self,
+        adapter: str,
+        *,
+        model: str | None = None,
+        timeout_s: float = 60.0,
+        binary: str | None = None,
+    ):
         if adapter not in CODING_AGENT_PROVIDERS:
             raise ValueError(f"unknown coding-agent adapter {adapter!r}; expected one of {CODING_AGENT_PROVIDERS}")
         self.adapter = adapter
         self.model = model or adapter
         self._explicit_model = model
         self.timeout_s = timeout_s
+        self._binary = binary
 
     @property
     def provider(self) -> str:
@@ -304,17 +639,20 @@ class CodingAgentChatModel:
     def model_name(self) -> str:
         return self.model
 
-    async def ainvoke(
+    async def invoke_raw(
         self,
         messages: list[Any],
-        output_format: type[T] | None = None,
-        **_: Any,
-    ) -> Any:
-        from browser_use.llm.views import ChatInvokeCompletion, ChatInvokeUsage
-
-        schema = output_format.model_json_schema() if (output_format is not None and hasattr(output_format, "model_json_schema")) else None
-        prompt = _flatten_messages(messages)
-        if schema is not None:
+        *,
+        schema: dict[str, Any] | None = None,
+    ) -> tuple[str, int, int, int, int]:
+        """Run one isolated CLI turn; returns ``(text, prompt_tokens, cached_tokens, cache_create_tokens, completion_tokens)``."""
+        system_prompt: str | None = None
+        if self.adapter == "claude-code":
+            system_prompt, user_messages = _split_system_messages(messages)
+            prompt = _flatten_messages(user_messages or messages)
+        else:
+            prompt = _flatten_messages(messages)
+        if schema is not None and self.adapter != "claude-code":
             prompt += "\n\nRespond with ONLY a single valid JSON object matching this schema:\n" + json.dumps(schema)
 
         with tempfile.TemporaryDirectory(prefix="fw-agent-") as tmp:
@@ -324,6 +662,9 @@ class CodingAgentChatModel:
                 session_dir=Path(tmp),
                 model=self._explicit_model,
                 schema=schema,
+                system_prompt=system_prompt,
+                binary=self._binary,
+                timeout_s=self.timeout_s,
             )
             proc = await asyncio.create_subprocess_exec(
                 *spec.argv,
@@ -340,18 +681,27 @@ class CodingAgentChatModel:
                     timeout=self.timeout_s,
                 )
             except TimeoutError as exc:
-                proc.kill()
-                await proc.wait()
+                await _terminate_process_group(proc)
                 raise RuntimeError(f"{self.adapter} CLI timed out after {self.timeout_s}s") from exc
+            except BaseException:
+                await _terminate_process_group(proc)
+                raise
 
-        stdout = stdout_b.decode("utf-8", errors="replace").strip()
-        stderr = stderr_b.decode("utf-8", errors="replace").strip()
-        if proc.returncode != 0:
-            raise RuntimeError(f"{self.adapter} CLI exited {proc.returncode}: {(stderr or stdout)[:300]}")
+            stdout = stdout_b.decode("utf-8", errors="replace").strip()
+            stderr = stderr_b.decode("utf-8", errors="replace").strip()
+            if proc.returncode != 0:
+                raise RuntimeError(f"{self.adapter} CLI exited {proc.returncode}: {(stderr or stdout)[:300]}")
 
-        text = stdout
+            file_text = ""
+            if spec.output_file is not None and spec.output_file.is_file():
+                file_text = spec.output_file.read_text(encoding="utf-8", errors="replace").strip()
+
+        text = file_text or stdout
         prompt_tokens = 0
+        cached_tokens = 0
+        cache_create_tokens = 0
         completion_tokens = 0
+
         if self.adapter == "claude-code":
             try:
                 envelope = json.loads(stdout)
@@ -362,20 +712,46 @@ class CodingAgentChatModel:
                         text = str(envelope["result"])
                     u = envelope.get("usage") or {}
                     prompt_tokens = int(u.get("input_tokens") or 0)
+                    cached_tokens = int(u.get("cache_read_input_tokens") or 0)
+                    cache_create_tokens = int(u.get("cache_creation_input_tokens") or 0)
                     completion_tokens = int(u.get("output_tokens") or 0)
             except json.JSONDecodeError:
                 pass
+        elif self.adapter == "codex":
+            prompt_tokens, cached_tokens, completion_tokens = _parse_codex_jsonl_usage(stdout)
+        elif self.adapter == "antigravity":
+            text, prompt_tokens, cached_tokens, completion_tokens = _parse_agy_json(stdout)
+        elif self.adapter == "opencode":
+            text, prompt_tokens, completion_tokens = _parse_opencode_ndjson(stdout)
 
+        return text, prompt_tokens, cached_tokens, cache_create_tokens, completion_tokens
+
+    async def ainvoke(
+        self,
+        messages: list[Any],
+        output_format: type[T] | None = None,
+        **_: Any,
+    ) -> Any:
+        from browser_use.llm.views import ChatInvokeCompletion, ChatInvokeUsage
+
+        schema = (
+            output_format.model_json_schema()
+            if (output_format is not None and hasattr(output_format, "model_json_schema"))
+            else None
+        )
+        text, prompt_tokens, cached_tokens, cache_create_tokens, completion_tokens = await self.invoke_raw(
+            messages, schema=schema
+        )
         completion: Any = text
         if output_format is not None and hasattr(output_format, "model_validate_json"):
             completion = output_format.model_validate_json(_extract_json_object(text))
         usage = ChatInvokeUsage(
-            prompt_tokens=prompt_tokens,
-            prompt_cached_tokens=0,
-            prompt_cache_creation_tokens=0,
+            prompt_tokens=prompt_tokens + cached_tokens + cache_create_tokens,
+            prompt_cached_tokens=cached_tokens,
+            prompt_cache_creation_tokens=cache_create_tokens,
             prompt_image_tokens=0,
             completion_tokens=completion_tokens,
-            total_tokens=prompt_tokens + completion_tokens,
+            total_tokens=prompt_tokens + cached_tokens + cache_create_tokens + completion_tokens,
         )
         return ChatInvokeCompletion(completion=completion, usage=usage)
 
@@ -384,7 +760,7 @@ def resolve_llm(spec: str | None) -> Any:
     """Resolve a DemoGeek-parity provider string into a ``browser-use`` chat model.
 
     Examples:
-      - ``anthropic`` / ``haiku`` / ``claude-haiku-5-5`` / ``anthropic:claude-haiku-5-5``
+      - ``anthropic`` / ``haiku`` / ``sonnet`` / ``claude-haiku-5-5`` / ``anthropic:<model>``
       - ``openai`` / ``openai:gpt-4.1-mini``
       - ``openrouter`` / ``openrouter:anthropic/claude-haiku-5-5``
       - ``gemini`` / ``gemini:gemini-2.5-flash``
@@ -430,7 +806,9 @@ def resolve_llm(spec: str | None) -> Any:
         if not key:
             raise SystemExit("OPENROUTER_API_KEY is not set; materialize it into ~/.config/jevdual/OPENROUTER_API_KEY")
         model = raw.split(":", 1)[1].strip() if ":" in raw else DEFAULT_OPENROUTER_MODEL
-        return ChatOpenAI(model=model or DEFAULT_OPENROUTER_MODEL, base_url=OPENROUTER_BASE_URL, api_key=key, temperature=0.0)
+        return ChatOpenAI(
+            model=model or DEFAULT_OPENROUTER_MODEL, base_url=OPENROUTER_BASE_URL, api_key=key, temperature=0.0
+        )
 
     if low == "openai" or low.startswith("openai:"):
         from browser_use.llm.openai.chat import ChatOpenAI
@@ -480,3 +858,70 @@ def resolve_llm(spec: str | None) -> Any:
     raise SystemExit(
         f"unknown --llm {spec!r}; supported: {', '.join((*CODING_AGENT_PROVIDERS, *API_PROVIDERS))}"
     )
+
+
+def chat_fn(spec: str | None) -> Any:
+    """Resolve a DemoGeek-parity ``--llm`` spec into a ``NativeS2`` ``ChatFn`` (``list[dict] -> ChatReply``).
+
+    When ``spec`` is ``None`` or a Meta alias, delegates to ``desktop_s2.meta_chat_from_env()`` so
+    existing ``footwork run`` callers and ``MODEL_API_KEY`` error behavior stay unchanged.
+    """
+    from jevdual.desktop_s2 import ChatReply, meta_chat_from_env
+
+    if spec is None:
+        return meta_chat_from_env()
+    low = spec.strip().lower()
+    if low == "none":
+        return None
+    if low in ("meta", "muse", MUSE_CONTRIBUTOR, "muse-spark-1.3"):
+        model = MUSE_CONTRIBUTOR if low in ("meta", "muse", MUSE_CONTRIBUTOR) else "muse-spark-1.3"
+        return meta_chat_from_env(model)
+
+    # Track 1 coding agents work with zero browser-use dependency via invoke_raw
+    alias = "antigravity" if (low == "agy" or low.startswith("agy:")) else low
+    for agent in CODING_AGENT_PROVIDERS:
+        if alias == agent or alias.startswith(agent + ":"):
+            explicit_model = spec.split(":", 1)[1].strip() if ":" in spec else None
+            cli_model = CodingAgentChatModel(agent, model=explicit_model or None)
+
+            async def _call_cli(
+                messages: list[dict[str, str]], *, _model: CodingAgentChatModel = cli_model
+            ) -> ChatReply:
+                text, p_tok, c_read, c_create, out_tok = await _model.invoke_raw(messages)
+                return ChatReply(
+                    content=text,
+                    input_tokens=p_tok + c_read + c_create,
+                    output_tokens=out_tok,
+                    model=_model.name,
+                )
+
+            return _call_cli
+
+    # Track 2 BYOK APIs via resolve_llm + browser-use message objects
+    llm = resolve_llm(spec)
+    if llm is None:
+        return None
+
+    async def _call_api(messages: list[dict[str, str]]) -> ChatReply:
+        from browser_use.llm.messages import AssistantMessage, SystemMessage, UserMessage
+
+        converted = []
+        for m in messages:
+            role = str(m.get("role", "user")).lower()
+            content = str(m.get("content", ""))
+            if role == "system":
+                converted.append(SystemMessage(content=content))
+            elif role == "assistant":
+                converted.append(AssistantMessage(content=content))
+            else:
+                converted.append(UserMessage(content=content))
+        res = await llm.ainvoke(converted)
+        usage = getattr(res, "usage", None)
+        return ChatReply(
+            content=str(getattr(res, "completion", "") or ""),
+            input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+            output_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+            model=getattr(llm, "model", None) or getattr(llm, "name", None),
+        )
+
+    return _call_api

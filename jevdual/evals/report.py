@@ -76,6 +76,8 @@ class TaskResult:
     routed_probes: int = 0
     routed_probe_escalations: int = 0
     s2_control_skips: int = 0
+    #: DemoGeek parity: "api", "subscription" (coding-agent CLI), or "none"
+    cost_basis: str = "api"
 
     @property
     def cost_usd(self) -> float:

@@ -30,7 +30,7 @@ from jevdual import BACKEND, patch
 from jevdual.agent import DualProcessAgent, S1Policy
 from jevdual.chrome_profile import automation_profile
 from jevdual.keys import load_keys
-from jevdual.providers import estimate_llm_cost, resolve_llm
+from jevdual.providers import CodingAgentChatModel, estimate_llm_cost, resolve_llm
 from jevdual.trace import ActionRecord, Cost, MenuEntry, RunHeader, StepRecord, Timings, TraceWriter
 
 from evals.fixtures.server import serve
@@ -770,6 +770,11 @@ async def _run_task_once(
         routed_probes=routed_probes,
         routed_probe_escalations=routed_probe_escalations,
         s2_control_skips=s2_control_skips,
+        cost_basis=(
+            "subscription"
+            if isinstance(llm, CodingAgentChatModel)
+            else ("none" if llm is None else "api")
+        ),
         trace_path=str(trace_path),
     )
 
