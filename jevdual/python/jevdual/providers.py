@@ -421,7 +421,7 @@ def resolve_llm(spec: str | None) -> Any:
             model = "claude-sonnet-5-5"
         else:
             model = DEFAULT_ANTHROPIC_MODEL
-        return ChatAnthropic(model=model, api_key=key, temperature=0.0)
+        return ChatAnthropic(model=model, api_key=key)
 
     if low == "openrouter" or low.startswith("openrouter:"):
         from browser_use.llm.openai.chat import ChatOpenAI
