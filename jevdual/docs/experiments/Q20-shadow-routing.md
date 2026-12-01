@@ -123,6 +123,39 @@ hard budget cap):
 2. Replicate 2 (`dual`, seed 21, remaining budget `max(0, 1.40 - spent_r1)`):
    `uv run --no-sync python -m evals.runner --split live-dev --live --arm dual --llm claude-haiku-5-5 --shuffle-seed 21 --budget-cap <remaining> --out results/q20-shadow-r2`
 
-## Result
+## Result (2026-12-01)
 
-*(Pending execution of Q20 under the $1.40 budget cap.)*
+Run directories: `results/q20-shadow-r1` (`guarded` + `dual`, `--shuffle-seed 20 --balance-arms`,
+redacted), `results/q20-shadow-r2` (`dual`, `--shuffle-seed 21`, redacted), gate output in
+`results/q20-shadow-gate.json`. Build: `1f1d47e0` (`claude-haiku-5-5`, Anthropic API; TypeSafe Jev).
+All 177 scheduled task-runs completed (0 errors, 0 budget truncations) for **$1.1345 total**
+(`$0.7036` r1 + `$0.4309` r2, under the `$1.40` cap).
+
+### Arm summary (59 `live-dev` tasks each)
+
+| run / arm | pass | verified | false done | paused | llm calls | jev calls (menu / guard / verify) | llm USD | jev USD (menu USD) | total USD | wall s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| r1 `guarded` | 57/59 | 43 | 0 | 4 | 272 | 161 (0 / 86 / 75) | 0.2972 | 0.0093 (0.0000) | 0.3065 | 1394 |
+| r1 `dual` | 54/59 | 41 | 0 | 3 | 233 | 467 (332 / 52 / 83) | 0.2417 | 0.1555 (0.1460) | 0.3972 | 1211 |
+| r2 `dual` | 58/59 | 45 | 0 | 3 | 211 | 455 (306 / 65 / 84) | 0.2570 | 0.1740 (0.1636) | 0.4309 | 1295 |
+
+Paired r1 (`dual` vs `guarded`, 59 tasks): model requests `-1.153 [-1.780, -0.475]` per task
+(`302 -> 234`, -22.5%); wall time `-3.105 [-10.412, +2.037]` s (`1394 -> 1211` s, dual faster on
+35/59 tasks); total cost `+$0.002 [+$0.001, +$0.003]` per task (`$0.306 -> $0.397`, gap `$0.0907`).
+Purpose-tagged telemetry confirms **94% of `dual`'s Jev spend is `menu` calls** (`$0.1460 / $0.1555`
+in r1; `$0.1636 / $0.1740` in r2), while `guard + verify` combined is ~$0.0095 per 59-task run.
+
+### Shadow gate (`evals.q20_shadow`, frozen `prev_s2_same_url`)
+
+| replicate | reconcile mismatches | missing usage | protected skips | baseline skips | eligible steps | TP / FP / FN / TN | precision | measured break-even | recall | est. net saving USD | gate |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| r1 `dual` | 0 | 0 | 0 | 27 | 300 | 84 / 12 / 122 / 82 | **87.5%** | 57.6% | 40.8% | +$0.0298 | **PASS** |
+| r2 `dual` | 0 | 0 | 0 | 22 | 306 | 70 / 20 / 119 / 97 | **77.8%** | 56.1% | 37.0% | +$0.0237 | **PASS** |
+
+**Verdict: H1 supported — `GO_Q20B`.** Every reconciliation, missing-usage, and protected-skip
+guardrail passed with zero violations, and both `dual` replicates independently cleared their
+measured conservative break-even by +21.7 to +29.9 percentage points. Note that `prev_s2_same_url`
+recovers roughly 26–33% of the `$0.0907` `dual`-minus-`guarded` cost gap (~`$0.024–$0.030` per
+59-task run); the remaining gap sits in first-step and post-navigation escalations (`122`/`119` FN).
+At `claude-haiku-5-5` pricing, an active Q20b pilot (`guarded` + `dual` + `dual_routed`, 2
+replicates) is now sized at ~$2.20 rather than the earlier ~$4.70 estimate.
