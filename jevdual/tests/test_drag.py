@@ -406,3 +406,152 @@ def test_move_records_post_cost_without_hiding_slow_check_or_post(delay_stage):
     assert result.stall_gap_s >= .2
     assert result.max_post_s == pytest.approx(.2 if delay_stage == 'post' else 0)
     assert result.posted_drags == (1 if delay_stage == 'post' else 0)
+
+
+def test_release_base_exception_retries_and_raises_button_may_be_down():
+    from jevdual.drag import ButtonMayBeDown
+
+    plan = DragPlan((0.0, 0.0), (20.0, 0.0),
+                    (Sample(0.0, 0.0, 0.0), Sample(0.01, 10.0, 0.0), Sample(0.02, 20.0, 0.0)), "t", 10.0)
+    poster, clock = FakePoster(), FakeClock()
+    attempts = 0
+
+    def up(x, y):
+        nonlocal attempts
+        attempts += 1
+        raise KeyboardInterrupt("signal during release")
+
+    poster.up = up
+    with pytest.raises(ButtonMayBeDown) as err:
+        play_drag(plan, poster, clock)
+    assert attempts == 2 and err.value.release_error == "KeyboardInterrupt"
+
+
+def test_release_clock_failure_does_not_skip_up_or_consume_retry():
+    plan = DragPlan((0.0, 0.0), (20.0, 0.0),
+                    (Sample(0.0, 0.0, 0.0), Sample(0.01, 10.0, 0.0), Sample(0.02, 20.0, 0.0)), "t", 10.0)
+    poster, clock = FakePoster(), FakeClock()
+    fail_clock = False
+    up_calls = 0
+
+    orig_drag = poster.drag
+
+    def drag(x, y):
+        nonlocal fail_clock
+        orig_drag(x, y)
+        if poster.drags() == 2:
+            fail_clock = True
+
+    orig_now = clock.now
+
+    def now():
+        if fail_clock and clock.calls >= 4:
+            raise RuntimeError("clock read failed during release")
+        return orig_now()
+
+    def up(x, y):
+        nonlocal up_calls
+        up_calls += 1
+        if up_calls == 1:
+            raise OSError("transient up failure")
+        poster.events.append(("up", x, y))
+
+    poster.drag = drag
+    poster.up = up
+    clock.now = now
+    result = play_drag(plan, poster, clock)
+    assert result.release_posted is True and up_calls == 2
+    assert [e[0] for e in poster.events].count("up") == 1
+
+
+def _run_fault_schedule(plan: DragPlan, sched: tuple[str, ...]) -> None:
+    from jevdual.drag import ButtonMayBeDown
+
+    fset = set(sched)
+    poster, clock = FakePoster(), FakeClock()
+    pressed_attempted = False
+    up_returned = False
+    up_attempts = 0
+    in_settle_or_release = False
+
+    def down(x, y):
+        nonlocal pressed_attempted
+        pressed_attempted = True
+        if "down_err" in fset:
+            raise OSError("down failed")
+        poster.events.append(("down", x, y))
+        poster.pointer = (x, y)
+
+    def drag(x, y):
+        nonlocal in_settle_or_release
+        if "drag_err" in fset and poster.drags() >= 1:
+            in_settle_or_release = True
+            raise OSError("drag failed")
+        poster.events.append(("drag", x, y))
+        poster.pointer = (x, y)
+        if poster.drags() >= 2:
+            in_settle_or_release = True
+
+    def escape():
+        if "escape_err" in fset:
+            raise KeyboardInterrupt("escape interrupted")
+        poster.events.append(("escape", 0.0, 0.0))
+
+    def up(x, y):
+        nonlocal up_attempts, up_returned
+        up_attempts += 1
+        if "up_base_exc" in fset:
+            raise KeyboardInterrupt("up interrupted")
+        if up_attempts == 1 and "up_first_err" in fset:
+            raise OSError("up1 failed")
+        if up_attempts == 2 and "up_second_err" in fset:
+            raise OSError("up2 failed")
+        poster.events.append(("up", x, y))
+        up_returned = True
+
+    orig_now = clock.now
+
+    def now():
+        if "clock_release_err" in fset and in_settle_or_release:
+            raise RuntimeError("clock failed")
+        return orig_now()
+
+    poster.down = down
+    poster.drag = drag
+    poster.escape = escape
+    poster.up = up
+    clock.now = now
+
+    raised: BaseException | None = None
+    try:
+        play_drag(plan, poster, clock, cancelled=(lambda: "cancel_mid" in fset and poster.drags() >= 1))
+    except BaseException as exc:  # noqa: BLE001
+        raised = exc
+
+    if pressed_attempted and not up_returned:
+        assert isinstance(raised, ButtonMayBeDown), (
+            f"schedule={sched} exited with {type(raised).__name__ if raised else 'return'} "
+            f"without ButtonMayBeDown (up_attempts={up_attempts})"
+        )
+
+
+def test_play_drag_two_fault_injection_preserves_button_invariant():
+    """CT1: Over every pair of up to 2 faults across distinct play_drag boundaries,
+    never exit without either (a) no press attempted, (b) a returned up post, or (c) ButtonMayBeDown."""
+    plan = DragPlan((0.0, 0.0), (20.0, 0.0),
+                    (Sample(0.0, 0.0, 0.0), Sample(0.01, 10.0, 0.0), Sample(0.02, 20.0, 0.0)), "t", 10.0)
+    faults = (
+        "down_err",
+        "drag_err",
+        "escape_err",
+        "clock_release_err",
+        "up_first_err",
+        "up_second_err",
+        "up_base_exc",
+        "cancel_mid",
+    )
+    schedules: list[tuple[str, ...]] = [()]
+    schedules.extend((f,) for f in faults)
+    schedules.extend(itertools.combinations(faults, 2))
+    for sched in schedules:
+        _run_fault_schedule(plan, sched)

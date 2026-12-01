@@ -3200,17 +3200,54 @@ class NativeBridge:
                     delivery="desktop", dispatched=True,
                 )
         def play() -> Any:
+            from jevdual import point_drag
             from jevdual.pointer_trace import GestureTrace
 
             trace = (GestureTrace(self.filmed, "drag", label, start, end, plan)
                      if self.filmed is not None and getattr(self.filmed, "trace_path", None) else None)
+            recording = trace.poster(poster) if trace else poster
             result = None
+            drag_exc: BaseException | None = None
             try:
-                result = d.play_drag(plan, trace.poster(poster) if trace else poster, clock, settings, trace=trace)
+                result = d.play_drag(plan, recording, clock, settings, trace=trace)
+                if result.press_attempted and callable(getattr(poster, "left_button_down", None)):
+                    try:
+                        up, _ = point_drag._button_up(poster, None)
+                    except Exception as exc:
+                        raise d.ButtonMayBeDown(
+                            f"button state could not be read after release ({type(exc).__name__})",
+                            type(exc).__name__,
+                        ) from exc
+                    if not up:
+                        extra_err: str | None = None
+                        try:
+                            at = poster.location()
+                            recording.up(*at)
+                        except BaseException as exc:  # noqa: BLE001 - bounded extra cleanup
+                            extra_err = type(exc).__name__
+                        try:
+                            up, _ = point_drag._button_up(poster, None)
+                        except Exception as exc:
+                            raise d.ButtonMayBeDown(
+                                f"button state unreadable after extra release ({type(exc).__name__})",
+                                extra_err or type(exc).__name__,
+                            ) from exc
+                        if not up:
+                            raise d.ButtonMayBeDown(
+                                "left button still reads down after bounded extra release",
+                                extra_err or "button_still_down",
+                            )
                 return result
+            except BaseException as exc:
+                drag_exc = exc
+                raise
             finally:
                 if trace is not None:
-                    trace.finish(poster, result.outcome if result else "exception", result)
+                    try:
+                        trace.finish(poster, result.outcome if result else "exception", result)
+                    except Exception:
+                        if drag_exc is None:
+                            raise
 
         try:
             result = await owned_thread(play)

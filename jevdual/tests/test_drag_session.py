@@ -139,3 +139,109 @@ def test_a_drag_whose_release_cannot_be_posted_keeps_the_desktop_claimed(world, 
     assert len(held) == 1 and held[0]["state"] == "orphaned", Coordinator().status()["requests"]
     # the receipt keeps only the start of an error, so the command to run comes first in it
     assert f"footwork control recover {held[0]['token']} --input-cleaned" in out
+
+
+def test_owned_thread_cancellation_preserves_button_may_be_down_custody(tmp_path):
+    """CT1: Task cancellation while play_drag fails to release must abandon the desktop claim
+    while keeping CancelledError visible, blocking any subsequent conflicting owner."""
+    import asyncio
+    import threading
+
+    from jevdual.coordination import CoordinationError, Coordinator, activated, owned_thread
+    from jevdual.drag import DragPlan, Sample, play_drag
+
+    reg = Coordinator(tmp_path / "coord.sqlite")
+    entered = threading.Event()
+    proceed = threading.Event()
+
+    class StuckPoster(Poster):
+        def drag(self, x, y):
+            entered.set()
+            proceed.wait(timeout=2.0)
+            super().drag(x, y)
+
+        def up(self, x, y):
+            raise OSError("up failed during cancellation")
+
+    plan = DragPlan((0.0, 0.0), (20.0, 0.0),
+                    (Sample(0.0, 0.0, 0.0), Sample(0.01, 10.0, 0.0), Sample(0.02, 20.0, 0.0)), "t", 10.0)
+
+    async def scenario():
+        async def runner():
+            async with reg.claim("owner-a", ["desktop"], timeout=1.0) as claim:
+                with activated(claim):
+                    await owned_thread(play_drag, plan, StuckPoster(), Clock())
+
+        task = asyncio.create_task(runner())
+        while not entered.is_set():
+            await asyncio.sleep(0.005)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        proceed.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # Desktop must remain orphaned, blocking a second owner
+        held = [row for row in reg.status()["requests"] if "desktop" in row["resources"]]
+        assert len(held) == 1 and held[0]["state"] == "orphaned", held
+        with pytest.raises(CoordinationError):
+            async with reg.claim("owner-b", ["desktop"], timeout=0.05):
+                pass
+
+    asyncio.run(scenario())
+
+
+def test_session_drag_keeps_desktop_claimed_when_button_still_reads_down(world, fw, poster, monkeypatch):
+    """CT1: If poster exposes left_button_down() and it stays down even after a bounded extra
+    release, native drag must abandon the desktop claim rather than trusting the returned post."""
+    from jevdual import point_drag
+    from jevdual.coordination import Coordinator
+
+    monkeypatch.setattr(point_drag, "BUTTON_UP_WAIT_S", 0.01)
+    monkeypatch.setattr(Poster, "left_button_down", lambda self: True, raising=False)
+
+    _, out, _ = fw("start", "Drag a key", "--app", "Calculator", "--mode", "exclusive_desktop")
+    code, out, err = fw("do", "drag", str(_id(out, "7")), str(_id(out, "8")), "--no-judge")
+    assert "unverifiable" in out, (code, out[:300], err)
+    assert sum(1 for e in poster.events if e[0] == "up") == 2  # initial + 1 bounded extra release
+    held = [row for row in Coordinator().status()["requests"] if "desktop" in row["resources"]]
+    assert len(held) == 1 and held[0]["state"] == "orphaned", Coordinator().status()["requests"]
+
+
+def test_session_drag_trace_finalizer_error_does_not_mask_button_may_be_down(world, fw, poster, monkeypatch):
+    """CT1: A failing GestureTrace.finish() must not mask ButtonMayBeDown or release desktop custody."""
+    from jevdual import ax
+    from jevdual.coordination import Coordinator
+    from jevdual.pointer_trace import GestureTrace
+
+    window = (420.0, 300.0, 300.0, 480.0)
+    content = (420.0, 330.0, 300.0, 450.0)
+    monkeypatch.setattr(ax, "window_element", lambda pid, wid: object())
+    monkeypatch.setattr(ax, "frame_of", lambda el: ax.Frame(*window))
+    monkeypatch.setattr(ax, "web_area_frame", lambda el: ax.Frame(*content))
+    orig_init = Poster.__init__
+
+    def filmed_init(self):
+        orig_init(self)
+        self.pointer = (600.0, 400.0)
+
+    def broken_up(self, x, y):
+        raise OSError("release failed")
+
+    def broken_finish(self, *args, **kwargs):
+        if len(args) >= 2 and args[1] == "exception":
+            raise RuntimeError("trace write failed")
+
+    monkeypatch.setattr(Poster, "__init__", filmed_init)
+    monkeypatch.setattr(Poster, "up", broken_up)
+    monkeypatch.setattr(GestureTrace, "finish", broken_finish)
+
+    code, out, err = fw(
+        "start", "Drag a key", "--app", "Calculator", "--mode", "exclusive_desktop",
+        "--pointer-motion", "filmed", "--rest", "20,40",
+    )
+    assert code == 0, (code, out, err)
+    code, out, err = fw("do", "drag", str(_id(out, "7")), str(_id(out, "8")), "--no-judge")
+    assert "unverifiable" in out, (code, out[:300], err)
+    held = [row for row in Coordinator().status()["requests"] if "desktop" in row["resources"]]
+    assert len(held) == 1 and held[0]["state"] == "orphaned", Coordinator().status()["requests"]

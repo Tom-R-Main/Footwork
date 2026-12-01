@@ -340,9 +340,15 @@ async def owned_thread(fn, *args, **kwargs):
                 await asyncio.shield(task)
             except asyncio.CancelledError:
                 continue
-            except Exception:  # noqa: BLE001 - consume worker failure while preserving caller cancellation
+            except BaseException:  # noqa: BLE001 - drain worker before inspecting failure
                 break
-        # Consume any worker exception, preserving cancellation of the caller.
-        with contextlib.suppress(Exception):
-            task.result()
+        # Inspect worker failure before re-raising cancellation: if the worker could not establish
+        # button release (ButtonMayBeDown), abandon the claim so the desktop stays orphaned.
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                from jevdual.drag import ButtonMayBeDown
+
+                if isinstance(exc, ButtonMayBeDown) and claim is not None:
+                    claim.abandon()
         raise
