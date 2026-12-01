@@ -106,6 +106,23 @@ Implemented read-only in `jevdual.s1.shadow_prev_s2_same_url`:
   Record the measured purpose-tagged Jev breakdown and shadow metrics under `## Result` below and
   keep `dual` unchanged.
 
+## Amendment before run 1 (2026-11-30)
+
+System 2 provider changed from `--llm meta` (Muse Spark 1.3 Contributor) to `--llm claude-haiku-5-5`
+(Anthropic API, Claude Haiku 5.5, $0.10 / $0.50 / $0.01 cache read per MTok) via the new
+DemoGeek-parity dual-track provider layer (`jevdual/python/jevdual/providers.py`, supporting
+coding-agent subscriptions `claude-code`/`codex`/`antigravity`/`opencode` and BYOK APIs
+`anthropic`/`openai`/`openrouter`/`gemini`/`custom`). Using a fast sub-frontier model from the
+frontier family (`claude-haiku-5-5`, with `claude-sonnet-5-5` available for harder escalations)
+tests Footwork's guard and routing economics without relying on the legacy Meta Model API.
+
+Updated launch commands (same 59-task `live-dev` split, seeds, arm balance, gate, and $1.40 total
+hard budget cap):
+1. Replicate 1 (`guarded` + `dual`, balanced arms, seed 20):
+   `uv run --no-sync python -m evals.runner --split live-dev --live --arm guarded --arm dual --llm claude-haiku-5-5 --shuffle-seed 20 --balance-arms --budget-cap 0.95 --out results/q20-shadow-r1`
+2. Replicate 2 (`dual`, seed 21, remaining budget `max(0, 1.40 - spent_r1)`):
+   `uv run --no-sync python -m evals.runner --split live-dev --live --arm dual --llm claude-haiku-5-5 --shuffle-seed 21 --budget-cap <remaining> --out results/q20-shadow-r2`
+
 ## Result
 
 *(Pending execution of Q20 under the $1.40 budget cap.)*
