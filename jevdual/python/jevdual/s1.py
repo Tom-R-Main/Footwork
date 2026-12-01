@@ -11,6 +11,7 @@ snapshot. Everything it decided is kept in ``agent.s1_records`` for the trace.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import inspect
 import logging
 import re
@@ -126,6 +127,214 @@ class S1Record:
     menu_ms: float = 0.0
     jev_ms: float = 0.0
     diagnosis: dict[str, Any] | None = None
+    #: redacted pre-step observation URL (true pre-step identity, not reconstructed post-hoc)
+    url: str | None = None
+    #: read-only shadow routing telemetry (never alters active decisions)
+    routing_shadow: dict[str, Any] | None = None
+    #: Q20b active/shadow routing decision record
+    routing: dict[str, Any] | None = None
+
+
+_SHADOW_PROTECTED_REASONS = frozenset({"destructive", "confirm", "blocked"})
+_SYNTHETIC_SKIP_REASONS = frozenset({"s2_control", "routed"})
+
+
+@dataclass(frozen=True)
+class RoutingPolicy:
+    """Q20b+ pre-call routing policy anchored on ``prev_s2_same_url``.
+
+    When ``active=False`` (stock ``dual``), records shadow telemetry only and never skips a call.
+    When ``active=True`` (``dual_routed``), skips up to ``max_chain`` consecutive same-URL steps
+    anchored in a real non-protected Jev escalation, holding out deterministic ``1 / probe_mod``
+    steps via BLAKE2b so in-arm precision stays measurable.
+
+    ``version="v2"`` (``protect_s2_failure=True``) adds the post-Q20b failure guard: never anchor
+    or continue a routed chain when the preceding System 2 step failed to execute cleanly.
+    """
+
+    active: bool = False
+    max_chain: int = 3
+    probe_mod: int = 5
+    seed: int = 0
+    task_key: str = ""
+    version: str = "v2"
+    protect_s2_failure: bool = True
+
+    def is_probe(self, step: int) -> bool:
+        if self.probe_mod <= 0:
+            return False
+        payload = f"{self.seed}|{self.task_key}|{step}".encode()
+        digest = hashlib.blake2b(payload, digest_size=8).digest()
+        return (int.from_bytes(digest, "big") % self.probe_mod) == 0
+
+
+def _prev_gate_hit(agent: Any, prev_step: int) -> bool:
+    if prev_step <= 0:
+        return False
+    hits = getattr(agent, "gate_hits", None)
+    if hits and prev_step in hits:
+        return True
+    for g in getattr(agent, "gate_judgments", ()) or ():
+        if isinstance(g, dict) and g.get("step") == prev_step and g.get("hit") is not None:
+            return True
+    return False
+
+
+def _prev_s2_failed(agent: Any, prev_step: int) -> bool:
+    """Return True if the previous step failed to execute cleanly (schema validation error,
+    empty action list, or action result error), so routing never chains into an S2 failure loop."""
+    if prev_step <= 0:
+        return False
+    state = getattr(agent, "state", None)
+    if int(getattr(state, "consecutive_failures", 0) or 0) > 0:
+        return True
+    last_results = getattr(state, "last_result", None) or ()
+    if any(getattr(r, "error", None) for r in last_results):
+        return True
+    hist = getattr(getattr(agent, "history", None), "history", None) or ()
+    if hist:
+        # Match by metadata.step_number when available, else inspect the latest history entry.
+        matched = None
+        for item in reversed(hist):
+            sn = getattr(getattr(item, "metadata", None), "step_number", None)
+            if sn == prev_step:
+                matched = item
+                break
+        if matched is None and len(hist) == prev_step:
+            matched = hist[-1]
+        if matched is not None:
+            out = getattr(matched, "model_output", None)
+            actions = getattr(out, "action", None) if out is not None else None
+            if not actions:
+                return True
+            if any(getattr(r, "error", None) for r in (getattr(matched, "result", None) or ())):
+                return True
+    return False
+
+
+def shadow_prev_s2_same_url(
+    records: dict[int, S1Record], step: int, url: str, *, prev_gate_hit: bool = False
+) -> dict[str, Any]:
+    """Evaluate the frozen pre-call candidate rule ``prev_s2_same_url`` without acting on it.
+
+    Triggers only on strictly consecutive steps (``step - 1`` present), never after protected
+    safety handbacks (``destructive``, ``confirm``, ``blocked``, or any destructive gate hit),
+    and never after a synthetic ``s2_control`` or ``routed`` skip.
+    """
+    prev = records.get(step - 1)
+    if prev is None or prev.verdict is None:
+        return {
+            "prev_step_present": prev is not None,
+            "prev_reason": None,
+            "same_url": False,
+            "protected_prev": prev_gate_hit,
+            "protect_reason": "gate" if prev_gate_hit else None,
+            "would_skip": False,
+        }
+    prev_reason = prev.verdict.reason.split(":", 1)[0].strip()
+    prev_was_s2 = prev.verdict.kind == "escalate"
+    protect_reason: str | None = None
+    if prev_gate_hit:
+        protect_reason = "gate"
+    elif prev.verdict.kind == "confirm":
+        protect_reason = "confirm"
+    elif prev_reason in _SHADOW_PROTECTED_REASONS:
+        protect_reason = prev_reason
+    protected = protect_reason is not None
+    synthetic = prev_reason in _SYNTHETIC_SKIP_REASONS
+    same_url = bool(url) and prev.url == url
+    return {
+        "prev_step_present": True,
+        "prev_reason": prev_reason,
+        "same_url": same_url,
+        "protected_prev": protected,
+        "protect_reason": protect_reason,
+        "would_skip": prev_was_s2 and same_url and (not protected) and (not synthetic),
+    }
+
+
+def evaluate_routing(
+    records: dict[int, S1Record],
+    step: int,
+    url: str,
+    *,
+    policy: RoutingPolicy,
+    prev_gate_hit: bool,
+    prev_s2_failed: bool = False,
+    baseline_eligible: bool,
+    baseline_skip: str | None,
+) -> tuple[dict[str, Any], str | None]:
+    """Evaluate active/shadow Q20b+ routing for ``step``. Returns ``(routing_record, skip_reason)``."""
+    mode = "active" if policy.active else "shadow"
+    prev = records.get(step - 1)
+    prev_reason = (
+        prev.verdict.reason.split(":", 1)[0].strip() if prev is not None and prev.verdict is not None else None
+    )
+    same_url = bool(url) and prev is not None and prev.url == url
+    protect_reason: str | None = None
+    if prev_gate_hit:
+        protect_reason = "gate"
+    elif policy.protect_s2_failure and prev_s2_failed:
+        protect_reason = "s2_failed"
+    elif prev is not None and prev.verdict is not None and prev.verdict.kind == "confirm":
+        protect_reason = "confirm"
+    elif prev_reason in _SHADOW_PROTECTED_REASONS:
+        protect_reason = prev_reason
+    protected = protect_reason is not None
+
+    base: dict[str, Any] = {
+        "mode": mode,
+        "version": policy.version,
+        "rule": "prev_s2_same_url",
+        "action": "consult",
+        "anchor_step": None,
+        "chain": 0,
+        "max_chain": policy.max_chain,
+        "probe": False,
+        "protected_prev": protected,
+        "protect_reason": protect_reason,
+        "same_url": same_url,
+    }
+    if not baseline_eligible:
+        base["action"] = "ineligible"
+        return base, None
+    if baseline_skip is not None:
+        base["action"] = "baseline_skip"
+        return base, None
+    if prev is None or prev.verdict is None or not same_url or protected or policy.max_chain <= 0:
+        return base, None
+
+    anchor_step: int | None = None
+    next_chain = 0
+    if prev_reason == "routed":
+        prev_r = prev.routing or {}
+        prev_chain = int(prev_r.get("chain") or 0)
+        prev_anchor = prev_r.get("anchor_step")
+        if isinstance(prev_anchor, int) and 0 < prev_chain < policy.max_chain:
+            anchor_step = prev_anchor
+            next_chain = prev_chain + 1
+    elif prev.verdict.kind == "escalate" and prev_reason not in _SYNTHETIC_SKIP_REASONS:
+        anchor_step = step - 1
+        next_chain = 1
+
+    if anchor_step is None or next_chain <= 0:
+        return base, None
+
+    base["anchor_step"] = anchor_step
+    base["chain"] = next_chain
+    if not policy.active:
+        base["action"] = "consult"
+        return base, None
+    if policy.is_probe(step):
+        base["action"] = "probe"
+        base["probe"] = True
+        return base, None
+    base["action"] = "skip"
+    skip_reason = (
+        f"routed: prev_s2_same_url chain {next_chain}/{policy.max_chain} "
+        f"(anchor step {anchor_step}; no menu call)"
+    )
+    return base, skip_reason
 
 
 def redact_menu(menu: Menu, red: Callable[[str], str]) -> Menu:
@@ -212,9 +421,12 @@ class JevS1:
         only_when_delegated: bool = False,
         subgoal_done_floor: float = 0.85,
         diagnose: DiagnoseFn | None = None,
+        routing: RoutingPolicy | None = None,
     ):
         #: opt-in advisory page diagnosis (jevdual.blockers) when a delegation hands back blocked or stalled
         self.diagnose = diagnose
+        #: Q20b pre-call routing policy (defaults to read-only shadow mode)
+        self.routing = routing or RoutingPolicy(active=False)
         #: Q9 delegate arms: S1 decides only inside a Delegation; ordinary System 2 steps never call Jev.
         self.only_when_delegated = only_when_delegated
         self.subgoal_done_floor = subgoal_done_floor
@@ -319,7 +531,7 @@ class JevS1:
         ):
             return None
         reason = reasons.pop()
-        if reason in ("s2_control", "destructive", "verification accept", "act"):
+        if reason in ("s2_control", "routed", "destructive", "verification accept", "act"):
             return None
         self._s2_control = (step + self.s2_control_steps - 1, url)
         return f"s2_control: {self.escalation_streak} consecutive escalations on {reason!r}; System 2 keeps control until step {self._s2_control[0]} (no menu call)"
@@ -393,11 +605,30 @@ class JevS1:
     async def _decide(self, agent: DualProcessAgent, state: BrowserStateSummary) -> Any | None:
         step = agent.state.n_steps
         records: dict[int, S1Record] = agent.__dict__.setdefault("s1_records", {})
-        rec = S1Record(step=step, decision=None, verdict=None)
+        raw_url = getattr(state, "url", "") or ""
+        red_url = self.secrets.redactor()(raw_url) if self.secrets is not None else raw_url
+        rec = S1Record(step=step, decision=None, verdict=None, url=red_url)
         records[step] = rec
 
         delegation: Delegation | None = getattr(agent, "delegation", None)
         if self.only_when_delegated and delegation is None:
+            rec.routing_shadow = {
+                "rule": "prev_s2_same_url",
+                "baseline_eligible": False,
+                "baseline_skip_reason": "idle: no delegation",
+                "would_skip": False,
+                "counterfactual_available": False,
+                "answer_expected_would_skip": False,
+            }
+            rec.routing, _ = evaluate_routing(
+                records,
+                step,
+                red_url,
+                policy=self.routing,
+                prev_gate_hit=_prev_gate_hit(agent, step - 1),
+                baseline_eligible=False,
+                baseline_skip="idle: no delegation",
+            )
             rec.verdict = Verdict("escalate", "idle: no delegation from System 2 (no menu call)")
             return None
         if delegation is not None and delegation.steps_taken >= delegation.budget:
@@ -406,7 +637,7 @@ class JevS1:
                 delegation,
                 "budget_exhausted",
                 f"{delegation.budget} step budget used",
-                getattr(state, "url", "") or "",
+                raw_url,
             )
             rec.verdict = Verdict("escalate", "delegation ended: budget_exhausted")
             return None
@@ -414,11 +645,50 @@ class JevS1:
         skip = (
             None
             if delegation is not None
-            else self._s2_control_reason(agent, records, step, getattr(state, "url", "") or "")
+            else self._s2_control_reason(agent, records, step, raw_url)
+        )
+        baseline_eligible = delegation is None and not self.only_when_delegated
+        prev_gate = _prev_gate_hit(agent, step - 1)
+        prev_failed = _prev_s2_failed(agent, step - 1)
+        shadow = shadow_prev_s2_same_url(records, step, red_url, prev_gate_hit=prev_gate)
+        answer_expected = bool(getattr(self.verifier, "answer_expected", False))
+        would_skip_shadow = bool(shadow["would_skip"]) and baseline_eligible and skip is None
+        rec.routing_shadow = {
+            "rule": "prev_s2_same_url",
+            "baseline_eligible": baseline_eligible,
+            "baseline_skip_reason": skip,
+            "would_skip": would_skip_shadow,
+            "prev_step_present": shadow["prev_step_present"],
+            "prev_reason": shadow["prev_reason"],
+            "same_url": shadow["same_url"],
+            "protected_prev": shadow["protected_prev"],
+            "protect_reason": shadow["protect_reason"],
+            "counterfactual_available": baseline_eligible and skip is None,
+            "answer_expected_would_skip": (
+                answer_expected
+                and baseline_eligible
+                and skip is None
+                and (not shadow["protected_prev"])
+                and (not would_skip_shadow)
+            ),
+        }
+        rec.routing, route_skip = evaluate_routing(
+            records,
+            step,
+            red_url,
+            policy=self.routing,
+            prev_gate_hit=prev_gate,
+            prev_s2_failed=prev_failed,
+            baseline_eligible=baseline_eligible,
+            baseline_skip=skip,
         )
         if skip is not None:
             rec.verdict = Verdict("escalate", skip)
             log.info("step %s: %s", step, skip)
+            return None
+        if route_skip is not None:
+            rec.verdict = Verdict("escalate", route_skip)
+            log.info("step %s: %s", step, route_skip)
             return None
 
         t0 = time.perf_counter()

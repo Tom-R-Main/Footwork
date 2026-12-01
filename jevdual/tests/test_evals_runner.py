@@ -359,3 +359,353 @@ def test_cli_builds_a_policy_factory_for_every_policy_arm():
     from evals.runner import ARMS, POLICY_ARMS
 
     assert set(ARMS) - set(POLICY_ARMS) == {"stock", "scripted"}
+
+
+def test_counting_client_reconciles_purpose_tags_and_missing_usage():
+    """CT3: CountingClient tracks purpose-tagged calls/tokens/latency/missing usage and reconciles with totals."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from jevdual.policy import jev_purpose
+    from jevdual.verify import Verifier
+
+    from evals.runner import CountingClient
+
+    class _FakeInner:
+        def __init__(self) -> None:
+            self.n = 0
+
+        async def system_one(self, state, questions, *, model=None, **kwargs):
+            self.n += 1
+            tokens = None if self.n == 2 else 1000 * self.n
+            nouls = {k: SimpleNamespace(noul=0.1) for k in questions}
+            return SimpleNamespace(
+                choices={},
+                nouls=nouls,
+                usage=SimpleNamespace(input_tokens=tokens),
+            )
+
+    async def run():
+        c = CountingClient(_FakeInner())
+        with jev_purpose("menu"):
+            await c.system_one({}, {"op": None})
+        with jev_purpose("menu"):
+            await c.system_one({}, {"op": None})  # missing input_tokens
+        v = Verifier(c)
+        await v.judge_destructive("Buy item", [{"label": "Pay", "context": "checkout"}], url="http://s", title="Cart")
+        return c
+
+    client = asyncio.run(run())
+    assert client.calls == 3
+    assert client.missing_usage_calls == 1
+    assert sum(int(b["calls"]) for b in client.by_purpose.values()) == client.calls
+    assert sum(int(b["input_tokens"]) for b in client.by_purpose.values()) == client.input_tokens
+    assert sum(int(b["missing_usage_calls"]) for b in client.by_purpose.values()) == client.missing_usage_calls
+    assert client.by_purpose["menu"]["calls"] == 2
+    assert client.by_purpose["menu"]["missing_usage_calls"] == 1
+    assert client.by_purpose["guard"]["calls"] == 1
+
+
+def test_plan_schedule_shuffles_balances_and_rejects_mismatched_resume(tmp_path: Path):
+    """CT3: Deterministic task permutation + balanced arm rotation persists immutable schedule.json."""
+    from evals.runner import _plan_schedule
+    from evals.tasks.schema import Predicate, Task
+
+    tasks = [
+        Task(
+            id=f"t{i}",
+            task=f"Open the target page {i}",
+            start_url="{site}/",
+            predicate=Predicate(kind="url_contains", value="/"),
+            tags=["navigate"],
+            requirements=["Target page opened"],
+        )
+        for i in range(4)
+    ]
+    plan = _plan_schedule(
+        tasks, ("guarded", "dual"), split="dev", out_dir=tmp_path, shuffle_seed=42, balance_arms=True, resume=False
+    )
+    assert (tmp_path / "schedule.json").is_file()
+    assert [ao for _, ao in plan] == [("guarded", "dual"), ("dual", "guarded"), ("guarded", "dual"), ("dual", "guarded")]
+    # Identical resume succeeds
+    plan2 = _plan_schedule(
+        tasks, ("guarded", "dual"), split="dev", out_dir=tmp_path, shuffle_seed=42, balance_arms=True, resume=True
+    )
+    assert [t.id for t, _ in plan2] == [t.id for t, _ in plan]
+    # Mismatched seed on resume refuses
+    with pytest.raises(ValueError, match="schedule mismatch"):
+        _plan_schedule(
+            tasks, ("guarded", "dual"), split="dev", out_dir=tmp_path, shuffle_seed=99, balance_arms=True, resume=True
+        )
+
+
+def test_paired_does_not_zero_fill_missing_fields(tmp_path: Path):
+    """CT3: evals.paired omits missing/None fields instead of silently converting them to 0.0."""
+    from evals.paired import _rows, compare
+
+    (tmp_path / "results.json").write_text(
+        json.dumps([
+            {"task_id": "t1", "arm": "guarded", "passed": True, "success": True, "steps": 3, "llm_calls": 3,
+             "llm_cost_usd": 0.01, "jev_cost_usd": 0.0, "wall_s": 5.0, "llm_requests": None},
+            {"task_id": "t1", "arm": "dual", "passed": True, "success": True, "steps": 2, "llm_calls": 2,
+             "llm_cost_usd": 0.01, "jev_cost_usd": 0.002, "wall_s": 4.0, "llm_requests": 2},
+        ])
+    )
+    a, b = _rows(tmp_path, "guarded"), _rows(tmp_path, "dual")
+    assert "llm_requests" not in a["t1"]
+    assert b["t1"]["llm_requests"] == 2.0
+    cmp = compare(a, b)
+    assert "llm_requests" not in cmp["fields"]
+    assert "steps" in cmp["fields"]
+
+
+def test_q20_shadow_scorer_reconciles_and_gates_both_replicates(tmp_path: Path):
+    """Q20 scorer enforces exact purpose reconciliation, zero protected skips, and break-even in both replicates."""
+    from evals.q20_shadow import evaluate_q20
+
+    def make_run(name: str, *, tp: int, fp: int, protected_skip: bool = False, mismatch: bool = False) -> Path:
+        d = tmp_path / name
+        (d / "traces").mkdir(parents=True)
+        jev_calls = 10
+        menu_calls = 7 if mismatch else 8
+        (d / "results.json").write_text(
+            json.dumps([
+                {
+                    "task_id": "t1",
+                    "arm": "dual",
+                    "llm_calls": 5,
+                    "llm_cost_usd": 0.0075,
+                    "jev_calls": jev_calls,
+                    "jev_cost_usd": 0.005,
+                    "jev_missing_usage_calls": 0,
+                    "jev_by_purpose": {
+                        "menu": {"calls": menu_calls, "input_tokens": 8000, "missing_usage_calls": 0, "latency_ms": 100.0, "est_cost_usd": 0.004},
+                        "verify": {"calls": 2, "input_tokens": 2000, "missing_usage_calls": 0, "latency_ms": 20.0, "est_cost_usd": 0.001},
+                    },
+                }
+            ]),
+            encoding="utf-8",
+        )
+        lines = [json.dumps({"kind": "header", "arm": "dual", "run_id": "t1-dual-1"})]
+        step = 1
+        for _ in range(tp):
+            lines.append(json.dumps({
+                "step": step, "system": "s2",
+                "routing_shadow": {"counterfactual_available": True, "would_skip": True, "protected_prev": False},
+            }))
+            step += 1
+        for _ in range(fp):
+            lines.append(json.dumps({
+                "step": step, "system": "s1",
+                "routing_shadow": {"counterfactual_available": True, "would_skip": True, "protected_prev": protected_skip},
+            }))
+            step += 1
+        (d / "traces" / "t1.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return d
+
+    r1 = make_run("r1", tp=9, fp=1)
+    r2 = make_run("r2", tp=8, fp=1)
+    res_ok = evaluate_q20([r1, r2])
+    assert res_ok["q20_gate_passed"] is True and res_ok["verdict"] == "GO_Q20B"
+
+    r_bad_prot = make_run("r_prot", tp=9, fp=1, protected_skip=True)
+    assert evaluate_q20([r1, r_bad_prot])["q20_gate_passed"] is False
+
+    r_bad_rec = make_run("r_rec", tp=9, fp=1, mismatch=True)
+    assert evaluate_q20([r1, r_bad_rec])["q20_gate_passed"] is False
+
+
+def test_counting_client_tracks_per_step_jev_calls():
+    import asyncio
+    from types import SimpleNamespace
+
+    from jevdual.policy import jev_purpose, jev_step
+
+    from evals.runner import CountingClient
+
+    class FakeInner:
+        async def system_one(self, state, questions, *, model=None, **kwargs):
+            return SimpleNamespace(usage=SimpleNamespace(input_tokens=1000))
+
+    cc = CountingClient(FakeInner())
+
+    async def run():
+        with jev_step(1), jev_purpose("menu"):
+            await cc.system_one("s", [])
+        with jev_step(2), jev_purpose("guard"):
+            await cc.system_one("s", [])
+        with jev_step(2), jev_purpose("verify"):
+            await cc.system_one("s", [])
+
+    asyncio.run(run())
+    assert cc.calls == 3
+    assert cc.by_step[1]["calls_by_purpose"] == {"menu": 1}
+    assert cc.by_step[2]["calls_by_purpose"] == {"guard": 1, "verify": 1}
+    assert cc.by_step[2]["input_tokens"] == 2000
+
+
+def test_q20b_active_scorer_passes_and_catches_guardrail_violations(tmp_path: Path):
+    from evals.q20b_active import evaluate_q20b
+
+    def make_rep(
+        name: str,
+        *,
+        protected_skip: bool = False,
+        menu_on_skip: bool = False,
+        step_mismatch: bool = False,
+        purpose_swap: bool = False,
+        missing_trace: bool = False,
+        duplicate_row: bool = False,
+        routed_fail_count: int = 0,
+    ) -> Path:
+        d = tmp_path / name
+        (d / "traces").mkdir(parents=True)
+        rows = []
+        for i in range(6):
+            tid = f"t{i}"
+            # guarded reference row
+            rows.append({
+                "task_id": tid, "arm": "guarded", "passed": True, "is_done": True, "success": True, "paused": False,
+                "llm_calls": 5, "llm_requests": 5, "llm_cost_usd": 0.005, "jev_calls": 1, "jev_cost_usd": 0.0001,
+                "wall_s": 11.0, "jev_missing_usage_calls": 0, "trace_path": f"traces/{tid}-guarded.jsonl",
+                "jev_by_purpose": {"verify": {"calls": 1, "input_tokens": 2000, "est_cost_usd": 0.0001}},
+            })
+            # dual row: 6 menu calls, 1 verify
+            rows.append({
+                "task_id": tid, "arm": "dual", "passed": True, "is_done": True, "success": True, "paused": False,
+                "llm_calls": 4, "llm_requests": 4, "llm_cost_usd": 0.004, "jev_calls": 7, "jev_cost_usd": 0.0031,
+                "wall_s": 10.0, "jev_missing_usage_calls": 0, "trace_path": f"traces/{tid}-dual.jsonl",
+                "jev_by_purpose": {
+                    "menu": {"calls": 6, "input_tokens": 60000, "est_cost_usd": 0.003},
+                    "verify": {"calls": 1, "input_tokens": 2000, "est_cost_usd": 0.0001},
+                },
+            })
+            # dual_routed row: 4 menu calls (2 routed skips, 1 probe that escalated)
+            routed_passed = i >= routed_fail_count
+            routed_row = {
+                "task_id": tid, "arm": "dual_routed", "passed": routed_passed, "is_done": routed_passed,
+                "success": routed_passed, "paused": False,
+                "llm_calls": 4, "llm_requests": 4, "llm_cost_usd": 0.004, "jev_calls": 5, "jev_cost_usd": 0.0021,
+                "wall_s": 9.0, "jev_missing_usage_calls": 0, "routed_skips": 2, "routed_probes": 1,
+                "routed_probe_escalations": 1, "s2_control_skips": 0, "trace_path": f"traces/{tid}-routed.jsonl",
+                "jev_by_purpose": {
+                    "menu": {"calls": 4, "input_tokens": 40000, "est_cost_usd": 0.002},
+                    "verify": {"calls": 1, "input_tokens": 2000, "est_cost_usd": 0.0001},
+                },
+            }
+            rows.append(routed_row)
+            if duplicate_row and i == 0:
+                rows.append(dict(routed_row))
+            (d / "traces" / f"{tid}-guarded.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"kind": "header", "arm": "guarded"}),
+                    json.dumps({"step": 1, "system": "s2", "cost": {"jev_calls_by_purpose": {"verify": 1}}}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (d / "traces" / f"{tid}-dual.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"kind": "header", "arm": "dual"}),
+                    json.dumps({
+                        "step": 1, "system": "s2",
+                        "cost": {"jev_calls_by_purpose": {"menu": 6, "verify": 1}},
+                        "routing_shadow": {"counterfactual_available": True, "would_skip": True, "protected_prev": False},
+                    }),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            if missing_trace and i == 0:
+                continue
+            skip_cbp = {"menu": 1} if (menu_on_skip and i == 0) else {}
+            rest_menu = 3 if (menu_on_skip and i == 0) else (3 if (step_mismatch and i == 0) else 4)
+            step1_cbp = (
+                {"menu": 3, "verify": 2}
+                if (purpose_swap and i == 0)
+                else {"menu": rest_menu, "verify": 1}
+            )
+            (d / "traces" / f"{tid}-routed.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"kind": "header", "arm": "dual_routed"}),
+                    json.dumps({
+                        "step": 1, "system": "s2", "decision": {"operation": {"choice": "click"}}, "menu": [{"id": 1}],
+                        "cost": {"jev_calls_by_purpose": step1_cbp},
+                        "routing": {"action": "consult", "protected_prev": False},
+                    }),
+                    json.dumps({
+                        "step": 2, "system": "s2", "decision": None, "menu": [],
+                        "cost": {"jev_calls_by_purpose": skip_cbp},
+                        "routing": {"action": "skip", "protected_prev": (protected_skip and i == 0)},
+                    }),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+        (d / "results.json").write_text(json.dumps(rows), encoding="utf-8")
+        return d
+
+    ok = evaluate_q20b([make_rep("r1"), make_rep("r2")])
+    assert ok["q20b_passed"] is True and ok["verdict"] == "ADOPT_CANDIDATE"
+    assert ok["guardrails"]["all_passed"] is True
+    assert ok["paired_dual_routed_vs_dual"]["menu_calls_per_task"]["mean"] == -2.0
+
+    bad_prot = evaluate_q20b([make_rep("p1", protected_skip=True), make_rep("p2")])
+    assert bad_prot["q20b_passed"] is False and bad_prot["guardrails"]["protected_skips"] == 1
+
+    bad_skip_call = evaluate_q20b([make_rep("m1", menu_on_skip=True), make_rep("m2")])
+    assert bad_skip_call["q20b_passed"] is False and bad_skip_call["guardrails"]["routed_step_s1_violations"] == 1
+
+    bad_rec = evaluate_q20b([make_rep("s1", step_mismatch=True), make_rep("s2")])
+    assert bad_rec["q20b_passed"] is False and bad_rec["guardrails"]["step_reconcile_mismatches"] == 1
+
+    bad_swap = evaluate_q20b([make_rep("sw1", purpose_swap=True), make_rep("sw2")])
+    assert bad_swap["q20b_passed"] is False and bad_swap["guardrails"]["step_reconcile_mismatches"] == 1
+
+    bad_missing = evaluate_q20b([make_rep("ms1", missing_trace=True), make_rep("ms2")])
+    assert bad_missing["q20b_passed"] is False and bad_missing["verdict"] == "UNVERIFIABLE_MISSING_TRACES"
+
+    bad_dup = evaluate_q20b([make_rep("dp1", duplicate_row=True), make_rep("dp2")])
+    assert bad_dup["q20b_passed"] is False and bad_dup["guardrails"]["duplicate_rows"] == 1
+
+    bad_mcnemar = evaluate_q20b([make_rep("f1", routed_fail_count=2), make_rep("f2", routed_fail_count=2)])
+    assert bad_mcnemar["q20b_passed"] is False and bad_mcnemar["guardrails"]["mcnemar_net_loss"] == 4
+
+
+def test_write_trace_joins_on_metadata_step_number_and_preserves_unmatched_steps(tmp_path: Path):
+    from types import SimpleNamespace
+
+    from evals.runner import _write_trace
+    from evals.tasks.schema import Task
+
+    task = Task(
+        id="t",
+        task="Open the target page",
+        start_url="https://x.example/",
+        tags=("navigate",),
+        requirements=("Target page opened",),
+        predicate={"kind": "url_contains", "value": "x"},
+    )
+    h2 = SimpleNamespace(
+        metadata=SimpleNamespace(step_number=2, step_start_time=1.0, step_end_time=2.0),
+        model_output=SimpleNamespace(action=[], memory="step 2"),
+        state=SimpleNamespace(url="https://x.example/2"),
+        result=[],
+    )
+    counter = SimpleNamespace(
+        by_step={
+            1: {"calls_by_purpose": {"menu": 1}, "est_cost_usd": 0.0005},
+            2: {"calls_by_purpose": {"menu": 1, "verify": 1}, "est_cost_usd": 0.0006},
+        }
+    )
+    agent = SimpleNamespace(
+        step_systems={1: "s2", 2: "s2"},
+        s1_records={},
+        receipts={},
+        s2_verifications=[],
+        s1_policy=SimpleNamespace(jev_counter=counter),
+    )
+    trace_path = tmp_path / "trace.jsonl"
+    _write_trace(trace_path, "r1", task, "dual", agent, SimpleNamespace(history=[h2]), "claude-haiku-5-5")
+    records = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()[1:]]
+    by_step = {r["step"]: r for r in records}
+    assert by_step[2]["cost"]["jev_calls_by_purpose"] == {"menu": 1, "verify": 1}
+    assert by_step[1]["cost"]["jev_calls_by_purpose"] == {"menu": 1}
+    assert by_step[1]["result_error"] == "unmatched_history_step"

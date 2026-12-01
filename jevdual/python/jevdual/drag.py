@@ -304,14 +304,20 @@ def play_drag(
 
     def release(at: tuple[float, float]) -> None:
         nonlocal released, tries
+        pending_interrupt: BaseException | None = None
         while not released and tries < 2:
-            tries += 1
             if last_drag is not None:
-                result.release_after_last_post_s = clock.now() - last_drag
+                try:
+                    result.release_after_last_post_s = clock.now() - last_drag
+                except BaseException:  # noqa: BLE001 - clock telemetry must never block release
+                    result.release_after_last_post_s = None
+            tries += 1
             try:
                 poster.up(*at)
-            except Exception as exc:
+            except BaseException as exc:
                 result.release_error = type(exc).__name__
+                if not isinstance(exc, Exception) and pending_interrupt is None:
+                    pending_interrupt = exc
                 if tries >= 2:
                     raise ButtonMayBeDown(
                         f"the release at {at[0]:.1f},{at[1]:.1f} could not be posted ({type(exc).__name__}, "
@@ -320,6 +326,8 @@ def play_drag(
             released = True
             result.released_at = at
             result.release_posted = True
+        if pending_interrupt is not None:
+            raise pending_interrupt
 
     def check() -> None:
         _check_pointer(poster, last, tolerance, cancelled)

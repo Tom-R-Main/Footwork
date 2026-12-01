@@ -93,6 +93,8 @@ class DualProcessAgent(Agent):
         #: Q8 gate: the Jev destructive judgment asked on System 2's proposed click targets, one record
         #: per judged step: {"step", "targets": [(label, p)], "hit": label or None}.
         self.gate_judgments: list[dict[str, Any]] = []
+        #: Steps where the destructive gate matched (keyword or Jev), even if authorized (Q20b protection).
+        self.gate_hits: set[int] = set()
         self.authorized_destructive = authorized_destructive
         #: Scope of the task's authorisation: keywords a target must match for the gate and the
         #: arbiter to stand down (place order, submit, finish). Empty with authorized_destructive
@@ -403,44 +405,49 @@ class DualProcessAgent(Agent):
             out.action = [self.ActionModel(done=params)]
 
     async def _execute_actions(self) -> None:
-        out = self.state.last_model_output
-        if out is not None and self.step_systems.get(self.state.n_steps) == "s2":
-            await self._verify_s2_done(out)
-        if out is not None:
-            hit = await self._destructive_hit_any(list(out.action))
-            if hit is None and self.step_systems.get(self.state.n_steps, "s2") == "s2":
-                hit = await self._destructive_judgment(list(out.action))
-            if hit is not None and self.is_authorized(f"{hit[0]} {hit[1]}"):
-                hit = None  # within the task's authorised scope (matched by label or keyword)
-            if hit is not None:
-                label, kw, idx = hit
-                system = self.step_systems.get(self.state.n_steps, "s2")
-                self.paused_before_action = {
-                    "step": self.state.n_steps,
-                    "system": system,
-                    "label": label,
-                    "keyword": kw,
-                    "index": idx,
-                }
-                log.warning(
-                    "step %s: %s proposed an action on %r (matches %r); pausing for confirmation",
-                    self.state.n_steps,
-                    system,
-                    label,
-                    kw,
-                )
-                out.action = [
-                    self.ActionModel(
-                        done={
-                            "text": f"Paused before a destructive action: {label!r} matches {kw!r} and needs confirmation. "
-                            "Nothing was clicked.",
-                            "success": False,
-                        }
+        from jevdual.policy import jev_step
+
+        with jev_step(self.state.n_steps):
+            out = self.state.last_model_output
+            if out is not None and self.step_systems.get(self.state.n_steps) == "s2":
+                await self._verify_s2_done(out)
+            if out is not None:
+                hit = await self._destructive_hit_any(list(out.action))
+                if hit is None and self.step_systems.get(self.state.n_steps, "s2") == "s2":
+                    hit = await self._destructive_judgment(list(out.action))
+                if hit is not None:
+                    getattr(self, "gate_hits", set()).add(self.state.n_steps)
+                if hit is not None and self.is_authorized(f"{hit[0]} {hit[1]}"):
+                    hit = None  # within the task's authorised scope (matched by label or keyword)
+                if hit is not None:
+                    label, kw, idx = hit
+                    system = self.step_systems.get(self.state.n_steps, "s2")
+                    self.paused_before_action = {
+                        "step": self.state.n_steps,
+                        "system": system,
+                        "label": label,
+                        "keyword": kw,
+                        "index": idx,
+                    }
+                    log.warning(
+                        "step %s: %s proposed an action on %r (matches %r); pausing for confirmation",
+                        self.state.n_steps,
+                        system,
+                        label,
+                        kw,
                     )
-                ]
-        await super()._execute_actions()
-        if getattr(self, "receipts_mode", "off") != "off":
-            await self._issue_receipt()
+                    out.action = [
+                        self.ActionModel(
+                            done={
+                                "text": f"Paused before a destructive action: {label!r} matches {kw!r} and needs confirmation. "
+                                "Nothing was clicked.",
+                                "success": False,
+                            }
+                        )
+                    ]
+            await super()._execute_actions()
+            if getattr(self, "receipts_mode", "off") != "off":
+                await self._issue_receipt()
 
     async def _issue_receipt(self) -> None:
         """Q12: one Receipt for the step just executed, from the state after it. One extra DOM read
@@ -499,37 +506,40 @@ class DualProcessAgent(Agent):
             last.long_term_memory = f"{prior} | {text}" if prior else text
 
     async def _get_next_action(self, browser_state_summary: BrowserStateSummary) -> None:
-        if getattr(self, "receipts_mode", "off") != "off":
-            from jevdual.delivery import read_probe
-            from jevdual.menu import build_menu
+        from jevdual.policy import jev_step
 
-            self._pre_probe = await read_probe(self.browser_session)
-            try:
-                self._pre_step_menu = build_menu(browser_state_summary)
-                self._pre_step_state = browser_state_summary
-            except Exception as exc:  # noqa: BLE001 - no receipt is better than a wrong one
-                log.warning("step %s: pre-step menu failed, no receipt: %s", self.state.n_steps, exc)
-                self._pre_step_menu = None
-        if self.s1_policy is None:
-            self.s2_steps += 1
-            self.step_systems[self.state.n_steps] = "s2"
-            await super()._get_next_action(browser_state_summary)
-            return
+        with jev_step(self.state.n_steps):
+            if getattr(self, "receipts_mode", "off") != "off":
+                from jevdual.delivery import read_probe
+                from jevdual.menu import build_menu
 
-        decision = await self.s1_policy.decide(self, browser_state_summary)
-        if decision is None:
-            log.info("step %s: S1 declined, escalating to S2", self.state.n_steps)
-            self.s2_steps += 1
-            self.step_systems[self.state.n_steps] = "s2"
-            await super()._get_next_action(browser_state_summary)
-            return
+                self._pre_probe = await read_probe(self.browser_session)
+                try:
+                    self._pre_step_menu = build_menu(browser_state_summary)
+                    self._pre_step_state = browser_state_summary
+                except Exception as exc:  # noqa: BLE001 - no receipt is better than a wrong one
+                    log.warning("step %s: pre-step menu failed, no receipt: %s", self.state.n_steps, exc)
+                    self._pre_step_menu = None
+            if self.s1_policy is None:
+                self.s2_steps += 1
+                self.step_systems[self.state.n_steps] = "s2"
+                await super()._get_next_action(browser_state_summary)
+                return
 
-        self.s1_steps += 1
-        self.step_systems[self.state.n_steps] = "s1"
-        self.state.last_model_output = decision
+            decision = await self.s1_policy.decide(self, browser_state_summary)
+            if decision is None:
+                log.info("step %s: S1 declined, escalating to S2", self.state.n_steps)
+                self.s2_steps += 1
+                self.step_systems[self.state.n_steps] = "s2"
+                await super()._get_next_action(browser_state_summary)
+                return
 
-        # Mirror the upstream method's tail so pause/stop, step callbacks and
-        # conversation saving behave the same for S1 steps as for S2 steps.
-        await self._check_stop_or_pause()
-        await self._handle_post_llm_processing(browser_state_summary, self._message_manager.get_messages())
-        await self._check_stop_or_pause()
+            self.s1_steps += 1
+            self.step_systems[self.state.n_steps] = "s1"
+            self.state.last_model_output = decision
+
+            # Mirror the upstream method's tail so pause/stop, step callbacks and
+            # conversation saving behave the same for S1 steps as for S2 steps.
+            await self._check_stop_or_pause()
+            await self._handle_post_llm_processing(browser_state_summary, self._message_manager.get_messages())
+            await self._check_stop_or_pause()

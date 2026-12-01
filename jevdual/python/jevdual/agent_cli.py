@@ -33,6 +33,7 @@ LEGACY = (
     "snapshot-file",
     "status",
     "drag-points",
+    "llm",
 )
 SESSION = {
     "look",

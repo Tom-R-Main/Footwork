@@ -1,14 +1,16 @@
 """Key loading for the eval rig.
 
-Keys are materialized from the Sift vault into 0400 files under
-``~/.config/jevdual`` (outside any git worktree). ``load_keys`` exports them as
-environment variables when the variables are not already set, and never logs
-or returns the values.
+Keys are materialized into 0400/0600 files under ``~/.config/jevdual`` (outside any git worktree).
+``load_keys`` exports them as environment variables when the variables are not already set, and
+never logs or returns the values.
 
-Files and the variables they feed:
-  TYPESAFE_API_KEY     -> TYPESAFE_API_KEY   (System 1: Jev)
-  META_MODEL_API_KEY   -> MODEL_API_KEY      (System 2: Meta Model API, Muse Spark)
-  OPENAI_API_KEY       -> OPENAI_API_KEY     (optional text helper)
+Files and the variables they feed (parity with DemoGeek BYOK providers):
+  TYPESAFE_API_KEY     -> TYPESAFE_API_KEY   (System 1: Jev / verifier)
+  ANTHROPIC_API_KEY    -> ANTHROPIC_API_KEY  (System 2: Anthropic, default claude-haiku-5-5)
+  OPENAI_API_KEY       -> OPENAI_API_KEY     (System 2: OpenAI / optional text helper)
+  OPENROUTER_API_KEY   -> OPENROUTER_API_KEY (System 2: OpenRouter)
+  GEMINI_API_KEY       -> GEMINI_API_KEY     (System 2: Google Gemini)
+  META_MODEL_API_KEY   -> MODEL_API_KEY      (System 2: legacy Meta Model API, Muse Spark)
 """
 
 from __future__ import annotations
@@ -19,12 +21,16 @@ from pathlib import Path
 KEY_DIR = Path(os.environ.get("JEVDUAL_KEY_DIR", Path.home() / ".config" / "jevdual"))
 FILES = {
     "TYPESAFE_API_KEY": "TYPESAFE_API_KEY",
-    "META_MODEL_API_KEY": "MODEL_API_KEY",
+    "ANTHROPIC_API_KEY": "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY": "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY": "OPENROUTER_API_KEY",
+    "GEMINI_API_KEY": "GEMINI_API_KEY",
+    "META_MODEL_API_KEY": "MODEL_API_KEY",
 }
 
 META_BASE_URL = "https://api.meta.ai/v1"
 MUSE_CONTRIBUTOR = "muse-spark-1.3-contributor"
+DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
 
 
 def load_keys() -> dict[str, bool]:

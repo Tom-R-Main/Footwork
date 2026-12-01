@@ -71,6 +71,7 @@ class Timings(BaseModel):
 
 class Cost(BaseModel):
     jev_usd: float = 0.0
+    jev_calls_by_purpose: dict[str, int] = Field(default_factory=dict)
     llm_usd: float = 0.0
     llm_input_tokens: int = 0
     llm_output_tokens: int = 0
@@ -102,6 +103,10 @@ class StepRecord(BaseModel):
     verify: dict[str, Any] | None = None
     #: advisory page diagnosis attached to a blocked/stalled S1 handback (jevdual.blockers), when enabled
     diagnosis: dict[str, Any] | None = None
+    #: read-only shadow routing telemetry (never alters active decisions)
+    routing_shadow: dict[str, Any] | None = None
+    #: Q20b active/shadow routing record (action, anchor_step, chain, probe, protect_reason)
+    routing: dict[str, Any] | None = None
     timings: Timings = Field(default_factory=Timings)
     cost: Cost = Field(default_factory=Cost)
     ts: float = Field(default_factory=time.time)
@@ -116,6 +121,7 @@ class RunHeader(BaseModel):
         "stock",
         "s1_only",
         "dual",
+        "dual_routed",
         "guarded",
         "guarded_declared",
         "guarded_legible",

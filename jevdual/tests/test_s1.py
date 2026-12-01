@@ -324,6 +324,60 @@ def test_guard_only_never_decides_but_carries_the_verifier():
     assert g.verifier is v
 
 
+def test_shadow_routing_logs_without_changing_baseline_and_excludes_protected():
+    """CT3: Shadow telemetry records prev_s2_same_url predictions and redacted pre-step URL
+    with 100% baseline parity, never flags protected handbacks, and marks counterfactuals
+    unavailable when baseline s2_control already skips."""
+    from jevdual.s1 import S1Record, Verdict
+    from jevdual.secrets import SecretStore
+
+    state, _ = _fresh_state_and_link()
+    secret_url = "http://s/page?tok=topsecret999"
+    state = replace_url(state, secret_url)
+    store = SecretStore({"TOK": "topsecret999"})
+
+    # Case 1: consecutive non-protected S2 escalation on same URL -> shadow would_skip=True, baseline still consults S1
+    redacted_url = "http://s/page?tok=[REDACTED:TOK]"
+    agent = FakeAgent(state)
+    agent.s1_records = {
+        1: S1Record(step=1, decision=None, verdict=Verdict("escalate", "stuck: 0.9"), url=redacted_url),
+    }
+    s1 = JevS1(_RaisingPolicy(), arbiter=AlwaysAct(), escalation_streak=3, secrets=store)
+    agent.state.n_steps = 2
+    with pytest.raises(AssertionError, match="must not be consulted"):
+        asyncio.run(s1.decide(agent, state))
+    rec2 = agent.s1_records[2]
+    assert "topsecret999" not in (rec2.url or "") and "[REDACTED:TOK]" in (rec2.url or "")
+    assert rec2.routing_shadow is not None
+    assert rec2.routing_shadow["would_skip"] is True
+    assert rec2.routing_shadow["counterfactual_available"] is True
+    assert rec2.routing_shadow["protected_prev"] is False
+
+    # Case 2: previous step was destructive confirm/escalate -> shadow never skips
+    agent2 = FakeAgent(state)
+    agent2.s1_records = {
+        1: S1Record(step=1, decision=None, verdict=Verdict("confirm", "destructive: Delete"), url=redacted_url),
+    }
+    agent2.state.n_steps = 2
+    with pytest.raises(AssertionError, match="must not be consulted"):
+        asyncio.run(s1.decide(agent2, state))
+    assert agent2.s1_records[2].routing_shadow["protected_prev"] is True
+    assert agent2.s1_records[2].routing_shadow["would_skip"] is False
+
+    # Case 3: baseline s2_control already skips -> counterfactual_available=False, would_skip=False
+    agent3 = FakeAgent(state)
+    agent3.s1_records = {
+        i: S1Record(step=i, decision=None, verdict=Verdict("escalate", "stuck: 0.9"), url=redacted_url)
+        for i in (1, 2, 3)
+    }
+    agent3.state.n_steps = 4
+    assert asyncio.run(s1.decide(agent3, state)) is None
+    sh4 = agent3.s1_records[4].routing_shadow
+    assert sh4["baseline_skip_reason"] is not None
+    assert sh4["counterfactual_available"] is False
+    assert sh4["would_skip"] is False
+
+
 # ---- bounded delegation (Q9) -----------------------------------------------------------------
 
 
@@ -787,3 +841,135 @@ def test_a_cancelled_diagnosis_still_closes_the_escalated_delegation():
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(s1.decide(agent, state))
     assert agent.delegation is None and agent.delegations[0].status == "blocked"
+
+
+def test_active_routing_chains_up_to_max_chain_breaks_on_url_change_and_never_compounds_s2_control():
+    from jevdual.s1 import RoutingPolicy
+
+    class CountingPolicy(FakePolicy):
+        def __init__(self, decision):
+            super().__init__(decision)
+            self.calls = 0
+
+        async def decide(self, menu, ctx):
+            self.calls += 1
+            return await super().decide(menu, ctx)
+
+    class AlwaysEscalate:
+        def judge(self, decision, menu, ctx, agent):
+            return Verdict("escalate", "operation_confidence: low")
+
+    state, idx = _fresh_state_and_link()
+    agent = FakeAgent(state)
+    pol = CountingPolicy(_decision("click", idx))
+    s1 = JevS1(
+        pol,
+        arbiter=AlwaysEscalate(),
+        routing=RoutingPolicy(active=True, max_chain=3, probe_mod=0, seed=22, task_key="t1"),
+    )
+
+    # Step 1: consults Jev -> escalates (anchor step 1)
+    agent.state.n_steps = 1
+    assert asyncio.run(s1.decide(agent, state)) is None
+    assert pol.calls == 1 and agent.s1_records[1].routing["action"] == "consult"
+
+    # Steps 2, 3, 4 on same URL: routed skips chain 1/3, 2/3, 3/3 (zero Jev calls)
+    for step, expected_chain in ((2, 1), (3, 2), (4, 3)):
+        agent.state.n_steps = step
+        assert asyncio.run(s1.decide(agent, state)) is None
+        r = agent.s1_records[step].routing
+        assert r["action"] == "skip" and r["chain"] == expected_chain and r["anchor_step"] == 1
+        assert agent.s1_records[step].menu == ()
+    assert pol.calls == 1
+
+    # Step 5 on same URL: chain cap reached (3/3), MUST consult Jev (and NOT trigger s2_control)
+    agent.state.n_steps = 5
+    assert asyncio.run(s1.decide(agent, state)) is None
+    assert pol.calls == 2
+    assert agent.s1_records[5].routing["action"] == "consult"
+    assert not agent.s1_records[5].verdict.reason.startswith("s2_control")
+
+    # Step 6 on a NEW URL: breaks chain immediately and consults Jev
+    state2, _ = _fresh_state_and_link()
+    state2.url = "https://other.example/page"
+    agent.browser_session._cached_browser_state_summary = state2
+    agent.state.n_steps = 6
+    assert asyncio.run(s1.decide(agent, state2)) is None
+    assert pol.calls == 3 and agent.s1_records[6].routing["action"] == "consult"
+
+
+def test_active_routing_protects_gate_hits_and_supports_deterministic_probes():
+    from jevdual.s1 import RoutingPolicy
+
+    class AlwaysEscalate:
+        def judge(self, decision, menu, ctx, agent):
+            return Verdict("escalate", "operation_confidence: low")
+
+    state, idx = _fresh_state_and_link()
+    agent = FakeAgent(state)
+    pol = FakePolicy(_decision("click", idx))
+    # Find a step where probe_mod=5 triggers a probe vs a skip deterministically
+    rp = RoutingPolicy(active=True, max_chain=3, probe_mod=5, seed=22, task_key="probe-task")
+    probe_steps = [s for s in range(2, 30) if rp.is_probe(s)]
+    skip_steps = [s for s in range(2, 30) if not rp.is_probe(s)]
+    assert probe_steps and skip_steps
+
+    # Authorized gate hit on previous step MUST block skipping (protect_reason == "gate")
+    s1 = JevS1(pol, arbiter=AlwaysEscalate(), routing=RoutingPolicy(active=True, max_chain=3, probe_mod=0))
+    agent.state.n_steps = 1
+    asyncio.run(s1.decide(agent, state))
+    agent.gate_hits = {1}
+    agent.state.n_steps = 2
+    asyncio.run(s1.decide(agent, state))
+    r2 = agent.s1_records[2].routing
+    assert r2["action"] == "consult" and r2["protected_prev"] is True and r2["protect_reason"] == "gate"
+
+    # Probe step calls Jev even when eligible to skip
+    probe_step = probe_steps[0]
+    agent2 = FakeAgent(state)
+    s1_probe = JevS1(pol, arbiter=AlwaysEscalate(), routing=rp)
+    agent2.state.n_steps = probe_step - 1
+    asyncio.run(s1_probe.decide(agent2, state))
+    agent2.state.n_steps = probe_step
+    asyncio.run(s1_probe.decide(agent2, state))
+    rp_rec = agent2.s1_records[probe_step]
+    assert rp_rec.routing["action"] == "probe" and rp_rec.routing["probe"] is True
+    assert rp_rec.decision is not None  # Jev was actually consulted
+
+
+def test_active_routing_v2_never_chains_after_failed_s2_step():
+    from types import SimpleNamespace
+
+    from jevdual.s1 import RoutingPolicy
+
+    class AlwaysEscalate:
+        def judge(self, decision, menu, ctx, agent):
+            return Verdict("escalate", "target_confidence: low")
+
+    state, idx = _fresh_state_and_link()
+    agent = FakeAgent(state)
+    pol = FakePolicy(_decision("click", idx))
+    s1 = JevS1(pol, arbiter=AlwaysEscalate(), routing=RoutingPolicy(active=True, max_chain=3, probe_mod=0))
+
+    # Step 1 consults and escalates; then S2 fails validation (consecutive_failures == 1)
+    agent.state.n_steps = 1
+    asyncio.run(s1.decide(agent, state))
+    agent.state.consecutive_failures = 1
+    agent.state.n_steps = 2
+    asyncio.run(s1.decide(agent, state))
+    r2 = agent.s1_records[2].routing
+    assert r2["action"] == "consult" and r2["protected_prev"] is True and r2["protect_reason"] == "s2_failed"
+
+    # Even if consecutive_failures resets, an action error in the last history item blocks skipping
+    agent.state.consecutive_failures = 0
+    agent.history.history = [
+        SimpleNamespace(
+            metadata=SimpleNamespace(step_number=2),
+            model_output=SimpleNamespace(action=[], memory=""),
+            result=[SimpleNamespace(error="validation error for AgentOutput")],
+        )
+    ]
+    agent.state.n_steps = 3
+    asyncio.run(s1.decide(agent, state))
+    r3 = agent.s1_records[3].routing
+    assert r3["action"] == "consult" and r3["protected_prev"] is True and r3["protect_reason"] == "s2_failed"

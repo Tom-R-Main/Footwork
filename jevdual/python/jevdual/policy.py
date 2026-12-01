@@ -20,6 +20,9 @@ import json
 import logging
 import math
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -49,6 +52,39 @@ from jevdual.menu import (
 from jevdual.trace import DecisionRecord, JevHead
 
 log = logging.getLogger("jevdual.policy")
+
+_JEV_PURPOSE: ContextVar[str] = ContextVar("jevdual_jev_purpose", default="other")
+_JEV_STEP: ContextVar[int | None] = ContextVar("jevdual_jev_step", default=None)
+
+
+def current_jev_purpose() -> str:
+    """The semantic purpose tag of the active Jev call (menu, menu_target, guard, verify, ...)."""
+    return _JEV_PURPOSE.get()
+
+
+@contextmanager
+def jev_purpose(name: str) -> Iterator[None]:
+    """Tag all Jev calls made within this block for purpose-level telemetry."""
+    token = _JEV_PURPOSE.set(name)
+    try:
+        yield
+    finally:
+        _JEV_PURPOSE.reset(token)
+
+
+def current_jev_step() -> int | None:
+    """The 1-based agent step number for the active Jev call, when inside an agent step."""
+    return _JEV_STEP.get()
+
+
+@contextmanager
+def jev_step(step: int | None) -> Iterator[None]:
+    """Tag all Jev calls made within this block with the owning agent step number."""
+    token = _JEV_STEP.set(step)
+    try:
+        yield
+    finally:
+        _JEV_STEP.reset(token)
 
 #: Pinned, not the ``jev-latest`` alias: every arbiter threshold is tuned against one version.
 JEV_MODEL = "jev-1.13.0"
@@ -302,14 +338,15 @@ class JevPolicy:
     # ---- calling and consuming ------------------------------------------------------------
 
     async def _call(
-        self, state: dict[str, Any], questions: dict[str, Choice | Noul]
+        self, state: dict[str, Any], questions: dict[str, Choice | Noul], *, purpose: str = "menu"
     ) -> tuple[SystemOneResponse, float]:
         kwargs: dict[str, Any] = {"model": self.model}
         if self.retry is not None:
             kwargs["retry"] = self.retry
         started = time.perf_counter()
         try:
-            response = await self.client.system_one(state, questions, **kwargs)
+            with jev_purpose(purpose):
+                response = await self.client.system_one(state, questions, **kwargs)
         except TypeSafeRateLimitError as exc:
             raise PolicyError(f"rate limited: {exc}", retryable=True) from exc
         except (TypeSafeAPITimeoutError, TypeSafeAPIConnectionError) as exc:
@@ -342,8 +379,9 @@ class JevPolicy:
 
     async def _decide_once(self, request: Request, ctx: StepContext) -> Decision:
         last_error: str | None = None
+        purpose = "delegate_menu" if ctx.subgoal else "menu"
         for attempt in (1, 2):
-            response, latency = await self._call(request.state, request.questions)
+            response, latency = await self._call(request.state, request.questions, purpose=purpose)
             try:
                 return self._consume(request, response, latency)
             except _InvalidAnswer as exc:
@@ -362,8 +400,9 @@ class JevPolicy:
         key = f"{operation}_target"
         questions: dict[str, Choice | Noul] = {key: self._target_question(ctx, operation, cands)}
         last_error: str | None = None
+        purpose = "delegate_target" if ctx.subgoal else "menu_target"
         for _ in (1, 2):
-            response, latency = await self._call(state, questions)
+            response, latency = await self._call(state, questions, purpose=purpose)
             try:
                 answer = _validate_choice(response.choices.get(key), {str(c.id) for c in cands}, key)
             except _InvalidAnswer as exc:

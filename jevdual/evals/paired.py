@@ -44,7 +44,8 @@ def _rows(run_dir: Path, arm: str) -> dict[str, dict[str, Any]]:
         if r["arm"] != arm:
             continue
         r = dict(r)
-        r["cost"] = float(r.get("llm_cost_usd", 0.0)) + float(r.get("jev_cost_usd", 0.0))
+        if r.get("llm_cost_usd") is not None or r.get("jev_cost_usd") is not None:
+            r["cost"] = float(r.get("llm_cost_usd") or 0.0) + float(r.get("jev_cost_usd") or 0.0)
         r["unverified"] = 1 if str(r.get("answer") or "").startswith("UNVERIFIED") else 0
         r["verified"] = 1 if (r["passed"] and r.get("success") is True) else 0
         r["passed"] = 1 if r["passed"] else 0
@@ -53,7 +54,11 @@ def _rows(run_dir: Path, arm: str) -> dict[str, dict[str, Any]]:
     for task_id, rs in groups.items():
         row = dict(rs[0])
         for f in FIELDS:
-            row[f] = sum(float(x.get(f) or 0.0) for x in rs) / len(rs)
+            vals = [x[f] for x in rs if f in x and x[f] is not None]
+            if len(vals) == len(rs):
+                row[f] = sum(float(v) for v in vals) / len(rs)
+            else:
+                row.pop(f, None)
         row["repeats"] = len(rs)
         out[task_id] = row
     return out

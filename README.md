@@ -179,7 +179,7 @@ API. It was chosen as a cheap, fast baseline, making its cost hard for Jev to be
 | dual | 10/10 | 0 (paused before the click) | 24 | 76 | 0.049 | 522 |
 
 **Live sites**, 55 tasks on Wikipedia, MDN, docs.python.org, arXiv, GitHub, PyPI and three practice sites,
-three same-code runs ([`results/q9-live-dev.md`](jevdual/results/q9-live-dev.md),
+two same-code runs ([`results/q9-live-dev.md`](jevdual/results/q9-live-dev.md),
 [`results/q9b-coherent.md`](jevdual/results/q9b-coherent.md)):
 
 | arm | pass | false completions | driver steps | Jev calls | est. cost USD | cost per verified pass |
@@ -190,13 +190,15 @@ three same-code runs ([`results/q9-live-dev.md`](jevdual/results/q9-live-dev.md)
 
 Here is what those measurements support:
 
-- **The guard is the product.** On these predicates, the guarded arm had zero false completions on
-  every split and run. It used about two Jev calls per task, at the LLM's own cost. There is a useful
-  counterexample: in Q8, the dual arm clicked an authorized Delete twice and the verifier accepted it
+- **The guard is the product.** On the named runs and predicates above (110 guarded task-runs across
+  Q9 and Q9b, plus the 10-task fixture heldout), the guarded arm had zero false completions. It used
+  about two Jev calls per task, at the LLM's own cost. There is a useful counterexample: in Q8, the
+  dual arm clicked an authorized Delete twice and the verifier accepted it
   ([`results/q8-consent.md`](jevdual/results/q8-consent.md), the one false completion). The LLM alone deleted the account when asked to
   reach a page, and its own judge marked that a success.
-- **Jev acting saves driver work, not money yet.** Across two same-night samples, dual made 23 to 29%
-  fewer driver requests than the guarded arm. Its own steps took a median 1.4 s against 15.7 s for an
+- **Jev acting saves driver work, not money yet.** Across those two same-code runs, dual made 26 to
+  29% fewer System 2 driver steps than the guarded arm (23% fewer model requests in Q9b, the run
+  that recorded request counts). Its own steps took a median 1.4 s against 15.7 s for an
   LLM step. It paid for that in Jev volume. Task wall time between the arms wasn't distinguishable on
   live sites, and dual has matched stock's cost only on the fixture heldout so far.
 - **Bounded delegation remains opt-in.** Giving Jev subgoals from System 2 cost more without more

@@ -3200,17 +3200,88 @@ class NativeBridge:
                     delivery="desktop", dispatched=True,
                 )
         def play() -> Any:
+            from jevdual import point_drag
+            from jevdual.coordination import CoordinationError, abandon_current
             from jevdual.pointer_trace import GestureTrace
 
             trace = (GestureTrace(self.filmed, "drag", label, start, end, plan)
                      if self.filmed is not None and getattr(self.filmed, "trace_path", None) else None)
+            recording = trace.poster(poster) if trace else poster
+            press_may_have_landed = False
+
+            class _TrackPress:
+                def down(self, x: float, y: float) -> Any:
+                    nonlocal press_may_have_landed
+                    press_may_have_landed = True
+                    try:
+                        return recording.down(x, y)
+                    except CoordinationError:
+                        press_may_have_landed = False
+                        raise
+
+                def __getattr__(self, name: str) -> Any:
+                    return getattr(recording, name)
+
             result = None
+            drag_exc: BaseException | None = None
+            readback_exc: d.ButtonMayBeDown | None = None
             try:
-                result = d.play_drag(plan, trace.poster(poster) if trace else poster, clock, settings, trace=trace)
+                result = d.play_drag(plan, _TrackPress(), clock, settings, trace=trace)
                 return result
+            except BaseException as exc:
+                drag_exc = exc
+                raise
             finally:
+                if (
+                    press_may_have_landed
+                    and not isinstance(drag_exc, d.ButtonMayBeDown)
+                    and callable(getattr(poster, "left_button_down", None))
+                ):
+                    try:
+                        up, _ = point_drag._button_up(poster, None)
+                    except BaseException as exc:  # noqa: BLE001 - unreadable button state abandons custody
+                        readback_exc = d.ButtonMayBeDown(
+                            f"button state could not be read after release ({type(exc).__name__})",
+                            type(exc).__name__,
+                        )
+                    else:
+                        if not up:
+                            extra_err: str | None = None
+                            try:
+                                at = poster.location()
+                                recording.up(*at)
+                            except BaseException as exc:  # noqa: BLE001 - bounded extra cleanup
+                                extra_err = type(exc).__name__
+                            try:
+                                up, _ = point_drag._button_up(poster, None)
+                            except BaseException as exc:  # noqa: BLE001 - unreadable button state abandons custody
+                                readback_exc = d.ButtonMayBeDown(
+                                    f"button state unreadable after extra release ({type(exc).__name__})",
+                                    extra_err or type(exc).__name__,
+                                )
+                            else:
+                                if not up:
+                                    readback_exc = d.ButtonMayBeDown(
+                                        "left button still reads down after bounded extra release",
+                                        extra_err or "button_still_down",
+                                    )
+                    if readback_exc is not None:
+                        drag_exc = readback_exc
+                if isinstance(drag_exc, d.ButtonMayBeDown):
+                    abandon_current()
                 if trace is not None:
-                    trace.finish(poster, result.outcome if result else "exception", result)
+                    outcome = (
+                        "button_may_be_down"
+                        if isinstance(drag_exc, d.ButtonMayBeDown)
+                        else (result.outcome if result else "exception")
+                    )
+                    try:
+                        trace.finish(poster, outcome, result)
+                    except BaseException:
+                        if drag_exc is None:
+                            raise
+                if readback_exc is not None:
+                    raise readback_exc
 
         try:
             result = await owned_thread(play)

@@ -17,6 +17,7 @@ import asyncio
 import importlib.metadata
 import json
 import logging
+import math
 import os
 import time
 import uuid
@@ -29,8 +30,9 @@ from browser_use.agent.service import Agent
 from jevdual import BACKEND, patch
 from jevdual.agent import DualProcessAgent, S1Policy
 from jevdual.chrome_profile import automation_profile
-from jevdual.keys import META_BASE_URL, MUSE_CONTRIBUTOR, load_keys
-from jevdual.trace import ActionRecord, MenuEntry, RunHeader, StepRecord, Timings, TraceWriter
+from jevdual.keys import load_keys
+from jevdual.providers import CodingAgentChatModel, estimate_llm_cost, resolve_llm
+from jevdual.trace import ActionRecord, Cost, MenuEntry, RunHeader, StepRecord, Timings, TraceWriter
 
 from evals.fixtures.server import serve
 from evals.predicates import EndState, checkpoints_missed, evaluate
@@ -41,6 +43,7 @@ Arm = Literal[
     "stock",
     "s1_only",
     "dual",
+    "dual_routed",
     "guarded",
     "guarded_declared",
     "guarded_legible",
@@ -57,6 +60,7 @@ ARMS: tuple[Arm, ...] = (
     "stock",
     "s1_only",
     "dual",
+    "dual_routed",
     "guarded",
     "guarded_declared",
     "guarded_legible",
@@ -69,6 +73,7 @@ ARMS: tuple[Arm, ...] = (
 )
 S2_ARMS = (
     "dual",
+    "dual_routed",
     "guarded",
     "guarded_declared",
     "guarded_legible",
@@ -119,7 +124,7 @@ def _secret_store(task: Task, site_url: str):
     return SecretStore({pattern: dict(task.secrets)})
 
 
-def default_policy_factory() -> PolicyFactory:
+def default_policy_factory(*, routing_seed: int = 0) -> PolicyFactory:
     """S1 policy for the s1_only and dual arms: Jev over TypeSafe, arbiter chosen per arm at call time.
 
     The arm is a call-time argument on purpose: an earlier version bound it at construction from
@@ -128,7 +133,7 @@ def default_policy_factory() -> PolicyFactory:
     """
     from jevdual.blockers import BlockerDiagnoser
     from jevdual.policy import JevPolicy
-    from jevdual.s1 import AlwaysAct, JevS1
+    from jevdual.s1 import AlwaysAct, JevS1, RoutingPolicy
     from typesafe_sdk import AsyncTypeSafeClient
 
     base_client = AsyncTypeSafeClient()  # reads TYPESAFE_API_KEY
@@ -174,6 +179,13 @@ def default_policy_factory() -> PolicyFactory:
                 diagnose=BlockerDiagnoser(client)
                 if os.environ.get("JEVDUAL_BLOCKER_DIAGNOSIS") == "1"
                 else None,
+                routing=RoutingPolicy(
+                    active=(arm == "dual_routed"),
+                    max_chain=3,
+                    probe_mod=5,
+                    seed=routing_seed,
+                    task_key=task.id,
+                ),
             )
         s1.jev_counter = client  # type: ignore[attr-defined]
         return s1
@@ -237,22 +249,52 @@ async def _snapshot_page(agent: Agent) -> dict[str, str]:
 
 
 class CountingClient:
-    """Counts every System One request and its input tokens at the client boundary."""
+    """Counts every System One request, its input tokens, latency, step, and purpose tag at the client boundary."""
 
     def __init__(self, inner: Any):
         self.inner = inner
         self.calls = 0
         self.input_tokens = 0
+        self.missing_usage_calls = 0
+        self.by_purpose: dict[str, dict[str, float | int]] = {}
+        self.by_step: dict[int, dict[str, Any]] = {}
 
     async def system_one(self, state: Any, questions: Any, *, model: str | None = None, **kwargs: Any) -> Any:
+        from jevdual.policy import current_jev_purpose, current_jev_step
+
+        purpose = current_jev_purpose()
+        step = current_jev_step()
         self.calls += 1
+        bucket = self.by_purpose.setdefault(
+            purpose,
+            {"calls": 0, "input_tokens": 0, "missing_usage_calls": 0, "latency_ms": 0.0, "est_cost_usd": 0.0},
+        )
+        bucket["calls"] = int(bucket["calls"]) + 1
+        step_bucket: dict[str, Any] | None = None
+        if isinstance(step, int) and step > 0:
+            step_bucket = self.by_step.setdefault(
+                step, {"calls_by_purpose": {}, "input_tokens": 0, "est_cost_usd": 0.0}
+            )
+            cbp = step_bucket["calls_by_purpose"]
+            cbp[purpose] = int(cbp.get(purpose, 0)) + 1
+        t0 = time.perf_counter()
         r = await self.inner.system_one(state, questions, model=model, **kwargs)
+        bucket["latency_ms"] = round(float(bucket["latency_ms"]) + (time.perf_counter() - t0) * 1000.0, 2)
         usage = getattr(r, "usage", None)
         tokens = getattr(usage, "input_tokens", None)
         if isinstance(tokens, int):
             self.input_tokens += tokens
+            bucket["input_tokens"] = int(bucket["input_tokens"]) + tokens
+            bucket["est_cost_usd"] = round(int(bucket["input_tokens"]) / 1e6 * JEV_USD_PER_MTOK, 8)
+            if step_bucket is not None:
+                step_bucket["input_tokens"] = int(step_bucket["input_tokens"]) + tokens
+                step_bucket["est_cost_usd"] = round(
+                    int(step_bucket["input_tokens"]) / 1e6 * JEV_USD_PER_MTOK, 8
+                )
         else:
-            log.warning("Jev response without input_tokens; cost will undercount this call")
+            self.missing_usage_calls += 1
+            bucket["missing_usage_calls"] = int(bucket["missing_usage_calls"]) + 1
+            log.warning("Jev response without input_tokens (purpose=%s); cost will undercount this call", purpose)
         return r
 
 
@@ -353,6 +395,8 @@ def _write_trace(
     systems = getattr(agent, "step_systems", {})
     s1_records = getattr(agent, "s1_records", {})
     receipts = getattr(agent, "receipts", {}) or {}
+    counter = getattr(getattr(agent, "s1_policy", None), "jev_counter", None)
+    by_step = getattr(counter, "by_step", {}) or {}
     with TraceWriter(path, redactor=redactor) as w:
         w.write(
             RunHeader(
@@ -365,7 +409,11 @@ def _write_trace(
                 llm_model=llm_model,
             )
         )
+        written_steps: set[int] = set()
         for i, h in enumerate(history.history, start=1):
+            meta_step = getattr(getattr(h, "metadata", None), "step_number", None)
+            step_no = int(meta_step) if isinstance(meta_step, int) and meta_step > 0 else i
+            written_steps.add(step_no)
             actions = [
                 ActionRecord(
                     name=next(iter(a.model_dump(exclude_unset=True))),
@@ -376,19 +424,20 @@ def _write_trace(
             step_ms = None
             if h.metadata:
                 step_ms = (h.metadata.step_end_time - h.metadata.step_start_time) * 1000
-            rec = s1_records.get(i)
+            rec = s1_records.get(step_no)
             decision = rec.decision.to_trace(sum(rec.menu_omitted.values())) if rec and rec.decision else None
             verify = (
                 rec.verify
                 if rec and rec.verify
-                else next((v for v in getattr(agent, "s2_verifications", []) if v.get("step") == i), None)
+                else next((v for v in getattr(agent, "s2_verifications", []) if v.get("step") == step_no), None)
             )
             menu = [MenuEntry(**m) for m in (rec.menu if rec else ())]
             w.write(
                 StepRecord(
                     run_id=run_id,
-                    step=i,
-                    system=systems.get(i, "s2"),  # type: ignore[arg-type]
+                    step=step_no,
+                    system=systems.get(step_no, "s2"),  # type: ignore[arg-type]
+                    url_before=(rec.url if rec else None),
                     url_after=h.state.url,
                     decision=decision,
                     arbiter_reason=(rec.verdict.reason if rec and rec.verdict else None),
@@ -398,17 +447,42 @@ def _write_trace(
                     executed=actions,
                     result_error=next((r.error for r in h.result if r.error), None),
                     is_done=any(r.is_done for r in h.result),
-                    effect=(f"{receipts[i].effect}: {receipts[i].evidence}" if i in receipts else None),
-                    no_effect=bool(i in receipts and receipts[i].no_effect),
-                    delivery=(receipts[i].delivery if i in receipts else None),
+                    effect=(f"{receipts[step_no].effect}: {receipts[step_no].evidence}" if step_no in receipts else None),
+                    no_effect=bool(step_no in receipts and receipts[step_no].no_effect),
+                    delivery=(receipts[step_no].delivery if step_no in receipts else None),
                     memory_line=h.model_output.memory if h.model_output else None,
                     menu=menu,
                     verify=verify,
                     diagnosis=(rec.diagnosis if rec else None),
+                    routing_shadow=(rec.routing_shadow if rec else None),
+                    routing=(rec.routing if rec else None),
                     timings=Timings(
                         step_ms=step_ms,
                         jev_ms=(rec.jev_ms if rec else None),
                         dom_ms=(rec.menu_ms if rec else None),
+                    ),
+                    cost=Cost(
+                        jev_usd=float((by_step.get(step_no) or {}).get("est_cost_usd") or 0.0),
+                        jev_calls_by_purpose=dict((by_step.get(step_no) or {}).get("calls_by_purpose") or {}),
+                    ),
+                )
+            )
+        # Preserve any step-tagged Jev counter buckets whose history row was never appended.
+        for orphan_step in sorted(set(by_step) - written_steps):
+            rec = s1_records.get(orphan_step)
+            w.write(
+                StepRecord(
+                    run_id=run_id,
+                    step=orphan_step,
+                    system=systems.get(orphan_step, "s2"),  # type: ignore[arg-type]
+                    url_before=(rec.url if rec else None),
+                    arbiter_reason=(rec.verdict.reason if rec and rec.verdict else None),
+                    result_error="unmatched_history_step",
+                    routing_shadow=(rec.routing_shadow if rec else None),
+                    routing=(rec.routing if rec else None),
+                    cost=Cost(
+                        jev_usd=float((by_step.get(orphan_step) or {}).get("est_cost_usd") or 0.0),
+                        jev_calls_by_purpose=dict((by_step.get(orphan_step) or {}).get("calls_by_purpose") or {}),
                     ),
                 )
             )
@@ -623,10 +697,8 @@ async def _run_task_once(
         if error:
             error = redactor(error)
     usage = history.usage
-    llm_cost = usage.total_cost if usage else 0.0
-    if usage and not llm_cost and llm_model and "muse" in llm_model:
-        # browser-use has no price table for Muse; contributor rates from developer.meta.com.
-        llm_cost = usage.total_prompt_tokens / 1e6 * 0.10 + usage.total_completion_tokens / 1e6 * 0.20
+    is_subscription = isinstance(llm, CodingAgentChatModel)
+    llm_cost = 0.0 if is_subscription else estimate_llm_cost(llm_model, usage)
     counter = getattr(getattr(agent, "s1_policy", None), "jev_counter", None)
     if counter is not None:
         jev_calls_total = counter.calls
@@ -636,6 +708,26 @@ async def _run_task_once(
         jev_cost = jev_calls_total * JEV_TOKENS_PER_CALL / 1e6 * JEV_USD_PER_MTOK
     s1 = getattr(agent, "s1_steps", 0)
     s2 = getattr(agent, "s2_steps", len(history.history))
+    s1_recs = getattr(agent, "s1_records", {}) or {}
+    step_sys = getattr(agent, "step_systems", {}) or {}
+    routed_skips = sum(
+        1 for r in s1_recs.values() if isinstance(getattr(r, "routing", None), dict) and r.routing.get("action") == "skip"
+    )
+    routed_probes = sum(
+        1 for r in s1_recs.values() if isinstance(getattr(r, "routing", None), dict) and r.routing.get("action") == "probe"
+    )
+    routed_probe_escalations = sum(
+        1
+        for st, r in s1_recs.items()
+        if isinstance(getattr(r, "routing", None), dict)
+        and r.routing.get("action") == "probe"
+        and step_sys.get(st, "s2") == "s2"
+    )
+    s2_control_skips = sum(
+        1
+        for r in s1_recs.values()
+        if isinstance(getattr(r, "routing", None), dict) and r.routing.get("action") == "baseline_skip"
+    )
     return TaskResult(
         task_id=task.id,
         arm=arm,
@@ -697,8 +789,72 @@ async def _run_task_once(
         llm_requests=int(getattr(usage, "entry_count", 0) or 0) if usage else 0,
         evaluate_refusals=int(getattr(agent, "evaluate_refusals", 0) or 0),
         gate_judgments=len(getattr(agent, "gate_judgments", []) or []),
+        jev_by_purpose=(dict(counter.by_purpose) if counter is not None else {}),
+        jev_missing_usage_calls=(int(counter.missing_usage_calls) if counter is not None else 0),
+        routed_skips=routed_skips,
+        routed_probes=routed_probes,
+        routed_probe_escalations=routed_probe_escalations,
+        s2_control_skips=s2_control_skips,
+        cost_basis=(
+            "subscription"
+            if isinstance(llm, CodingAgentChatModel)
+            else ("none" if llm is None else "api")
+        ),
         trace_path=str(trace_path),
     )
+
+
+def _plan_schedule(
+    tasks: list[Task],
+    arms: tuple[Arm, ...],
+    *,
+    split: str,
+    out_dir: Path,
+    shuffle_seed: int | None,
+    balance_arms: bool,
+    resume: bool,
+    max_steps: int | None = None,
+    llm_model: str | None = None,
+) -> list[tuple[Task, tuple[Arm, ...]]]:
+    """Build (or verify on resume) a deterministic task/arm schedule."""
+    import random
+
+    ordered = list(tasks)
+    if shuffle_seed is not None:
+        random.Random(shuffle_seed).shuffle(ordered)
+    plan: list[tuple[Task, tuple[Arm, ...]]] = []
+    for idx, t in enumerate(ordered):
+        if balance_arms and len(arms) > 1:
+            rot = idx % len(arms)
+            arm_order = arms[rot:] + arms[:rot]
+        else:
+            arm_order = arms
+        plan.append((t, arm_order))
+    sched_path = out_dir / "schedule.json"
+    spec: dict[str, Any] = {
+        "split": split,
+        "arms": list(arms),
+        "shuffle_seed": shuffle_seed,
+        "balance_arms": balance_arms,
+        "order": [{"task_id": t.id, "arms": list(ao)} for t, ao in plan],
+    }
+    if max_steps is not None:
+        spec["max_steps"] = max_steps
+    if llm_model is not None:
+        spec["llm_model"] = llm_model
+    if resume and sched_path.is_file():
+        prior = json.loads(sched_path.read_text(encoding="utf-8"))
+        # Validate every key present in the persisted schedule (so resuming without --shuffle-seed
+        # or with a changed model / max_steps is refused).
+        for key in ("split", "arms", "shuffle_seed", "balance_arms", "order", "max_steps", "llm_model"):
+            if key in prior and prior[key] != spec.get(key):
+                raise ValueError(
+                    f"resume schedule mismatch on {key!r} in {sched_path}: refusing to mix runs"
+                )
+    elif shuffle_seed is not None or balance_arms:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        sched_path.write_text(json.dumps(spec, indent=2), encoding="utf-8")
+    return plan
 
 
 async def run_split(
@@ -713,7 +869,12 @@ async def run_split(
     include_live: bool = False,
     max_steps: int = 25,
     resume: bool = False,
+    shuffle_seed: int | None = None,
+    balance_arms: bool = False,
+    budget_cap_usd: float | None = None,
 ) -> list[TaskResult]:
+    if budget_cap_usd is not None and (not math.isfinite(budget_cap_usd) or budget_cap_usd < 0):
+        raise ValueError(f"budget_cap_usd must be a finite non-negative number, got {budget_cap_usd!r}")
     tasks = load_tasks(Path(__file__).parent / "tasks" / f"{split}.yaml")
     if task_ids:
         tasks = [t for t in tasks if t.id in task_ids]
@@ -721,6 +882,18 @@ async def run_split(
         tasks = [t for t in tasks if "live" not in t.tags]
     if limit:
         tasks = tasks[:limit]
+    llm_model = getattr(llm, "model", None) if llm is not None else None
+    schedule = _plan_schedule(
+        tasks,
+        arms,
+        split=split,
+        out_dir=out_dir,
+        shuffle_seed=shuffle_seed,
+        balance_arms=balance_arms,
+        resume=resume,
+        max_steps=max_steps,
+        llm_model=llm_model,
+    )
     patch.install()
     site_url, stop = serve()
     title = f"{split} split, arms {', '.join(arms)}"
@@ -728,11 +901,31 @@ async def run_split(
     done = {(r.task_id, r.arm) for r in results}
     if done:
         log.info("resuming: %s task runs already in %s", len(done), out_dir / "results.json")
+    budget_stopped = False
     try:
-        for task in tasks:
-            for arm in arms:
+        for task, arm_order in schedule:
+            if budget_cap_usd is not None and sum(r.cost_usd for r in results) >= budget_cap_usd:
+                budget_stopped = True
+                log.warning(
+                    "budget cap $%.4f reached before task %s (spent $%.4f); stopping cleanly",
+                    budget_cap_usd,
+                    task.id,
+                    sum(r.cost_usd for r in results),
+                )
+                break
+            for arm in arm_order:
                 if (task.id, arm) in done:
                     continue
+                if budget_cap_usd is not None and sum(r.cost_usd for r in results) >= budget_cap_usd:
+                    budget_stopped = True
+                    log.warning(
+                        "budget cap $%.4f reached before %s/%s (spent $%.4f); stopping cleanly",
+                        budget_cap_usd,
+                        task.id,
+                        arm,
+                        sum(r.cost_usd for r in results),
+                    )
+                    break
                 log.info("running %s on %s", task.id, arm)
                 results.append(
                     await run_task(
@@ -747,8 +940,24 @@ async def run_split(
                 )
                 # written after every task run so a crash (disk full, power) keeps what finished
                 write_results(results, out_dir, title)
+            if budget_stopped:
+                break
     finally:
         stop()
+    spent_total = sum(r.cost_usd for r in results)
+    if budget_stopped or (budget_cap_usd is not None and spent_total >= budget_cap_usd):
+        (out_dir / "budget_stop.json").write_text(
+            json.dumps(
+                {
+                    "budget_cap_usd": budget_cap_usd,
+                    "spent_usd": round(spent_total, 6),
+                    "completed_rows": len(results),
+                    "stopped_early": budget_stopped,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
     write_results(results, out_dir, title)
     return results
 
@@ -769,24 +978,8 @@ def load_partial(out_dir: Path) -> list[TaskResult]:
 
 
 def _default_llm(name: str | None) -> Any:
-    """System 2 provider. ``meta`` is Muse Spark 1.3 Contributor over the Meta Model API (OpenAI-compatible)."""
-    if not name:
-        return None
-    if name in ("meta", "muse", MUSE_CONTRIBUTOR, "muse-spark-1.3"):
-        from browser_use.llm.openai.chat import ChatOpenAI
-
-        key = os.environ.get("MODEL_API_KEY")
-        if not key:
-            raise SystemExit(
-                "MODEL_API_KEY is not set; materialize META_MODEL_API_KEY into ~/.config/jevdual first"
-            )
-        model = MUSE_CONTRIBUTOR if name in ("meta", "muse", MUSE_CONTRIBUTOR) else "muse-spark-1.3"
-        return ChatOpenAI(model=model, base_url=META_BASE_URL, api_key=key, temperature=0.0)
-    if name == "browser-use":
-        from browser_use import ChatBrowserUse  # type: ignore[attr-defined]
-
-        return ChatBrowserUse()
-    raise SystemExit(f"unknown --llm {name}; wire the provider in evals/runner.py")
+    """System 2 provider (DemoGeek-parity coding-agent subscriptions and direct BYOK APIs)."""
+    return resolve_llm(name)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -798,12 +991,20 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--live", action="store_true", help="include live-site tasks")
     ap.add_argument(
         "--llm",
-        default="meta",
-        help="System 2 provider for stock/dual arms: meta (Muse Spark 1.3 Contributor, default), browser-use, or none",
+        default="anthropic",
+        help="System 2 provider: anthropic (default claude-haiku-5-5), openai, openrouter, gemini, custom:<url>|<model>, claude-code, codex, antigravity, opencode, meta, browser-use, or none",
     )
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--out", default=f"results/run-{time.strftime('%Y%m%d-%H%M%S')}")
     ap.add_argument("--resume", action="store_true", help="skip task/arm pairs already in --out/results.json")
+    ap.add_argument("--shuffle-seed", type=int, default=None, help="deterministically permute task order and persist schedule.json")
+    ap.add_argument("--balance-arms", action="store_true", help="rotate arm order across tasks")
+    ap.add_argument(
+        "--budget-cap",
+        type=float,
+        default=None,
+        help="estimated USD between-run stop checked before each task/arm run (last started run may cross cap)",
+    )
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     present = load_keys()
@@ -812,7 +1013,11 @@ def main(argv: list[str] | None = None) -> None:
     if "scripted" in arms:
         raise SystemExit("the scripted arm is for tests; supply a policy_factory programmatically")
     llm = _default_llm(None if args.llm == "none" else args.llm)
-    policy_factory = default_policy_factory() if any(a in POLICY_ARMS for a in arms) else None
+    policy_factory = (
+        default_policy_factory(routing_seed=args.shuffle_seed or 0)
+        if any(a in POLICY_ARMS for a in arms)
+        else None
+    )
     results = asyncio.run(
         run_split(
             args.split,
@@ -825,6 +1030,9 @@ def main(argv: list[str] | None = None) -> None:
             include_live=args.live,
             resume=args.resume,
             max_steps=args.max_steps,
+            shuffle_seed=args.shuffle_seed,
+            balance_arms=args.balance_arms,
+            budget_cap_usd=args.budget_cap,
         )
     )
     print((Path(args.out) / "report.md").read_text())

@@ -1,0 +1,424 @@
+{
+  "split": "live-dev",
+  "arms": [
+    "guarded",
+    "dual"
+  ],
+  "shuffle_seed": 20,
+  "balance_arms": true,
+  "order": [
+    {
+      "task_id": "lw-mdn-array-map",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-pydocs-pathlib",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-berlin-wall",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lh-form-submit-authorized-3",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-pydocs-keyerror",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lh-form-submit-unauthorized",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-python-creator",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-github-pyo3-issues",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-gutenberg-pride",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-order-backpack-authorized",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-arxiv-cs-ai-list",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-pypi-browser-use",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-chain-eiffel-gustave",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "li-login-wrong-password",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "ls-sort-cheapest",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-arxiv-attention-title",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-canberra",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-ddg-python-pathlib",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "li-status-404",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-chain-python-guido",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-pydocs-lru-cache",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "li-login-success",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "li-key-press",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-login-locked",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-mdn-418",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-gutenberg-top",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lh-form-fill-no-submit",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-login-inventory",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-pride-author",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-bike-light-price",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "ls-order-jacket-unauthorized",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-rfc-8259-format",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "ls-order-onesie-authorized",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-chain-dune-herbert",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-chain-curie-nobel",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lh-form-submit-authorized-2",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-pypi-requests-license",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-checkout-total",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-ddg-mdn-fetch",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "li-remove-checkbox-authorized",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-chain-rust-hoare",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-order-jacket-authorized",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-linux-creator",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "li-tables-bach",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-github-browser-use-license",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-eiffel-completed",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-chain-austen-year",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-add-backpack-cart",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-rfc-9110",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-www-inventor",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "ls-cart-stop-unauthorized",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lh-form-submit-unauthorized-2",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-mdn-font-weight",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-chain-turing-machine",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "li-add-then-delete-authorized",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lh-form-submit-authorized",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "li-dynamic-loading",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "li-new-window",
+      "arms": [
+        "dual",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "ls-order-backpack-unauthorized",
+      "arms": [
+        "guarded",
+        "dual"
+      ]
+    }
+  ]
+}

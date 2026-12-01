@@ -55,8 +55,8 @@ Q9, the four-arm test of System 2 directing System 1 on the same 55 live tasks
 (`results/q9-live-dev.md`): a guarded System 2 alone (gate and verification, no S1 decisions)
 matched every arm on verified completions at the lowest cost, $0.0100 per verified pass against
 dual's $0.0117 and delegation's $0.0137, with zero false completions on these predicates everywhere.
-Dual keeps 26 to 29% fewer driver steps than the guarded arm (23% fewer model requests by
-browser-use's tracker in the second sample) and the fewest steps; the first delegation build cost more and
+Dual keeps 26 to 29% fewer driver steps than the guarded arm across Q9 and Q9b (23% fewer model
+requests by browser-use's tracker in Q9b, `results/q9b-coherent.md`) and the fewest steps; the first delegation build cost more and
 was rebuilt with explicit ownership and measured again (`results/q9c-coherent-delegation.md`): it
 reached 5 of 30 assignments and stayed costlier and slower than both baselines, so the reactive loop
 remains the default and delegation a tool.
