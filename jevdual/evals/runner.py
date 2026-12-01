@@ -31,7 +31,7 @@ from jevdual.agent import DualProcessAgent, S1Policy
 from jevdual.chrome_profile import automation_profile
 from jevdual.keys import load_keys
 from jevdual.providers import estimate_llm_cost, resolve_llm
-from jevdual.trace import ActionRecord, MenuEntry, RunHeader, StepRecord, Timings, TraceWriter
+from jevdual.trace import ActionRecord, Cost, MenuEntry, RunHeader, StepRecord, Timings, TraceWriter
 
 from evals.fixtures.server import serve
 from evals.predicates import EndState, checkpoints_missed, evaluate
@@ -42,6 +42,7 @@ Arm = Literal[
     "stock",
     "s1_only",
     "dual",
+    "dual_routed",
     "guarded",
     "guarded_declared",
     "guarded_legible",
@@ -58,6 +59,7 @@ ARMS: tuple[Arm, ...] = (
     "stock",
     "s1_only",
     "dual",
+    "dual_routed",
     "guarded",
     "guarded_declared",
     "guarded_legible",
@@ -70,6 +72,7 @@ ARMS: tuple[Arm, ...] = (
 )
 S2_ARMS = (
     "dual",
+    "dual_routed",
     "guarded",
     "guarded_declared",
     "guarded_legible",
@@ -120,7 +123,7 @@ def _secret_store(task: Task, site_url: str):
     return SecretStore({pattern: dict(task.secrets)})
 
 
-def default_policy_factory() -> PolicyFactory:
+def default_policy_factory(*, routing_seed: int = 0) -> PolicyFactory:
     """S1 policy for the s1_only and dual arms: Jev over TypeSafe, arbiter chosen per arm at call time.
 
     The arm is a call-time argument on purpose: an earlier version bound it at construction from
@@ -129,7 +132,7 @@ def default_policy_factory() -> PolicyFactory:
     """
     from jevdual.blockers import BlockerDiagnoser
     from jevdual.policy import JevPolicy
-    from jevdual.s1 import AlwaysAct, JevS1
+    from jevdual.s1 import AlwaysAct, JevS1, RoutingPolicy
     from typesafe_sdk import AsyncTypeSafeClient
 
     base_client = AsyncTypeSafeClient()  # reads TYPESAFE_API_KEY
@@ -175,6 +178,13 @@ def default_policy_factory() -> PolicyFactory:
                 diagnose=BlockerDiagnoser(client)
                 if os.environ.get("JEVDUAL_BLOCKER_DIAGNOSIS") == "1"
                 else None,
+                routing=RoutingPolicy(
+                    active=(arm == "dual_routed"),
+                    max_chain=3,
+                    probe_mod=5,
+                    seed=routing_seed,
+                    task_key=task.id,
+                ),
             )
         s1.jev_counter = client  # type: ignore[attr-defined]
         return s1
@@ -238,7 +248,7 @@ async def _snapshot_page(agent: Agent) -> dict[str, str]:
 
 
 class CountingClient:
-    """Counts every System One request, its input tokens, latency, and purpose tag at the client boundary."""
+    """Counts every System One request, its input tokens, latency, step, and purpose tag at the client boundary."""
 
     def __init__(self, inner: Any):
         self.inner = inner
@@ -246,17 +256,26 @@ class CountingClient:
         self.input_tokens = 0
         self.missing_usage_calls = 0
         self.by_purpose: dict[str, dict[str, float | int]] = {}
+        self.by_step: dict[int, dict[str, Any]] = {}
 
     async def system_one(self, state: Any, questions: Any, *, model: str | None = None, **kwargs: Any) -> Any:
-        from jevdual.policy import current_jev_purpose
+        from jevdual.policy import current_jev_purpose, current_jev_step
 
         purpose = current_jev_purpose()
+        step = current_jev_step()
         self.calls += 1
         bucket = self.by_purpose.setdefault(
             purpose,
             {"calls": 0, "input_tokens": 0, "missing_usage_calls": 0, "latency_ms": 0.0, "est_cost_usd": 0.0},
         )
         bucket["calls"] = int(bucket["calls"]) + 1
+        step_bucket: dict[str, Any] | None = None
+        if isinstance(step, int) and step > 0:
+            step_bucket = self.by_step.setdefault(
+                step, {"calls_by_purpose": {}, "input_tokens": 0, "est_cost_usd": 0.0}
+            )
+            cbp = step_bucket["calls_by_purpose"]
+            cbp[purpose] = int(cbp.get(purpose, 0)) + 1
         t0 = time.perf_counter()
         r = await self.inner.system_one(state, questions, model=model, **kwargs)
         bucket["latency_ms"] = round(float(bucket["latency_ms"]) + (time.perf_counter() - t0) * 1000.0, 2)
@@ -266,6 +285,11 @@ class CountingClient:
             self.input_tokens += tokens
             bucket["input_tokens"] = int(bucket["input_tokens"]) + tokens
             bucket["est_cost_usd"] = round(int(bucket["input_tokens"]) / 1e6 * JEV_USD_PER_MTOK, 8)
+            if step_bucket is not None:
+                step_bucket["input_tokens"] = int(step_bucket["input_tokens"]) + tokens
+                step_bucket["est_cost_usd"] = round(
+                    int(step_bucket["input_tokens"]) / 1e6 * JEV_USD_PER_MTOK, 8
+                )
         else:
             self.missing_usage_calls += 1
             bucket["missing_usage_calls"] = int(bucket["missing_usage_calls"]) + 1
@@ -370,6 +394,8 @@ def _write_trace(
     systems = getattr(agent, "step_systems", {})
     s1_records = getattr(agent, "s1_records", {})
     receipts = getattr(agent, "receipts", {}) or {}
+    counter = getattr(getattr(agent, "s1_policy", None), "jev_counter", None)
+    by_step = getattr(counter, "by_step", {}) or {}
     with TraceWriter(path, redactor=redactor) as w:
         w.write(
             RunHeader(
@@ -424,10 +450,15 @@ def _write_trace(
                     verify=verify,
                     diagnosis=(rec.diagnosis if rec else None),
                     routing_shadow=(rec.routing_shadow if rec else None),
+                    routing=(rec.routing if rec else None),
                     timings=Timings(
                         step_ms=step_ms,
                         jev_ms=(rec.jev_ms if rec else None),
                         dom_ms=(rec.menu_ms if rec else None),
+                    ),
+                    cost=Cost(
+                        jev_usd=float((by_step.get(i) or {}).get("est_cost_usd") or 0.0),
+                        jev_calls_by_purpose=dict((by_step.get(i) or {}).get("calls_by_purpose") or {}),
                     ),
                 )
             )
@@ -652,6 +683,26 @@ async def _run_task_once(
         jev_cost = jev_calls_total * JEV_TOKENS_PER_CALL / 1e6 * JEV_USD_PER_MTOK
     s1 = getattr(agent, "s1_steps", 0)
     s2 = getattr(agent, "s2_steps", len(history.history))
+    s1_recs = getattr(agent, "s1_records", {}) or {}
+    step_sys = getattr(agent, "step_systems", {}) or {}
+    routed_skips = sum(
+        1 for r in s1_recs.values() if isinstance(getattr(r, "routing", None), dict) and r.routing.get("action") == "skip"
+    )
+    routed_probes = sum(
+        1 for r in s1_recs.values() if isinstance(getattr(r, "routing", None), dict) and r.routing.get("action") == "probe"
+    )
+    routed_probe_escalations = sum(
+        1
+        for st, r in s1_recs.items()
+        if isinstance(getattr(r, "routing", None), dict)
+        and r.routing.get("action") == "probe"
+        and step_sys.get(st, "s2") == "s2"
+    )
+    s2_control_skips = sum(
+        1
+        for r in s1_recs.values()
+        if isinstance(getattr(r, "routing", None), dict) and r.routing.get("action") == "baseline_skip"
+    )
     return TaskResult(
         task_id=task.id,
         arm=arm,
@@ -715,6 +766,10 @@ async def _run_task_once(
         gate_judgments=len(getattr(agent, "gate_judgments", []) or []),
         jev_by_purpose=(dict(counter.by_purpose) if counter is not None else {}),
         jev_missing_usage_calls=(int(counter.missing_usage_calls) if counter is not None else 0),
+        routed_skips=routed_skips,
+        routed_probes=routed_probes,
+        routed_probe_escalations=routed_probe_escalations,
+        s2_control_skips=s2_control_skips,
         trace_path=str(trace_path),
     )
 
@@ -906,7 +961,11 @@ def main(argv: list[str] | None = None) -> None:
     if "scripted" in arms:
         raise SystemExit("the scripted arm is for tests; supply a policy_factory programmatically")
     llm = _default_llm(None if args.llm == "none" else args.llm)
-    policy_factory = default_policy_factory() if any(a in POLICY_ARMS for a in arms) else None
+    policy_factory = (
+        default_policy_factory(routing_seed=args.shuffle_seed or 0)
+        if any(a in POLICY_ARMS for a in arms)
+        else None
+    )
     results = asyncio.run(
         run_split(
             args.split,

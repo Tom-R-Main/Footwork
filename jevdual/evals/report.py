@@ -71,6 +71,11 @@ class TaskResult:
     jev_by_purpose: dict[str, dict[str, float | int]] = field(default_factory=dict)
     #: CT3: count of Jev responses missing input_tokens usage (explicitly distinct from 0 tokens)
     jev_missing_usage_calls: int = 0
+    #: Q20b active/shadow routing counts per task
+    routed_skips: int = 0
+    routed_probes: int = 0
+    routed_probe_escalations: int = 0
+    s2_control_skips: int = 0
 
     @property
     def cost_usd(self) -> float:

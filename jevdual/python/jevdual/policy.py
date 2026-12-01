@@ -54,6 +54,7 @@ from jevdual.trace import DecisionRecord, JevHead
 log = logging.getLogger("jevdual.policy")
 
 _JEV_PURPOSE: ContextVar[str] = ContextVar("jevdual_jev_purpose", default="other")
+_JEV_STEP: ContextVar[int | None] = ContextVar("jevdual_jev_step", default=None)
 
 
 def current_jev_purpose() -> str:
@@ -69,6 +70,21 @@ def jev_purpose(name: str) -> Iterator[None]:
         yield
     finally:
         _JEV_PURPOSE.reset(token)
+
+
+def current_jev_step() -> int | None:
+    """The 1-based agent step number for the active Jev call, when inside an agent step."""
+    return _JEV_STEP.get()
+
+
+@contextmanager
+def jev_step(step: int | None) -> Iterator[None]:
+    """Tag all Jev calls made within this block with the owning agent step number."""
+    token = _JEV_STEP.set(step)
+    try:
+        yield
+    finally:
+        _JEV_STEP.reset(token)
 
 #: Pinned, not the ``jev-latest`` alias: every arbiter threshold is tuned against one version.
 JEV_MODEL = "jev-1.13.0"

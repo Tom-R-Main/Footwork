@@ -513,3 +513,121 @@ def test_q20_shadow_scorer_reconciles_and_gates_both_replicates(tmp_path: Path):
 
     r_bad_rec = make_run("r_rec", tp=9, fp=1, mismatch=True)
     assert evaluate_q20([r1, r_bad_rec])["q20_gate_passed"] is False
+
+
+def test_counting_client_tracks_per_step_jev_calls():
+    import asyncio
+    from types import SimpleNamespace
+
+    from jevdual.policy import jev_purpose, jev_step
+
+    from evals.runner import CountingClient
+
+    class FakeInner:
+        async def system_one(self, state, questions, *, model=None, **kwargs):
+            return SimpleNamespace(usage=SimpleNamespace(input_tokens=1000))
+
+    cc = CountingClient(FakeInner())
+
+    async def run():
+        with jev_step(1), jev_purpose("menu"):
+            await cc.system_one("s", [])
+        with jev_step(2), jev_purpose("guard"):
+            await cc.system_one("s", [])
+        with jev_step(2), jev_purpose("verify"):
+            await cc.system_one("s", [])
+
+    asyncio.run(run())
+    assert cc.calls == 3
+    assert cc.by_step[1]["calls_by_purpose"] == {"menu": 1}
+    assert cc.by_step[2]["calls_by_purpose"] == {"guard": 1, "verify": 1}
+    assert cc.by_step[2]["input_tokens"] == 2000
+
+
+def test_q20b_active_scorer_passes_and_catches_guardrail_violations(tmp_path: Path):
+    from evals.q20b_active import evaluate_q20b
+
+    def make_rep(
+        name: str,
+        *,
+        protected_skip: bool = False,
+        menu_on_skip: bool = False,
+        step_mismatch: bool = False,
+        routed_fail_count: int = 0,
+    ) -> Path:
+        d = tmp_path / name
+        (d / "traces").mkdir(parents=True)
+        rows = []
+        for i in range(6):
+            tid = f"t{i}"
+            # dual row: 6 menu calls, 1 verify
+            rows.append({
+                "task_id": tid, "arm": "dual", "passed": True, "is_done": True, "success": True, "paused": False,
+                "llm_calls": 4, "llm_requests": 4, "llm_cost_usd": 0.004, "jev_calls": 7, "jev_cost_usd": 0.0031,
+                "wall_s": 10.0, "jev_missing_usage_calls": 0, "trace_path": f"traces/{tid}-dual.jsonl",
+                "jev_by_purpose": {
+                    "menu": {"calls": 6, "input_tokens": 60000, "est_cost_usd": 0.003},
+                    "verify": {"calls": 1, "input_tokens": 2000, "est_cost_usd": 0.0001},
+                },
+            })
+            # dual_routed row: 4 menu calls (2 routed skips, 1 probe that escalated)
+            routed_passed = i >= routed_fail_count
+            rows.append({
+                "task_id": tid, "arm": "dual_routed", "passed": routed_passed, "is_done": routed_passed,
+                "success": routed_passed, "paused": False,
+                "llm_calls": 4, "llm_requests": 4, "llm_cost_usd": 0.004, "jev_calls": 5, "jev_cost_usd": 0.0021,
+                "wall_s": 9.0, "jev_missing_usage_calls": 0, "routed_skips": 2, "routed_probes": 1,
+                "routed_probe_escalations": 1, "s2_control_skips": 0, "trace_path": f"traces/{tid}-routed.jsonl",
+                "jev_by_purpose": {
+                    "menu": {"calls": 4, "input_tokens": 40000, "est_cost_usd": 0.002},
+                    "verify": {"calls": 1, "input_tokens": 2000, "est_cost_usd": 0.0001},
+                },
+            })
+            (d / "traces" / f"{tid}-dual.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"kind": "header", "arm": "dual"}),
+                    json.dumps({
+                        "step": 1, "system": "s2",
+                        "cost": {"jev_calls_by_purpose": {"menu": 6, "verify": 1}},
+                        "routing_shadow": {"counterfactual_available": True, "would_skip": True, "protected_prev": False},
+                    }),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            skip_cbp = {"menu": 1} if (menu_on_skip and i == 0) else {}
+            rest_menu = 3 if (menu_on_skip and i == 0) else (3 if (step_mismatch and i == 0) else 4)
+            (d / "traces" / f"{tid}-routed.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"kind": "header", "arm": "dual_routed"}),
+                    json.dumps({
+                        "step": 1, "system": "s2", "decision": {"operation": {"choice": "click"}}, "menu": [{"id": 1}],
+                        "cost": {"jev_calls_by_purpose": {"menu": rest_menu, "verify": 1}},
+                        "routing": {"action": "consult", "protected_prev": False},
+                    }),
+                    json.dumps({
+                        "step": 2, "system": "s2", "decision": None, "menu": [],
+                        "cost": {"jev_calls_by_purpose": skip_cbp},
+                        "routing": {"action": "skip", "protected_prev": (protected_skip and i == 0)},
+                    }),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+        (d / "results.json").write_text(json.dumps(rows), encoding="utf-8")
+        return d
+
+    ok = evaluate_q20b([make_rep("r1"), make_rep("r2")])
+    assert ok["q20b_passed"] is True and ok["verdict"] == "ADOPT_CANDIDATE"
+    assert ok["guardrails"]["all_passed"] is True
+    assert ok["paired_dual_routed_vs_dual"]["menu_calls_per_task"]["mean"] == -2.0
+
+    bad_prot = evaluate_q20b([make_rep("p1", protected_skip=True), make_rep("p2")])
+    assert bad_prot["q20b_passed"] is False and bad_prot["guardrails"]["protected_skips"] == 1
+
+    bad_skip_call = evaluate_q20b([make_rep("m1", menu_on_skip=True), make_rep("m2")])
+    assert bad_skip_call["q20b_passed"] is False and bad_skip_call["guardrails"]["routed_step_s1_violations"] == 1
+
+    bad_rec = evaluate_q20b([make_rep("s1", step_mismatch=True), make_rep("s2")])
+    assert bad_rec["q20b_passed"] is False and bad_rec["guardrails"]["step_reconcile_mismatches"] == 1
+
+    bad_mcnemar = evaluate_q20b([make_rep("f1", routed_fail_count=2), make_rep("f2", routed_fail_count=2)])
+    assert bad_mcnemar["q20b_passed"] is False and bad_mcnemar["guardrails"]["mcnemar_net_loss"] == 4
