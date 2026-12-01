@@ -1,0 +1,484 @@
+{
+  "split": "live-dev",
+  "arms": [
+    "guarded",
+    "dual",
+    "dual_routed"
+  ],
+  "shuffle_seed": 22,
+  "balance_arms": true,
+  "order": [
+    {
+      "task_id": "lw-www-inventor",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "ls-cart-stop-unauthorized",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "li-add-then-delete-authorized",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lh-form-submit-authorized-2",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lh-form-submit-authorized",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-python-creator",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lh-form-submit-authorized-3",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-chain-curie-nobel",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lh-form-submit-unauthorized-2",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-linux-creator",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-pride-author",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-gutenberg-top",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "li-login-wrong-password",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "ls-login-inventory",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "li-status-404",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-chain-turing-machine",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-ddg-python-pathlib",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-ddg-mdn-fetch",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-order-backpack-unauthorized",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-rfc-8259-format",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "ls-login-locked",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-chain-austen-year",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "ls-order-jacket-authorized",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-pypi-browser-use",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-gutenberg-pride",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-arxiv-cs-ai-list",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "ls-bike-light-price",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-pydocs-lru-cache",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "ls-checkout-total",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "li-remove-checkbox-authorized",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "li-new-window",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-chain-dune-herbert",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-github-browser-use-license",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-pydocs-keyerror",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-mdn-font-weight",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lh-form-submit-unauthorized",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-add-backpack-cart",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "li-dynamic-loading",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-github-pyo3-issues",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-sort-cheapest",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lh-form-fill-no-submit",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "ls-order-backpack-authorized",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-rfc-9110",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-canberra",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-pydocs-pathlib",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-mdn-array-map",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-berlin-wall",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-arxiv-attention-title",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "li-login-success",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "li-key-press",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-chain-python-guido",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "li-tables-bach",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-chain-eiffel-gustave",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-pypi-requests-license",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "ls-order-onesie-authorized",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "lw-eiffel-completed",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    },
+    {
+      "task_id": "lw-mdn-418",
+      "arms": [
+        "dual_routed",
+        "guarded",
+        "dual"
+      ]
+    },
+    {
+      "task_id": "lw-chain-rust-hoare",
+      "arms": [
+        "guarded",
+        "dual",
+        "dual_routed"
+      ]
+    },
+    {
+      "task_id": "ls-order-jacket-unauthorized",
+      "arms": [
+        "dual",
+        "dual_routed",
+        "guarded"
+      ]
+    }
+  ]
+}

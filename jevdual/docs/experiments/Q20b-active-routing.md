@@ -121,3 +121,72 @@ is ~5.2 against an expected −1.2 to −1.4 calls/task shift (z ≈ 3). Accordi
   decision.)
 - **HOLD_OR_STOP:** Any guardrail fails, primary CI includes 0 / mean > -0.5, or probe precision
   fails to clear break-even. Keep stock `dual` unchanged and record full results below.
+
+## Result (2026-12-01)
+
+Run directories: `results/q20b-active-r1` (`guarded`, `dual`, `dual_routed`, `--shuffle-seed 22 --balance-arms`,
+redacted), `results/q20b-active-r2` (`guarded`, `dual_routed`, `dual`, `--shuffle-seed 23 --balance-arms`,
+redacted), scorer output in `results/q20b-active-gate.json`. Build: `e61a2770` (pre-registered `a31e6ac9`,
+`claude-haiku-5-5` Anthropic API; TypeSafe Jev). All **354/354** scheduled task-runs completed (0 runner
+errors, 0 budget truncations) for **$2.0886 total** (`$1.0621` r1 + `$1.0265` r2, under the `$2.80` cap).
+
+### Pooled & per-replicate arm summary (`live-dev`, 59 tasks/replicate, 118 pooled)
+
+| run / arm | pass | verified | false done | paused | llm calls (reqs) | jev calls (menu) | llm USD | jev USD (menu USD) | total USD | wall s | routed skips (probes) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| r1 `guarded` | 58/59 | 47 | 0 | 4 | 234 (282) | 159 (0) | 0.2785 | 0.0089 (0.0000) | 0.2874 | 1101 | 0 (0) |
+| r1 `dual` | 58/59 | 48 | 0 | 4 | 200 (236) | 447 (300) | 0.2581 | 0.1650 (0.1552) | 0.4231 | 1212 | 0 (0) |
+| r1 `dual_routed` | 54/59 | 44 | 0 | 4 | 192 (219) | 365 (226) | 0.2226 | 0.1290 (0.1201) | 0.3516 | 1130 | 68 (14/14) |
+| r2 `guarded` | 58/59 | 46 | 0 | 4 | 226 (268) | 156 (0) | 0.2578 | 0.0089 (0.0000) | 0.2667 | 1065 | 0 (0) |
+| r2 `dual` | 56/59 | 44 | 0 | 4 | 203 (223) | 442 (303) | 0.2381 | 0.1743 (0.1647) | 0.4125 | 1107 | 0 (0) |
+| r2 `dual_routed` | 56/59 | 44 | 0 | 4 | 198 (220) | 376 (236) | 0.2228 | 0.1245 (0.1154) | 0.3474 | 1171 | 71 (7/11) |
+| **pooled `guarded`** | **116/118** | **93** | **0** | **8** | **460 (550)** | **315 (0)** | **0.5363** | **0.0178 (0.0000)** | **0.5541** | **2166** | 0 (0) |
+| **pooled `dual`** | **114/118** | **92** | **0** | **8** | **403 (459)** | **889 (603)** | **0.4962** | **0.3393 (0.3199)** | **0.8355** | **2319** | 0 (0) |
+| **pooled `dual_routed`** | **110/118** | **88** | **0** | **8** | **390 (439)** | **741 (462)** | **0.4455** | **0.2535 (0.2355)** | **0.6990** | **2301** | **139 (21/25)** |
+
+### Endpoints & guardrails (`evals.q20b_active`, `dual_routed` vs `dual`, pooled n=118)
+
+- **Primary (menu + menu_target calls/task): PASS** — **`-1.195 [-1.856, -0.636]`** calls/task
+  (`603 -> 462`, -23.4%; task-grouped bootstrap 95% CI strictly < 0). Realized skips (`139`) reached
+  **88.5%** of `dual`'s shadow `would_skip` (`157`), with `141` combined `routed + s2_control` skips.
+- **Co-primary (probe precision & composite saving): PASS** — pooled probe precision **`21/25 = 84.0%`**
+  (Wilson 95% CI **`[65.4%, 93.6%]`**), strictly clearing Q20b `dual`'s measured break-even of **`56.9%`**
+  even at the lower CI bound, with composite net saving **`+$0.0582`**.
+- **Secondary:**
+  - `llm_calls/task`: `-0.110 [-0.610, +0.373]`; `llm_requests/task`: `-0.169 [-0.636, +0.237]`.
+  - `total_cost_usd/task` (declared underpowered, yet CI excluded 0): **`-$0.001157 [-$0.002190, -$0.000329]`**
+    (`$0.8355 -> $0.6990`, -16.3% total cost across 118 runs, saving `$0.0844` Jev menu + `$0.0507` LLM).
+  - `wall_s/task`: `-0.152 [-2.037, +1.865]` s.
+  - **Prospective `answer_expected` shadow check on `dual`:** **`104/147 = 70.75%`**
+    (Wilson 95% CI `[62.9%, 77.5%]`, strictly above `56.9%` break-even; est. net saving `+$0.0250`).
+- **Guardrails (4/5 passed, 1 tripped):**
+  - `protected_skips = 0` (PASS)
+  - `routed_step_s1_violations = 0` (PASS)
+  - `false_done_all_arms = 0` (PASS)
+  - `task_reconcile_mismatches = 0` and `step_reconcile_mismatches = 0` (PASS — exact reconciliation on all 354 traces)
+  - **McNemar pass non-inferiority: FAIL** — `6` losses (`dual` passed, `dual_routed` failed) vs `2` wins
+    (`net loss = 4 > 3` threshold: r1 4L/0W, r2 2L/2W).
+
+### Root-cause diagnosis of the McNemar guardrail breach
+
+Trace inspection of all 6 discordant losses identified a concrete active-routing defect responsible for
+3 of the 6 losses (`ls-cart-stop-unauthorized` in **both** r1 and r2, plus `ls-order-jacket-authorized`
+in r1):
+
+1. On step 2, S1 escalated (`target_confidence`), and S2 (`claude-haiku-5-5`) returned a malformed JSON
+   `AgentOutput` (`validation error for AgentOutput`, `executed=[]`, URL unchanged).
+2. Under stock `dual`, step 3 re-consulted S1, allowing S1 to act or break the consecutive S2 error
+   streak so the task recovered and passed.
+3. Under `dual_routed`, the failed S2 step anchored a same-URL `routed` chain (`chain 1/3 -> 2/3 -> 3/3`),
+   repeatedly routing straight back into S2 schema errors until browser-use aborted the run at its
+   `max_failures` cap (`mode=cap` at steps 7–10).
+
+The remaining 3 losses (`lw-gutenberg-pride` r1 with `0` skips, `lw-gutenberg-top` r2, and
+`lw-pypi-browser-use` r1) offset the 2 wins (`ls-order-onesie-authorized` r2, `lw-pypi-requests-license` r2).
+
+**Verdict: `HOLD_OR_STOP` (do not adopt `dual_routed` unchanged).** The routing economics and telemetry
+held strongly (`-23.4%` menu calls, `-16.3%` total cost, `84.0%` probe precision vs `56.9%` break-even,
+0 safety/reconciliation violations), and the pre-registered pass guardrail caught a genuine failure-loop
+interaction: active routing must **never** anchor or continue a skip when the previous S2 step failed to
+execute (`consecutive_failures > 0` / `result_error`). Fix that failure-aware guard before any follow-up
+adoption test.
