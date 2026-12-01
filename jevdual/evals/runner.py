@@ -29,7 +29,8 @@ from browser_use.agent.service import Agent
 from jevdual import BACKEND, patch
 from jevdual.agent import DualProcessAgent, S1Policy
 from jevdual.chrome_profile import automation_profile
-from jevdual.keys import META_BASE_URL, MUSE_CONTRIBUTOR, load_keys
+from jevdual.keys import load_keys
+from jevdual.providers import estimate_llm_cost, resolve_llm
 from jevdual.trace import ActionRecord, MenuEntry, RunHeader, StepRecord, Timings, TraceWriter
 
 from evals.fixtures.server import serve
@@ -641,10 +642,7 @@ async def _run_task_once(
         if error:
             error = redactor(error)
     usage = history.usage
-    llm_cost = usage.total_cost if usage else 0.0
-    if usage and not llm_cost and llm_model and "muse" in llm_model:
-        # browser-use has no price table for Muse; contributor rates from developer.meta.com.
-        llm_cost = usage.total_prompt_tokens / 1e6 * 0.10 + usage.total_completion_tokens / 1e6 * 0.20
+    llm_cost = estimate_llm_cost(llm_model, usage)
     counter = getattr(getattr(agent, "s1_policy", None), "jev_counter", None)
     if counter is not None:
         jev_calls_total = counter.calls
@@ -878,24 +876,8 @@ def load_partial(out_dir: Path) -> list[TaskResult]:
 
 
 def _default_llm(name: str | None) -> Any:
-    """System 2 provider. ``meta`` is Muse Spark 1.3 Contributor over the Meta Model API (OpenAI-compatible)."""
-    if not name:
-        return None
-    if name in ("meta", "muse", MUSE_CONTRIBUTOR, "muse-spark-1.3"):
-        from browser_use.llm.openai.chat import ChatOpenAI
-
-        key = os.environ.get("MODEL_API_KEY")
-        if not key:
-            raise SystemExit(
-                "MODEL_API_KEY is not set; materialize META_MODEL_API_KEY into ~/.config/jevdual first"
-            )
-        model = MUSE_CONTRIBUTOR if name in ("meta", "muse", MUSE_CONTRIBUTOR) else "muse-spark-1.3"
-        return ChatOpenAI(model=model, base_url=META_BASE_URL, api_key=key, temperature=0.0)
-    if name == "browser-use":
-        from browser_use import ChatBrowserUse  # type: ignore[attr-defined]
-
-        return ChatBrowserUse()
-    raise SystemExit(f"unknown --llm {name}; wire the provider in evals/runner.py")
+    """System 2 provider (DemoGeek-parity coding-agent subscriptions and direct BYOK APIs)."""
+    return resolve_llm(name)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -907,8 +889,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--live", action="store_true", help="include live-site tasks")
     ap.add_argument(
         "--llm",
-        default="meta",
-        help="System 2 provider for stock/dual arms: meta (Muse Spark 1.3 Contributor, default), browser-use, or none",
+        default="anthropic",
+        help="System 2 provider: anthropic (default claude-haiku-5-5), openai, openrouter, gemini, custom:<url>|<model>, claude-code, codex, antigravity, opencode, meta, browser-use, or none",
     )
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--out", default=f"results/run-{time.strftime('%Y%m%d-%H%M%S')}")
