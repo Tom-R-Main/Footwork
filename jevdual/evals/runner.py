@@ -778,6 +778,7 @@ async def run_split(
     resume: bool = False,
     shuffle_seed: int | None = None,
     balance_arms: bool = False,
+    budget_cap_usd: float | None = None,
 ) -> list[TaskResult]:
     tasks = load_tasks(Path(__file__).parent / "tasks" / f"{split}.yaml")
     if task_ids:
@@ -802,11 +803,31 @@ async def run_split(
     done = {(r.task_id, r.arm) for r in results}
     if done:
         log.info("resuming: %s task runs already in %s", len(done), out_dir / "results.json")
+    budget_stopped = False
     try:
         for task, arm_order in schedule:
+            if budget_cap_usd is not None and sum(r.cost_usd for r in results) >= budget_cap_usd:
+                budget_stopped = True
+                log.warning(
+                    "budget cap $%.4f reached before task %s (spent $%.4f); stopping cleanly",
+                    budget_cap_usd,
+                    task.id,
+                    sum(r.cost_usd for r in results),
+                )
+                break
             for arm in arm_order:
                 if (task.id, arm) in done:
                     continue
+                if budget_cap_usd is not None and sum(r.cost_usd for r in results) >= budget_cap_usd:
+                    budget_stopped = True
+                    log.warning(
+                        "budget cap $%.4f reached before %s/%s (spent $%.4f); stopping cleanly",
+                        budget_cap_usd,
+                        task.id,
+                        arm,
+                        sum(r.cost_usd for r in results),
+                    )
+                    break
                 log.info("running %s on %s", task.id, arm)
                 results.append(
                     await run_task(
@@ -821,8 +842,22 @@ async def run_split(
                 )
                 # written after every task run so a crash (disk full, power) keeps what finished
                 write_results(results, out_dir, title)
+            if budget_stopped:
+                break
     finally:
         stop()
+    if budget_stopped:
+        (out_dir / "budget_stop.json").write_text(
+            json.dumps(
+                {
+                    "budget_cap_usd": budget_cap_usd,
+                    "spent_usd": round(sum(r.cost_usd for r in results), 6),
+                    "completed_rows": len(results),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
     write_results(results, out_dir, title)
     return results
 
@@ -878,6 +913,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--out", default=f"results/run-{time.strftime('%Y%m%d-%H%M%S')}")
     ap.add_argument("--resume", action="store_true", help="skip task/arm pairs already in --out/results.json")
+    ap.add_argument("--shuffle-seed", type=int, default=None, help="deterministically permute task order and persist schedule.json")
+    ap.add_argument("--balance-arms", action="store_true", help="rotate arm order across tasks")
+    ap.add_argument("--budget-cap", type=float, default=None, help="hard USD cap checked before each task/arm run")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     present = load_keys()
@@ -899,6 +937,9 @@ def main(argv: list[str] | None = None) -> None:
             include_live=args.live,
             resume=args.resume,
             max_steps=args.max_steps,
+            shuffle_seed=args.shuffle_seed,
+            balance_arms=args.balance_arms,
+            budget_cap_usd=args.budget_cap,
         )
     )
     print((Path(args.out) / "report.md").read_text())

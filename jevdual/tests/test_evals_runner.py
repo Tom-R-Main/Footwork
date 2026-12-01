@@ -457,3 +457,59 @@ def test_paired_does_not_zero_fill_missing_fields(tmp_path: Path):
     cmp = compare(a, b)
     assert "llm_requests" not in cmp["fields"]
     assert "steps" in cmp["fields"]
+
+
+def test_q20_shadow_scorer_reconciles_and_gates_both_replicates(tmp_path: Path):
+    """Q20 scorer enforces exact purpose reconciliation, zero protected skips, and break-even in both replicates."""
+    from evals.q20_shadow import evaluate_q20
+
+    def make_run(name: str, *, tp: int, fp: int, protected_skip: bool = False, mismatch: bool = False) -> Path:
+        d = tmp_path / name
+        (d / "traces").mkdir(parents=True)
+        jev_calls = 10
+        menu_calls = 7 if mismatch else 8
+        (d / "results.json").write_text(
+            json.dumps([
+                {
+                    "task_id": "t1",
+                    "arm": "dual",
+                    "llm_calls": 5,
+                    "llm_cost_usd": 0.0075,
+                    "jev_calls": jev_calls,
+                    "jev_cost_usd": 0.005,
+                    "jev_missing_usage_calls": 0,
+                    "jev_by_purpose": {
+                        "menu": {"calls": menu_calls, "input_tokens": 8000, "missing_usage_calls": 0, "latency_ms": 100.0, "est_cost_usd": 0.004},
+                        "verify": {"calls": 2, "input_tokens": 2000, "missing_usage_calls": 0, "latency_ms": 20.0, "est_cost_usd": 0.001},
+                    },
+                }
+            ]),
+            encoding="utf-8",
+        )
+        lines = [json.dumps({"kind": "header", "arm": "dual", "run_id": "t1-dual-1"})]
+        step = 1
+        for _ in range(tp):
+            lines.append(json.dumps({
+                "step": step, "system": "s2",
+                "routing_shadow": {"counterfactual_available": True, "would_skip": True, "protected_prev": False},
+            }))
+            step += 1
+        for _ in range(fp):
+            lines.append(json.dumps({
+                "step": step, "system": "s1",
+                "routing_shadow": {"counterfactual_available": True, "would_skip": True, "protected_prev": protected_skip},
+            }))
+            step += 1
+        (d / "traces" / "t1.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return d
+
+    r1 = make_run("r1", tp=9, fp=1)
+    r2 = make_run("r2", tp=8, fp=1)
+    res_ok = evaluate_q20([r1, r2])
+    assert res_ok["q20_gate_passed"] is True and res_ok["verdict"] == "GO_Q20B"
+
+    r_bad_prot = make_run("r_prot", tp=9, fp=1, protected_skip=True)
+    assert evaluate_q20([r1, r_bad_prot])["q20_gate_passed"] is False
+
+    r_bad_rec = make_run("r_rec", tp=9, fp=1, mismatch=True)
+    assert evaluate_q20([r1, r_bad_rec])["q20_gate_passed"] is False
