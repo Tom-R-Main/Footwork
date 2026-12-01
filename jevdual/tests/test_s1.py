@@ -935,3 +935,41 @@ def test_active_routing_protects_gate_hits_and_supports_deterministic_probes():
     rp_rec = agent2.s1_records[probe_step]
     assert rp_rec.routing["action"] == "probe" and rp_rec.routing["probe"] is True
     assert rp_rec.decision is not None  # Jev was actually consulted
+
+
+def test_active_routing_v2_never_chains_after_failed_s2_step():
+    from types import SimpleNamespace
+
+    from jevdual.s1 import RoutingPolicy
+
+    class AlwaysEscalate:
+        def judge(self, decision, menu, ctx, agent):
+            return Verdict("escalate", "target_confidence: low")
+
+    state, idx = _fresh_state_and_link()
+    agent = FakeAgent(state)
+    pol = FakePolicy(_decision("click", idx))
+    s1 = JevS1(pol, arbiter=AlwaysEscalate(), routing=RoutingPolicy(active=True, max_chain=3, probe_mod=0))
+
+    # Step 1 consults and escalates; then S2 fails validation (consecutive_failures == 1)
+    agent.state.n_steps = 1
+    asyncio.run(s1.decide(agent, state))
+    agent.state.consecutive_failures = 1
+    agent.state.n_steps = 2
+    asyncio.run(s1.decide(agent, state))
+    r2 = agent.s1_records[2].routing
+    assert r2["action"] == "consult" and r2["protected_prev"] is True and r2["protect_reason"] == "s2_failed"
+
+    # Even if consecutive_failures resets, an action error in the last history item blocks skipping
+    agent.state.consecutive_failures = 0
+    agent.history.history = [
+        SimpleNamespace(
+            metadata=SimpleNamespace(step_number=2),
+            model_output=SimpleNamespace(action=[], memory=""),
+            result=[SimpleNamespace(error="validation error for AgentOutput")],
+        )
+    ]
+    agent.state.n_steps = 3
+    asyncio.run(s1.decide(agent, state))
+    r3 = agent.s1_records[3].routing
+    assert r3["action"] == "consult" and r3["protected_prev"] is True and r3["protect_reason"] == "s2_failed"

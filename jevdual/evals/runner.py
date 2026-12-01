@@ -17,6 +17,7 @@ import asyncio
 import importlib.metadata
 import json
 import logging
+import math
 import os
 import time
 import uuid
@@ -408,7 +409,11 @@ def _write_trace(
                 llm_model=llm_model,
             )
         )
+        written_steps: set[int] = set()
         for i, h in enumerate(history.history, start=1):
+            meta_step = getattr(getattr(h, "metadata", None), "step_number", None)
+            step_no = int(meta_step) if isinstance(meta_step, int) and meta_step > 0 else i
+            written_steps.add(step_no)
             actions = [
                 ActionRecord(
                     name=next(iter(a.model_dump(exclude_unset=True))),
@@ -419,19 +424,19 @@ def _write_trace(
             step_ms = None
             if h.metadata:
                 step_ms = (h.metadata.step_end_time - h.metadata.step_start_time) * 1000
-            rec = s1_records.get(i)
+            rec = s1_records.get(step_no)
             decision = rec.decision.to_trace(sum(rec.menu_omitted.values())) if rec and rec.decision else None
             verify = (
                 rec.verify
                 if rec and rec.verify
-                else next((v for v in getattr(agent, "s2_verifications", []) if v.get("step") == i), None)
+                else next((v for v in getattr(agent, "s2_verifications", []) if v.get("step") == step_no), None)
             )
             menu = [MenuEntry(**m) for m in (rec.menu if rec else ())]
             w.write(
                 StepRecord(
                     run_id=run_id,
-                    step=i,
-                    system=systems.get(i, "s2"),  # type: ignore[arg-type]
+                    step=step_no,
+                    system=systems.get(step_no, "s2"),  # type: ignore[arg-type]
                     url_before=(rec.url if rec else None),
                     url_after=h.state.url,
                     decision=decision,
@@ -442,9 +447,9 @@ def _write_trace(
                     executed=actions,
                     result_error=next((r.error for r in h.result if r.error), None),
                     is_done=any(r.is_done for r in h.result),
-                    effect=(f"{receipts[i].effect}: {receipts[i].evidence}" if i in receipts else None),
-                    no_effect=bool(i in receipts and receipts[i].no_effect),
-                    delivery=(receipts[i].delivery if i in receipts else None),
+                    effect=(f"{receipts[step_no].effect}: {receipts[step_no].evidence}" if step_no in receipts else None),
+                    no_effect=bool(step_no in receipts and receipts[step_no].no_effect),
+                    delivery=(receipts[step_no].delivery if step_no in receipts else None),
                     memory_line=h.model_output.memory if h.model_output else None,
                     menu=menu,
                     verify=verify,
@@ -457,8 +462,27 @@ def _write_trace(
                         dom_ms=(rec.menu_ms if rec else None),
                     ),
                     cost=Cost(
-                        jev_usd=float((by_step.get(i) or {}).get("est_cost_usd") or 0.0),
-                        jev_calls_by_purpose=dict((by_step.get(i) or {}).get("calls_by_purpose") or {}),
+                        jev_usd=float((by_step.get(step_no) or {}).get("est_cost_usd") or 0.0),
+                        jev_calls_by_purpose=dict((by_step.get(step_no) or {}).get("calls_by_purpose") or {}),
+                    ),
+                )
+            )
+        # Preserve any step-tagged Jev counter buckets whose history row was never appended.
+        for orphan_step in sorted(set(by_step) - written_steps):
+            rec = s1_records.get(orphan_step)
+            w.write(
+                StepRecord(
+                    run_id=run_id,
+                    step=orphan_step,
+                    system=systems.get(orphan_step, "s2"),  # type: ignore[arg-type]
+                    url_before=(rec.url if rec else None),
+                    arbiter_reason=(rec.verdict.reason if rec and rec.verdict else None),
+                    result_error="unmatched_history_step",
+                    routing_shadow=(rec.routing_shadow if rec else None),
+                    routing=(rec.routing if rec else None),
+                    cost=Cost(
+                        jev_usd=float((by_step.get(orphan_step) or {}).get("est_cost_usd") or 0.0),
+                        jev_calls_by_purpose=dict((by_step.get(orphan_step) or {}).get("calls_by_purpose") or {}),
                     ),
                 )
             )
@@ -673,7 +697,8 @@ async def _run_task_once(
         if error:
             error = redactor(error)
     usage = history.usage
-    llm_cost = estimate_llm_cost(llm_model, usage)
+    is_subscription = isinstance(llm, CodingAgentChatModel)
+    llm_cost = 0.0 if is_subscription else estimate_llm_cost(llm_model, usage)
     counter = getattr(getattr(agent, "s1_policy", None), "jev_counter", None)
     if counter is not None:
         jev_calls_total = counter.calls
@@ -788,6 +813,8 @@ def _plan_schedule(
     shuffle_seed: int | None,
     balance_arms: bool,
     resume: bool,
+    max_steps: int | None = None,
+    llm_model: str | None = None,
 ) -> list[tuple[Task, tuple[Arm, ...]]]:
     """Build (or verify on resume) a deterministic task/arm schedule."""
     import random
@@ -803,22 +830,30 @@ def _plan_schedule(
         else:
             arm_order = arms
         plan.append((t, arm_order))
-    if shuffle_seed is not None or balance_arms:
+    sched_path = out_dir / "schedule.json"
+    spec: dict[str, Any] = {
+        "split": split,
+        "arms": list(arms),
+        "shuffle_seed": shuffle_seed,
+        "balance_arms": balance_arms,
+        "order": [{"task_id": t.id, "arms": list(ao)} for t, ao in plan],
+    }
+    if max_steps is not None:
+        spec["max_steps"] = max_steps
+    if llm_model is not None:
+        spec["llm_model"] = llm_model
+    if resume and sched_path.is_file():
+        prior = json.loads(sched_path.read_text(encoding="utf-8"))
+        # Validate every key present in the persisted schedule (so resuming without --shuffle-seed
+        # or with a changed model / max_steps is refused).
+        for key in ("split", "arms", "shuffle_seed", "balance_arms", "order", "max_steps", "llm_model"):
+            if key in prior and prior[key] != spec.get(key):
+                raise ValueError(
+                    f"resume schedule mismatch on {key!r} in {sched_path}: refusing to mix runs"
+                )
+    elif shuffle_seed is not None or balance_arms:
         out_dir.mkdir(parents=True, exist_ok=True)
-        sched_path = out_dir / "schedule.json"
-        spec = {
-            "split": split,
-            "arms": list(arms),
-            "shuffle_seed": shuffle_seed,
-            "balance_arms": balance_arms,
-            "order": [{"task_id": t.id, "arms": list(ao)} for t, ao in plan],
-        }
-        if resume and sched_path.is_file():
-            prior = json.loads(sched_path.read_text(encoding="utf-8"))
-            if prior != spec:
-                raise ValueError(f"resume schedule mismatch in {sched_path}: refusing to mix schedules")
-        else:
-            sched_path.write_text(json.dumps(spec, indent=2), encoding="utf-8")
+        sched_path.write_text(json.dumps(spec, indent=2), encoding="utf-8")
     return plan
 
 
@@ -838,6 +873,8 @@ async def run_split(
     balance_arms: bool = False,
     budget_cap_usd: float | None = None,
 ) -> list[TaskResult]:
+    if budget_cap_usd is not None and (not math.isfinite(budget_cap_usd) or budget_cap_usd < 0):
+        raise ValueError(f"budget_cap_usd must be a finite non-negative number, got {budget_cap_usd!r}")
     tasks = load_tasks(Path(__file__).parent / "tasks" / f"{split}.yaml")
     if task_ids:
         tasks = [t for t in tasks if t.id in task_ids]
@@ -845,6 +882,7 @@ async def run_split(
         tasks = [t for t in tasks if "live" not in t.tags]
     if limit:
         tasks = tasks[:limit]
+    llm_model = getattr(llm, "model", None) if llm is not None else None
     schedule = _plan_schedule(
         tasks,
         arms,
@@ -853,6 +891,8 @@ async def run_split(
         shuffle_seed=shuffle_seed,
         balance_arms=balance_arms,
         resume=resume,
+        max_steps=max_steps,
+        llm_model=llm_model,
     )
     patch.install()
     site_url, stop = serve()
@@ -904,13 +944,15 @@ async def run_split(
                 break
     finally:
         stop()
-    if budget_stopped:
+    spent_total = sum(r.cost_usd for r in results)
+    if budget_stopped or (budget_cap_usd is not None and spent_total >= budget_cap_usd):
         (out_dir / "budget_stop.json").write_text(
             json.dumps(
                 {
                     "budget_cap_usd": budget_cap_usd,
-                    "spent_usd": round(sum(r.cost_usd for r in results), 6),
+                    "spent_usd": round(spent_total, 6),
                     "completed_rows": len(results),
+                    "stopped_early": budget_stopped,
                 },
                 indent=2,
             ),
@@ -957,7 +999,12 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--resume", action="store_true", help="skip task/arm pairs already in --out/results.json")
     ap.add_argument("--shuffle-seed", type=int, default=None, help="deterministically permute task order and persist schedule.json")
     ap.add_argument("--balance-arms", action="store_true", help="rotate arm order across tasks")
-    ap.add_argument("--budget-cap", type=float, default=None, help="hard USD cap checked before each task/arm run")
+    ap.add_argument(
+        "--budget-cap",
+        type=float,
+        default=None,
+        help="estimated USD between-run stop checked before each task/arm run (last started run may cross cap)",
+    )
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     present = load_keys()

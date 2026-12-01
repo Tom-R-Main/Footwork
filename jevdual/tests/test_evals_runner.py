@@ -553,6 +553,9 @@ def test_q20b_active_scorer_passes_and_catches_guardrail_violations(tmp_path: Pa
         protected_skip: bool = False,
         menu_on_skip: bool = False,
         step_mismatch: bool = False,
+        purpose_swap: bool = False,
+        missing_trace: bool = False,
+        duplicate_row: bool = False,
         routed_fail_count: int = 0,
     ) -> Path:
         d = tmp_path / name
@@ -560,6 +563,13 @@ def test_q20b_active_scorer_passes_and_catches_guardrail_violations(tmp_path: Pa
         rows = []
         for i in range(6):
             tid = f"t{i}"
+            # guarded reference row
+            rows.append({
+                "task_id": tid, "arm": "guarded", "passed": True, "is_done": True, "success": True, "paused": False,
+                "llm_calls": 5, "llm_requests": 5, "llm_cost_usd": 0.005, "jev_calls": 1, "jev_cost_usd": 0.0001,
+                "wall_s": 11.0, "jev_missing_usage_calls": 0, "trace_path": f"traces/{tid}-guarded.jsonl",
+                "jev_by_purpose": {"verify": {"calls": 1, "input_tokens": 2000, "est_cost_usd": 0.0001}},
+            })
             # dual row: 6 menu calls, 1 verify
             rows.append({
                 "task_id": tid, "arm": "dual", "passed": True, "is_done": True, "success": True, "paused": False,
@@ -572,7 +582,7 @@ def test_q20b_active_scorer_passes_and_catches_guardrail_violations(tmp_path: Pa
             })
             # dual_routed row: 4 menu calls (2 routed skips, 1 probe that escalated)
             routed_passed = i >= routed_fail_count
-            rows.append({
+            routed_row = {
                 "task_id": tid, "arm": "dual_routed", "passed": routed_passed, "is_done": routed_passed,
                 "success": routed_passed, "paused": False,
                 "llm_calls": 4, "llm_requests": 4, "llm_cost_usd": 0.004, "jev_calls": 5, "jev_cost_usd": 0.0021,
@@ -582,7 +592,17 @@ def test_q20b_active_scorer_passes_and_catches_guardrail_violations(tmp_path: Pa
                     "menu": {"calls": 4, "input_tokens": 40000, "est_cost_usd": 0.002},
                     "verify": {"calls": 1, "input_tokens": 2000, "est_cost_usd": 0.0001},
                 },
-            })
+            }
+            rows.append(routed_row)
+            if duplicate_row and i == 0:
+                rows.append(dict(routed_row))
+            (d / "traces" / f"{tid}-guarded.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"kind": "header", "arm": "guarded"}),
+                    json.dumps({"step": 1, "system": "s2", "cost": {"jev_calls_by_purpose": {"verify": 1}}}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
             (d / "traces" / f"{tid}-dual.jsonl").write_text(
                 "\n".join([
                     json.dumps({"kind": "header", "arm": "dual"}),
@@ -594,14 +614,21 @@ def test_q20b_active_scorer_passes_and_catches_guardrail_violations(tmp_path: Pa
                 ]) + "\n",
                 encoding="utf-8",
             )
+            if missing_trace and i == 0:
+                continue
             skip_cbp = {"menu": 1} if (menu_on_skip and i == 0) else {}
             rest_menu = 3 if (menu_on_skip and i == 0) else (3 if (step_mismatch and i == 0) else 4)
+            step1_cbp = (
+                {"menu": 3, "verify": 2}
+                if (purpose_swap and i == 0)
+                else {"menu": rest_menu, "verify": 1}
+            )
             (d / "traces" / f"{tid}-routed.jsonl").write_text(
                 "\n".join([
                     json.dumps({"kind": "header", "arm": "dual_routed"}),
                     json.dumps({
                         "step": 1, "system": "s2", "decision": {"operation": {"choice": "click"}}, "menu": [{"id": 1}],
-                        "cost": {"jev_calls_by_purpose": {"menu": rest_menu, "verify": 1}},
+                        "cost": {"jev_calls_by_purpose": step1_cbp},
                         "routing": {"action": "consult", "protected_prev": False},
                     }),
                     json.dumps({
@@ -629,5 +656,56 @@ def test_q20b_active_scorer_passes_and_catches_guardrail_violations(tmp_path: Pa
     bad_rec = evaluate_q20b([make_rep("s1", step_mismatch=True), make_rep("s2")])
     assert bad_rec["q20b_passed"] is False and bad_rec["guardrails"]["step_reconcile_mismatches"] == 1
 
+    bad_swap = evaluate_q20b([make_rep("sw1", purpose_swap=True), make_rep("sw2")])
+    assert bad_swap["q20b_passed"] is False and bad_swap["guardrails"]["step_reconcile_mismatches"] == 1
+
+    bad_missing = evaluate_q20b([make_rep("ms1", missing_trace=True), make_rep("ms2")])
+    assert bad_missing["q20b_passed"] is False and bad_missing["verdict"] == "UNVERIFIABLE_MISSING_TRACES"
+
+    bad_dup = evaluate_q20b([make_rep("dp1", duplicate_row=True), make_rep("dp2")])
+    assert bad_dup["q20b_passed"] is False and bad_dup["guardrails"]["duplicate_rows"] == 1
+
     bad_mcnemar = evaluate_q20b([make_rep("f1", routed_fail_count=2), make_rep("f2", routed_fail_count=2)])
     assert bad_mcnemar["q20b_passed"] is False and bad_mcnemar["guardrails"]["mcnemar_net_loss"] == 4
+
+
+def test_write_trace_joins_on_metadata_step_number_and_preserves_unmatched_steps(tmp_path: Path):
+    from types import SimpleNamespace
+
+    from evals.runner import _write_trace
+    from evals.tasks.schema import Task
+
+    task = Task(
+        id="t",
+        task="Open the target page",
+        start_url="https://x.example/",
+        tags=("navigate",),
+        requirements=("Target page opened",),
+        predicate={"kind": "url_contains", "value": "x"},
+    )
+    h2 = SimpleNamespace(
+        metadata=SimpleNamespace(step_number=2, step_start_time=1.0, step_end_time=2.0),
+        model_output=SimpleNamespace(action=[], memory="step 2"),
+        state=SimpleNamespace(url="https://x.example/2"),
+        result=[],
+    )
+    counter = SimpleNamespace(
+        by_step={
+            1: {"calls_by_purpose": {"menu": 1}, "est_cost_usd": 0.0005},
+            2: {"calls_by_purpose": {"menu": 1, "verify": 1}, "est_cost_usd": 0.0006},
+        }
+    )
+    agent = SimpleNamespace(
+        step_systems={1: "s2", 2: "s2"},
+        s1_records={},
+        receipts={},
+        s2_verifications=[],
+        s1_policy=SimpleNamespace(jev_counter=counter),
+    )
+    trace_path = tmp_path / "trace.jsonl"
+    _write_trace(trace_path, "r1", task, "dual", agent, SimpleNamespace(history=[h2]), "claude-haiku-5-5")
+    records = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()[1:]]
+    by_step = {r["step"]: r for r in records}
+    assert by_step[2]["cost"]["jev_calls_by_purpose"] == {"menu": 1, "verify": 1}
+    assert by_step[1]["cost"]["jev_calls_by_purpose"] == {"menu": 1}
+    assert by_step[1]["result_error"] == "unmatched_history_step"

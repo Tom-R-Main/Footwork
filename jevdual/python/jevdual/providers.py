@@ -3,7 +3,7 @@
 Track 1 — User coding-agent subscriptions (zero third-party credential scraping):
   - ``claude-code``  (``claude -p --output-format json --no-session-persistence --disable-slash-commands --permission-mode dontAsk --tools "" --strict-mcp-config --setting-sources user``)
   - ``codex``        (``codex exec --ignore-user-config --ephemeral --skip-git-repo-check --sandbox read-only -c approval_policy=never -c web_search=disabled --json -o <file> -`` using real ``CODEX_HOME`` so refresh-token rotation never logs the user out)
-  - ``antigravity``  (``agy -p --output-format json --disable-slash-commands --sandbox --print-timeout <N>s``)
+  - ``antigravity``  (``agy --input-format stream-json --output-format stream-json --disable-slash-commands --sandbox --print-timeout <N>s``)
   - ``opencode``     (``opencode run --format json --archived`` with isolated ``0700`` ``XDG_CONFIG_HOME`` and NDJSON event parsing)
 
 Track 2 — Direct BYOK APIs (pinned HTTPS origins, or loopback-only for ``custom``):
@@ -26,6 +26,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
@@ -35,6 +36,8 @@ from jevdual.keys import DEFAULT_ANTHROPIC_MODEL, META_BASE_URL, MUSE_CONTRIBUTO
 
 T = TypeVar("T")
 
+ANTHROPIC_BASE_URL = "https://api.anthropic.com"
+OPENAI_BASE_URL = "https://api.openai.com/v1"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_OPENAI_MODEL = "gpt-4.1-mini"
 DEFAULT_OPENROUTER_MODEL = "anthropic/claude-haiku-5-5"
@@ -72,15 +75,46 @@ def stripped_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def validate_custom_base_url(url: str) -> str:
-    """Allow only HTTPS or literal loopback HTTP origins (matches DemoGeek BYOK origin policy)."""
-    parsed = urlsplit(url.strip())
+    """Allow only HTTPS or literal loopback HTTP origins with no userinfo, query, or fragment
+    (matches DemoGeek BYOK origin policy)."""
+    cleaned = url.strip()
+    parsed = urlsplit(cleaned)
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("custom base URL must not contain credentials (userinfo)")
+    if parsed.query or parsed.fragment:
+        raise ValueError("custom base URL must not contain a query string or fragment")
     if parsed.scheme == "https" and parsed.hostname:
-        return url.strip()
+        return cleaned
     if parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost", "::1"}:
-        return url.strip()
+        return cleaned
     raise ValueError(
         f"custom base URL must use https:// or loopback http:// (127.0.0.1, localhost, [::1]), got {url!r}"
     )
+
+
+def sanitize_llm_spec(spec: str | None) -> str | None:
+    """Return a safe, credential-free representation of ``--llm`` for logs and run summaries."""
+    if spec is None:
+        return None
+    raw = spec.strip()
+    if raw.lower().startswith("custom:"):
+        body = raw.split(":", 1)[1].strip()
+        if "|" in body:
+            url_part, model_part = (p.strip() for p in body.split("|", 1))
+            parsed = urlsplit(url_part)
+            host = parsed.hostname or ""
+            port = f":{parsed.port}" if parsed.port else ""
+            safe_url = f"{parsed.scheme}://{host}{port}{parsed.path}" if parsed.scheme and host else "<custom>"
+            return f"custom:{safe_url}|{model_part}"
+        return "custom:<redacted>"
+    return raw
+
+
+def _pinned_http_client() -> Any:
+    """Async httpx client pinned against cross-origin redirects and ambient proxy env vars."""
+    import httpx
+
+    return httpx.AsyncClient(follow_redirects=False, trust_env=False)
 
 
 def cost_basis(spec: str | None) -> str:
@@ -119,21 +153,57 @@ def probe_coding_agents() -> dict[str, dict[str, Any]]:
     return {name: {"binary": binary, "path": shutil.which(binary)} for name, binary in bins.items()}
 
 
-def _run_probe_cmd(argv: list[str], *, timeout_s: float = 10.0) -> tuple[int | None, str]:
-    """Run a bounded read-only CLI probe with stripped env; never discloses credentials."""
+def _kill_sync_process_group(proc: subprocess.Popen[str]) -> None:
+    """Kill an entire synchronous subprocess session/group on timeout and reap the leader."""
+    if os.name == "nt":
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    else:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except (ProcessLookupError, PermissionError, OSError):
+                break
+            if sig == signal.SIGTERM:
+                deadline = time.monotonic() + 0.5
+                while time.monotonic() < deadline:
+                    try:
+                        os.killpg(proc.pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.05)
     try:
-        proc = subprocess.run(
+        proc.wait(timeout=2.0)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def _run_probe_cmd(argv: list[str], *, timeout_s: float = 10.0) -> tuple[int | None, str]:
+    """Run a bounded read-only CLI probe with stripped env and process-group timeout custody."""
+    env = stripped_env({"CODEX_HOME": os.environ["CODEX_HOME"]} if "CODEX_HOME" in os.environ else None)
+    try:
+        proc = subprocess.Popen(
             argv,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout_s,
-            env=stripped_env({"CODEX_HOME": os.environ["CODEX_HOME"]} if "CODEX_HOME" in os.environ else None),
-            check=False,
+            env=env,
+            start_new_session=(os.name != "nt"),
         )
-        out = (proc.stdout or proc.stderr or "").strip()
-        return proc.returncode, out.splitlines()[0][:160] if out else ""
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except OSError as exc:
         return None, f"{type(exc).__name__}: {exc}"[:160]
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        _kill_sync_process_group(proc)
+        return None, f"TimeoutExpired: {exc}"[:160]
+    except BaseException:
+        _kill_sync_process_group(proc)
+        raise
+    out = (stdout or stderr or "").strip()
+    return proc.returncode, out.splitlines()[0][:160] if out else ""
 
 
 def probe_providers_detailed(*, timeout_s: float = 10.0) -> dict[str, Any]:
@@ -154,21 +224,20 @@ def probe_providers_detailed(*, timeout_s: float = 10.0) -> dict[str, Any]:
             rc, ver = _run_probe_cmd([path, "--version"], timeout_s=timeout_s)
             entry["version"] = ver if rc == 0 else None
             if name == "claude-code":
-                try:
-                    proc = subprocess.run(
-                        [path, "auth", "status", "--json"],
-                        capture_output=True,
-                        text=True,
-                        timeout=timeout_s,
-                        env=stripped_env(),
-                        check=False,
-                    )
-                    data = json.loads(proc.stdout or "{}") if proc.returncode == 0 else {}
-                    logged_in = bool(data.get("loggedIn"))
-                    entry["auth"] = "authenticated" if logged_in else "unauthenticated"
-                    if data.get("authMethod"):
-                        entry["auth_method"] = str(data["authMethod"])
-                except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+                rc_c, out_c = _run_probe_cmd([path, "auth", "status", "--json"], timeout_s=timeout_s)
+                if rc_c == 0 and out_c:
+                    try:
+                        data = json.loads(out_c)
+                    except json.JSONDecodeError:
+                        data = None
+                    if isinstance(data, dict):
+                        logged_in = bool(data.get("loggedIn"))
+                        entry["auth"] = "authenticated" if logged_in else "unauthenticated"
+                        if data.get("authMethod"):
+                            entry["auth_method"] = str(data["authMethod"])
+                    else:
+                        entry["auth"] = "probe_failed"
+                else:
                     entry["auth"] = "probe_failed"
             elif name == "codex":
                 rc_a, line_a = _run_probe_cmd([path, "login", "status"], timeout_s=timeout_s)
@@ -183,10 +252,13 @@ def probe_providers_detailed(*, timeout_s: float = 10.0) -> dict[str, Any]:
                 entry["auth"] = "cli_installed"
         agents[name] = entry
 
-    key_presence = load_keys()
+    key_presence = {k: bool(v) for k, v in load_keys().items()}
+    if not key_presence.get("GEMINI_API_KEY") and os.environ.get("GOOGLE_API_KEY"):
+        key_presence["GEMINI_API_KEY"] = True
+    key_presence["CUSTOM_API_KEY"] = bool(os.environ.get("CUSTOM_API_KEY"))
     return {
         "coding_agents": agents,
-        "api_keys_present": {k: bool(v) for k, v in key_presence.items()},
+        "api_keys_present": key_presence,
     }
 
 
@@ -318,22 +390,31 @@ _JSON_SCHEMA_KEY_ALIASES: dict[str, str] = {
 }
 
 
+_SCHEMA_MAP_KEYS = frozenset({"properties", "$defs", "definitions", "patternProperties", "dependentSchemas"})
+
+
 def _normalize_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Normalize Pydantic snake_case JSON Schema extras (e.g. browser-use's ``min_items``) into
-    standard Draft-07/2020-12 keywords so strict Ajv validators accept ``--json-schema``."""
+    standard Draft-07/2020-12 keywords at schema-node level only (never renaming user property
+    or definition names)."""
 
-    def walk(node: Any) -> Any:
+    def walk_schema(node: Any) -> Any:
         if isinstance(node, list):
-            return [walk(item) for item in node]
+            return [walk_schema(item) for item in node]
         if not isinstance(node, dict):
             return node
         out: dict[str, Any] = {}
         for k, v in node.items():
-            target = _JSON_SCHEMA_KEY_ALIASES.get(k, k)
-            out[target] = walk(v)
+            if k in _SCHEMA_MAP_KEYS and isinstance(v, dict):
+                out[k] = {field_name: walk_schema(sub) for field_name, sub in v.items()}
+            elif k in ("enum", "const", "default", "examples"):
+                out[k] = v
+            else:
+                target = _JSON_SCHEMA_KEY_ALIASES.get(k, k)
+                out[target] = walk_schema(v)
         return out
 
-    return walk(schema)
+    return walk_schema(schema)
 
 
 def _strict_openai_schema(schema: dict[str, Any]) -> dict[str, Any] | None:
@@ -575,37 +656,77 @@ def build_coding_agent_launch(
     raise ValueError(f"unsupported coding-agent adapter: {adapter!r}")
 
 
-async def _terminate_process_group(proc: asyncio.subprocess.Process, grace_s: float = 2.0) -> None:
-    """Confirmed Stop: terminate the entire subprocess session/group and reap it on any abort."""
-    if proc.returncode is not None:
-        return
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    except OSError:
+async def _terminate_process_group(proc: asyncio.subprocess.Process, grace_s: float = 1.5) -> None:
+    """Confirmed Stop: terminate the entire owned process group regardless of leader exit state.
+
+    Shielded from repeat cancellation and verifies the process group is actually gone (not merely
+    that the leader exited) before returning.
+    """
+    pgid = proc.pid
+
+    async def _reap_group() -> None:
+        if os.name == "nt":
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=3.0)
+                except (TimeoutError, ProcessLookupError):
+                    pass
+            return
+
+        def _group_alive() -> bool:
+            try:
+                os.killpg(pgid, 0)
+                return True
+            except ProcessLookupError:
+                return False
+            except PermissionError:
+                return False
+
+        # Always signal the group even if proc.returncode is already set (exited leader + live child).
         try:
-            proc.terminate()
-        except ProcessLookupError:
+            os.killpg(pgid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
             pass
+
+        if proc.returncode is None:
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=min(grace_s, 0.5))
+            except (TimeoutError, ProcessLookupError):
+                pass
+
+        deadline = time.monotonic() + grace_s
+        while _group_alive() and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+
+        if _group_alive():
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+            kill_deadline = time.monotonic() + 3.0
+            while _group_alive() and time.monotonic() < kill_deadline:
+                await asyncio.sleep(0.05)
+
+        if proc.returncode is None:
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=3.0)
+            except (TimeoutError, ProcessLookupError):
+                pass
+
     try:
-        await asyncio.wait_for(proc.wait(), timeout=grace_s)
-        return
-    except TimeoutError:
-        pass
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    except OSError:
-        try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=5.0)
-    except (TimeoutError, ProcessLookupError):
-        pass
+        await asyncio.shield(_reap_group())
+    except asyncio.CancelledError:
+        # Ensure SIGKILL is sent synchronously if outer cancellation interrupts the shielded reap.
+        if os.name != "nt":
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        raise
 
 
 class CodingAgentChatModel:
@@ -673,7 +794,7 @@ class CodingAgentChatModel:
                 stderr=asyncio.subprocess.PIPE,
                 cwd=str(spec.cwd),
                 env=spec.env,
-                start_new_session=True,
+                start_new_session=(os.name != "nt"),
             )
             try:
                 stdout_b, stderr_b = await asyncio.wait_for(
@@ -686,6 +807,9 @@ class CodingAgentChatModel:
             except BaseException:
                 await _terminate_process_group(proc)
                 raise
+            finally:
+                # Reap any lingering descendant processes even after normal leader exit.
+                await _terminate_process_group(proc, grace_s=0.3)
 
             stdout = stdout_b.decode("utf-8", errors="replace").strip()
             stderr = stderr_b.decode("utf-8", errors="replace").strip()
@@ -697,7 +821,7 @@ class CodingAgentChatModel:
                 file_text = spec.output_file.read_text(encoding="utf-8", errors="replace").strip()
 
         text = file_text or stdout
-        prompt_tokens = 0
+        total_prompt_tokens = 0
         cached_tokens = 0
         cache_create_tokens = 0
         completion_tokens = 0
@@ -711,20 +835,23 @@ class CodingAgentChatModel:
                     elif "result" in envelope:
                         text = str(envelope["result"])
                     u = envelope.get("usage") or {}
-                    prompt_tokens = int(u.get("input_tokens") or 0)
+                    uncached = int(u.get("input_tokens") or 0)
                     cached_tokens = int(u.get("cache_read_input_tokens") or 0)
                     cache_create_tokens = int(u.get("cache_creation_input_tokens") or 0)
+                    # Anthropic reports uncached/cache_read/cache_create separately; sum for total.
+                    total_prompt_tokens = uncached + cached_tokens + cache_create_tokens
                     completion_tokens = int(u.get("output_tokens") or 0)
             except json.JSONDecodeError:
                 pass
         elif self.adapter == "codex":
-            prompt_tokens, cached_tokens, completion_tokens = _parse_codex_jsonl_usage(stdout)
+            # Codex/OpenAI reports input_tokens inclusive of cached_input_tokens (do not double-count).
+            total_prompt_tokens, cached_tokens, completion_tokens = _parse_codex_jsonl_usage(stdout)
         elif self.adapter == "antigravity":
-            text, prompt_tokens, cached_tokens, completion_tokens = _parse_agy_json(stdout)
+            text, total_prompt_tokens, cached_tokens, completion_tokens = _parse_agy_json(stdout)
         elif self.adapter == "opencode":
-            text, prompt_tokens, completion_tokens = _parse_opencode_ndjson(stdout)
+            text, total_prompt_tokens, completion_tokens = _parse_opencode_ndjson(stdout)
 
-        return text, prompt_tokens, cached_tokens, cache_create_tokens, completion_tokens
+        return text, total_prompt_tokens, cached_tokens, cache_create_tokens, completion_tokens
 
     async def ainvoke(
         self,
@@ -739,19 +866,19 @@ class CodingAgentChatModel:
             if (output_format is not None and hasattr(output_format, "model_json_schema"))
             else None
         )
-        text, prompt_tokens, cached_tokens, cache_create_tokens, completion_tokens = await self.invoke_raw(
+        text, total_prompt_tokens, cached_tokens, cache_create_tokens, completion_tokens = await self.invoke_raw(
             messages, schema=schema
         )
         completion: Any = text
         if output_format is not None and hasattr(output_format, "model_validate_json"):
             completion = output_format.model_validate_json(_extract_json_object(text))
         usage = ChatInvokeUsage(
-            prompt_tokens=prompt_tokens + cached_tokens + cache_create_tokens,
+            prompt_tokens=total_prompt_tokens,
             prompt_cached_tokens=cached_tokens,
             prompt_cache_creation_tokens=cache_create_tokens,
             prompt_image_tokens=0,
             completion_tokens=completion_tokens,
-            total_tokens=prompt_tokens + cached_tokens + cache_create_tokens + completion_tokens,
+            total_tokens=total_prompt_tokens + completion_tokens,
         )
         return ChatInvokeCompletion(completion=completion, usage=usage)
 
@@ -782,7 +909,7 @@ def resolve_llm(spec: str | None) -> Any:
             model = raw.split(":", 1)[1].strip() if ":" in raw else None
             return CodingAgentChatModel(agent, model=model or None)
 
-    # Track 2: direct BYOK APIs
+    # Track 2: direct BYOK APIs (all origins pinned; redirects and ambient proxy env disabled)
     if low in ("anthropic", "haiku", "claude-haiku-5-5", "sonnet", "claude-sonnet-5-5") or low.startswith(
         "anthropic:"
     ):
@@ -797,7 +924,9 @@ def resolve_llm(spec: str | None) -> Any:
             model = "claude-sonnet-5-5"
         else:
             model = DEFAULT_ANTHROPIC_MODEL
-        return ChatAnthropic(model=model, api_key=key)
+        return ChatAnthropic(
+            model=model, api_key=key, base_url=ANTHROPIC_BASE_URL, http_client=_pinned_http_client()
+        )
 
     if low == "openrouter" or low.startswith("openrouter:"):
         from browser_use.llm.openai.chat import ChatOpenAI
@@ -807,7 +936,11 @@ def resolve_llm(spec: str | None) -> Any:
             raise SystemExit("OPENROUTER_API_KEY is not set; materialize it into ~/.config/jevdual/OPENROUTER_API_KEY")
         model = raw.split(":", 1)[1].strip() if ":" in raw else DEFAULT_OPENROUTER_MODEL
         return ChatOpenAI(
-            model=model or DEFAULT_OPENROUTER_MODEL, base_url=OPENROUTER_BASE_URL, api_key=key, temperature=0.0
+            model=model or DEFAULT_OPENROUTER_MODEL,
+            base_url=OPENROUTER_BASE_URL,
+            api_key=key,
+            temperature=0.0,
+            http_client=_pinned_http_client(),
         )
 
     if low == "openai" or low.startswith("openai:"):
@@ -817,7 +950,13 @@ def resolve_llm(spec: str | None) -> Any:
         if not key:
             raise SystemExit("OPENAI_API_KEY is not set; materialize it into ~/.config/jevdual/OPENAI_API_KEY")
         model = raw.split(":", 1)[1].strip() if ":" in raw else DEFAULT_OPENAI_MODEL
-        return ChatOpenAI(model=model or DEFAULT_OPENAI_MODEL, api_key=key, temperature=0.0)
+        return ChatOpenAI(
+            model=model or DEFAULT_OPENAI_MODEL,
+            base_url=OPENAI_BASE_URL,
+            api_key=key,
+            temperature=0.0,
+            http_client=_pinned_http_client(),
+        )
 
     if low == "gemini" or low.startswith("gemini:"):
         from browser_use.llm.google.chat import ChatGoogle
@@ -836,8 +975,15 @@ def resolve_llm(spec: str | None) -> Any:
             raise SystemExit("custom provider format is custom:<base_url>|<model>")
         base_url, model = (p.strip() for p in body.split("|", 1))
         base_url = validate_custom_base_url(base_url)
-        key = os.environ.get("CUSTOM_API_KEY") or os.environ.get("OPENAI_API_KEY") or "local-no-key"
-        return ChatOpenAI(model=model, base_url=base_url, api_key=key, temperature=0.0)
+        # Never fall back to OPENAI_API_KEY on an arbitrary custom endpoint.
+        key = os.environ.get("CUSTOM_API_KEY") or "local-no-key"
+        return ChatOpenAI(
+            model=model,
+            base_url=base_url,
+            api_key=key,
+            temperature=0.0,
+            http_client=_pinned_http_client(),
+        )
 
     if low in ("meta", "muse", MUSE_CONTRIBUTOR, "muse-spark-1.3"):
         from browser_use.llm.openai.chat import ChatOpenAI
@@ -848,7 +994,13 @@ def resolve_llm(spec: str | None) -> Any:
                 "MODEL_API_KEY is not set; materialize META_MODEL_API_KEY into ~/.config/jevdual first"
             )
         model = MUSE_CONTRIBUTOR if low in ("meta", "muse", MUSE_CONTRIBUTOR) else "muse-spark-1.3"
-        return ChatOpenAI(model=model, base_url=META_BASE_URL, api_key=key, temperature=0.0)
+        return ChatOpenAI(
+            model=model,
+            base_url=META_BASE_URL,
+            api_key=key,
+            temperature=0.0,
+            http_client=_pinned_http_client(),
+        )
 
     if low == "browser-use":
         from browser_use import ChatBrowserUse  # type: ignore[attr-defined]
@@ -887,10 +1039,10 @@ def chat_fn(spec: str | None) -> Any:
             async def _call_cli(
                 messages: list[dict[str, str]], *, _model: CodingAgentChatModel = cli_model
             ) -> ChatReply:
-                text, p_tok, c_read, c_create, out_tok = await _model.invoke_raw(messages)
+                text, total_p_tok, _c_read, _c_create, out_tok = await _model.invoke_raw(messages)
                 return ChatReply(
                     content=text,
-                    input_tokens=p_tok + c_read + c_create,
+                    input_tokens=total_p_tok,
                     output_tokens=out_tok,
                     model=_model.name,
                 )

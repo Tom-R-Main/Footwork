@@ -229,7 +229,7 @@ def test_session_drag_trace_finalizer_error_does_not_mask_button_may_be_down(wor
         raise OSError("release failed")
 
     def broken_finish(self, *args, **kwargs):
-        if len(args) >= 2 and args[1] == "exception":
+        if len(args) >= 2 and args[1] in ("exception", "button_may_be_down"):
             raise RuntimeError("trace write failed")
 
     monkeypatch.setattr(Poster, "__init__", filmed_init)
@@ -242,6 +242,34 @@ def test_session_drag_trace_finalizer_error_does_not_mask_button_may_be_down(wor
     )
     assert code == 0, (code, out, err)
     code, out, err = fw("do", "drag", str(_id(out, "7")), str(_id(out, "8")), "--no-judge")
+    assert "unverifiable" in out, (code, out[:300], err)
+    held = [row for row in Coordinator().status()["requests"] if "desktop" in row["resources"]]
+    assert len(held) == 1 and held[0]["state"] == "orphaned", Coordinator().status()["requests"]
+
+
+def test_exception_after_press_still_reads_button_state_and_abandons_when_down(world, fw, poster, monkeypatch):
+    """P0-1: if play_drag raises after pressing and its up() returned without delivering release,
+    native.py must still verify left_button_down() and abandon desktop custody before finishing."""
+    from jevdual.coordination import Coordinator
+
+    orig_drag = Poster.drag
+    readbacks = []
+
+    def fail_on_drag(self, x, y):
+        orig_drag(self, x, y)
+        raise RuntimeError("injected drag failure after press")
+
+    def stuck_down(self):
+        readbacks.append(True)
+        return True
+
+    monkeypatch.setattr(Poster, "drag", fail_on_drag)
+    monkeypatch.setattr(Poster, "left_button_down", stuck_down, raising=False)
+
+    code, out, err = fw("start", "Drag a key", "--app", "Calculator", "--mode", "exclusive_desktop")
+    assert code == 0, (code, out, err)
+    code, out, err = fw("do", "drag", str(_id(out, "7")), str(_id(out, "8")), "--no-judge")
+    assert readbacks, "left_button_down() readback must run on exception exit after press"
     assert "unverifiable" in out, (code, out[:300], err)
     held = [row for row in Coordinator().status()["requests"] if "desktop" in row["resources"]]
     assert len(held) == 1 and held[0]["state"] == "orphaned", Coordinator().status()["requests"]

@@ -200,7 +200,7 @@ async def cmd_run(args: argparse.Namespace) -> int:
     from jevdual.keys import load_keys
     from jevdual.native import NativeBridge, find_window
     from jevdual.policy import JevPolicy
-    from jevdual.providers import chat_fn, cost_basis
+    from jevdual.providers import chat_fn, cost_basis, sanitize_llm_spec
     from jevdual.trace import TraceWriter
     from jevdual.verify import ArbiterHook, Verifier
 
@@ -209,6 +209,41 @@ async def cmd_run(args: argparse.Namespace) -> int:
     if not keys.get("TYPESAFE_API_KEY"):
         print("TYPESAFE_API_KEY missing (0400 file under ~/.config/jevdual)", file=sys.stderr)
         return 2
+    # Validate and construct the System 2 chat provider BEFORE touching desktop windows or opening --url.
+    chat = None
+    llm_spec = getattr(args, "llm", None)
+    if arm != "s1_only":
+        try:
+            chat = chat_fn(llm_spec)
+        except ModuleNotFoundError as exc:
+            if exc.name == "browser_use" or (exc.name or "").startswith("browser_use."):
+                print(
+                    f"--llm {llm_spec!r} requires the [agent] extra (browser-use); "
+                    "install jevdual[agent] or use a Track 1 coding-agent CLI (claude-code/codex/antigravity)",
+                    file=sys.stderr,
+                )
+                return 2
+            raise
+        except (SystemExit, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if chat is None and arm == "guarded":
+            if llm_spec is None:
+                print(
+                    "MODEL_API_KEY missing: the guarded arm needs System 2 (or pass --llm / --arm s1_only)",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"--llm {llm_spec!r} could not supply System 2 for the guarded arm",
+                    file=sys.stderr,
+                )
+            return 2
+        if chat is None:
+            print(
+                "System 2 unavailable: running System 1 only (escalations end the run)",
+                file=sys.stderr,
+            )
     out = _out_dir(args.out)
     out.mkdir(parents=True, exist_ok=True)
     requirements = _split(args.require or "", ";")
@@ -253,34 +288,16 @@ async def cmd_run(args: argparse.Namespace) -> int:
             policy = JevPolicy(client)
             verifier = Verifier(client)
             hook = ArbiterHook(verifier, requirements, use_trajectory=True)
-            s2 = None
-            llm_spec = getattr(args, "llm", None)
-            if arm != "s1_only":
-                chat = chat_fn(llm_spec)
-                if chat is None and arm == "guarded":
-                    if llm_spec is None:
-                        print(
-                            "MODEL_API_KEY missing: the guarded arm needs System 2 (or pass --llm / --arm s1_only)",
-                            file=sys.stderr,
-                        )
-                    else:
-                        print(
-                            f"--llm {llm_spec!r} could not supply System 2 for the guarded arm",
-                            file=sys.stderr,
-                        )
-                    return 2
-                if chat is None:
-                    print(
-                        "System 2 unavailable: running System 1 only (escalations end the run)",
-                        file=sys.stderr,
-                    )
-                else:
-                    s2 = NativeS2(
-                        chat,
-                        policy=ArbiterPolicy.from_toml(),
-                        verifier=verifier,
-                        authorized_actions=authorized,
-                    )
+            s2 = (
+                NativeS2(
+                    chat,
+                    policy=ArbiterPolicy.from_toml(),
+                    verifier=verifier,
+                    authorized_actions=authorized,
+                )
+                if chat is not None
+                else None
+            )
             agent = NativeAgent(
                 bridge,
                 policy,
@@ -328,8 +345,8 @@ async def cmd_run(args: argparse.Namespace) -> int:
                 "task": args.task,
                 "app": args.app,
                 "url": args.url,
-                "llm": llm_spec or "meta",
-                "cost_basis": cost_basis(llm_spec or "meta"),
+                "llm": (sanitize_llm_spec(llm_spec) or "meta") if s2 is not None else "none",
+                "cost_basis": cost_basis(llm_spec or "meta") if s2 is not None else "none",
                 "requirements": requirements,
                 "authorized": authorized,
                 "status": run.status,

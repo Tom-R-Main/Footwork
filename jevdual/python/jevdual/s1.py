@@ -141,12 +141,15 @@ _SYNTHETIC_SKIP_REASONS = frozenset({"s2_control", "routed"})
 
 @dataclass(frozen=True)
 class RoutingPolicy:
-    """Q20b pre-call routing policy anchored on ``prev_s2_same_url``.
+    """Q20b+ pre-call routing policy anchored on ``prev_s2_same_url``.
 
     When ``active=False`` (stock ``dual``), records shadow telemetry only and never skips a call.
     When ``active=True`` (``dual_routed``), skips up to ``max_chain`` consecutive same-URL steps
     anchored in a real non-protected Jev escalation, holding out deterministic ``1 / probe_mod``
     steps via BLAKE2b so in-arm precision stays measurable.
+
+    ``version="v2"`` (``protect_s2_failure=True``) adds the post-Q20b failure guard: never anchor
+    or continue a routed chain when the preceding System 2 step failed to execute cleanly.
     """
 
     active: bool = False
@@ -154,6 +157,8 @@ class RoutingPolicy:
     probe_mod: int = 5
     seed: int = 0
     task_key: str = ""
+    version: str = "v2"
+    protect_s2_failure: bool = True
 
     def is_probe(self, step: int) -> bool:
         if self.probe_mod <= 0:
@@ -172,6 +177,38 @@ def _prev_gate_hit(agent: Any, prev_step: int) -> bool:
     for g in getattr(agent, "gate_judgments", ()) or ():
         if isinstance(g, dict) and g.get("step") == prev_step and g.get("hit") is not None:
             return True
+    return False
+
+
+def _prev_s2_failed(agent: Any, prev_step: int) -> bool:
+    """Return True if the previous step failed to execute cleanly (schema validation error,
+    empty action list, or action result error), so routing never chains into an S2 failure loop."""
+    if prev_step <= 0:
+        return False
+    state = getattr(agent, "state", None)
+    if int(getattr(state, "consecutive_failures", 0) or 0) > 0:
+        return True
+    last_results = getattr(state, "last_result", None) or ()
+    if any(getattr(r, "error", None) for r in last_results):
+        return True
+    hist = getattr(getattr(agent, "history", None), "history", None) or ()
+    if hist:
+        # Match by metadata.step_number when available, else inspect the latest history entry.
+        matched = None
+        for item in reversed(hist):
+            sn = getattr(getattr(item, "metadata", None), "step_number", None)
+            if sn == prev_step:
+                matched = item
+                break
+        if matched is None and len(hist) == prev_step:
+            matched = hist[-1]
+        if matched is not None:
+            out = getattr(matched, "model_output", None)
+            actions = getattr(out, "action", None) if out is not None else None
+            if not actions:
+                return True
+            if any(getattr(r, "error", None) for r in (getattr(matched, "result", None) or ())):
+                return True
     return False
 
 
@@ -223,10 +260,11 @@ def evaluate_routing(
     *,
     policy: RoutingPolicy,
     prev_gate_hit: bool,
+    prev_s2_failed: bool = False,
     baseline_eligible: bool,
     baseline_skip: str | None,
 ) -> tuple[dict[str, Any], str | None]:
-    """Evaluate active/shadow Q20b routing for ``step``. Returns ``(routing_record, skip_reason)``."""
+    """Evaluate active/shadow Q20b+ routing for ``step``. Returns ``(routing_record, skip_reason)``."""
     mode = "active" if policy.active else "shadow"
     prev = records.get(step - 1)
     prev_reason = (
@@ -236,6 +274,8 @@ def evaluate_routing(
     protect_reason: str | None = None
     if prev_gate_hit:
         protect_reason = "gate"
+    elif policy.protect_s2_failure and prev_s2_failed:
+        protect_reason = "s2_failed"
     elif prev is not None and prev.verdict is not None and prev.verdict.kind == "confirm":
         protect_reason = "confirm"
     elif prev_reason in _SHADOW_PROTECTED_REASONS:
@@ -244,6 +284,7 @@ def evaluate_routing(
 
     base: dict[str, Any] = {
         "mode": mode,
+        "version": policy.version,
         "rule": "prev_s2_same_url",
         "action": "consult",
         "anchor_step": None,
@@ -608,6 +649,7 @@ class JevS1:
         )
         baseline_eligible = delegation is None and not self.only_when_delegated
         prev_gate = _prev_gate_hit(agent, step - 1)
+        prev_failed = _prev_s2_failed(agent, step - 1)
         shadow = shadow_prev_s2_same_url(records, step, red_url, prev_gate_hit=prev_gate)
         answer_expected = bool(getattr(self.verifier, "answer_expected", False))
         would_skip_shadow = bool(shadow["would_skip"]) and baseline_eligible and skip is None
@@ -636,6 +678,7 @@ class JevS1:
             red_url,
             policy=self.routing,
             prev_gate_hit=prev_gate,
+            prev_s2_failed=prev_failed,
             baseline_eligible=baseline_eligible,
             baseline_skip=skip,
         )

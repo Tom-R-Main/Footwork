@@ -109,43 +109,64 @@ def _arm_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+_PROTECTED_HEADS = frozenset({"destructive", "confirm", "blocked"})
+_REQUIRED_ARMS = ("guarded", "dual", "dual_routed")
+
+
 def _scan_traces(run_dir: Path, rows: list[dict[str, Any]]) -> dict[str, Any]:
     task_reconcile_mismatches = 0
     step_reconcile_mismatches = 0
+    missing_traces = 0
+    duplicate_rows = 0
     protected_skips = 0
     routed_step_s1_violations = 0
     ans_shadow_tp = ans_shadow_fp = 0
+    seen_keys: set[tuple[str, str]] = set()
 
     for r in rows:
+        key = (str(r.get("task_id") or ""), str(r.get("arm") or ""))
+        if key in seen_keys:
+            duplicate_rows += 1
+        else:
+            seen_keys.add(key)
         jc = int(r.get("jev_calls") or 0)
         by_p = r.get("jev_by_purpose") or {}
-        if sum(int(b.get("calls") or 0) for b in by_p.values()) != jc:
+        task_purpose_counts = {
+            str(k): int(b.get("calls") or 0) for k, b in by_p.items() if int(b.get("calls") or 0) > 0
+        }
+        if sum(task_purpose_counts.values()) != jc:
             task_reconcile_mismatches += 1
         tp = r.get("trace_path")
         trace_file = (run_dir / "traces" / Path(tp).name) if tp else None
         if trace_file is None or not trace_file.is_file():
+            missing_traces += 1
             continue
-        step_jev_sum = 0
+        step_purpose_counts: dict[str, int] = defaultdict(int)
         trace_arm = None
+        prev_arb_head: str | None = None
         for line in trace_file.read_text(encoding="utf-8").splitlines():
             rec = json.loads(line)
             if rec.get("kind") == "header":
                 trace_arm = rec.get("arm")
+                prev_arb_head = None
                 continue
             cost = rec.get("cost") or {}
             cbp = cost.get("jev_calls_by_purpose") or {}
-            step_jev_sum += sum(int(v) for v in cbp.values())
+            for p_name, cnt in cbp.items():
+                if int(cnt) > 0:
+                    step_purpose_counts[str(p_name)] += int(cnt)
+            indep_protected = prev_arb_head in _PROTECTED_HEADS
             rt = rec.get("routing")
             sh = rec.get("routing_shadow")
             if isinstance(rt, dict):
-                if rt.get("protected_prev") and rt.get("action") == "skip":
+                if (rt.get("protected_prev") or indep_protected) and rt.get("action") == "skip":
                     protected_skips += 1
                 if rt.get("action") == "skip":
                     menu_on_skip = int(cbp.get("menu", 0)) + int(cbp.get("menu_target", 0))
                     if menu_on_skip > 0 or rec.get("decision") is not None or bool(rec.get("menu")):
                         routed_step_s1_violations += 1
             if isinstance(sh, dict):
-                if sh.get("protected_prev") and sh.get("would_skip"):
+                if (sh.get("protected_prev") or indep_protected) and sh.get("would_skip"):
                     protected_skips += 1
                 if (
                     trace_arm == "dual"
@@ -156,12 +177,28 @@ def _scan_traces(run_dir: Path, rows: list[dict[str, Any]]) -> dict[str, Any]:
                         ans_shadow_tp += 1
                     else:
                         ans_shadow_fp += 1
-        if step_jev_sum != jc:
+            prev_arb_head = (str(rec.get("arbiter_reason") or "").split(":", 1)[0].strip()) or None
+        if dict(step_purpose_counts) != task_purpose_counts or sum(step_purpose_counts.values()) != jc:
             step_reconcile_mismatches += 1
+
+    schedule_mismatches = 0
+    sched_path = run_dir / "schedule.json"
+    if sched_path.is_file():
+        sched = json.loads(sched_path.read_text(encoding="utf-8"))
+        expected = {
+            (str(item["task_id"]), str(arm))
+            for item in sched.get("order", [])
+            for arm in item.get("arms", [])
+        }
+        if expected != seen_keys:
+            schedule_mismatches = len(expected ^ seen_keys)
 
     return {
         "task_reconcile_mismatches": task_reconcile_mismatches,
         "step_reconcile_mismatches": step_reconcile_mismatches,
+        "missing_traces": missing_traces,
+        "duplicate_rows": duplicate_rows,
+        "schedule_mismatches": schedule_mismatches,
         "protected_skips": protected_skips,
         "routed_step_s1_violations": routed_step_s1_violations,
         "answer_expected_shadow_tp": ans_shadow_tp,
@@ -184,6 +221,11 @@ def evaluate_q20b(run_dirs: list[Path]) -> dict[str, Any]:
     mcnemar_wins = 0  # dual_routed passed, dual failed
     total_task_reconcile = 0
     total_step_reconcile = 0
+    total_missing_traces = 0
+    total_duplicate_rows = 0
+    total_schedule_mismatches = 0
+    total_unpaired_tasks = 0
+    missing_required_arms = 0
     total_protected_skips = 0
     total_routed_step_violations = 0
     total_ans_tp = 0
@@ -197,9 +239,16 @@ def evaluate_q20b(run_dirs: list[Path]) -> dict[str, Any]:
             by_arm[str(r.get("arm"))].append(r)
             pooled_rows_by_arm[str(r.get("arm"))].append(r)
 
+        for req_arm in _REQUIRED_ARMS:
+            if not by_arm.get(req_arm):
+                missing_required_arms += 1
+
         scan = _scan_traces(run_dir, rows)
         total_task_reconcile += scan["task_reconcile_mismatches"]
         total_step_reconcile += scan["step_reconcile_mismatches"]
+        total_missing_traces += scan["missing_traces"]
+        total_duplicate_rows += scan["duplicate_rows"]
+        total_schedule_mismatches += scan["schedule_mismatches"]
         total_protected_skips += scan["protected_skips"]
         total_routed_step_violations += scan["routed_step_s1_violations"]
         total_ans_tp += scan["answer_expected_shadow_tp"]
@@ -211,6 +260,7 @@ def evaluate_q20b(run_dirs: list[Path]) -> dict[str, Any]:
 
         dual_by_id = {r["task_id"]: r for r in by_arm.get("dual", [])}
         routed_by_id = {r["task_id"]: r for r in by_arm.get("dual_routed", [])}
+        total_unpaired_tasks += len(set(dual_by_id) ^ set(routed_by_id))
         common = sorted(set(dual_by_id) & set(routed_by_id))
         rep_losses = rep_wins = 0
         for tid in common:
@@ -268,21 +318,35 @@ def evaluate_q20b(run_dirs: list[Path]) -> dict[str, Any]:
     ci_wall = _task_grouped_bootstrap_ci(delta_wall)
 
     false_done_total = sum(int(a.get("false_done") or 0) for a in pooled_arms.values())
+    missing_usage_total = sum(int(a.get("missing_usage_calls") or 0) for a in pooled_arms.values())
     guardrails = {
         "protected_skips": total_protected_skips,
         "routed_step_s1_violations": total_routed_step_violations,
         "false_done_all_arms": false_done_total,
         "task_reconcile_mismatches": total_task_reconcile,
         "step_reconcile_mismatches": total_step_reconcile,
+        "missing_traces": total_missing_traces,
+        "duplicate_rows": total_duplicate_rows,
+        "missing_required_arms": missing_required_arms,
+        "schedule_mismatches": total_schedule_mismatches,
+        "unpaired_tasks": total_unpaired_tasks,
+        "missing_usage_calls": missing_usage_total,
         "mcnemar_losses": mcnemar_losses,
         "mcnemar_wins": mcnemar_wins,
         "mcnemar_net_loss": mcnemar_losses - mcnemar_wins,
         "all_passed": (
-            total_protected_skips == 0
+            len(run_dirs) >= 2
+            and total_protected_skips == 0
             and total_routed_step_violations == 0
             and false_done_total == 0
             and total_task_reconcile == 0
             and total_step_reconcile == 0
+            and total_missing_traces == 0
+            and total_duplicate_rows == 0
+            and missing_required_arms == 0
+            and total_schedule_mismatches == 0
+            and total_unpaired_tasks == 0
+            and missing_usage_total == 0
             and (mcnemar_losses - mcnemar_wins) <= 3
         ),
     }
@@ -296,6 +360,11 @@ def evaluate_q20b(run_dirs: list[Path]) -> dict[str, Any]:
         and composite_net_usd > 0.0
     )
     overall_pass = bool(guardrails["all_passed"] and primary_passed and coprimary_passed)
+    verdict = (
+        "UNVERIFIABLE_MISSING_TRACES"
+        if total_missing_traces > 0
+        else ("ADOPT_CANDIDATE" if overall_pass else "HOLD_OR_STOP")
+    )
 
     ans_total = total_ans_tp + total_ans_fp
     ans_prec = round(total_ans_tp / ans_total, 4) if ans_total > 0 else None
@@ -341,7 +410,7 @@ def evaluate_q20b(run_dirs: list[Path]) -> dict[str, Any]:
         "primary_passed": primary_passed,
         "coprimary_passed": coprimary_passed,
         "q20b_passed": overall_pass,
-        "verdict": "ADOPT_CANDIDATE" if overall_pass else "HOLD_OR_STOP",
+        "verdict": verdict,
     }
 
 

@@ -21,6 +21,9 @@ from typing import Any
 def score_run(run_dir: Path, *, arm: str = "dual") -> dict[str, Any]:
     rows = [r for r in json.loads((run_dir / "results.json").read_text(encoding="utf-8")) if r.get("arm") == arm]
     reconcile_mismatches = 0
+    duplicate_rows = 0
+    missing_traces = 0
+    seen_ids: set[str] = set()
     total_jev_calls = 0
     total_missing_usage = 0
     menu_calls = 0
@@ -33,6 +36,16 @@ def score_run(run_dir: Path, *, arm: str = "dual") -> dict[str, Any]:
     jev_cost_usd = 0.0
 
     for r in rows:
+        tid = str(r.get("task_id") or "")
+        if tid in seen_ids:
+            duplicate_rows += 1
+        else:
+            seen_ids.add(tid)
+        tp = r.get("trace_path")
+        if tp:
+            tfile = run_dir / "traces" / Path(tp).name
+            if not tfile.is_file():
+                missing_traces += 1
         jc = int(r.get("jev_calls") or 0)
         total_jev_calls += jc
         total_missing_usage += int(r.get("jev_missing_usage_calls") or 0)
@@ -41,6 +54,10 @@ def score_run(run_dir: Path, *, arm: str = "dual") -> dict[str, Any]:
         jev_cost_usd += float(r.get("jev_cost_usd") or 0.0)
         by_p = r.get("jev_by_purpose") or {}
         if sum(int(b.get("calls") or 0) for b in by_p.values()) != jc:
+            reconcile_mismatches += 1
+        if sum(int(b.get("missing_usage_calls") or 0) for b in by_p.values()) != int(
+            r.get("jev_missing_usage_calls") or 0
+        ):
             reconcile_mismatches += 1
         for p in ("menu", "menu_target"):
             b = by_p.get(p) or {}
@@ -59,21 +76,26 @@ def score_run(run_dir: Path, *, arm: str = "dual") -> dict[str, Any]:
     if trace_dir.is_dir():
         for tf in sorted(trace_dir.glob("*.jsonl")):
             trace_arm = None
+            prev_arb_head: str | None = None
             for line in tf.read_text(encoding="utf-8").splitlines():
                 rec = json.loads(line)
                 if rec.get("kind") == "header":
                     trace_arm = rec.get("arm")
+                    prev_arb_head = None
                     continue
                 if trace_arm != arm:
                     continue
                 sh = rec.get("routing_shadow")
                 if not isinstance(sh, dict):
+                    prev_arb_head = (str(rec.get("arbiter_reason") or "").split(":", 1)[0].strip()) or None
                     continue
-                if sh.get("protected_prev") and sh.get("would_skip"):
+                indep_protected = prev_arb_head in ("destructive", "confirm", "blocked")
+                if (sh.get("protected_prev") or indep_protected) and sh.get("would_skip"):
                     protected_skips += 1
                 if sh.get("baseline_skip_reason") is not None:
                     baseline_skips += 1
                 if not sh.get("counterfactual_available"):
+                    prev_arb_head = (str(rec.get("arbiter_reason") or "").split(":", 1)[0].strip()) or None
                     continue
                 eligible_steps += 1
                 would_skip = bool(sh.get("would_skip"))
@@ -82,6 +104,9 @@ def score_run(run_dir: Path, *, arm: str = "dual") -> dict[str, Any]:
                 fp += would_skip and (not actual_s2)
                 fn += (not would_skip) and actual_s2
                 tn += (not would_skip) and (not actual_s2)
+                prev_arb_head = (str(rec.get("arbiter_reason") or "").split(":", 1)[0].strip()) or None
+    elif rows:
+        missing_traces = max(missing_traces, len(rows))
 
     precision = tp / (tp + fp) if (tp + fp) else None
     recall = tp / (tp + fn) if (tp + fn) else None
@@ -97,7 +122,10 @@ def score_run(run_dir: Path, *, arm: str = "dual") -> dict[str, Any]:
 
     passes_gate = (
         len(rows) > 0
+        and duplicate_rows == 0
+        and missing_traces == 0
         and reconcile_mismatches == 0
+        and total_missing_usage == 0
         and protected_skips == 0
         and precision is not None
         and breakeven_precision is not None
@@ -108,6 +136,8 @@ def score_run(run_dir: Path, *, arm: str = "dual") -> dict[str, Any]:
         "run_dir": str(run_dir),
         "arm": arm,
         "tasks": len(rows),
+        "duplicate_rows": duplicate_rows,
+        "missing_traces": missing_traces,
         "reconcile_mismatches": reconcile_mismatches,
         "total_jev_calls": total_jev_calls,
         "total_missing_usage_calls": total_missing_usage,

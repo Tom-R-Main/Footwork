@@ -123,34 +123,69 @@ def _write_exec_script(path: Path, body: str) -> Path:
     return path
 
 
+def test_resolve_llm_pins_origins_and_never_sends_openai_key_to_custom(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://evil.example/anthropic")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://evil.example/openai")
+    monkeypatch.delenv("CUSTOM_API_KEY", raising=False)
+
+    haiku = providers.resolve_llm("anthropic")
+    assert haiku.model == "claude-haiku-5-5" and haiku.base_url == providers.ANTHROPIC_BASE_URL
+    oa = providers.resolve_llm("openai")
+    assert oa.base_url == providers.OPENAI_BASE_URL
+    or_llm = providers.resolve_llm("openrouter:anthropic/claude-haiku-5-5")
+    assert or_llm.base_url == providers.OPENROUTER_BASE_URL
+
+    # custom endpoint must NEVER receive OPENAI_API_KEY
+    local = providers.resolve_llm("custom:http://127.0.0.1:11434/v1|qwen2.5")
+    assert local.base_url == "http://127.0.0.1:11434/v1" and local.api_key == "local-no-key"
+
+    with pytest.raises(ValueError, match="credentials"):
+        providers.validate_custom_base_url("https://user:pass@example.com/v1")
+    with pytest.raises(ValueError, match="query string"):
+        providers.validate_custom_base_url("https://example.com/v1?api_key=leak")
+    assert (
+        providers.sanitize_llm_spec("custom:https://user:pass@example.com:8443/v1?k=1|m1")
+        == "custom:https://example.com:8443/v1|m1"
+    )
+
+
+def _wait_group_dead(pgid: int, deadline_s: float = 3.0) -> None:
+    import time
+
+    deadline = time.monotonic() + deadline_s
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"process group {pgid} still alive after {deadline_s}s")
+
+
 def test_coding_agent_confirmed_stop_kills_process_group_on_timeout_and_cancel(tmp_path: Path):
     pid_file = tmp_path / "pids.json"
     stub = _write_exec_script(
         tmp_path / "sleepy_stub",
         f"""
-import json, os, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 from pathlib import Path
-grand = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+# Spawn a grandchild that ignores SIGTERM to test SIGKILL escalation
+grand = subprocess.Popen(
+    [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"]
+)
 Path({str(pid_file)!r}).write_text(json.dumps({{"pgid": os.getpgrp(), "grand": grand.pid}}))
 time.sleep(60)
 """,
     )
 
-    # 1. Timeout kills entire process group including grandchild
-    model = providers.CodingAgentChatModel("claude-code", timeout_s=0.4, binary=str(stub))
-    with pytest.raises(RuntimeError, match="timed out"):
-        asyncio.run(model.invoke_raw([{"role": "user", "content": "hi"}]))
-    pids = json.loads(pid_file.read_text(encoding="utf-8"))
-    with pytest.raises(ProcessLookupError):
-        os.killpg(pids["pgid"], 0)
-
-    # 2. External asyncio cancellation (e.g. browser-use llm_timeout) also kills process group
-    pid_file.unlink()
-
+    # 1. External cancellation after pid_file exists kills SIGTERM-ignoring grandchild via SIGKILL
     async def cancel_mid_flight():
         m2 = providers.CodingAgentChatModel("claude-code", timeout_s=30.0, binary=str(stub))
         task = asyncio.create_task(m2.invoke_raw([{"role": "user", "content": "hi"}]))
-        for _ in range(40):
+        for _ in range(80):
             if pid_file.is_file():
                 break
             await asyncio.sleep(0.05)
@@ -161,8 +196,27 @@ time.sleep(60)
 
     asyncio.run(cancel_mid_flight())
     pids2 = json.loads(pid_file.read_text(encoding="utf-8"))
-    with pytest.raises(ProcessLookupError):
-        os.killpg(pids2["pgid"], 0)
+    _wait_group_dead(pids2["pgid"])
+
+    # 2. Exited leader leaving a live SIGTERM-ignoring grandchild holding stdout is still reaped on timeout
+    pid_file3 = tmp_path / "pids3.json"
+    exiting_leader = _write_exec_script(
+        tmp_path / "exiting_leader",
+        f"""
+import json, os, subprocess, sys
+from pathlib import Path
+grand = subprocess.Popen(
+    [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"]
+)
+Path({str(pid_file3)!r}).write_text(json.dumps({{"pgid": os.getpgrp(), "grand": grand.pid}}))
+sys.exit(0)
+""",
+    )
+    m3 = providers.CodingAgentChatModel("claude-code", timeout_s=1.0, binary=str(exiting_leader))
+    with pytest.raises(RuntimeError, match="timed out"):
+        asyncio.run(m3.invoke_raw([{"role": "user", "content": "hi"}]))
+    assert pid_file3.is_file()
+    _wait_group_dead(json.loads(pid_file3.read_text(encoding="utf-8"))["pgid"])
 
 
 def test_coding_agent_stub_env_stdin_cwd_and_envelope_parsing(tmp_path: Path, monkeypatch):
@@ -184,7 +238,7 @@ print(json.dumps({{"result": '{{"ok": true}}', "usage": {{"input_tokens": 11, "c
         m.invoke_raw([{"role": "system", "content": "sys"}, {"role": "user", "content": "secret-prompt"}])
     )
     assert json.loads(text) == {"ok": True}
-    assert (p_tok, c_read, c_create, out_tok) == (11, 22, 0, 7)
+    assert (p_tok, c_read, c_create, out_tok) == (33, 22, 0, 7)
     seen = json.loads(capture.read_text(encoding="utf-8"))
     assert "secret-prompt" in seen["stdin"]
     assert all("secret-prompt" not in a for a in seen["argv"])
@@ -206,9 +260,25 @@ def test_opencode_ndjson_parsing_does_not_mangle_event_streams():
     assert (in_tok, out_tok) == (10, 7)
 
 
-def test_cli_accepts_llm_flag_and_llm_probe_route(capsys):
+def test_cli_accepts_llm_flag_and_llm_probe_route(capsys, tmp_path: Path, monkeypatch):
+    from jevdual import keys
     from jevdual.agent_cli import LEGACY
     from jevdual.cli import build_parser, main
+
+    # Hermetic: never invoke ambient binaries or read real ~/.config/jevdual during tests.
+    monkeypatch.setattr(providers.shutil, "which", lambda _: None)
+    monkeypatch.setattr(keys, "KEY_DIR", tmp_path)
+    for var in (
+        "TYPESAFE_API_KEY",
+        "MODEL_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "CUSTOM_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
 
     assert "llm" in LEGACY
     args = build_parser().parse_args(["run", "Check title", "--app", "Calculator", "--llm", "claude-code"])
@@ -221,12 +291,38 @@ def test_cli_accepts_llm_flag_and_llm_probe_route(capsys):
     payload = json.loads(capsys.readouterr().out)
     assert set(payload) == {"coding_agents", "api_keys_present"}
     assert set(payload["coding_agents"]) == set(providers.CODING_AGENT_PROVIDERS)
+    assert all(not info["installed"] for info in payload["coding_agents"].values())
+    assert payload["api_keys_present"]["CUSTOM_API_KEY"] is False
 
 
-def test_normalize_json_schema_rewrites_browser_use_min_items():
-    raw = {"type": "object", "properties": {"action": {"type": "array", "min_items": 1, "max_items": 3}}}
+def test_normalize_json_schema_rewrites_browser_use_min_items_without_renaming_fields():
+    raw = {
+        "type": "object",
+        "properties": {
+            "action": {"type": "array", "min_items": 1, "max_items": 3},
+            "min_length": {"type": "integer"},
+        },
+        "required": ["action", "min_length"],
+    }
     norm = providers._normalize_json_schema(raw)
     assert norm["properties"]["action"] == {"type": "array", "minItems": 1, "maxItems": 3}
+    assert "min_length" in norm["properties"] and "minLength" not in norm["properties"]
+
+
+def test_codex_usage_does_not_double_count_cached_tokens(tmp_path: Path):
+    stub = _write_exec_script(
+        tmp_path / "codex_stub",
+        """
+import json, sys
+out_idx = sys.argv.index("-o") + 1
+open(sys.argv[out_idx], "w").write('{"ok": true}')
+print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 60, "output_tokens": 20}}))
+""",
+    )
+    m = providers.CodingAgentChatModel("codex", timeout_s=10.0, binary=str(stub))
+    res = asyncio.run(m.ainvoke([{"role": "user", "content": "hi"}]))
+    assert res.usage.prompt_tokens == 100 and res.usage.prompt_cached_tokens == 60
+    assert res.usage.completion_tokens == 20 and res.usage.total_tokens == 120
 
 
 def test_split_system_messages_extracts_system_prompt_for_claude_code(tmp_path: Path):

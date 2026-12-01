@@ -157,9 +157,30 @@ def test_paired_counts_verified_and_q11_burden_fields(tmp_path):
             "llm_requests": 9,
             "done_rejections": 2,
         },
-        {"task_id": "t", "arm": "guarded_legible", "passed": True, "success": True, "llm_requests": 6},
-        {"task_id": "u", "arm": "guarded", "passed": True, "success": False, "llm_requests": 4},
-        {"task_id": "u", "arm": "guarded_legible", "passed": True, "success": True, "llm_requests": 4},
+        {
+            "task_id": "t",
+            "arm": "guarded_legible",
+            "passed": True,
+            "success": True,
+            "llm_requests": 6,
+            "done_rejections": 0,
+        },
+        {
+            "task_id": "u",
+            "arm": "guarded",
+            "passed": True,
+            "success": False,
+            "llm_requests": 4,
+            "done_rejections": 0,
+        },
+        {
+            "task_id": "u",
+            "arm": "guarded_legible",
+            "passed": True,
+            "success": True,
+            "llm_requests": 4,
+            "done_rejections": 0,
+        },
     ]
     (tmp_path / "results.json").write_text(json.dumps(rows))
     res = compare(_rows(tmp_path, "guarded"), _rows(tmp_path, "guarded_legible"))
