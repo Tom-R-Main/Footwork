@@ -113,8 +113,14 @@ class Coordinator:
 
     @staticmethod
     def overlap(desktop, resources, row):
-        shared_session = any(r.startswith("session/") for r in resources)
-        return (shared_session or row["desktop"] == desktop) and conflicts(resources, json.loads(row["resources"]))
+        same_desktop = row["desktop"] == desktop
+        existing = json.loads(row["resources"])
+        return any(
+            (a == b or a.startswith(b + "/") or b.startswith(a + "/"))
+            and (same_desktop or (a.startswith("session/") and b.startswith("session/")))
+            for a in resources
+            for b in existing
+        )
 
     def status(self) -> dict:
         with self.db() as db:

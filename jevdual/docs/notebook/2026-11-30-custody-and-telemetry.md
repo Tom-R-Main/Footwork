@@ -33,3 +33,10 @@ Observed: Before patching, all four new custody probes failed as predicted: `Key
 Inferred: Session drag custody now matches `point_drag.py` across `BaseException`, cancellation, trace-finalizer errors, and unreadable/still-down button readbacks without hiding cancellation from callers.
 Next: CT2 (`coordination.py` `overlap()` symmetry and lock FIFO tests).
 Refs: `jevdual/python/jevdual/drag.py`; `jevdual/python/jevdual/coordination.py`; `jevdual/python/jevdual/native.py`; `jevdual/tests/test_drag.py`; `jevdual/tests/test_drag_session.py`.
+
+## CTU2 · update · 2026-11-30 23:04
+Resolves: CT2 = held
+Observed: Before the fix, `Coordinator.overlap('x11::1', ['session/s1', 'app/editor'], {'desktop': 'x11::0', 'resources': '["app/editor"]'})` returned `True` while the reversed argument order returned `False`. Evaluating conflicts per resource pair (global iff both sides are `session/` resources, desktop-scoped otherwise) makes `overlap()` symmetric in both orders and prevents mixed bundles from leaking app locks across desktops; all 38 tests in `tests/test_coordination.py` pass (`ruff` clean), including the characterization test confirming current global FIFO head-of-line behavior when waiter A is blocked by a desktop reservation.
+Inferred: Resource-pair conflict matching closes the cross-desktop asymmetry without altering global FIFO or session-lock guarantees.
+Next: Repair `mathwork`'s `journal_model.py` and validate real Footwork crash histories, then implement CT3 (purpose-tagged Jev telemetry + runner hygiene).
+Refs: `jevdual/python/jevdual/coordination.py`; `jevdual/tests/test_coordination.py`.

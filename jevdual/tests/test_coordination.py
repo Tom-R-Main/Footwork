@@ -562,3 +562,69 @@ async def test_reservation_owner_never_bypasses_hard_killed_input_owner(tmp_path
             process.kill()
             process.join(5)
         store.revoke(token)
+
+
+def test_overlap_is_symmetric_on_mixed_desktop_bundles():
+    """CT2: overlap() must evaluate session/ vs desktop-scoped conflicts per resource pair."""
+    a_desktop, a_res = "x11::1", ["session/s1", "app/editor"]
+    b_desktop, b_res = "x11::0", ["app/editor"]
+    assert Coordinator.overlap(a_desktop, a_res, {"desktop": b_desktop, "resources": json.dumps(b_res)}) is False
+    assert Coordinator.overlap(b_desktop, b_res, {"desktop": a_desktop, "resources": json.dumps(a_res)}) is False
+
+    # Shared session resource still conflicts globally across desktops in both orders
+    c_res = ["session/s1", "app/other"]
+    assert Coordinator.overlap(a_desktop, a_res, {"desktop": b_desktop, "resources": json.dumps(c_res)}) is True
+    assert Coordinator.overlap(b_desktop, c_res, {"desktop": a_desktop, "resources": json.dumps(a_res)}) is True
+
+    # Same-desktop app conflict inside a mixed bundle still conflicts in both orders
+    assert Coordinator.overlap(a_desktop, a_res, {"desktop": a_desktop, "resources": json.dumps(b_res)}) is True
+    assert Coordinator.overlap(a_desktop, b_res, {"desktop": a_desktop, "resources": json.dumps(a_res)}) is True
+
+
+async def test_mixed_bundle_does_not_block_unrelated_app_on_other_desktop(tmp_path, monkeypatch):
+    """CT2: End-to-end claim check across two desktops for mixed session+app bundles in both orders."""
+    from jevdual import coordination
+
+    store = Coordinator(tmp_path / "registry.sqlite")
+    current_desktop = "x11::1"
+    monkeypatch.setattr(coordination, "desktop_id", lambda: current_desktop)
+
+    # Order 1: mixed bundle held on x11::1, plain app requested on x11::0
+    async with store.claim("owner-a", ["session/s1", "app/editor"], timeout=0):
+        current_desktop = "x11::0"
+        async with store.claim("owner-b", ["app/editor"], timeout=0):
+            pass
+        with pytest.raises(CoordinationError, match="busy"):
+            async with store.claim("owner-c", ["session/s1"], timeout=0):
+                pytest.fail("same session across desktops must still conflict")
+
+    # Order 2: plain app held on x11::0, mixed bundle requested on x11::1
+    current_desktop = "x11::0"
+    async with store.claim("owner-b", ["app/editor"], timeout=0):
+        current_desktop = "x11::1"
+        async with store.claim("owner-a", ["session/s1", "app/editor"], timeout=0):
+            pass
+
+
+async def test_reservation_blocked_waiter_head_of_line_characterization(tmp_path):
+    """CT2: Characterize current global FIFO head-of-line behavior when waiter A is blocked by
+    a desktop reservation while requesting [desktop, app/editor], and unrelated waiter B wants [app/editor]."""
+    store = Coordinator(tmp_path / "registry.sqlite")
+    async with store.claim("film", ["desktop"]) as initial:
+        token = store.reserve(initial, ["desktop"])
+    earlier, task = await _queued_claim(store, "waiter-a", ["desktop", "app/editor"])
+    try:
+        # Current FIFO contract: waiter-b waits behind earlier waiter-a on app/editor even though
+        # waiter-b does not conflict with the desktop reservation.
+        with pytest.raises(CoordinationError, match="busy"):
+            async with store.claim("waiter-b", ["app/editor"], timeout=0):
+                pytest.fail("current FIFO blocks later conflicting app waiter behind reservation-blocked waiter")
+        # Releasing the reservation lets waiter-a proceed, then waiter-b proceeds after waiter-a exits.
+        store.revoke(token)
+        await task
+        await _close_queued_claim(earlier, task)
+        async with store.claim("waiter-b", ["app/editor"], timeout=0):
+            pass
+    finally:
+        await _close_queued_claim(earlier, task)
+        store.revoke(token)
