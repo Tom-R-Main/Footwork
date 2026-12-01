@@ -359,3 +359,101 @@ def test_cli_builds_a_policy_factory_for_every_policy_arm():
     from evals.runner import ARMS, POLICY_ARMS
 
     assert set(ARMS) - set(POLICY_ARMS) == {"stock", "scripted"}
+
+
+def test_counting_client_reconciles_purpose_tags_and_missing_usage():
+    """CT3: CountingClient tracks purpose-tagged calls/tokens/latency/missing usage and reconciles with totals."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from jevdual.policy import jev_purpose
+    from jevdual.verify import Verifier
+
+    from evals.runner import CountingClient
+
+    class _FakeInner:
+        def __init__(self) -> None:
+            self.n = 0
+
+        async def system_one(self, state, questions, *, model=None, **kwargs):
+            self.n += 1
+            tokens = None if self.n == 2 else 1000 * self.n
+            nouls = {k: SimpleNamespace(noul=0.1) for k in questions}
+            return SimpleNamespace(
+                choices={},
+                nouls=nouls,
+                usage=SimpleNamespace(input_tokens=tokens),
+            )
+
+    async def run():
+        c = CountingClient(_FakeInner())
+        with jev_purpose("menu"):
+            await c.system_one({}, {"op": None})
+        with jev_purpose("menu"):
+            await c.system_one({}, {"op": None})  # missing input_tokens
+        v = Verifier(c)
+        await v.judge_destructive("Buy item", [{"label": "Pay", "context": "checkout"}], url="http://s", title="Cart")
+        return c
+
+    client = asyncio.run(run())
+    assert client.calls == 3
+    assert client.missing_usage_calls == 1
+    assert sum(int(b["calls"]) for b in client.by_purpose.values()) == client.calls
+    assert sum(int(b["input_tokens"]) for b in client.by_purpose.values()) == client.input_tokens
+    assert sum(int(b["missing_usage_calls"]) for b in client.by_purpose.values()) == client.missing_usage_calls
+    assert client.by_purpose["menu"]["calls"] == 2
+    assert client.by_purpose["menu"]["missing_usage_calls"] == 1
+    assert client.by_purpose["guard"]["calls"] == 1
+
+
+def test_plan_schedule_shuffles_balances_and_rejects_mismatched_resume(tmp_path: Path):
+    """CT3: Deterministic task permutation + balanced arm rotation persists immutable schedule.json."""
+    from evals.runner import _plan_schedule
+    from evals.tasks.schema import Predicate, Task
+
+    tasks = [
+        Task(
+            id=f"t{i}",
+            task=f"Open the target page {i}",
+            start_url="{site}/",
+            predicate=Predicate(kind="url_contains", value="/"),
+            tags=["navigate"],
+            requirements=["Target page opened"],
+        )
+        for i in range(4)
+    ]
+    plan = _plan_schedule(
+        tasks, ("guarded", "dual"), split="dev", out_dir=tmp_path, shuffle_seed=42, balance_arms=True, resume=False
+    )
+    assert (tmp_path / "schedule.json").is_file()
+    assert [ao for _, ao in plan] == [("guarded", "dual"), ("dual", "guarded"), ("guarded", "dual"), ("dual", "guarded")]
+    # Identical resume succeeds
+    plan2 = _plan_schedule(
+        tasks, ("guarded", "dual"), split="dev", out_dir=tmp_path, shuffle_seed=42, balance_arms=True, resume=True
+    )
+    assert [t.id for t, _ in plan2] == [t.id for t, _ in plan]
+    # Mismatched seed on resume refuses
+    with pytest.raises(ValueError, match="schedule mismatch"):
+        _plan_schedule(
+            tasks, ("guarded", "dual"), split="dev", out_dir=tmp_path, shuffle_seed=99, balance_arms=True, resume=True
+        )
+
+
+def test_paired_does_not_zero_fill_missing_fields(tmp_path: Path):
+    """CT3: evals.paired omits missing/None fields instead of silently converting them to 0.0."""
+    from evals.paired import _rows, compare
+
+    (tmp_path / "results.json").write_text(
+        json.dumps([
+            {"task_id": "t1", "arm": "guarded", "passed": True, "success": True, "steps": 3, "llm_calls": 3,
+             "llm_cost_usd": 0.01, "jev_cost_usd": 0.0, "wall_s": 5.0, "llm_requests": None},
+            {"task_id": "t1", "arm": "dual", "passed": True, "success": True, "steps": 2, "llm_calls": 2,
+             "llm_cost_usd": 0.01, "jev_cost_usd": 0.002, "wall_s": 4.0, "llm_requests": 2},
+        ])
+    )
+    a, b = _rows(tmp_path, "guarded"), _rows(tmp_path, "dual")
+    assert "llm_requests" not in a["t1"]
+    assert b["t1"]["llm_requests"] == 2.0
+    cmp = compare(a, b)
+    assert "llm_requests" not in cmp["fields"]
+    assert "steps" in cmp["fields"]

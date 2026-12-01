@@ -126,6 +126,43 @@ class S1Record:
     menu_ms: float = 0.0
     jev_ms: float = 0.0
     diagnosis: dict[str, Any] | None = None
+    #: redacted pre-step observation URL (true pre-step identity, not reconstructed post-hoc)
+    url: str | None = None
+    #: read-only shadow routing telemetry (never alters active decisions)
+    routing_shadow: dict[str, Any] | None = None
+
+
+_SHADOW_PROTECTED_REASONS = frozenset({"destructive", "confirm", "blocked"})
+
+
+def shadow_prev_s2_same_url(records: dict[int, S1Record], step: int, url: str) -> dict[str, Any]:
+    """Evaluate the frozen pre-call candidate rule ``prev_s2_same_url`` without acting on it.
+
+    Triggers only on strictly consecutive steps (``step - 1`` present), never after protected
+    safety handbacks (``destructive``, ``confirm``, ``blocked``), and never after a synthetic
+    ``s2_control`` skip.
+    """
+    prev = records.get(step - 1)
+    if prev is None or prev.verdict is None:
+        return {
+            "prev_step_present": prev is not None,
+            "prev_reason": None,
+            "same_url": False,
+            "protected_prev": False,
+            "would_skip": False,
+        }
+    prev_reason = prev.verdict.reason.split(":", 1)[0].strip()
+    prev_was_s2 = prev.verdict.kind == "escalate"
+    protected = prev.verdict.kind == "confirm" or prev_reason in _SHADOW_PROTECTED_REASONS
+    synthetic = prev_reason == "s2_control"
+    same_url = bool(url) and prev.url == url
+    return {
+        "prev_step_present": True,
+        "prev_reason": prev_reason,
+        "same_url": same_url,
+        "protected_prev": protected,
+        "would_skip": prev_was_s2 and same_url and (not protected) and (not synthetic),
+    }
 
 
 def redact_menu(menu: Menu, red: Callable[[str], str]) -> Menu:
@@ -393,11 +430,20 @@ class JevS1:
     async def _decide(self, agent: DualProcessAgent, state: BrowserStateSummary) -> Any | None:
         step = agent.state.n_steps
         records: dict[int, S1Record] = agent.__dict__.setdefault("s1_records", {})
-        rec = S1Record(step=step, decision=None, verdict=None)
+        raw_url = getattr(state, "url", "") or ""
+        red_url = self.secrets.redactor()(raw_url) if self.secrets is not None else raw_url
+        rec = S1Record(step=step, decision=None, verdict=None, url=red_url)
         records[step] = rec
 
         delegation: Delegation | None = getattr(agent, "delegation", None)
         if self.only_when_delegated and delegation is None:
+            rec.routing_shadow = {
+                "rule": "prev_s2_same_url",
+                "baseline_eligible": False,
+                "baseline_skip_reason": "idle: no delegation",
+                "would_skip": False,
+                "counterfactual_available": False,
+            }
             rec.verdict = Verdict("escalate", "idle: no delegation from System 2 (no menu call)")
             return None
         if delegation is not None and delegation.steps_taken >= delegation.budget:
@@ -406,7 +452,7 @@ class JevS1:
                 delegation,
                 "budget_exhausted",
                 f"{delegation.budget} step budget used",
-                getattr(state, "url", "") or "",
+                raw_url,
             )
             rec.verdict = Verdict("escalate", "delegation ended: budget_exhausted")
             return None
@@ -414,8 +460,21 @@ class JevS1:
         skip = (
             None
             if delegation is not None
-            else self._s2_control_reason(agent, records, step, getattr(state, "url", "") or "")
+            else self._s2_control_reason(agent, records, step, raw_url)
         )
+        baseline_eligible = delegation is None and not self.only_when_delegated
+        shadow = shadow_prev_s2_same_url(records, step, red_url)
+        rec.routing_shadow = {
+            "rule": "prev_s2_same_url",
+            "baseline_eligible": baseline_eligible,
+            "baseline_skip_reason": skip,
+            "would_skip": bool(shadow["would_skip"]) and baseline_eligible and skip is None,
+            "prev_step_present": shadow["prev_step_present"],
+            "prev_reason": shadow["prev_reason"],
+            "same_url": shadow["same_url"],
+            "protected_prev": shadow["protected_prev"],
+            "counterfactual_available": baseline_eligible and skip is None,
+        }
         if skip is not None:
             rec.verdict = Verdict("escalate", skip)
             log.info("step %s: %s", step, skip)

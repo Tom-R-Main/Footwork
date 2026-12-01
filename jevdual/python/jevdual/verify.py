@@ -41,7 +41,7 @@ from jevdual import prompts
 from jevdual._native import native_or_pure
 from jevdual.ledger import Ledger, trajectory_from_agent
 from jevdual.menu import Menu
-from jevdual.policy import DEFAULT_RETRY, JEV_MODEL, PolicyError, SystemOneClient
+from jevdual.policy import DEFAULT_RETRY, JEV_MODEL, PolicyError, SystemOneClient, jev_purpose
 
 log = logging.getLogger("jevdual.verify")
 
@@ -359,13 +359,15 @@ async def _call_client(
     *,
     model: str,
     retry: RetryPolicy | None,
+    purpose: str = "verify",
 ) -> SystemOneResponse:
     """One ``system_one`` call with SDK errors mapped to ``PolicyError`` (mirrors ``JevPolicy._call``)."""
     kwargs: dict[str, Any] = {"model": model}
     if retry is not None:
         kwargs["retry"] = retry
     try:
-        return await client.system_one(state, questions, **kwargs)
+        with jev_purpose(purpose):
+            return await client.system_one(state, questions, **kwargs)
     except TypeSafeRateLimitError as exc:
         raise PolicyError(f"rate limited: {exc}", retryable=True) from exc
     except (TypeSafeAPITimeoutError, TypeSafeAPIConnectionError) as exc:
@@ -471,7 +473,9 @@ class Verifier:
             )
             for i in range(len(targets))
         }
-        response = await _call_client(self.client, state, questions, model=self.model, retry=self.retry)
+        response = await _call_client(
+            self.client, state, questions, model=self.model, retry=self.retry, purpose="guard"
+        )
         out = []
         for i in range(len(targets)):
             key = f"destructive_{i}"
@@ -507,7 +511,9 @@ class Verifier:
             # a filled form unfilled (claims audit A4, 2026-09-27)
             state["page"]["fields"] = fields
         started = time.perf_counter()
-        response = await _call_client(self.client, state, questions, model=self.model, retry=self.retry)
+        response = await _call_client(
+            self.client, state, questions, model=self.model, retry=self.retry, purpose="verify"
+        )
         latency = (time.perf_counter() - started) * 1000
 
         if "complete" not in response.nouls:
@@ -630,7 +636,9 @@ class Verifier:
         }
         if trajectory:
             state["trajectory"] = trajectory
-        response = await _call_client(self.client, state, questions, model=self.model, retry=self.retry)
+        response = await _call_client(
+            self.client, state, questions, model=self.model, retry=self.retry, purpose="verify_subgoal"
+        )
         if "subgoal_met" not in response.nouls:
             raise PolicyError("subgoal verification answer missing `subgoal_met`")
         p = response.nouls["subgoal_met"].noul

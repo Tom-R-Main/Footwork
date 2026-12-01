@@ -237,22 +237,38 @@ async def _snapshot_page(agent: Agent) -> dict[str, str]:
 
 
 class CountingClient:
-    """Counts every System One request and its input tokens at the client boundary."""
+    """Counts every System One request, its input tokens, latency, and purpose tag at the client boundary."""
 
     def __init__(self, inner: Any):
         self.inner = inner
         self.calls = 0
         self.input_tokens = 0
+        self.missing_usage_calls = 0
+        self.by_purpose: dict[str, dict[str, float | int]] = {}
 
     async def system_one(self, state: Any, questions: Any, *, model: str | None = None, **kwargs: Any) -> Any:
+        from jevdual.policy import current_jev_purpose
+
+        purpose = current_jev_purpose()
         self.calls += 1
+        bucket = self.by_purpose.setdefault(
+            purpose,
+            {"calls": 0, "input_tokens": 0, "missing_usage_calls": 0, "latency_ms": 0.0, "est_cost_usd": 0.0},
+        )
+        bucket["calls"] = int(bucket["calls"]) + 1
+        t0 = time.perf_counter()
         r = await self.inner.system_one(state, questions, model=model, **kwargs)
+        bucket["latency_ms"] = round(float(bucket["latency_ms"]) + (time.perf_counter() - t0) * 1000.0, 2)
         usage = getattr(r, "usage", None)
         tokens = getattr(usage, "input_tokens", None)
         if isinstance(tokens, int):
             self.input_tokens += tokens
+            bucket["input_tokens"] = int(bucket["input_tokens"]) + tokens
+            bucket["est_cost_usd"] = round(int(bucket["input_tokens"]) / 1e6 * JEV_USD_PER_MTOK, 8)
         else:
-            log.warning("Jev response without input_tokens; cost will undercount this call")
+            self.missing_usage_calls += 1
+            bucket["missing_usage_calls"] = int(bucket["missing_usage_calls"]) + 1
+            log.warning("Jev response without input_tokens (purpose=%s); cost will undercount this call", purpose)
         return r
 
 
@@ -389,6 +405,7 @@ def _write_trace(
                     run_id=run_id,
                     step=i,
                     system=systems.get(i, "s2"),  # type: ignore[arg-type]
+                    url_before=(rec.url if rec else None),
                     url_after=h.state.url,
                     decision=decision,
                     arbiter_reason=(rec.verdict.reason if rec and rec.verdict else None),
@@ -405,6 +422,7 @@ def _write_trace(
                     menu=menu,
                     verify=verify,
                     diagnosis=(rec.diagnosis if rec else None),
+                    routing_shadow=(rec.routing_shadow if rec else None),
                     timings=Timings(
                         step_ms=step_ms,
                         jev_ms=(rec.jev_ms if rec else None),
@@ -697,8 +715,53 @@ async def _run_task_once(
         llm_requests=int(getattr(usage, "entry_count", 0) or 0) if usage else 0,
         evaluate_refusals=int(getattr(agent, "evaluate_refusals", 0) or 0),
         gate_judgments=len(getattr(agent, "gate_judgments", []) or []),
+        jev_by_purpose=(dict(counter.by_purpose) if counter is not None else {}),
+        jev_missing_usage_calls=(int(counter.missing_usage_calls) if counter is not None else 0),
         trace_path=str(trace_path),
     )
+
+
+def _plan_schedule(
+    tasks: list[Task],
+    arms: tuple[Arm, ...],
+    *,
+    split: str,
+    out_dir: Path,
+    shuffle_seed: int | None,
+    balance_arms: bool,
+    resume: bool,
+) -> list[tuple[Task, tuple[Arm, ...]]]:
+    """Build (or verify on resume) a deterministic task/arm schedule."""
+    import random
+
+    ordered = list(tasks)
+    if shuffle_seed is not None:
+        random.Random(shuffle_seed).shuffle(ordered)
+    plan: list[tuple[Task, tuple[Arm, ...]]] = []
+    for idx, t in enumerate(ordered):
+        if balance_arms and len(arms) > 1:
+            rot = idx % len(arms)
+            arm_order = arms[rot:] + arms[:rot]
+        else:
+            arm_order = arms
+        plan.append((t, arm_order))
+    if shuffle_seed is not None or balance_arms:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        sched_path = out_dir / "schedule.json"
+        spec = {
+            "split": split,
+            "arms": list(arms),
+            "shuffle_seed": shuffle_seed,
+            "balance_arms": balance_arms,
+            "order": [{"task_id": t.id, "arms": list(ao)} for t, ao in plan],
+        }
+        if resume and sched_path.is_file():
+            prior = json.loads(sched_path.read_text(encoding="utf-8"))
+            if prior != spec:
+                raise ValueError(f"resume schedule mismatch in {sched_path}: refusing to mix schedules")
+        else:
+            sched_path.write_text(json.dumps(spec, indent=2), encoding="utf-8")
+    return plan
 
 
 async def run_split(
@@ -713,6 +776,8 @@ async def run_split(
     include_live: bool = False,
     max_steps: int = 25,
     resume: bool = False,
+    shuffle_seed: int | None = None,
+    balance_arms: bool = False,
 ) -> list[TaskResult]:
     tasks = load_tasks(Path(__file__).parent / "tasks" / f"{split}.yaml")
     if task_ids:
@@ -721,6 +786,15 @@ async def run_split(
         tasks = [t for t in tasks if "live" not in t.tags]
     if limit:
         tasks = tasks[:limit]
+    schedule = _plan_schedule(
+        tasks,
+        arms,
+        split=split,
+        out_dir=out_dir,
+        shuffle_seed=shuffle_seed,
+        balance_arms=balance_arms,
+        resume=resume,
+    )
     patch.install()
     site_url, stop = serve()
     title = f"{split} split, arms {', '.join(arms)}"
@@ -729,8 +803,8 @@ async def run_split(
     if done:
         log.info("resuming: %s task runs already in %s", len(done), out_dir / "results.json")
     try:
-        for task in tasks:
-            for arm in arms:
+        for task, arm_order in schedule:
+            for arm in arm_order:
                 if (task.id, arm) in done:
                     continue
                 log.info("running %s on %s", task.id, arm)

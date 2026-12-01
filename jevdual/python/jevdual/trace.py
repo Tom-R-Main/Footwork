@@ -102,6 +102,8 @@ class StepRecord(BaseModel):
     verify: dict[str, Any] | None = None
     #: advisory page diagnosis attached to a blocked/stalled S1 handback (jevdual.blockers), when enabled
     diagnosis: dict[str, Any] | None = None
+    #: read-only shadow routing telemetry (never alters active decisions)
+    routing_shadow: dict[str, Any] | None = None
     timings: Timings = Field(default_factory=Timings)
     cost: Cost = Field(default_factory=Cost)
     ts: float = Field(default_factory=time.time)

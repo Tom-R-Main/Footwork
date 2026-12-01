@@ -324,6 +324,60 @@ def test_guard_only_never_decides_but_carries_the_verifier():
     assert g.verifier is v
 
 
+def test_shadow_routing_logs_without_changing_baseline_and_excludes_protected():
+    """CT3: Shadow telemetry records prev_s2_same_url predictions and redacted pre-step URL
+    with 100% baseline parity, never flags protected handbacks, and marks counterfactuals
+    unavailable when baseline s2_control already skips."""
+    from jevdual.s1 import S1Record, Verdict
+    from jevdual.secrets import SecretStore
+
+    state, _ = _fresh_state_and_link()
+    secret_url = "http://s/page?tok=topsecret999"
+    state = replace_url(state, secret_url)
+    store = SecretStore({"TOK": "topsecret999"})
+
+    # Case 1: consecutive non-protected S2 escalation on same URL -> shadow would_skip=True, baseline still consults S1
+    redacted_url = "http://s/page?tok=[REDACTED:TOK]"
+    agent = FakeAgent(state)
+    agent.s1_records = {
+        1: S1Record(step=1, decision=None, verdict=Verdict("escalate", "stuck: 0.9"), url=redacted_url),
+    }
+    s1 = JevS1(_RaisingPolicy(), arbiter=AlwaysAct(), escalation_streak=3, secrets=store)
+    agent.state.n_steps = 2
+    with pytest.raises(AssertionError, match="must not be consulted"):
+        asyncio.run(s1.decide(agent, state))
+    rec2 = agent.s1_records[2]
+    assert "topsecret999" not in (rec2.url or "") and "[REDACTED:TOK]" in (rec2.url or "")
+    assert rec2.routing_shadow is not None
+    assert rec2.routing_shadow["would_skip"] is True
+    assert rec2.routing_shadow["counterfactual_available"] is True
+    assert rec2.routing_shadow["protected_prev"] is False
+
+    # Case 2: previous step was destructive confirm/escalate -> shadow never skips
+    agent2 = FakeAgent(state)
+    agent2.s1_records = {
+        1: S1Record(step=1, decision=None, verdict=Verdict("confirm", "destructive: Delete"), url=redacted_url),
+    }
+    agent2.state.n_steps = 2
+    with pytest.raises(AssertionError, match="must not be consulted"):
+        asyncio.run(s1.decide(agent2, state))
+    assert agent2.s1_records[2].routing_shadow["protected_prev"] is True
+    assert agent2.s1_records[2].routing_shadow["would_skip"] is False
+
+    # Case 3: baseline s2_control already skips -> counterfactual_available=False, would_skip=False
+    agent3 = FakeAgent(state)
+    agent3.s1_records = {
+        i: S1Record(step=i, decision=None, verdict=Verdict("escalate", "stuck: 0.9"), url=redacted_url)
+        for i in (1, 2, 3)
+    }
+    agent3.state.n_steps = 4
+    assert asyncio.run(s1.decide(agent3, state)) is None
+    sh4 = agent3.s1_records[4].routing_shadow
+    assert sh4["baseline_skip_reason"] is not None
+    assert sh4["counterfactual_available"] is False
+    assert sh4["would_skip"] is False
+
+
 # ---- bounded delegation (Q9) -----------------------------------------------------------------
 
 

@@ -67,6 +67,10 @@ class TaskResult:
     handovers: int = 0
     #: package D: steps whose input was dispatched and never reached the page
     undelivered_inputs: int = 0
+    #: CT3: purpose-tagged Jev calls/tokens/latency/cost (menu, menu_target, guard, verify, ...)
+    jev_by_purpose: dict[str, dict[str, float | int]] = field(default_factory=dict)
+    #: CT3: count of Jev responses missing input_tokens usage (explicitly distinct from 0 tokens)
+    jev_missing_usage_calls: int = 0
 
     @property
     def cost_usd(self) -> float:
