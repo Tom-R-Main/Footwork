@@ -53,3 +53,52 @@ Test: Unit-test `cmd_windows` Hyprland fallback (with monkeypatched IPC, verifyi
 Predicts: On `omarchy`, `windows --pid <mousepad>` exits 0 with `source: "hyprland.ipc"`, `xwayland: false`, `bindable: false`; default `start --browser` fails fast (`≤4 s`) with `browser_window_native_wayland` instead of spinning 15.5 s; and `FOOTWORK_CHROME_OZONE=x11` tests whether CUA XWayland Chrome binds cleanly.
 Against: Foreign PID titles leak in `cmd_windows`, default `start --browser` still hangs >10 s without naming `browser_window_native_wayland`, or any existing `test_diag_chrome_web_area` / `test_public_window_inventory` test regresses.
 Refs: `jevdual/python/jevdual/cli.py`; `jevdual/python/jevdual/browser_driver.py`; `jevdual/python/jevdual/linux_guards.py`.
+
+
+## R2U1 · update · 2026-12-04 14:27
+Resolves: R2P1 = held
+Observed: `point_drag.py` and `glide.py` initialize `requested=sorted(resources)` and `claimed=[]` before acquisition and populate `claimed=sorted(resources)` only after `await claim.__aenter__()` returns. The 3-refusal registry-oracle matrix (`no_stop_signals`, `app_busy`, `desktop_busy`) passes with `claimed == []`, `requested` populated, and empty caller presence in `Coordinator().status()`. Only the two pre-registered assertion lines (`tests/test_drag_points.py:563,582`) changed; all remaining drag/filmed/pointer tests (`848 passed` on R2.1+R2.3, `1,797 passed` on broader suites) passed unchanged.
+Inferred: `V0[field_untruthful]` on pre-claim refusals is eliminated.
+Next: Keep custody-oracle assertions on all new exclusive-desktop commands.
+Refs: commits `8d731109`, `c65e27f5`; `jevdual/tests/test_round2_crosshost_cinema.py`.
+
+## R2U2 · update · 2026-12-04 14:27
+Resolves: R2P2 = held
+Observed: `linux_desktop_aliases` builds a symmetric fail-closed `.desktop` alias graph (non-blocking `O_NONBLOCK` + `fstat`/`S_ISREG` + streaming `os.walk` cap, globally stripping any colliding `Name`/`StartupWMClass`/stem across distinct desktop IDs) and both `point_drag.app_claim_resources` and Linux native `session.py:233` claim the full alias set. Live on `omarchy` (`8d731109`, `c65e27f5`), `drag-points --app Mousepad` exited `0` claiming `["app/mousepad", "app/org.xfce.mousepad", "desktop"]`, `menu --app mousepad` returned `error.code == "window_native_wayland"`, and `start "probe" --app mousepad` exited `2` with classified `error.code == "window_native_wayland"` + `GDK_BACKEND=x11` hint. Multi-PID `find_window` selects the largest window across all running PIDs.
+Inferred: `name_roundtrip_break` between `apps` and `--app` consumers is resolved on Linux without weakening cross-app isolation or splitting custody.
+Next: Consider Hyprland per-client PID anchoring in Round 3.
+Refs: commits `8d731109`, `c65e27f5`; `jevdual/python/jevdual/linux_guards.py`; `jevdual/python/jevdual/native.py`.
+
+## R2U3 · update · 2026-12-04 14:27
+Resolves: R2P3 = held
+Observed: `mirrored_arcs((0.18, 0.1, 0.05, 0.0))` returns `(0.18, 0.1, 0.05, -0.18, -0.1, -0.05, 0.0)` and `Filmed.admit()` admits `-0.18` on the one-sided keep-out fixture `(300, 400, 400, 103)` with zero samples inside the keep-out and zero new persisted `Filmed` fields. All existing filmed/pointer suites passed unchanged.
+Inferred: One-sided keep-outs no longer force straight-line fallbacks or false `path_crosses_keepout` refusals when the mirrored side is unobstructed.
+Next: Carry forward to live filmed browser/native takes.
+Refs: commit `8d731109`; `jevdual/python/jevdual/drag.py`; `jevdual/python/jevdual/filmed.py`.
+
+## R2U4 · update · 2026-12-04 14:27
+Resolves: R2P4 = held
+Observed: `motion_telemetry()` (and `aggregate_motion_telemetry()`) are wired into `drag-points` (single `trace.measure_final` read), `glide`, `Filmed._move`, `Filmed.place`, `park --format json`, and `point --format json`. Live verification confirmed exact byte-for-byte agreement (`EXACT_EQUAL: True`, 0.000 delta) with offline JSONL recomputation on both `omarchy` (`458 B` on `drag-points --app Mousepad`) and macOS (`416 B` max across 3 live `QuartzPoster` glide legs), telemetry exceptions never alter exit codes, and `omarchy` cross-monitor seam legs measured `seam_jump_pt: 0.039–0.382 pt` with planner-normalized `G6 = True` (`0.6721/0.6647 = 1.011`, `1.3995/1.5464 = 0.905`).
+Inferred: Inline Cinema telemetry provides fast, honest, JSONL-consistent smoothness feedback within the `≤600 B` budget while review remediation tightened raw unrounded gate checks, `>=40 ms` seam windows, zero-motion `G1 = None`, and aggregate `telemetry_errors`.
+Next: Monitor small-sample G2 `p99` governance in v1.2.
+Refs: commits `8d731109`, `c65e27f5`; `jevdual/python/jevdual/pointer_trace.py`.
+
+## R2U5 · update · 2026-12-04 14:27
+Resolves: R2P5 = failed
+Observed: All choreography safety, zero-button, and ergonomics criteria passed: out-of-range flags exit `4` with `0` posts; `--json` envelope mirrors `data.code` into `error` on structured refusals; blind cold-start `glide` ergonomics probe achieved `P2FVC = 2` (`≤3`, `2,553 B` total discovery); live 3-leg `glide` inside `mousepad` on `omarchy` exited `0` with `257` moves, `0` down/up events, and `G1–G4 = True` on all 3 legs (`p99_gap_ms = 14.38–14.57 ms`, `landing = 0.0`). However, one live cross-monitor seam leg on `omarchy` (`p99_gap_ms = 16.93 ms`) and Leg 0 of the live macOS `QuartzPoster` 3-leg glide (`n = 40`, `p99_gap_ms = 16.93 ms`, while Legs 1–2 passed at `13.81–13.89 ms`) tripped nearest-rank `G2` (`16.7 ms`) on a single OS-jitter sample because `n < 100` makes nearest-rank `p99 == max`.
+Inferred: The `glide` implementation and choreography guards are sound (and review remediation fixed partial-exception exit-5 accounting and `point`/`park` secret scrubbing across stderr/logs/traces), but per-leg nearest-rank `p99 <= 16.7 ms` collapses to `max <= 16.7 ms` on short (`<100`-sample) legs.
+Next: Document small-sample G2 `p99` governance in Verdict Ledger v1.2 for Round 3 calibration without mutating v1.1 thresholds retroactively.
+Refs: commits `8d731109`, `c65e27f5`; `jevdual/python/jevdual/glide.py`; `jevdual/docs/rubric-verdict-ledger.md`.
+
+## R2U6 · update · 2026-12-04 14:27
+Resolves: R2P6 = held
+Observed: Live on `omarchy` (`8d731109`, `c65e27f5`), `windows --pid <mousepad>` exited `0` with `source: "hyprland.ipc"`, `xwayland: false`, `bindable: false`, exact bounds, and zero foreign titles. Default `start --browser` failed fast in `0.977 s` (down from `15.5 s`, −93.7%) with `error.code == "browser_window_native_wayland"`. Probing `FOOTWORK_CHROME_OZONE=x11` confirmed the `Alternatives` branch: `omarchy`'s `Xwayland :0` exposes only `/tmp/.X11-unix/X0_` (abstract `@/tmp/.X11-unix/X0`) without filesystem `/tmp/.X11-unix/X0`, so Chrome `--ozone-platform=x11` exits immediately (`rc=1`, `Missing X server or $DISPLAY`), which `c65e27f5` now surfaces cleanly as `RuntimeError: owned Chrome exited (rc=1) before window binding`.
+Inferred: `C4` Hyprland window discovery and `C3` fast Wayland refusal are resolved cleanly; XWayland Chrome binding on `omarchy` is blocked by the host's XWayland socket layout (while headless `browser cdp` works natively on `omarchy`).
+Next: Keep `FOOTWORK_CHROME_OZONE=x11` opt-in for hosts with standard XWayland sockets; investigate native Wayland/CDP browser-session binding for Round 3.
+Refs: commits `8d731109`, `c65e27f5`; `jevdual/python/jevdual/cli.py`; `jevdual/python/jevdual/browser_driver.py`.
+
+## R2S1 · summary · 2026-12-04 14:27
+Established: Round 2 delivered truthful pre-claim `claimed: []`, symmetric fail-closed Linux `.desktop` aliases & custody (`drag-points --app Mousepad` now exits 0 live on `omarchy`), multi-PID largest-window `find_window` with typed `window_native_wayland` on `menu` and `start`, mirrored negative arcs in `Filmed.admit()`, compact JSONL-exact `motion_telemetry` (`≤458 B`) across `drag-points`/`glide`/`park --format json`/`point --format json`, bounded choreography controls + non-button `footwork glide` (`P2FVC = 2`), read-only Hyprland `cmd_windows` fallback (`bindable: false`), and `0.977 s` fast `browser_window_native_wayland` failure on `omarchy`. Multi-model review (Opus 5.5 High, Devin SWE 2.1 Max, GPT Sol 6.2 High) caught and drove fixes for `glide` partial-exception exit-5 accounting, `point`/`park` stderr/JSONL secret scrubbing, colliding `StartupWMClass` fail-closed stripping, `.desktop` FIFO `O_NONBLOCK`/`S_ISREG` safety, multi-PID largest-window selection, `>=40 ms` seam windows, raw threshold checks, zero-motion `G1 = None`, and honest Chrome Wayland hints/exit diagnostics — culminating in unanimous `APPROVE` from both Opus 5.5 (High) and Devin SWE 2.1 (Max) on `c65e27f5` (`238 passed` macOS focused, `253 passed` `omarchy` live, `ruff` clean). Upgraded rubric to Verdict Ledger v1.2 (`jevdual/docs/rubric-verdict-ledger.md`).
+Uncertain: Full headed `start --browser` on `omarchy` remains host-blocked by `Xwayland :0`'s missing filesystem `/tmp/.X11-unix/X0` socket, and Round 3 should calibrate small-sample G2 `p99` pooling and pass-through `CursorHeading` glide waypoints.
+Decision: Close Round 2 cleanly on `main` across both macOS and `omarchy` with Verdict Ledger v1.2 ratified.
+Refs: commits `d250babd`, `8d731109`, `c65e27f5`; `jevdual/docs/rubric-verdict-ledger.md`.

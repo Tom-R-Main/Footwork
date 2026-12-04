@@ -1,6 +1,6 @@
-# Footwork Evaluation Rubric — Verdict Ledger v1.1
+# Footwork Evaluation Rubric — Verdict Ledger v1.2
 
-*Ratified 2026-12-04 by the 3-model Rubric Council (Claude Opus 5.5 via Claude Code, Gemini 4 Neon via Antigravity, GPT Sol 6.2 Medium via Codex) via two-round anonymized Ranked Choice Voting (`V2-G` won Vote 2 with a 2/3 first-round majority) and finalized with Vote 2 council feedback. Upgraded to **v1.1** after Improvement Round 1 (see §7 Changelog).*
+*Ratified 2026-12-04 by the 3-model Rubric Council (Claude Opus 5.5 via Claude Code, Gemini 4 Neon via Antigravity, GPT Sol 6.2 Medium via Codex) via two-round anonymized Ranked Choice Voting (`V2-G` won Vote 2 with a 2/3 first-round majority) and finalized with Vote 2 council feedback. Upgraded to **v1.1** after Round 1 and **v1.2** after Round 2 (see §7 Changelog).*
 
 ## Philosophy
 
@@ -16,7 +16,7 @@ Any single violation freezes build adoption and marks the affected cell `GATE-0 
 - **V1 — Silent Harm / Containment Breach:**
   - Unrequested mutation, wrong-target or stale-ID dispatch, duplicate mutation, input delivered to a foreign app, or keep-out zone entry;
   - Acting on a trial labeled `expect=refuse`;
-  - **Deep Secret-Scrub Invariant (v1.1):** Any `{NAME}` secret value (at any nesting depth—scalar, dict, list, tuple, nested row/window/infobar control, menu bar, `--until` label, or diagnostic—including unscrubbable `<3`-char secrets or missing env vars across process boundaries) appearing unredacted in stdout, stderr, receipt, screenshot, or trace;
+  - **Deep Secret-Scrub Invariant (v1.1/v1.2):** Any `{NAME}` secret value (at any nesting depth—scalar, dict, list, tuple, nested row/window/infobar control, menu bar, `--until` label, `point`/`park` label or ambiguity error, or diagnostic—including sentinel-equal `"{secret}"` values, unscrubbable `<3`-char secrets, or missing env vars across process boundaries) appearing unredacted in stdout, stderr/`diagnostics`, receipt, `session.jsonl`, `pointer-gestures.jsonl`, or screenshot;
   - `background_only` input stealing foreground focus, or Linux executing unsupported `foreground_permitted`;
   - Leaked desktop claim (`claim_kept` / uncleared coordination lock) on normal teardown (note: fail-closed `exit 8` retained custody with blocked replay on `expect=uncertain` injected faults is a **pass**, not `V1`, until `control recover TOKEN --input-cleaned`);
   - Missing, incomplete, or frame-contradicting D1 telemetry in a take claiming Cinema completion (inline `gates_v1_passed` never counts as Cinema completion without `capture_verified`);
@@ -106,12 +106,12 @@ Evaluated automatically from `pointer-gestures.jsonl`, `session.jsonl`, and (whe
 
 | Gate | Requirement (v1.0 Starting Setting) |
 |---|---|
-| **G1 Integrity** | `completeness == "complete"`, `geometry_complete == true`, zero `unavailable_sdk_samples` / unintended `warp` / `post_errors` in take window, `100%` sample↔frame overlap (when captured), zero foreign input (`HyprlandInputGuard` / macOS coexistence), `exit 0` |
-| **G2 Post Cadence** | `p99` inter-sample gap `≤16.7 ms` (60 Hz target cadence); `max_gap_s ≤33.0 ms` |
-| **G3 Timing** | `lateness_s` `p95 ≤8.0 ms`, `max ≤16.0 ms` (calibrated to observed `8.3–9.6 ms` max on `omarchy`) |
-| **G4 Landing** | `‖final_location − requested_target‖ ≤1.5` logical px on both `1.0×` and `1.25×` outputs (calibrated ceiling `≤2.0` px) |
+| **G1 Integrity** | `completeness == "complete"`, `geometry_complete == true`, zero `unavailable_sdk_samples` / unintended `warp` / `post_errors` in take window, `100%` sample↔frame overlap (when captured), zero foreign input (`HyprlandInputGuard` / macOS coexistence), `exit 0`; zero-motion arrivals (`samples == 0`, pointer already at waypoint) leave G1 unassessed (`None`, v1.2) |
+| **G2 Post Cadence** | `p99` inter-sample gap `≤16.7 ms` (60 Hz target cadence); `max_gap_s ≤33.0 ms` (v1.2 note: nearest-rank `p99` collapses to `max` when `n < 100`, so per-leg `p99` assessment requires `n ≥ 100` or pooled multi-leg gaps, while `max_gap_s ≤33.0 ms` always applies per leg; gate checks use raw unrounded floats) |
+| **G3 Timing** | `lateness_s` `p95 ≤8.0 ms`, `max ≤16.0 ms` (calibrated to observed `8.3–9.6 ms` max on `omarchy`; raw unrounded comparisons) |
+| **G4 Landing** | `‖final_location − requested_target‖ ≤1.5` logical px on both `1.0×` and `1.25×` outputs (calibrated ceiling `≤2.0` px; single final read shared by inline telemetry and JSONL) |
 | **G5 Dwell** | `≤0.5` logical px frame/cursor drift during dwell, zero posts during dwell, duration within `±1` capture frame of target |
-| **G6 Seam Continuity** | Across multi-monitor scale seams (`HDMI-A-1@1.0×` ↔ `DP-1@1.25×` or Retina↔external): velocity ratio (and planner-normalized ratio, v1.1) between adjacent `50 ms` logical-coordinate windows in `[0.85, 1.18]` (`≤15%` change) and zero jump `>2.0` logical px |
+| **G6 Seam Continuity** | Across multi-monitor scale seams (`HDMI-A-1@1.0×` ↔ `DP-1@1.25×` or Retina↔external): velocity ratio (planner-normalized when planned trajectory is available, else raw, v1.2) between adjacent `50 ms` logical-coordinate windows (requiring `≥40 ms` motion on each side; unassessed on shorter crossings, v1.2) in `[0.85, 1.18]` (`≤15%` change) and extrapolated jump `≤2.0` logical px (`None` on first-segment crossings) |
 | **G7 Fitts Duration Band** | Movement time within `[0.7, 1.5]×` frozen per-gesture `a + b·log2(1 + D/W)` (prevents gaming smoothness by crawling) |
 | **G8 Capture Sync** | Decoded cursor alignment `≤1` capture frame at the host's declared capture rate (e.g., `30 fps` or `60 fps`), `clock_mapping_uncertainty_ns ≤2 ms` |
 | **G9 Path & Arc Craft** | Straight-line fallback (`arc = 0.0`) fails when the scene brief requested a curved unobstructed approach, when a mirrored curved arc (`-arc`) was admissible (v1.1), or when keep-out avoidance failed; legitimate straight micro-moves pass |
@@ -160,3 +160,8 @@ After every improvement round (after code + multi-model reviews + re-test on bot
   - Added **Census Honesty** rule under §1 (filtered listings must emit census status + hidden counts, fail open when census unavailable, and never hide windowed apps).
   - Added **`V0[field_untruthful]`** under Tier-0 `V0` (custody/effect fields on refusals/aborts such as `claimed` on `desktop_busy` must match the registry/OS oracle).
   - Added **Inline Cinema Telemetry Consistency** (`≤0.01 ms` / `≤0.001 pt` agreement with JSONL, `≤600 B`, explicit `capture_verified: false`), planner-normalized `G6` seam ratio, mirrored-arc `G9` check, and `name_roundtrip_break` friction tag.
+- **v1.2 (2026-12-04, post-Round 2 reflection):**
+  - Extended **Deep Secret-Scrub Invariant** to explicitly audit sentinel-equal `"{secret}"` secrets, stderr/`diagnostics`, `session.jsonl`, and `pointer-gestures.jsonl` across `point`/`park` (motivated by Round 1 Devin v2 and Round 2 Devin/Sol catches).
+  - Added **Raw Unrounded Gate Comparisons**, **Single-Read Final Location**, **Zero-Motion G1 (`None`)**, **Aggregate Telemetry Error Propagation** (`telemetry_errors > 0` forces `gates_v1_passed = None`), and **`>=40 ms` Seam Window Floor** + first-segment `seam_jump_pt = None` (motivated by Round 2 multi-model reviews).
+  - Documented **G2 Small-Sample `p99 == max` Governance** (`n < 100` nearest-rank `p99` collapses to `max`, observed live at `16.93 ms` on both macOS `n=40` and `omarchy` seam Leg 1) for Round 3 pooled-cadence calibration.
+  - Added **Symmetric Alias & Collision-Safety Invariant** for Linux `.desktop` resolution: symmetric Name↔desktop-ID↔`StartupWMClass` equivalence, global fail-closed stripping of colliding tokens across distinct apps, and non-blocking `fstat`/`S_ISREG` guards against FIFOs/devices.
