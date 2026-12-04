@@ -651,6 +651,25 @@ def holder_live(runtime: Path) -> dict[str, Any] | None:
         return None
 
 
+def _failure_line(log_text: str) -> str:
+    """Return the final meaningful exception/error line from holder output so _stopped keeps it."""
+    lines = [line.rstrip() for line in log_text.splitlines() if line.strip()]
+    if not lines:
+        return "(no holder output)"
+    for line in reversed(lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if set(stripped) <= {"^", "~", " "}:
+            continue
+        if line[:1] in (" ", "\t"):
+            continue
+        if stripped.startswith(("Traceback ", "During handling of the above exception", "The above exception was")):
+            continue
+        return stripped[:240]
+    return lines[-1].strip()[:240]
+
+
 def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any]:
     """Start a holder in a new runtime directory and wait until it has bound the browser.
 
@@ -685,8 +704,9 @@ def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any
         process.terminate()
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=10)
-    tail = (runtime / LOG_FILE).read_text(errors="replace")[-600:]
-    raise HolderUnavailable(f"the browser holder did not become ready: {tail.strip()}")
+    raw_log = (runtime / LOG_FILE).read_text(errors="replace")[-4096:]
+    summary = _failure_line(raw_log)
+    raise HolderUnavailable(f"the browser holder did not become ready: {summary} (log: {runtime / LOG_FILE})")
 
 
 async def _settle(task: asyncio.Future[Any]) -> None:

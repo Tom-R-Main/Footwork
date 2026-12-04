@@ -13,8 +13,9 @@ import os
 
 
 class GuardRefused(ValueError):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, basis: str | None = None):
         self.code = code
+        self.basis = basis
         super().__init__(message)
 
 
@@ -91,10 +92,23 @@ async def authorize(config: dict, binding: dict, snapshot: dict, ref: str, reque
     try:
         reason = await asyncio.wait_for(authorizer.check(nm, action, task=config["task"]), timeout=15)
     except Exception as exc:
-        raise GuardRefused("guard_unavailable", "configured judgment failed; nothing dispatched") from exc
+        raise GuardRefused(
+            "guard_unavailable", "configured judgment failed; nothing dispatched", basis="judgment_failed"
+        ) from exc
     if reason:
-        raise GuardRefused("guard_refused", "configured guard paused this activation; nothing dispatched")
+        if authorizer.judgments and "error" in authorizer.judgments[-1]:
+            basis = "not_configured" if (command is None and not os.environ.get("TYPESAFE_API_KEY")) else "judgment_failed"
+            msg = (
+                "no judgment adapter or TYPESAFE_API_KEY configured; nothing dispatched"
+                if basis == "not_configured"
+                else "configured judgment failed; nothing dispatched"
+            )
+            raise GuardRefused("guard_unavailable", msg, basis=basis)
+        basis = "keyword" if not authorizer.judgments else "judgment"
+        raise GuardRefused(
+            "guard_refused", "configured guard paused this activation; nothing dispatched", basis=basis
+        )
     # Authorizer records every successful judge result. A keyword-only path is not authorization.
     if not authorizer.judgments or "error" in authorizer.judgments[-1]:
-        raise GuardRefused("guard_unavailable", "no qualified judgment; nothing dispatched")
+        raise GuardRefused("guard_unavailable", "no qualified judgment; nothing dispatched", basis="judgment_failed")
     return {"producer": "footwork.browser.guard", "version": 1, "decision": "allow", "digest": request_digest}

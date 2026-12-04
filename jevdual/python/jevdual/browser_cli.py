@@ -33,6 +33,13 @@ def build_parser() -> argparse.ArgumentParser:
         if command == "click":
             selected.add_argument("--ref", required=True, help="opaque ref from the last look; never reselected by label")
             selected.add_argument("--token", required=True, help="stable token for this intended activation")
+        if command in ("click", "status", "recover"):
+            selected.add_argument(
+                "--evidence",
+                choices=("summary", "full"),
+                default="summary",
+                help="operation evidence detail: summary (default, compact with evidence_sha256) or full",
+            )
         if command in ("status", "recover"):
             selected.add_argument("--token", help="inspect a retained operation by its original token")
     commands.add_parser("guide", help="installed, version-matched CDP loop and limitations")
@@ -71,7 +78,11 @@ def guide() -> dict:
         "configuration": "--guard-command FILE containing JSON argv, absolute executable first; trusted policy code",
         "stdin": "footwork.browser.guard.request v1: digest, task, targets, url, title, binding",
         "stdout": "{producer:footwork.browser.guard,version:1,digest:<same>,probabilities:[p]}",
-        "semantics": "same Authorizer keyword checks and destructive threshold; absent, malformed or failed judgment refuses",
+        "semantics": (
+            "same Authorizer keyword checks and destructive threshold; absent, malformed or failed judgment "
+            "refuses with guard_unavailable (not_configured|judgment_failed), destructive targets refuse with "
+            "guard_refused (keyword|judgment)"
+        ),
     }, "limits": [
         "An acknowledged activation remains unknown/unverified without a qualified operation-specific completion reader.",
         "This tranche has no browser completion reader: recover preserves uncertainty, it cannot mark an effect completed.",
@@ -163,6 +174,27 @@ async def _remote(session: Path, method: str, **fields) -> dict:
     return await request(session, method, **fields)
 
 
+def _apply_evidence_detail(result: dict, detail: str) -> dict:
+    if detail != "summary":
+        return result
+    from .browser_authority import operation_summary
+
+    projected = dict(result)
+    if isinstance(projected.get("operation"), dict):
+        projected["operation"] = operation_summary(projected["operation"])
+    if isinstance(projected.get("operations"), list):
+        projected["operations"] = [
+            operation_summary(op) if isinstance(op, dict) else op for op in projected["operations"]
+        ]
+    return projected
+
+
+_OUTER_HINTS: dict[str, str] = {
+    "browser_session_unavailable": "check session path permissions or run `footwork browser cdp recover --session DIR`",
+    "browser_cleanup_unverified": "inspect running Chrome processes and retained authority before starting a new session",
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     from .capability.journal import JournalError
 
@@ -188,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
                                   "session_id": config["session_id"], "operations": [operation_record(op) for op in ops]}
                 if args.token:
                     result["operations"] = [op for op in result["operations"] if op["client_token"] == args.token]
+                result = _apply_evidence_detail(result, getattr(args, "evidence", "summary"))
             else:
                 fields = {"token": args.token, "ref": args.ref} if args.command == "click" else {}
                 try:
@@ -206,13 +239,20 @@ def main(argv: list[str] | None = None) -> int:
                             raise ValueError("no retained operation; holder unavailable") from None
                         result = {"ok": True, "replayed": True, "holder": "unavailable",
                                   "operation": operation_record(authority.reconcile(prior.id))}
+                if args.command == "click":
+                    result = _apply_evidence_detail(result, getattr(args, "evidence", "summary"))
         print(json.dumps(result, ensure_ascii=False, allow_nan=False))
         return 0 if result.get("ok", True) else 3
     except (OSError, ValueError, RuntimeError, TimeoutError, JournalError) as exc:
         # Never echo untrusted guard/page content or exception payloads.
-        print(json.dumps({"ok": False, "code": getattr(exc, "code", "browser_session_unavailable"),
-                          "message": "request refused; inspect retained authority; no automatic retry",
-                          "error_type": type(exc).__name__}))
+        code = getattr(exc, "code", "browser_session_unavailable")
+        payload = {"ok": False, "code": code,
+                   "message": "request refused; inspect retained authority; no automatic retry",
+                   "error_type": type(exc).__name__}
+        hint = _OUTER_HINTS.get(code)
+        if hint:
+            payload["hint"] = hint
+        print(json.dumps(payload))
         return 3
 
 

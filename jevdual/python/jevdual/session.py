@@ -1112,6 +1112,75 @@ def render_observation(nm: NativeMenu, *, text_chars: int = 3000, receipt: dict[
     return "\n".join(lines)
 
 
+def observation_record(
+    nm: NativeMenu, *, text_chars: int = 3000, receipt: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Structured JSON mirror of ``render_observation`` using the same scrubbed fields."""
+    m = nm.menu
+    flags = {
+        k: v
+        for k, v in m.omitted.items()
+        if k in ("elements_incomplete", "truncated", "cap") and v
+    }
+    elements: list[dict[str, Any]] = []
+    for c in m.candidates:
+        item: dict[str, Any] = {"id": c.id, "role": c.role, "label": c.label}
+        if c.value:
+            item["value"] = c.value
+        if c.value_truncated:
+            item["value_truncated"] = True
+        if c.numeric is not None:
+            item["numeric"] = c.numeric
+        if qualified_link_href(c) is not None:
+            item["href"] = c.href
+        if c.native_row_control is not None:
+            item["native_row"] = c.native_row_control
+        elif c.native_window_control is not None:
+            item["native_window"] = c.native_window_control
+        elif c.native_infobar_control is not None:
+            item["native_infobar"] = c.native_infobar_control
+        elif qualified_control_identity(c) is not None:
+            item["dom_id"] = c.native_dom_id
+            item["document"] = c.native_document_url
+        if c.native_control_opaque:
+            item["opaque"] = True
+        for key in ("checked", "pressed", "expanded"):
+            val = getattr(c, key)
+            if val is not None:
+                item[key] = val
+        if c.selected:
+            item["selected"] = True
+        if c.section:
+            item["section"] = c.section
+        elements.append(item)
+    receipt_summary: dict[str, Any] | None = None
+    if receipt:
+        receipt_summary = {
+            k: receipt[k]
+            for k in ("effect", "evidence", "text", "dispatched")
+            if k in receipt and receipt[k] is not None
+        }
+    txt = m.page_text
+    record: dict[str, Any] = {
+        "schema": "footwork.observation",
+        "version": 1,
+        "app": nm.app_name,
+        "title": m.title,
+        "incomplete": bool(m.omitted.get("elements_incomplete")),
+        "elements": elements,
+        "page_text": {
+            "chars": len(txt),
+            "shown": txt[:text_chars],
+            "truncated": len(txt) > text_chars,
+        },
+    }
+    if flags:
+        record["flags"] = flags
+    if receipt_summary is not None:
+        record["receipt"] = receipt_summary
+    return record
+
+
 def _held_operations(state: SessionState) -> Any:
     """The session holder's operations when the holder that start recorded is still the live one."""
     if not state.browser_holder:
@@ -2119,6 +2188,26 @@ async def cmd_look(args: Any) -> int:
             menus = ax.menu_paths(state.pid)
     finally:
         await driver.shutdown()
+    fmt = getattr(args, "format", "text")
+    if fmt == "json":
+        if nm is not None:
+            payload: dict[str, Any] = observation_record(nm, text_chars=args.text, receipt=receipt)
+        else:
+            payload = {"schema": "footwork.observation", "version": 1, "observation": None}
+        if until is not None:
+            payload["until"] = {"label": until, "matches": len(matches), "timed_out": timed_out}
+        if menus is not None:
+            payload["menu_bar"] = menus
+        print(json.dumps(payload, ensure_ascii=False, allow_nan=False))
+        if until is not None and timed_out:
+            print(
+                f"look: timed out after {timeout:g}s; exact candidate label {until!r} not observed; "
+                "absence is not established", file=sys.stderr,
+            )
+            if nm is None:
+                print("look: no observation completed before the deadline", file=sys.stderr)
+            return 6
+        return 0
     if nm is not None:
         print(render_observation(nm, text_chars=args.text, receipt=receipt))
     if until is not None:
@@ -2312,7 +2401,70 @@ def _inspection_preview(record: dict[str, Any], manifest_name: str) -> str:
 </body></html>'''
 
 
-_ROUTES = ("click", "type", "append", "move", "enter", "scroll", "hover", "drag", "key", "hotkey", "menu", "navigate")
+DO_OPERATIONS: dict[str, dict[str, Any]] = {
+    "click": {
+        "words": "click TARGET",
+        "example": ["click", "12"],
+        "notes": "TARGET is a numeric id from the last look or a unique label (or section:SECTION::label)",
+    },
+    "type": {
+        "words": "type TARGET TEXT...",
+        "example": ["type", "5", "hello"],
+        "notes": "replace field value; {NAME} reads $FOOTWORK_SECRET_NAME, @NAME --from DIR carries a read value",
+    },
+    "append": {
+        "words": "append TARGET TEXT...",
+        "example": ["append", "5", "next line"],
+        "notes": "append to field; supports {NAME} secrets and @NAME --from DIR",
+    },
+    "move": {
+        "words": "move file:SELECTOR DEST",
+        "example": ["move", "file:item.txt", "Archive"],
+        "scope": "durable Finder manifest only",
+    },
+    "enter": {
+        "words": "enter TARGET",
+        "example": ["enter", "5"],
+        "notes": "press Enter/Return on TARGET",
+    },
+    "scroll": {
+        "words": "scroll TARGET",
+        "example": ["scroll", "39"],
+        "notes": "scroll one page down on TARGET",
+    },
+    "hover": {
+        "words": "hover TARGET",
+        "example": ["hover", "12"],
+        "notes": "move pointer over TARGET without clicking",
+    },
+    "drag": {
+        "words": "drag SOURCE DEST",
+        "example": ["drag", "12", "30"],
+        "notes": "drag from SOURCE id/label to DEST id/label",
+    },
+    "key": {
+        "words": "key [MOD...] KEY",
+        "example": ["key", "Down"],
+        "notes": "send a key press, e.g. key Down or key cmd Down",
+    },
+    "hotkey": {
+        "words": "hotkey KEY...",
+        "example": ["hotkey", "cmd", "s"],
+        "notes": "send a foreground hotkey chord, e.g. hotkey cmd s or hotkey Return",
+    },
+    "menu": {
+        "words": 'menu "A > B"',
+        "example": ["menu", "File > Save"],
+        "notes": "invoke a native menu-bar item; `look --menu-bar` lists available paths",
+    },
+    "navigate": {
+        "words": "navigate URL",
+        "example": ["navigate", "https://example.com"],
+        "notes": "navigate to URL (native adapters may refuse)",
+    },
+}
+
+_ROUTES = tuple(DO_OPERATIONS)
 
 
 def parse_do(words: list[str]) -> tuple[str, int | None, str | None, tuple[str, ...], tuple[str, ...]]:

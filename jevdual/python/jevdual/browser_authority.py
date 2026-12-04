@@ -129,6 +129,36 @@ def operation_record(op: Operation) -> dict[str, Any]:
     return {**asdict(op), "completion": "unverified", "retryable": False}
 
 
+_EXECUTION_RECEIPT_SUMMARY_KEYS = ("basis", "phase", "effect", "dispatched", "error", "interval")
+
+
+def operation_summary(record: dict[str, Any]) -> dict[str, Any]:
+    """Compact wire view of an operation record; preserves digest, custody, and receipt basis."""
+    summary: dict[str, Any] = {}
+    for key, value in record.items():
+        if key == "history":
+            summary["history_len"] = len(value) if isinstance(value, list) else 0
+            continue
+        if key == "evidence":
+            if isinstance(value, dict):
+                summary["evidence_sha256"] = hashlib.sha256(canonical(value).encode()).hexdigest()
+                compact_ev: dict[str, Any] = {}
+                for ev_key, ev_val in value.items():
+                    if ev_key == "execution_receipt" and isinstance(ev_val, dict):
+                        compact_ev["execution_receipt"] = {
+                            k: ev_val[k] for k in _EXECUTION_RECEIPT_SUMMARY_KEYS if k in ev_val
+                        }
+                    elif isinstance(ev_val, (str, int, float, bool, type(None))):
+                        compact_ev[ev_key] = ev_val
+                summary["evidence"] = compact_ev
+            else:
+                summary["evidence"] = value
+            continue
+        summary[key] = value
+    summary["detail"] = "summary"
+    return summary
+
+
 class BrowserAuthority(SessionOperations):
     """Reuse the shared authority domain; keep browser evidence a separate protocol."""
 

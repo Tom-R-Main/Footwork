@@ -3,10 +3,11 @@
 Footwork ships one `footwork` executable for its browser, desktop and auxiliary tool families. Discovery does not start a driver or contact a model:
 
 ```sh
-footwork tools
-footwork schema
-footwork doctor
-footwork --json tools
+footwork tools                         # brief catalog by default (--detail full for complete metadata)
+footwork schema                        # envelope and command schemas (`schema do` lists all 12 do operations)
+footwork doctor                        # brief readiness by default (--detail full for paths & artifact pins)
+footwork --json look --session DIR     # structured observation data (elements, receipt, page_text)
+footwork --json apps                   # running desktop apps grouped by PID (--all includes non-running/background)
 ```
 
 The catalog states each family's actual commands and prerequisites. Missing hardware, OS permissions, optional runtimes or an injected browser adapter remain explicit gaps; discovery does not grant access.
@@ -214,7 +215,7 @@ a reason code, selector and observation coverage. These records do not count as 
 actions or create success receipts. Typed payloads are omitted. Click receipts and field readback
 do not prove server persistence; a saved form needs a separate save-and-reload check.
 
-`--json` wraps command output and the underlying exit code for agents. JSON stdout appears once in `data`, with an empty `output`; ordinary text stays in `output` and stderr stays in `diagnostics`. Read the underlying action receipt to determine effects: an exit code or successful transport alone does not prove that an action applied or a task completed. For a long-lived capability server, retain its MCP stdio protocol rather than wrapping the stream.
+`--json` wraps command output and the underlying exit code for agents. JSON stdout appears once in `data`, with an empty `output`; ordinary text stays in `output`, stderr stays in `diagnostics`, and router or argument refusals populate `error: {code, hint}`. `--json look` and `--json apps` automatically request `--format json` so structured elements/apps land in `data`. On `browser cdp click/status/recover`, `--evidence summary` (default) returns compact operation records with `evidence_sha256` and `execution_receipt.basis`; pass `--evidence full` for the uncompacted journal record. Read the underlying action receipt to determine effects: an exit code or successful transport alone does not prove that an action applied or a task completed. For a long-lived capability server, retain its MCP stdio protocol rather than wrapping the stream.
 
 `doctor` reports optional Jev Rust acceleration separately from the native CUA driver. The portable wheel uses the pure Python backend; that does not prevent desktop control. Native observations require Accessibility permission for the process hosting Footwork and report a permission blocker directly. Permission status describes prerequisites; it does not qualify a live capture or action. If startup fails, the session is not initialized; correct the reported cause and complete `start` before using `look` or `do`.
 

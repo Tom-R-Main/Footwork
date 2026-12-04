@@ -64,17 +64,125 @@ def _out_dir(arg: str | None) -> Path:
     return Path(arg) if arg else Path("runs") / time.strftime("%Y%m%d-%H%M%S")
 
 
-async def cmd_apps(_: argparse.Namespace) -> int:
+def _hyprland_window_pids() -> set[int]:
+    """Best-effort PIDs of mapped Hyprland windows so non-.desktop GUI apps are never hidden."""
+    if not sys.platform.startswith("linux"):
+        return set()
+    import os
+    import subprocess
+
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return set()
+    try:
+        proc = subprocess.run(
+            ["hyprctl", "-j", "clients"],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return set()
+        clients = json.loads(proc.stdout)
+        return {
+            int(c["pid"])
+            for c in clients
+            if isinstance(c, dict) and isinstance(c.get("pid"), int) and c["pid"] > 0 and c.get("mapped", True)
+        }
+    except Exception:  # noqa: BLE001 - best-effort enrichment only
+        return set()
+
+
+async def cmd_apps(args: argparse.Namespace) -> int:
     from jevdual.effectors import desktop_effector
     from jevdual.effectors.cua import list_apps_input
 
+    show_all = bool(getattr(args, "all", False))
+    fmt = getattr(args, "format", "text")
     driver = desktop_effector()
     try:
         apps = await driver.list_apps(list_apps_input())
-        for a in sorted(apps.apps, key=lambda a: a.name.casefold()):
-            print(f"{a.pid:>7}  {a.name}")
     finally:
         await driver.shutdown()
+
+    window_pids = _hyprland_window_pids() if (not show_all and sys.platform.startswith("linux")) else set()
+    hidden_not_running = 0
+    hidden_background = 0
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for a in apps.apps:
+        pid = int(getattr(a, "pid", 0) or 0)
+        running_attr = getattr(a, "running", None)
+        is_running = (running_attr is not False) and (pid > 0 if running_attr is not None else pid >= 0)
+        kind = getattr(a, "kind", None)
+        bundle_id = getattr(a, "bundle_id", None) or ""
+        if not show_all:
+            if not is_running or pid <= 0:
+                hidden_not_running += 1
+                continue
+            if (
+                sys.platform.startswith("linux")
+                and hasattr(a, "kind")
+                and kind != "desktop"
+                and not bundle_id
+                and pid not in window_pids
+            ):
+                hidden_background += 1
+                continue
+        key = (a.name, bundle_id)
+        entry = groups.get(key)
+        if entry is None:
+            entry = {
+                "name": a.name,
+                "pids": [pid] if pid > 0 else [],
+                "running": is_running,
+                "bundle_id": bundle_id or None,
+                "kind": kind,
+            }
+            groups[key] = entry
+        else:
+            if pid > 0 and pid not in entry["pids"]:
+                entry["pids"].append(pid)
+            entry["running"] = entry["running"] or is_running
+
+    rows = sorted(groups.values(), key=lambda r: (r["name"].casefold(), r["bundle_id"] or ""))
+    for row in rows:
+        row["pids"].sort()
+        row["pid"] = row["pids"][0] if row["pids"] else 0
+
+    if fmt == "json":
+        payload_rows = []
+        for row in rows:
+            item: dict[str, Any] = {"name": row["name"], "pid": row["pid"], "pids": row["pids"], "running": row["running"]}
+            if row["bundle_id"]:
+                item["bundle_id"] = row["bundle_id"]
+            if row["kind"] is not None:
+                item["kind"] = row["kind"]
+            payload_rows.append(item)
+        print(
+            json.dumps(
+                {
+                    "schema": "footwork.apps",
+                    "version": 1,
+                    "all": show_all,
+                    "apps": payload_rows,
+                    "hidden": {"not_running": hidden_not_running, "background": hidden_background},
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        )
+        return 0
+
+    for row in rows:
+        extra = f"  [+{len(row['pids']) - 1} pids]" if len(row["pids"]) > 1 else ""
+        print(f"{row['pid']:>7}  {row['name']}{extra}")
+    hidden_parts = []
+    if hidden_not_running:
+        hidden_parts.append(f"{hidden_not_running} not running")
+    if hidden_background:
+        hidden_parts.append(f"{hidden_background} background")
+    if hidden_parts:
+        print(f"# {', '.join(hidden_parts)} hidden; footwork apps --all lists all")
     return 0
 
 
@@ -431,7 +539,9 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--window")
     m.add_argument("--menu-bar", action="store_true")
     m.set_defaults(fn=cmd_menu)
-    a = sub.add_parser("apps", help="list running apps")
+    a = sub.add_parser("apps", help="list running desktop apps (use --all for non-running and background processes)")
+    a.add_argument("--all", action="store_true", help="include non-running installed apps and background processes")
+    a.add_argument("--format", choices=("text", "json"), default="text", help="output format (default text)")
     a.set_defaults(fn=cmd_apps)
     windows = sub.add_parser("windows", help="read-only on-screen window IDs/titles for one PID, including untitled panels")
     windows.add_argument("--pid", type=_positive_pid, required=True, help="inventory only this exact positive process ID")
@@ -520,6 +630,7 @@ def build_parser() -> argparse.ArgumentParser:
     lk.add_argument("--menu-bar", action="store_true", help="native: also list the app's menu items")
     lk.add_argument("--until", help="native: observe until this exact candidate label appears; sends no input")
     lk.add_argument("--timeout", type=float, help="with --until: observation deadline in seconds (0.1-60; default 10)")
+    lk.add_argument("--format", choices=("text", "json"), default="text", help="output format (default text)")
     common(lk)
     lk.set_defaults(fn=S.cmd_look)
     inspect = sub.add_parser(
@@ -557,8 +668,9 @@ def build_parser() -> argparse.ArgumentParser:
     visual.add_argument("--max-cost", type=float, default=0.0064)
     common(visual)
     visual.set_defaults(fn=cmd_visual_check)
+    do_ops_help = "operation and arguments: " + ", ".join(S.DO_OPERATIONS) + " (see `footwork schema do`)"
     do = sub.add_parser("do", help="dispatch one action through the boundary and get its receipt")
-    do.add_argument("words", nargs="+")
+    do.add_argument("words", nargs="+", metavar="OPERATION", help=do_ops_help)
     do.add_argument("--token", help="durable mode: replay this immutable request without sending input again")
     do.add_argument(
         "--authorize", default="", help="stand the boundary down for these labels, this action only"
@@ -630,7 +742,7 @@ def build_parser() -> argparse.ArgumentParser:
     artifact.add_argument("--expected-sha256", required=True)
     artifact.set_defaults(fn=cmd_check_artifact)
     gr = sub.add_parser("grant", help="allow one exact effect on one resource (the words `do` takes)")
-    gr.add_argument("words", nargs="+")
+    gr.add_argument("words", nargs="+", metavar="OPERATION", help=do_ops_help)
     gr.add_argument("--uses", type=int, default=1)
     gr.add_argument("--from", dest="from_session", help="the session an @NAME value was read in")
     common(gr)

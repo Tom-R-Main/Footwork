@@ -40,13 +40,46 @@ METHODS = frozenset({"look", "click", "status", "stop"})
 
 
 class HolderRefused(RuntimeError):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, basis: str | None = None):
         self.code = code
+        self.basis = basis
         super().__init__(message)
 
 
-def _error(code: str, message: str) -> dict[str, Any]:
-    return {"ok": False, "code": code, "message": message, "dispatched": False}
+_ERROR_HINTS: dict[str, str] = {
+    "guard_unavailable": (
+        "nothing dispatched; the holder reads judgment configuration at `browser cdp start`: "
+        "stop this session and start a new one with --guard-command FILE or TYPESAFE_API_KEY "
+        "in that environment; `footwork doctor` shows jev_environment_configured"
+    ),
+    "browser_guard_unavailable": (
+        "nothing dispatched; the holder reads judgment configuration at `browser cdp start`: "
+        "stop this session and start a new one with --guard-command FILE or TYPESAFE_API_KEY"
+    ),
+    "guard_refused": (
+        "nothing dispatched; the target matched a destructive keyword or judgment >= threshold; "
+        "this route has no grant override; choose another target"
+    ),
+    "stale_ref": "look again and use a fresh ref from the latest snapshot",
+    "browser_observation_required": "run `footwork browser cdp look --session DIR` before click",
+    "browser_operation_unresolved": "inspect retained state with `footwork browser cdp status --session DIR`",
+}
+
+_GUARD_MESSAGES: dict[str, str] = {
+    "guard_unavailable": "configured judgment is unavailable or failed; nothing dispatched",
+    "guard_refused": "configured guard refused this activation as destructive; nothing dispatched",
+    "stale_ref": "observed ref is stale or missing from the latest snapshot; nothing dispatched",
+}
+
+
+def _error(code: str, message: str, *, basis: str | None = None) -> dict[str, Any]:
+    payload: dict[str, Any] = {"ok": False, "code": code, "message": message, "dispatched": False}
+    if basis:
+        payload["guard_basis"] = basis
+    hint = _ERROR_HINTS.get(code)
+    if hint:
+        payload["hint"] = hint
+    return payload
 
 
 def _private_directory(directory: Path) -> None:
@@ -206,7 +239,7 @@ class BrowserHolder:
                 self.stopping.set()
                 return self._result(cleanup=cleanup)
         except HolderRefused as exc:
-            return _error(exc.code, str(exc))
+            return _error(exc.code, str(exc), basis=exc.basis)
         except TokenConflict as exc:
             return _error("client_token_conflict", str(exc))
         except Busy as exc:
@@ -239,8 +272,10 @@ class BrowserHolder:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                raise HolderRefused(getattr(exc, "code", "browser_guard_unavailable"),
-                                    "the configured guard did not authorize this activation") from exc
+                code = getattr(exc, "code", "browser_guard_unavailable")
+                basis = getattr(exc, "basis", None)
+                message = _GUARD_MESSAGES.get(code, "the configured guard did not authorize this activation")
+                raise HolderRefused(code, message, basis=basis) from exc
             admitted = self.authority.admit_click(session_id=self.config["session_id"], token=token,
                                                  request=canonical, binding=record, guard=guard)
             admitted = self.authority.start(admitted.id)
