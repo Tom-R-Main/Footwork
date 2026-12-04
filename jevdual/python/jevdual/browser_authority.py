@@ -129,11 +129,15 @@ def operation_record(op: Operation) -> dict[str, Any]:
     return {**asdict(op), "completion": "unverified", "retryable": False}
 
 
-_EXECUTION_RECEIPT_SUMMARY_KEYS = ("basis", "phase", "effect", "dispatched", "error", "interval")
+_EXECUTION_RECEIPT_SUMMARY_KEYS = ("basis", "custody", "phase", "effect", "dispatched", "error", "interval")
 
 
 def operation_summary(record: dict[str, Any]) -> dict[str, Any]:
-    """Compact wire view of an operation record; preserves digest, custody, and receipt basis."""
+    """Compact wire view of an operation record; preserves custody, receipt basis, reply code, and guard digest.
+
+    ``evidence_sha256`` is the SHA-256 of the canonical JSON of the operation's full ``evidence`` dict
+    (or ``None`` if the dict cannot be canonicalized without error).
+    """
     summary: dict[str, Any] = {}
     for key, value in record.items():
         if key == "history":
@@ -141,13 +145,24 @@ def operation_summary(record: dict[str, Any]) -> dict[str, Any]:
             continue
         if key == "evidence":
             if isinstance(value, dict):
-                summary["evidence_sha256"] = hashlib.sha256(canonical(value).encode()).hexdigest()
+                try:
+                    summary["evidence_sha256"] = hashlib.sha256(canonical(value).encode()).hexdigest()
+                except BrowserEvidenceError:
+                    summary["evidence_sha256"] = None
                 compact_ev: dict[str, Any] = {}
                 for ev_key, ev_val in value.items():
                     if ev_key == "execution_receipt" and isinstance(ev_val, dict):
-                        compact_ev["execution_receipt"] = {
+                        compact_rcpt = {
                             k: ev_val[k] for k in _EXECUTION_RECEIPT_SUMMARY_KEYS if k in ev_val
                         }
+                        reply = ev_val.get("reply")
+                        if isinstance(reply, dict) and isinstance(reply.get("code"), str):
+                            compact_rcpt["reply_code"] = reply["code"][:128]
+                        compact_ev["execution_receipt"] = compact_rcpt
+                    elif ev_key == "guard" and isinstance(ev_val, dict):
+                        guard_summary = {k: ev_val[k] for k in ("decision", "digest") if k in ev_val}
+                        if guard_summary:
+                            compact_ev["guard"] = guard_summary
                     elif isinstance(ev_val, (str, int, float, bool, type(None))):
                         compact_ev[ev_key] = ev_val
                 summary["evidence"] = compact_ev

@@ -32,6 +32,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import secrets
 import signal
 import sys
@@ -651,16 +652,29 @@ def holder_live(runtime: Path) -> dict[str, Any] | None:
         return None
 
 
+_EXC_HEADER_RE = re.compile(
+    r"^(?:\|\s*)?[A-Za-z_][\w.]*(?:Error|Exception|Group|Unavailable|Warning|Exit)\b.*:"
+)
+
+
 def _failure_line(log_text: str) -> str:
     """Return the final meaningful exception/error line from holder output so _stopped keeps it."""
     lines = [line.rstrip() for line in log_text.splitlines() if line.strip()]
     if not lines:
         return "(no holder output)"
+    # First prefer a recognized Python exception header (survives multiline messages, trailing log prose,
+    # and ExceptionGroup/TaskGroup box-drawing prefixes).
     for line in reversed(lines):
         stripped = line.strip()
-        if not stripped:
+        if stripped.startswith('{"t":'):
             continue
-        if set(stripped) <= {"^", "~", " "}:
+        if _EXC_HEADER_RE.match(stripped):
+            return stripped.lstrip("| ").strip()[:240]
+    for line in reversed(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith('{"t":'):
+            continue
+        if set(stripped) <= {"^", "~", "+", "-", "|", " "}:
             continue
         if line[:1] in (" ", "\t"):
             continue

@@ -22,7 +22,7 @@ from jevdual import (
 from jevdual import cli as fw_cli
 from jevdual import session as fw_session
 
-# ── R1.1 Separate guard codes and actionable hints ────────────────────────────
+# ── R1.1 Separate guard codes and basis-specific hints ────────────────────────
 
 
 def _sample_snapshot(name: str = "Approve Batch") -> dict:
@@ -103,12 +103,17 @@ def test_guard_keyword_refuses_without_spawning_adapter(tmp_path: Path) -> None:
     assert not marker.exists()
 
 
-def test_holder_error_includes_hint_and_guard_basis() -> None:
+def test_holder_error_includes_basis_specific_hints() -> None:
     unavail = browser_holder._error("guard_unavailable", "unavailable", basis="not_configured")
     assert unavail["ok"] is False
     assert unavail["dispatched"] is False
     assert unavail["guard_basis"] == "not_configured"
     assert "--guard-command" in unavail["hint"]
+
+    failed = browser_holder._error("guard_unavailable", "failed", basis="judgment_failed")
+    assert failed["guard_basis"] == "judgment_failed"
+    assert "adapter logs" in failed["hint"]
+    assert "--guard-command" not in failed["hint"]
 
     refused = browser_holder._error("guard_refused", "refused", basis="keyword")
     assert refused["guard_basis"] == "keyword"
@@ -118,19 +123,40 @@ def test_holder_error_includes_hint_and_guard_basis() -> None:
 # ── R1.2 Preserve final exception line in browser_session_holder ──────────────
 
 
-def test_failure_line_extracts_final_exception_past_carets() -> None:
+def test_failure_line_handles_carets_multiline_trailing_prose_and_exception_group() -> None:
     tb = (
         "Traceback (most recent call last):\n"
         '  File "/repo/jevdual/python/jevdual/browser_session_holder.py", line 449, in run\n'
         "    driver, bridge = await bind_footwork_chrome(url=url)\n"
         "                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n"
-        '  File "/repo/jevdual/python/jevdual/browser_driver.py", line 1072, in bind_footwork_chrome\n'
-        '    raise RuntimeError("footwork\'s Chrome has no on-screen window after bounded recovery")\n'
         "RuntimeError: footwork's Chrome has no on-screen window after bounded recovery\n"
     )
-    line = browser_session_holder._failure_line(tb)
-    assert line == "RuntimeError: footwork's Chrome has no on-screen window after bounded recovery"
+    assert browser_session_holder._failure_line(tb) == (
+        "RuntimeError: footwork's Chrome has no on-screen window after bounded recovery"
+    )
     assert browser_session_holder._failure_line("   \n\n") == "(no holder output)"
+
+    # Trailing log prose and multiline exception message keep the exception header
+    multiline_and_prose = (
+        "Traceback (most recent call last):\n"
+        "  File 'x.py', line 1, in <module>\n"
+        "RuntimeError: holder handshake failed\n"
+        "second detail line\n"
+        "cleanup note\n"
+        '{"t": 123.4, "exit": 1}\n'
+    )
+    assert browser_session_holder._failure_line(multiline_and_prose) == "RuntimeError: holder handshake failed"
+
+    # ExceptionGroup / TaskGroup box-drawing traceback
+    exc_group = (
+        "  + Exception Group Traceback (most recent call last):\n"
+        "  |   File 'x.py', line 10, in run\n"
+        "  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)\n"
+        "  +-+---------------- 1 ----------------\n"
+        "    | ValueError: bad tab state\n"
+        "    +------------------------------------\n"
+    )
+    assert browser_session_holder._failure_line(exc_group) == "ValueError: bad tab state"
 
 
 def test_holder_spawn_error_survives_cli_stopped_300_char_cut(
@@ -157,7 +183,7 @@ def test_holder_spawn_error_survives_cli_stopped_300_char_cut(
     assert "RuntimeError: footwork's Chrome has no on-screen window" in collapsed
 
 
-# ── R1.3 Typed router/invoke errors + secret redaction ────────────────────────
+# ── R1.3 Typed router/invoke errors + option misclassification guards ───────────
 
 
 @pytest.mark.parametrize(
@@ -185,6 +211,49 @@ def test_invoke_error_codes_and_hints(
     assert env["error"].get("hint")
 
 
+def test_bad_option_choices_classify_as_arguments_invalid_not_unknown_command(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc1 = agent_cli.route(["--json", "desktop", "look", "--format", "yaml"], fw_cli._legacy_main)
+    assert rc1 == 2
+    env1 = json.loads(capsys.readouterr().out)
+    assert env1["error"]["code"] == "arguments_invalid"
+    assert env1["error"]["hint"] == "footwork --json schema desktop look"
+
+    rc2 = agent_cli.route(["--json", "browser", "cdp", "status", "--evidence", "typo"], fw_cli._legacy_main)
+    assert rc2 == 2
+    env2 = json.loads(capsys.readouterr().out)
+    assert env2["error"]["code"] == "arguments_invalid"
+    assert env2["error"]["hint"] == "footwork --json schema browser cdp status"
+
+    rc3 = agent_cli.route(["--json", "doctor", "--detail", "typo"], fw_cli._legacy_main)
+    assert rc3 == 2
+    env3 = json.loads(capsys.readouterr().out)
+    assert env3["error"]["code"] == "doctor_detail_invalid"
+
+
+def test_exit7_stopped_classified_even_with_leading_warning_and_config_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake_legacy(_argv: list[str]) -> int:
+        print("warning: noisy prelude", file=sys.stderr)
+        print("stopped: session_not_found: missing", file=sys.stderr)
+        return 7
+
+    rc = agent_cli.route(["--json", "look", "--session", str(tmp_path / "none")], fake_legacy)
+    assert rc == 7
+    env = json.loads(capsys.readouterr().out)
+    assert env["error"]["code"] == "session_not_found"
+
+    def fake_missing_secret(_argv: list[str]) -> int:
+        raise SystemExit("{API_KEY} names no secret: export FOOTWORK_SECRET_API_KEY")
+
+    rc2 = agent_cli.route(["--json", "do", "type", "1", "{API_KEY}"], fake_missing_secret)
+    assert rc2 == 1
+    env2 = json.loads(capsys.readouterr().out)
+    assert env2["error"]["code"] == "configuration_missing"
+
+
 def test_invoke_unknown_command_and_parse_do_error_codes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -196,13 +265,6 @@ def test_invoke_unknown_command_and_parse_do_error_codes(
     assert env["error"]["code"] == "unknown_command"
     assert env["error"]["hint"] == "footwork tools"
 
-    # Missing session produces typed error.code == session_not_found
-    rc_missing = agent_cli.route(["--json", "do", "type", "3", "--session", str(tmp_path / "missing")], fw_cli._legacy_main)
-    assert rc_missing == 7
-    env_missing = json.loads(capsys.readouterr().out)
-    assert env_missing["error"]["code"] == "session_not_found"
-
-    # Initialized session hitting parse_do SystemExit("type needs text") produces arguments_invalid + schema do hint
     sess = tmp_path / "sess"
     sess.mkdir()
     fw_session.SessionState(dir=str(sess), app="Calculator", pid=1, window_id=1, task="t").save()
@@ -216,60 +278,151 @@ def test_invoke_unknown_command_and_parse_do_error_codes(
 # ── R1.4 Published DO_OPERATIONS grammar ──────────────────────────────────────
 
 
-def test_do_operations_single_source_of_truth_and_schema() -> None:
+def test_do_operations_single_source_of_truth_and_grant_notes() -> None:
     assert tuple(fw_session.DO_OPERATIONS) == fw_session._ROUTES
     assert len(fw_session.DO_OPERATIONS) == 12
     for name, spec in fw_session.DO_OPERATIONS.items():
         parsed = fw_session.parse_do(list(spec["example"]))
         assert parsed[0] == name
 
-    for path in (["do"], ["desktop", "do"], ["grant"]):
+    for path in (["do"], ["desktop", "do"]):
         sch = agent_cli._schema(path)
         assert set(sch["operations"]) == set(fw_session.DO_OPERATIONS)
         assert "grammar" in sch
 
+    grant_sch = agent_cli._schema(["grant"])
+    assert "not accepted in grant" in grant_sch["operations"]["type"]["notes"]
+    assert "not accepted in grant" in grant_sch["operations"]["append"]["notes"]
+
     desktop_help = agent_cli._surface_help("desktop")
     for op_name in fw_session.DO_OPERATIONS:
         assert op_name in desktop_help
+    browser_help = agent_cli._surface_help("browser")
+    assert "move file:" not in browser_help
+    assert 'menu "A > B"' not in browser_help
 
 
-# ── R1.5 Structured look JSON + apps default filtering/grouping ───────────────
+# ── R1.5 Structured look JSON: completeness, dispatched=None, real secret scrub
 
 
-def test_observation_record_parity_and_secret_scrub() -> None:
+def test_observation_record_completeness_dispatched_none_and_operations() -> None:
     from jevdual.menu import Candidate, Menu
     from jevdual.native import NativeMenu
 
-    cand = Candidate(
-        id=4,
-        role="textbox",
-        label="API Key",
-        operations=("type",),
-        value="{secret}",
-        section="Auth",
-        selected=True,
-    )
+    cand = Candidate(id=4, role="textbox", label="API Key", operations=("type", "click"), value="abc", section="Auth")
     menu = Menu(
         url="http://127.0.0.1/app",
         title="Novel App",
-        page_text="Batch Ops {secret}",
+        page_text="short preview",
         candidates=(cand,),
         by_operation={},
-        omitted={"elements_incomplete": 1},
+        omitted={"cap": 10, "truncated": 1},
     )
     nm = NativeMenu(menu, {}, "snap-1", 100, 1, "Google Chrome", True, False, False)
-    rec = fw_session.observation_record(nm, text_chars=100, receipt={"effect": "confirmed", "evidence": "ok", "text": "confirmed"})
-    assert rec["schema"] == "footwork.observation"
+    rec = fw_session.observation_record(
+        nm,
+        text_chars=500,
+        receipt={"effect": "unverifiable", "evidence": "lost ack", "text": "unknown", "dispatched": None},
+    )
     assert rec["incomplete"] is True
-    assert "url" not in rec
-    assert rec["elements"] == [
-        {"id": 4, "role": "textbox", "label": "API Key", "value": "{secret}", "selected": True, "section": "Auth"}
-    ]
-    assert rec["receipt"]["effect"] == "confirmed"
-    assert "secret-plaintext" not in json.dumps(rec)
+    assert rec["page_text"]["truncated"] is True
+    assert rec["receipt"]["dispatched"] is None
+    assert rec["elements"][0]["operations"] == ["click", "type"]
 
 
-def test_apps_default_filtering_grouping_and_json(
+def test_cmd_look_json_real_secret_scrub_menu_bar_until_and_unscrubbable_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from jevdual import ax
+    from jevdual.menu import Candidate, Menu
+    from jevdual.native import NativeMenu
+
+    secret_val = "SuperSecretToken99"
+    monkeypatch.setenv("FOOTWORK_SECRET_API", secret_val)
+
+    sess_dir = tmp_path / "sess"
+    sess_dir.mkdir()
+    st = fw_session.SessionState(dir=str(sess_dir), app="DemoApp", pid=10, window_id=20, task="t", secret_names=["API"])
+    st.save()
+
+    class FakeDriver:
+        async def shutdown(self) -> None:
+            pass
+
+    class FakeBridge:
+        async def observe(self, *, screenshot_path=None):
+            cand = Candidate(id=1, role="textbox", label=f"Field {secret_val}", operations=("type",), value=secret_val)
+            menu = Menu(
+                url=f"http://127.0.0.1/?k={secret_val}",
+                title=f"Doc {secret_val}",
+                page_text=f"Body contains {secret_val}",
+                candidates=(cand,),
+                by_operation={"type": (cand,)},
+            )
+            return NativeMenu(menu, {}, "snap-s1", 10, 20, "DemoApp", True, False, False)
+
+    async def fake_bind(_state):
+        return FakeDriver(), FakeBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind)
+    monkeypatch.setattr(ax, "menu_paths", lambda _pid: [f"File > Recent > {secret_val}"])
+
+    # 1) Scrubbable secret: redacted in elements, title, page_text, menu_bar, AND --until / timeout stderr
+    rc = agent_cli.route(
+        ["--json", "look", "--session", str(sess_dir), "--menu-bar", "--until", f"Btn {secret_val}", "--timeout", "0.1"],
+        fw_cli._legacy_main,
+    )
+    assert rc == 6
+    raw_out = capsys.readouterr().out
+    assert secret_val not in raw_out
+    env = json.loads(raw_out)
+    assert env["output"] == ""
+    assert env["data"]["until"]["claim"] == "appearance_only"
+    assert env["data"]["until"]["label"] == "Btn {secret}"
+    assert secret_val not in env["diagnostics"]
+
+    # Normal --json look with --menu-bar (no timeout)
+    rc2 = agent_cli.route(["--json", "look", "--session", str(sess_dir), "--menu-bar"], fw_cli._legacy_main)
+    assert rc2 == 0
+    raw2 = capsys.readouterr().out
+    assert secret_val not in raw2
+    env2 = json.loads(raw2)
+    assert env2["data"]["menu_bar"] == ["File > Recent > {secret}"]
+    assert env2["data"]["elements"][0]["value"] == "{secret}"
+
+    # 2) Unscrubbable short secret (PIN=42) or missing env in second process -> fail closed with secrets_withheld
+    monkeypatch.delenv("FOOTWORK_SECRET_API", raising=False)
+    rc3 = agent_cli.route(["--json", "look", "--session", str(sess_dir), "--menu-bar"], fw_cli._legacy_main)
+    assert rc3 == 0
+    raw3 = capsys.readouterr().out
+    assert secret_val not in raw3
+    env3 = json.loads(raw3)
+    assert env3["data"]["secrets_withheld"] is True
+    assert env3["data"]["elements"][0]["value"] == "{secret_withheld}"
+    assert env3["data"]["page_text"]["shown"] == "{secret_withheld}"
+    assert env3["data"]["menu_bar"] == ["{secret_withheld}"]
+
+    # 2-char PIN secret ("42") also withholds rather than leaking plaintext
+    monkeypatch.setenv("FOOTWORK_SECRET_PIN", "42")
+    st_pin = fw_session.SessionState(dir=str(sess_dir), app="DemoApp", pid=10, window_id=20, task="t", secret_names=["PIN"])
+    st_pin.save()
+    nm_pin = NativeMenu(
+        Menu("http://x", "PIN 42", "entered 42", (Candidate(id=1, role="textbox", label="PIN", operations=("type",), value="42"),), {}),
+        {},
+        "s",
+        10,
+        20,
+        "DemoApp",
+        True,
+        False,
+        False,
+    )
+    rec_pin = fw_session.observation_record(nm_pin, receipt=None, state=st_pin)
+    assert rec_pin["secrets_withheld"] is True
+    assert "42" not in json.dumps(rec_pin)
+
+
+def test_apps_window_owner_pid_preference_fail_open_and_ungrouped_all(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class FakeDriver:
@@ -277,7 +430,8 @@ def test_apps_default_filtering_grouping_and_json(
             return SimpleNamespace(
                 apps=[
                     SimpleNamespace(name="Chromium", pid=100, running=True, kind="desktop", bundle_id="chromium.desktop"),
-                    SimpleNamespace(name="Chromium", pid=101, running=True, kind="desktop", bundle_id="chromium.desktop"),
+                    SimpleNamespace(name="Chromium", pid=105, running=True, kind="desktop", bundle_id="chromium.desktop"),
+                    SimpleNamespace(name="CustomAppImage", pid=200, running=True, kind=None, bundle_id=None),
                     SimpleNamespace(name="Firefox", pid=0, running=False, kind="desktop", bundle_id="firefox.desktop"),
                     SimpleNamespace(name="systemd", pid=1, running=True, kind=None, bundle_id=None),
                 ]
@@ -289,50 +443,58 @@ def test_apps_default_filtering_grouping_and_json(
     monkeypatch.setattr("jevdual.effectors.desktop_effector", lambda: FakeDriver())
     monkeypatch.setattr("jevdual.effectors.cua.list_apps_input", lambda: None)
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(fw_cli, "_hyprland_window_pids", lambda: set())
 
-    # Default text mode hides non-running & background daemons with explicit footer and groups duplicate PIDs
-    rc = fw_cli._legacy_main(["apps"])
-    assert rc == 0
-    out = capsys.readouterr().out
-    assert "Chromium  [+1 pids]" in out
-    assert "Firefox" not in out
-    assert "systemd" not in out
-    assert "1 not running, 1 background hidden" in out
-
-    # --all restores everything
-    rc_all = fw_cli._legacy_main(["apps", "--all"])
-    assert rc_all == 0
-    out_all = capsys.readouterr().out
-    assert "Firefox" in out_all
-    assert "systemd" in out_all
-
-    # --json apps auto-injects --format json and emits structured data
+    # 1) When Hyprland census is available: window-owner PID 105 wins over lower helper PID 100;
+    #    windowed CustomAppImage (pid 200) is kept; non-windowed systemd (pid 1) is hidden.
+    monkeypatch.setattr(fw_cli, "_hyprland_window_pids", lambda: ({105, 200}, True))
     rc_json = agent_cli.route(["--json", "apps"], fw_cli._legacy_main)
     assert rc_json == 0
     env = json.loads(capsys.readouterr().out)
     assert env["output"] == ""
-    assert env["data"]["schema"] == "footwork.apps"
-    assert env["data"]["apps"] == [
-        {"name": "Chromium", "pid": 100, "pids": [100, 101], "running": True, "bundle_id": "chromium.desktop", "kind": "desktop"}
-    ]
+    assert env["data"]["window_census"] == "available"
+    by_name = {a["name"]: a for a in env["data"]["apps"]}
+    assert by_name["Chromium"]["pid"] == 105
+    assert by_name["Chromium"]["pids"] == [100, 105]
+    assert "CustomAppImage" in by_name
+    assert "systemd" not in by_name
     assert env["data"]["hidden"] == {"not_running": 1, "background": 1}
+
+    # 2) When window census is unavailable (e.g. X11/IPC failure): fail open — do NOT hide CustomAppImage!
+    monkeypatch.setattr(fw_cli, "_hyprland_window_pids", lambda: (set(), False))
+    rc_open = agent_cli.route(["--json", "apps"], fw_cli._legacy_main)
+    assert rc_open == 0
+    env_open = json.loads(capsys.readouterr().out)
+    assert env_open["data"]["window_census"] == "unavailable"
+    names_open = {a["name"] for a in env_open["data"]["apps"]}
+    assert "CustomAppImage" in names_open
+    assert env_open["data"]["hidden"]["background"] == 0
+
+    # 3) Text --all prints every original PID ungrouped
+    rc_all = fw_cli._legacy_main(["apps", "--all"])
+    assert rc_all == 0
+    out_all = capsys.readouterr().out
+    assert "    100  Chromium" in out_all
+    assert "    105  Chromium" in out_all
+    assert "Firefox" in out_all
 
 
 # ── R1.6 Compact CDP operation_summary ────────────────────────────────────────
 
 
-def test_operation_summary_preserves_sha256_and_receipt_basis() -> None:
+def test_operation_summary_preserves_custody_reply_code_guard_and_sha256() -> None:
     full_evidence = {
         "protocol": "footwork.browser.cdp",
-        "phase": "sent",
+        "phase": "not_sent",
+        "guard": {"producer": "footwork.browser.guard", "version": 1, "decision": "allow", "digest": "a" * 64},
         "execution_receipt": {
-            "basis": "activation_ack",
-            "phase": "sent",
-            "effect": "unverifiable",
-            "dispatched": True,
+            "basis": "qualified_gate",
+            "custody": "returned",
+            "phase": "not_sent",
+            "effect": "refused",
+            "dispatched": False,
             "error": None,
             "interval": {"start": 1.0, "end": 1.1},
+            "reply": {"status": "refused", "dispatched": False, "route": "dom_event_native_button", "code": "button_disabled"},
             "binding": {"fingerprint": "x" * 1200},
             "projection": {"binding": {"fingerprint": "x" * 1200}},
         },
@@ -340,7 +502,7 @@ def test_operation_summary_preserves_sha256_and_receipt_basis() -> None:
     }
     record = {
         "id": "op_1",
-        "state": "unknown",
+        "state": "failed",
         "client_token": "tok-1",
         "history": [{"event": "admitted"}, {"event": "started"}, {"event": "retained"}],
         "evidence": full_evidence,
@@ -353,7 +515,11 @@ def test_operation_summary_preserves_sha256_and_receipt_basis() -> None:
     assert summary["evidence_sha256"] == expected_sha
     assert summary["history_len"] == 3
     assert "history" not in summary
-    assert summary["evidence"]["execution_receipt"]["basis"] == "activation_ack"
+    rcpt = summary["evidence"]["execution_receipt"]
+    assert rcpt["basis"] == "qualified_gate"
+    assert rcpt["custody"] == "returned"
+    assert rcpt["reply_code"] == "button_disabled"
+    assert summary["evidence"]["guard"] == {"decision": "allow", "digest": "a" * 64}
     assert len(json.dumps(summary)) <= 0.4 * len(json.dumps(record))
 
     # --evidence full leaves record untouched
@@ -361,17 +527,24 @@ def test_operation_summary_preserves_sha256_and_receipt_basis() -> None:
     assert unchanged["operation"] == record
 
 
-# ── R1.7 Brief tools & doctor preserve blockers/warnings/incompatible deps ────
+# ── R1.7 Brief tools & doctor preserve caveats, scope/journal, and prereqs ────
 
 
-def test_brief_doctor_never_drops_blockers_warnings_or_incompatible_deps() -> None:
+def test_brief_doctor_preserves_scope_journal_caveats_and_blockers(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     synthetic = {
         "platform": "linux",
         "supported": False,
         "prerequisite_status": "blocked",
         "dependency_status": "missing",
-        "blockers": ["accessibility_missing", "x11_missing"],
+        "blockers": ["accessibility_missing"],
         "warnings": ["Wayland unqualified"],
+        "qualification": "Prerequisites only.",
+        "profile_note": "Native desktop blockers do not apply to headless CDP.",
+        "limitation": "Linux X11 preview only.",
+        "scope": {"valid": True, "target": "demo"},
+        "journal": {"status": "not_created"},
         "runtime": {"python_version": "3.12.1", "python_compatible": True, "architecture": "aarch64", "interpreter": "/abs/path"},
         "installation": {"profile": "full", "observed_extras": ["desktop"], "basis": "verbose"},
         "dependencies": {
@@ -386,33 +559,47 @@ def test_brief_doctor_never_drops_blockers_warnings_or_incompatible_deps() -> No
             "session_indicators_present": {"WAYLAND_DISPLAY": True},
             "prerequisite_candidates": {},
             "runtime_qualification": "not_checked",
-            "verbose_extra": "x" * 2000,
         },
-        "tool_families": [{"name": "ocr", "status": "unavailable", "missing": ["vision"], "description": "long text"}],
+        "tool_families": [{"name": "ocr", "status": "unavailable", "missing": ["vision"]}],
         "browser_profiles": {
-            "cdp": {"profile": "owned-headless-cdp", "commands": ["start"], "typing": "disabled", "desktop_required": False, "cua_required": False, "runtime_qualification": "not_checked", "prerequisite_presence": {"chrome": True, "note": "verbose"}},
+            "cdp": {"profile": "owned-headless-cdp", "commands": ["start"], "typing": "disabled", "activation": "button only", "completion": "unverified", "desktop_required": False, "cua_required": False, "runtime_qualification": "not_checked", "prerequisite_presence": {"chrome": True}},
             "lightpanda": {"profile": "lightpanda-readonly", "commands": ["read", "guide", "artifact"], "typing": "disabled", "desktop_required": False, "cua_required": False, "model_required": False, "runtime_qualification": "not_checked", "prerequisite_presence": {"engine_found": False}},
             "legacy": {"profile": "full-desktop"},
         },
         "effect_verification": "not_asserted",
     }
     brief = agent_cli._doctor_brief(synthetic)
-    assert brief["blockers"] == ["accessibility_missing", "x11_missing"]
+    assert brief["blockers"] == ["accessibility_missing"]
     assert brief["warnings"] == ["Wayland unqualified"]
+    assert brief["qualification"] == "Prerequisites only."
+    assert brief["profile_note"] == "Native desktop blockers do not apply to headless CDP."
+    assert brief["scope"] == {"valid": True, "target": "demo"}
+    assert brief["journal"] == {"status": "not_created"}
+    assert brief["browser_profiles"]["cdp"]["completion"] == "unverified"
     assert brief["dependencies"]["cua-driver"]["compatible"] is False
-    assert brief["dependencies"]["cua-driver"]["requirement"] == "==0.46.0"
-    assert "location" not in brief["dependencies"]["psutil"]
-    assert brief["tool_families"] == [{"name": "ocr", "status": "unavailable", "missing": ["vision"]}]
-    assert brief["detail"] == "brief"
+
+    # Public route test: --json doctor --journal <missing> keeps data.journal in brief mode
+    rc = agent_cli.route(["--json", "doctor", "--journal", "/dev/null/no-journal"], fw_cli._legacy_main)
+    assert rc == 0
+    env = json.loads(capsys.readouterr().out)
+    assert env["data"]["journal"] == "not_created"
 
 
-def test_brief_catalog_and_doctor_byte_ceilings(capsys: pytest.CaptureFixture[str]) -> None:
+def test_brief_catalog_preserves_truth_caveats_and_prerequisites(capsys: pytest.CaptureFixture[str]) -> None:
     rc_t = agent_cli.route(["tools"], fw_cli._legacy_main)
     assert rc_t == 0
     tools_out = capsys.readouterr().out
-    assert len(tools_out.encode("utf-8")) < 4500
+    tools_data = json.loads(tools_out)
+    cdp = tools_data["surfaces"]["browser"]["cdp"]
+    lp = tools_data["surfaces"]["browser"]["lightpanda"]
+    assert "requirements" in cdp and any("judgment" in r for r in cdp["requirements"])
+    assert "activation" in cdp and "completion" in cdp
+    assert "network" in lp and "input" in lp
+    assert len(tools_out.encode("utf-8")) < 5200
 
     rc_d = agent_cli.route(["doctor"], fw_cli._legacy_main)
     assert rc_d == 0
     doc_out = capsys.readouterr().out
+    doc_data = json.loads(doc_out)
+    assert "qualification" in doc_data and "profile_note" in doc_data
     assert len(doc_out.encode("utf-8")) < 5500

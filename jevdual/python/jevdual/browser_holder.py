@@ -72,11 +72,24 @@ _GUARD_MESSAGES: dict[str, str] = {
 }
 
 
+_GUARD_UNAVAILABLE_HINTS: dict[str, str] = {
+    "not_configured": (
+        "nothing dispatched; the holder reads judgment configuration at `browser cdp start`: "
+        "stop this session and start a new one with --guard-command FILE or TYPESAFE_API_KEY "
+        "in that environment; `footwork doctor` shows jev_environment_configured"
+    ),
+    "judgment_failed": (
+        "nothing dispatched; the configured judgment adapter or Jev request failed or returned an "
+        "invalid reply; inspect adapter logs or retry once the guard is healthy"
+    ),
+}
+
+
 def _error(code: str, message: str, *, basis: str | None = None) -> dict[str, Any]:
     payload: dict[str, Any] = {"ok": False, "code": code, "message": message, "dispatched": False}
     if basis:
         payload["guard_basis"] = basis
-    hint = _ERROR_HINTS.get(code)
+    hint = _GUARD_UNAVAILABLE_HINTS.get(basis or "", _ERROR_HINTS.get(code)) if code == "guard_unavailable" else _ERROR_HINTS.get(code)
     if hint:
         payload["hint"] = hint
     return payload

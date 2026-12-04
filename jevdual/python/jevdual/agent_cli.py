@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import io
 import json
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -135,7 +136,7 @@ def catalog() -> dict:
 
 
 def brief_catalog(full: dict) -> dict:
-    """Compact default view of ``catalog()`` preserving all route capabilities and availability."""
+    """Compact default view of ``catalog()`` preserving route capabilities, caveats, and prerequisites."""
     inst = full.get("installation") or {}
     cdp = full["surfaces"]["browser"]["cdp"]
     lp = full["surfaces"]["browser"]["lightpanda"]
@@ -148,6 +149,17 @@ def brief_catalog(full: dict) -> dict:
         }
         if fam.get("missing"):
             entry["missing"] = fam["missing"]
+        cmd_prereqs = fam.get("command_prerequisites") or {}
+        if isinstance(cmd_prereqs, dict) and cmd_prereqs:
+            # Group shared per-command prerequisites compactly (e.g. matching source checkout)
+            grouped: dict[tuple[str, ...], list[str]] = {}
+            for cmd_name, reqs in cmd_prereqs.items():
+                key = tuple(reqs) if isinstance(reqs, list) else (str(reqs),)
+                grouped.setdefault(key, []).append(cmd_name)
+            entry["command_prerequisites_summary"] = [
+                {"requires": list(req_key), "commands": sorted(cmd_names)}
+                for req_key, cmd_names in grouped.items()
+            ]
         brief_tools.append(entry)
     return {
         "schema_version": full["schema_version"],
@@ -164,7 +176,17 @@ def brief_catalog(full: dict) -> dict:
                 "route": full["surfaces"]["browser"]["route"],
                 "cdp": {
                     k: cdp[k]
-                    for k in ("profile", "entrypoint", "commands", "desktop_required", "cua_required", "typing")
+                    for k in (
+                        "profile",
+                        "entrypoint",
+                        "commands",
+                        "requirements",
+                        "desktop_required",
+                        "cua_required",
+                        "typing",
+                        "activation",
+                        "completion",
+                    )
                     if k in cdp
                 },
                 "lightpanda": {
@@ -177,6 +199,8 @@ def brief_catalog(full: dict) -> dict:
                         "cua_required",
                         "model_required",
                         "typing",
+                        "input",
+                        "network",
                     )
                     if k in lp
                 },
@@ -190,7 +214,7 @@ def brief_catalog(full: dict) -> dict:
 
 
 def _doctor_brief(full: dict) -> dict:
-    """Compact default view of ``doctor``; never drops blockers, warnings, or incompatible deps."""
+    """Compact default view of ``doctor``; preserves blockers, warnings, caveats, scope/journal, and incompatible deps."""
     deps_brief = {}
     for name, meta in (full.get("dependencies") or {}).items():
         if isinstance(meta, dict):
@@ -248,7 +272,16 @@ def _doctor_brief(full: dict) -> dict:
             "cdp": {
                 **{
                     k: cdp[k]
-                    for k in ("profile", "commands", "typing", "desktop_required", "cua_required", "runtime_qualification")
+                    for k in (
+                        "profile",
+                        "commands",
+                        "typing",
+                        "activation",
+                        "completion",
+                        "desktop_required",
+                        "cua_required",
+                        "runtime_qualification",
+                    )
                     if k in cdp
                 },
                 "prerequisite_presence": cdp_presence,
@@ -273,8 +306,12 @@ def _doctor_brief(full: dict) -> dict:
         },
         "effect_verification": full.get("effect_verification", "not_asserted"),
     }
-    if "permissions" in full:
-        out["permissions"] = full["permissions"]
+    for key in ("permissions", "qualification", "profile_note", "limitation", "error", "message"):
+        if key in full and full[key] is not None:
+            out[key] = full[key]
+    for key in ("scope", "journal"):
+        if key in full and full[key] not in (None, "not_checked"):
+            out[key] = full[key]
     return out
 
 
@@ -303,7 +340,12 @@ def _surface_help(surface: str) -> str:
     from .session import DO_OPERATIONS
 
     commands = list(LEGACY) if surface == "desktop" else ["start", *sorted(SESSION), "cdp", "lightpanda"]
-    ops_lines = [f"  {spec['words']}" for spec in DO_OPERATIONS.values()]
+    ops = (
+        DO_OPERATIONS
+        if surface == "desktop"
+        else {k: v for k, v in DO_OPERATIONS.items() if k not in ("move", "menu")}
+    )
+    ops_lines = [f"  {spec['words']}" for spec in ops.values()]
     return (
         f"usage: footwork {surface} COMMAND ...\n"
         f"Commands: {', '.join(commands)}\n"
@@ -524,8 +566,17 @@ def _schema(args: list[str]) -> dict:
     if not cdp_schema and not lightpanda_schema and selected and selected[-1] in ("do", "grant"):
         from .session import DO_OPERATIONS
 
-        result["grammar"] = "OPERATION [TARGET] [TEXT...]"
-        result["operations"] = DO_OPERATIONS
+        result["grammar"] = "OPERATION [ARGS...]"
+        if selected[-1] == "grant":
+            grant_ops = {}
+            for op_name, spec in DO_OPERATIONS.items():
+                entry = dict(spec)
+                if op_name in ("type", "append"):
+                    entry["notes"] = "supports @NAME --from DIR; {NAME} secret placeholders are not accepted in grant"
+                grant_ops[op_name] = entry
+            result["operations"] = grant_ops
+        else:
+            result["operations"] = DO_OPERATIONS
     return result
 
 
@@ -567,7 +618,7 @@ def _doctor(args: list[str]) -> int:
             if idx + 1 >= len(args) or args[idx + 1] not in ("brief", "full"):
                 raise RoutingError(
                     "doctor --detail must be brief or full",
-                    code="tools_detail_invalid",
+                    code="doctor_detail_invalid",
                     hint="footwork doctor --detail full",
                 )
             detail = args[idx + 1]
@@ -578,7 +629,7 @@ def _doctor(args: list[str]) -> int:
             if val not in ("brief", "full"):
                 raise RoutingError(
                     "doctor --detail must be brief or full",
-                    code="tools_detail_invalid",
+                    code="doctor_detail_invalid",
                     hint="footwork doctor --detail full",
                 )
             detail = val
@@ -592,7 +643,10 @@ def _doctor(args: list[str]) -> int:
         with contextlib.redirect_stdout(captured):
             code = capability(["doctor", *forwarded])
     except SystemExit:
-        print(captured.getvalue(), end="")
+        text = captured.getvalue()
+        if any(flag in forwarded for flag in ("-h", "--help")):
+            text = text.rstrip("\n") + "\n  --detail {brief,full}  output detail level: brief (default) or full\n"
+        print(text, end="")
         raise
     try:
         result = json.loads(captured.getvalue())
@@ -734,6 +788,11 @@ def _known_cmd_hint(args: list[str]) -> str:
     return "footwork tools"
 
 
+_UNKNOWN_SUBCMD_RE = re.compile(r": error: argument (?:cmd|command|llm_cmd|\{[^}]*\}): invalid choice:", re.DOTALL)
+_STOPPED_LINE_RE = re.compile(r"^stopped:\s+([A-Za-z0-9_-]+):")
+_CONFIG_MISSING_RE = re.compile(r"(?:is not set|names no secret)")
+
+
 def _classify_error(
     code: int,
     stderr: str,
@@ -749,25 +808,29 @@ def _classify_error(
         return err
     if isinstance(caught, SystemExit):
         if caught.code is not None and not isinstance(caught.code, int):
+            msg = str(caught.code)
+            if _CONFIG_MISSING_RE.search(msg):
+                return {"code": "configuration_missing", "hint": "export the required environment variable or check `footwork doctor`"}
             cmd = args[1] if len(args) >= 2 and args[0] in ("browser", "desktop") else (args[0] if args else "")
             hint = "footwork --json schema do" if cmd in ("do", "grant") else _known_cmd_hint(args)
             return {"code": "arguments_invalid", "hint": hint}
         if code == 2 and ": error:" in stderr:
-            if "invalid choice:" in stderr and (not args or args[0] not in LEGACY):
+            if _UNKNOWN_SUBCMD_RE.search(stderr):
                 return {"code": "unknown_command", "hint": "footwork tools"}
             return {"code": "arguments_invalid", "hint": _known_cmd_hint(args)}
     if isinstance(caught, (OSError, ValueError, ImportError)):
         return {"code": "routing_refused", "hint": _known_cmd_hint(args)}
-    if code == 7 and stderr.startswith("stopped: "):
-        rest = stderr.removeprefix("stopped: ")
-        reason = rest.split(":", 1)[0].strip()
-        if reason and all(ch.isalnum() or ch in ("_", "-") for ch in reason):
-            hint = (
-                "start a session first with `footwork start TASK ... --session DIR`"
-                if reason == "session_not_found"
-                else _known_cmd_hint(args)
-            )
-            return {"code": reason, "hint": hint}
+    if code == 7:
+        for line in reversed(stderr.splitlines()):
+            match = _STOPPED_LINE_RE.match(line.strip())
+            if match:
+                reason = match.group(1)
+                hint = (
+                    "start a session first with `footwork start TASK ... --session DIR`"
+                    if reason == "session_not_found"
+                    else _known_cmd_hint(args)
+                )
+                return {"code": reason, "hint": hint}
     return None
 
 

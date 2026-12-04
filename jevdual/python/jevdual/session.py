@@ -833,6 +833,19 @@ def _secret_values(state: SessionState, extra: str | None = None) -> list[str]:
     return sorted({v for v in vals if len(v) >= 3}, key=len, reverse=True)
 
 
+def _unscrubbable_secret_names(state: SessionState) -> list[str]:
+    """Secret names remembered by this session whose values cannot be safely scrubbed from text."""
+    return [n for n in state.secret_names if len(os.environ.get(f"FOOTWORK_SECRET_{n}") or "") < 3]
+
+
+def _scrub_text(state: SessionState, text: str) -> str:
+    """Replace any scrubbable session secret in ``text`` with ``{secret}``."""
+    vals = _secret_values(state)
+    for v in vals:
+        text = text.replace(v, "{secret}")
+    return text
+
+
 def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
     """``nm`` with every secret value replaced by ``{secret}`` in the page text, title, URL and each
     element's label and value: what is rendered, persisted, diffed and shown to a model."""
@@ -1113,10 +1126,19 @@ def render_observation(nm: NativeMenu, *, text_chars: int = 3000, receipt: dict[
 
 
 def observation_record(
-    nm: NativeMenu, *, text_chars: int = 3000, receipt: dict[str, Any] | None
+    nm: NativeMenu,
+    *,
+    text_chars: int = 3000,
+    receipt: dict[str, Any] | None,
+    state: SessionState | None = None,
 ) -> dict[str, Any]:
-    """Structured JSON mirror of ``render_observation`` using the same scrubbed fields."""
+    """Structured JSON mirror of ``render_observation`` using the same scrubbed fields.
+
+    If ``state`` tracks session secrets whose environment values are absent or shorter than the
+    3-char scrub floor, raw text/value fields are withheld rather than emitted unredacted.
+    """
     m = nm.menu
+    withheld = bool(state is not None and _unscrubbable_secret_names(state))
     flags = {
         k: v
         for k, v in m.omitted.items()
@@ -1124,15 +1146,21 @@ def observation_record(
     }
     elements: list[dict[str, Any]] = []
     for c in m.candidates:
-        item: dict[str, Any] = {"id": c.id, "role": c.role, "label": c.label}
+        item: dict[str, Any] = {
+            "id": c.id,
+            "role": c.role,
+            "label": "{secret_withheld}" if withheld else c.label,
+        }
+        if c.operations:
+            item["operations"] = sorted(c.operations)
         if c.value:
-            item["value"] = c.value
+            item["value"] = "{secret_withheld}" if withheld else c.value
         if c.value_truncated:
             item["value_truncated"] = True
         if c.numeric is not None:
             item["numeric"] = c.numeric
         if qualified_link_href(c) is not None:
-            item["href"] = c.href
+            item["href"] = "{secret_withheld}" if withheld else c.href
         if c.native_row_control is not None:
             item["native_row"] = c.native_row_control
         elif c.native_window_control is not None:
@@ -1140,8 +1168,8 @@ def observation_record(
         elif c.native_infobar_control is not None:
             item["native_infobar"] = c.native_infobar_control
         elif qualified_control_identity(c) is not None:
-            item["dom_id"] = c.native_dom_id
-            item["document"] = c.native_document_url
+            item["dom_id"] = "{secret_withheld}" if withheld else c.native_dom_id
+            item["document"] = "{secret_withheld}" if withheld else c.native_document_url
         if c.native_control_opaque:
             item["opaque"] = True
         for key in ("checked", "pressed", "expanded"):
@@ -1151,29 +1179,38 @@ def observation_record(
         if c.selected:
             item["selected"] = True
         if c.section:
-            item["section"] = c.section
+            item["section"] = "{secret_withheld}" if withheld else c.section
         elements.append(item)
     receipt_summary: dict[str, Any] | None = None
     if receipt:
-        receipt_summary = {
-            k: receipt[k]
-            for k in ("effect", "evidence", "text", "dispatched")
-            if k in receipt and receipt[k] is not None
-        }
+        receipt_summary = {}
+        for k in ("effect", "evidence", "text", "dispatched"):
+            if k not in receipt:
+                continue
+            val = receipt[k]
+            if k != "dispatched" and val is None:
+                continue
+            if withheld and k in ("evidence", "text") and isinstance(val, str):
+                receipt_summary[k] = "{secret_withheld}"
+            else:
+                receipt_summary[k] = val
     txt = m.page_text
     record: dict[str, Any] = {
         "schema": "footwork.observation",
         "version": 1,
         "app": nm.app_name,
-        "title": m.title,
-        "incomplete": bool(m.omitted.get("elements_incomplete")),
+        "title": "{secret_withheld}" if withheld else m.title,
+        "incomplete": bool(flags),
         "elements": elements,
         "page_text": {
             "chars": len(txt),
-            "shown": txt[:text_chars],
-            "truncated": len(txt) > text_chars,
+            "shown": "{secret_withheld}" if withheld else txt[:text_chars],
+            "truncated": bool(m.omitted.get("truncated")) or len(txt) > text_chars,
         },
     }
+    if withheld:
+        record["secrets_withheld"] = True
+        record["secrets_withheld_reason"] = "unscrubbable_or_missing_env"
     if flags:
         record["flags"] = flags
     if receipt_summary is not None:
@@ -2188,20 +2225,35 @@ async def cmd_look(args: Any) -> int:
             menus = ax.menu_paths(state.pid)
     finally:
         await driver.shutdown()
+    withheld = bool(_unscrubbable_secret_names(state))
+    safe_until = None if until is None else ("{secret_withheld}" if withheld else _scrub_text(state, until))
+    safe_menus = (
+        None
+        if menus is None
+        else (["{secret_withheld}"] if withheld else [_scrub_text(state, path) for path in menus])
+    )
     fmt = getattr(args, "format", "text")
     if fmt == "json":
         if nm is not None:
-            payload: dict[str, Any] = observation_record(nm, text_chars=args.text, receipt=receipt)
+            payload: dict[str, Any] = observation_record(nm, text_chars=args.text, receipt=receipt, state=state)
         else:
             payload = {"schema": "footwork.observation", "version": 1, "observation": None}
-        if until is not None:
-            payload["until"] = {"label": until, "matches": len(matches), "timed_out": timed_out}
-        if menus is not None:
-            payload["menu_bar"] = menus
+            if withheld:
+                payload["secrets_withheld"] = True
+                payload["secrets_withheld_reason"] = "unscrubbable_or_missing_env"
+        if safe_until is not None:
+            payload["until"] = {
+                "label": safe_until,
+                "matches": len(matches),
+                "timed_out": timed_out,
+                "claim": "appearance_only",
+            }
+        if safe_menus is not None:
+            payload["menu_bar"] = safe_menus
         print(json.dumps(payload, ensure_ascii=False, allow_nan=False))
-        if until is not None and timed_out:
+        if safe_until is not None and timed_out:
             print(
-                f"look: timed out after {timeout:g}s; exact candidate label {until!r} not observed; "
+                f"look: timed out after {timeout:g}s; exact candidate label {safe_until!r} not observed; "
                 "absence is not established", file=sys.stderr,
             )
             if nm is None:
@@ -2210,10 +2262,10 @@ async def cmd_look(args: Any) -> int:
         return 0
     if nm is not None:
         print(render_observation(nm, text_chars=args.text, receipt=receipt))
-    if until is not None:
+    if safe_until is not None:
         if timed_out:
             print(
-                f"look: timed out after {timeout:g}s; exact candidate label {until!r} not observed; "
+                f"look: timed out after {timeout:g}s; exact candidate label {safe_until!r} not observed; "
                 "absence is not established", file=sys.stderr,
             )
             if nm is None:
@@ -2221,12 +2273,12 @@ async def cmd_look(args: Any) -> int:
             return 6
         count = len(matches)
         print(
-            f"observed exact candidate label {until!r} ({count} {'match' if count == 1 else 'matches'}); "
+            f"observed exact candidate label {safe_until!r} ({count} {'match' if count == 1 else 'matches'}); "
             "appearance only, not action authorization or task completion"
         )
-    if menus is not None:
-        print(f"menu bar ({len(menus)} items):")
-        for path in menus:
+    if safe_menus is not None:
+        print(f"menu bar ({len(safe_menus)} items):")
+        for path in safe_menus:
             print(f"  {path}")
     return 0
 

@@ -64,15 +64,15 @@ def _out_dir(arg: str | None) -> Path:
     return Path(arg) if arg else Path("runs") / time.strftime("%Y%m%d-%H%M%S")
 
 
-def _hyprland_window_pids() -> set[int]:
-    """Best-effort PIDs of mapped Hyprland windows so non-.desktop GUI apps are never hidden."""
+def _hyprland_window_pids() -> tuple[set[int], bool]:
+    """Return ``(pids, census_ok)`` for mapped Hyprland windows so non-.desktop GUI apps are never hidden."""
     if not sys.platform.startswith("linux"):
-        return set()
+        return set(), False
     import os
     import subprocess
 
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        return set()
+        return set(), False
     try:
         proc = subprocess.run(
             ["hyprctl", "-j", "clients"],
@@ -82,15 +82,40 @@ def _hyprland_window_pids() -> set[int]:
             check=False,
         )
         if proc.returncode != 0:
-            return set()
+            return set(), False
         clients = json.loads(proc.stdout)
-        return {
+        if not isinstance(clients, list):
+            return set(), False
+        pids = {
             int(c["pid"])
             for c in clients
             if isinstance(c, dict) and isinstance(c.get("pid"), int) and c["pid"] > 0 and c.get("mapped", True)
         }
-    except Exception:  # noqa: BLE001 - best-effort enrichment only
-        return set()
+        return pids, True
+    except Exception:  # noqa: BLE001 - fail open when compositor IPC is unavailable
+        return set(), False
+
+
+async def _driver_window_pids(driver: Any) -> tuple[set[int], bool]:
+    """Best-effort on-screen window owner PIDs from the active desktop driver."""
+    if not hasattr(driver, "list_windows"):
+        return set(), False
+    try:
+        from jevdual.effectors.cua import list_windows_input
+
+        async with asyncio.timeout(2.0):
+            response = await driver.list_windows(list_windows_input(pid=None, on_screen_only=True))
+        windows = getattr(response, "windows", None)
+        if not isinstance(windows, (list, tuple)):
+            return set(), False
+        pids = {
+            int(w.pid)
+            for w in windows
+            if isinstance(getattr(w, "pid", None), int) and getattr(w, "pid", 0) > 0
+        }
+        return pids, True
+    except Exception:  # noqa: BLE001 - driver window census is optional
+        return set(), False
 
 
 async def cmd_apps(args: argparse.Namespace) -> int:
@@ -100,27 +125,45 @@ async def cmd_apps(args: argparse.Namespace) -> int:
     show_all = bool(getattr(args, "all", False))
     fmt = getattr(args, "format", "text")
     driver = desktop_effector()
+    window_pids: set[int] = set()
+    census_ok = False
     try:
         apps = await driver.list_apps(list_apps_input())
+        if not show_all:
+            drv_pids, drv_ok = await _driver_window_pids(driver)
+            window_pids |= drv_pids
+            census_ok = census_ok or drv_ok
     finally:
         await driver.shutdown()
 
-    window_pids = _hyprland_window_pids() if (not show_all and sys.platform.startswith("linux")) else set()
+    if not show_all and sys.platform.startswith("linux"):
+        hypr_pids, hypr_ok = _hyprland_window_pids()
+        window_pids |= hypr_pids
+        census_ok = census_ok or hypr_ok
+
+    if show_all and fmt != "json":
+        for a in sorted(apps.apps, key=lambda x: (x.name.casefold(), int(getattr(x, "pid", 0) or 0))):
+            print(f"{int(getattr(a, 'pid', 0) or 0):>7}  {a.name}")
+        return 0
+
     hidden_not_running = 0
     hidden_background = 0
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     for a in apps.apps:
         pid = int(getattr(a, "pid", 0) or 0)
         running_attr = getattr(a, "running", None)
-        is_running = (running_attr is not False) and (pid > 0 if running_attr is not None else pid >= 0)
+        driver_running = bool(running_attr) if running_attr is not None else (pid > 0)
         kind = getattr(a, "kind", None)
         bundle_id = getattr(a, "bundle_id", None) or ""
         if not show_all:
-            if not is_running or pid <= 0:
+            if not driver_running or pid <= 0:
                 hidden_not_running += 1
                 continue
+            # Only classify unmatched Linux processes as background when a live window census succeeded;
+            # otherwise fail open so visible X11/AppImage/non-.desktop GUI windows are never hidden.
             if (
                 sys.platform.startswith("linux")
+                and census_ok
                 and hasattr(a, "kind")
                 and kind != "desktop"
                 and not bundle_id
@@ -134,7 +177,7 @@ async def cmd_apps(args: argparse.Namespace) -> int:
             entry = {
                 "name": a.name,
                 "pids": [pid] if pid > 0 else [],
-                "running": is_running,
+                "running": driver_running,
                 "bundle_id": bundle_id or None,
                 "kind": kind,
             }
@@ -142,12 +185,16 @@ async def cmd_apps(args: argparse.Namespace) -> int:
         else:
             if pid > 0 and pid not in entry["pids"]:
                 entry["pids"].append(pid)
-            entry["running"] = entry["running"] or is_running
+            entry["running"] = entry["running"] or driver_running
 
     rows = sorted(groups.values(), key=lambda r: (r["name"].casefold(), r["bundle_id"] or ""))
     for row in rows:
         row["pids"].sort()
-        row["pid"] = row["pids"][0] if row["pids"] else 0
+        window_owners = [p for p in row["pids"] if p in window_pids]
+        if window_owners:
+            row["pid"] = window_owners[0]
+        else:
+            row["pid"] = row["pids"][0] if row["pids"] else 0
 
     if fmt == "json":
         payload_rows = []
@@ -164,6 +211,7 @@ async def cmd_apps(args: argparse.Namespace) -> int:
                     "schema": "footwork.apps",
                     "version": 1,
                     "all": show_all,
+                    "window_census": "available" if census_ok else "unavailable",
                     "apps": payload_rows,
                     "hidden": {"not_running": hidden_not_running, "background": hidden_background},
                 },
@@ -182,7 +230,7 @@ async def cmd_apps(args: argparse.Namespace) -> int:
     if hidden_background:
         hidden_parts.append(f"{hidden_background} background")
     if hidden_parts:
-        print(f"# {', '.join(hidden_parts)} hidden; footwork apps --all lists all")
+        print(f"# {', '.join(hidden_parts)} hidden (desktop/window heuristic); footwork apps --all lists all")
     return 0
 
 
