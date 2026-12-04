@@ -1,0 +1,389 @@
+{
+  "acceptance_id": "FW-L7",
+  "prediction_id": "LPT7",
+  "date": "2026-11-29",
+  "repo": {
+    "branch": "feat/linux-real-pointer",
+    "commit": "19ca47e5160cd3accdc4f0ab57da67a25660b878",
+    "git_status_clean": true
+  },
+  "host": {
+    "os": "linux",
+    "arch": "aarch64",
+    "compositor": "Hyprland",
+    "hyprland_version": "0.56.2",
+    "wayland_display": "wayland-1",
+    "displays": [
+      {
+        "id": 0,
+        "name": "HDMI-A-1",
+        "logical_bounds": [0.0, 0.0, 1920.0, 1080.0],
+        "physical_size": [1920, 1080],
+        "backing_scale": 1.0,
+        "refresh_rate": 60.0
+      },
+      {
+        "id": 1,
+        "name": "DP-1",
+        "logical_bounds": [1920.0, 0.0, 2048.0, 1152.0],
+        "physical_size": [2560, 1440],
+        "backing_scale": 1.25,
+        "refresh_rate": 59.951
+      }
+    ],
+    "capture_helper": {
+      "path": "/usr/lib/demogeek/helpers/capture-helper",
+      "size_bytes": 2892216,
+      "mtime": "2026-11-29 17:10"
+    },
+    "capture_supervisor": {
+      "path": "/usr/lib/demogeek/helpers/demogeek-capture-supervisor",
+      "size_bytes": 1105152,
+      "mtime": "2026-11-29 17:10"
+    },
+    "screencast_grant_stat": {
+      "exists": true,
+      "mode": "0600",
+      "size_bytes": 101,
+      "contents_read": false
+    }
+  },
+  "take": {
+    "poster_type": "WlrVirtualPointerPoster",
+    "captured_target": {
+      "class": "demogeek",
+      "stable_id": "18000008",
+      "window_id": 402653192,
+      "monitor": "DP-1",
+      "backing_scale": 1.25,
+      "logical_rect": [2930.0, 58.0, 967.0, 1051.0],
+      "physical_approx": [1209, 1314]
+    },
+    "prepare": {
+      "cursor": true,
+      "canvas": [1920, 1080],
+      "fps": "30/1",
+      "liveness_check": {
+        "live": true,
+        "luma_range": 194
+      }
+    },
+    "recorded_sweeps": [
+      {
+        "label": "dp1_sweep_1_down_right",
+        "display": "DP-1",
+        "backing_scale": 1.25,
+        "start": [3050.0, 220.0],
+        "target": [3770.0, 860.0],
+        "readback": [3770.0, 860.0],
+        "dx": 0.0,
+        "dy": 0.0,
+        "dist_err": 0.0,
+        "outcome": "arrived",
+        "samples_planned": 106,
+        "samples_posted": 105,
+        "max_gap_s": 0.019001,
+        "max_post_s": 0.002585,
+        "max_ack_s": 0.005428,
+        "max_abs_lateness_s": 0.009625,
+        "clock": "CLOCK_MONOTONIC",
+        "recording_started_ns": 441529569957213,
+        "t0_ns": 441529570505789,
+        "first_post_ns": 441529580838502,
+        "last_post_ns": 441530615662784,
+        "final_measured_ns": 441530616444149
+      },
+      {
+        "label": "dp1_sweep_2_up_left",
+        "display": "DP-1",
+        "backing_scale": 1.25,
+        "start": [3770.0, 860.0],
+        "target": [3100.0, 320.0],
+        "readback": [3100.0, 320.0],
+        "dx": 0.0,
+        "dy": 0.0,
+        "dist_err": 0.0,
+        "outcome": "arrived",
+        "samples_planned": 104,
+        "samples_posted": 103,
+        "max_gap_s": 0.017724,
+        "max_post_s": 0.004207,
+        "max_ack_s": 0.005201,
+        "max_abs_lateness_s": 0.008346,
+        "clock": "CLOCK_MONOTONIC",
+        "recording_started_ns": 441531231388930,
+        "t0_ns": 441531232182504,
+        "first_post_ns": 441531247983943,
+        "last_post_ns": 441532257064486,
+        "final_measured_ns": 441532257626479
+      }
+    ],
+    "hdmi_clean_sweep": {
+      "display": "HDMI-A-1",
+      "backing_scale": 1.0,
+      "start": [340.0, 260.0],
+      "target": [1340.0, 760.0],
+      "readback": [1340.0, 760.0],
+      "dx": 0.0,
+      "dy": 0.0,
+      "dist_err": 0.0,
+      "outcome": "arrived",
+      "samples_planned": 110,
+      "samples_posted": 109,
+      "max_gap_s": 0.014769,
+      "max_post_s": 0.001256,
+      "max_ack_s": 0.004878
+    },
+    "single_move_landing_accuracy": {
+      "HDMI-A-1": {
+        "scale": 1.0,
+        "probe_count": 5,
+        "max_abs_dx": 0.0,
+        "max_abs_dy": 0.0,
+        "max_dist": 0.0,
+        "probes": [
+          {"target": [200.0, 180.0], "measured": [200.0, 180.0], "dx": 0.0, "dy": 0.0, "dist": 0.0},
+          {"target": [640.0, 360.0], "measured": [640.0, 360.0], "dx": 0.0, "dy": 0.0, "dist": 0.0},
+          {"target": [960.0, 540.0], "measured": [960.0, 540.0], "dx": 0.0, "dy": 0.0, "dist": 0.0},
+          {"target": [1280.0, 720.0], "measured": [1280.0, 720.0], "dx": 0.0, "dy": 0.0, "dist": 0.0},
+          {"target": [1600.0, 900.0], "measured": [1600.0, 900.0], "dx": 0.0, "dy": 0.0, "dist": 0.0}
+        ]
+      },
+      "DP-1": {
+        "scale": 1.25,
+        "probe_count": 5,
+        "max_abs_dx": 0.0,
+        "max_abs_dy": 0.0,
+        "max_dist": 0.0,
+        "probes": [
+          {"target": [2100.0, 200.0], "measured": [2100.0, 200.0], "dx": 0.0, "dy": 0.0, "dist": 0.0},
+          {"target": [2560.0, 400.0], "measured": [2560.0, 400.0], "dx": 0.0, "dy": 0.0, "dist": 0.0},
+          {"target": [3050.0, 576.0], "measured": [3050.0, 576.0], "dx": 0.0, "dy": 0.0, "dist": 0.0},
+          {"target": [3400.0, 750.0], "measured": [3400.0, 750.0], "dx": 0.0, "dy": 0.0, "dist": 0.0},
+          {"target": [3800.0, 980.0], "measured": [3800.0, 980.0], "dx": 0.0, "dy": 0.0, "dist": 0.0}
+        ]
+      }
+    }
+  },
+  "mp4_cursor_visibility": {
+    "decoded_frame_count": 123,
+    "canvas_size": [1920, 1080],
+    "content_bbox_nonblack": [462, 0, 1456, 1080],
+    "diff_threshold_per_channel": 20,
+    "intervals": {
+      "initial_static_dwell": {
+        "frames_in_window": 18,
+        "frames_with_pixel_change": 0,
+        "total_changed_px": 0,
+        "mean_changed_px": 0.0,
+        "median_changed_px": 0.0,
+        "max_changed_px": 0
+      },
+      "dp1_sweep_1_motion": {
+        "frames_in_window": 32,
+        "frames_with_pixel_change": 31,
+        "total_changed_px": 6751,
+        "mean_changed_px": 211.0,
+        "median_changed_px": 229.0,
+        "max_changed_px": 273,
+        "first_centroid": [589.8, 179.8],
+        "last_centroid": [1330.6, 838.6],
+        "observed_displacement": [740.8, 658.8],
+        "observed_distance_px": 991.4,
+        "expected_canvas_displacement": [739.7, 657.6],
+        "expected_canvas_distance_px": 989.7,
+        "displacement_error_px": [1.1, 1.2],
+        "localized_cursor_frames": 31,
+        "localized_centroid_offset_from_hotspot_px": {
+          "min": 5.3,
+          "median": 8.6,
+          "mean": 9.4,
+          "max": 14.4
+        }
+      },
+      "dp1_sweep_1_post_dwell": {
+        "frames_in_window": 18,
+        "frames_with_pixel_change": 3,
+        "total_changed_px": 120,
+        "mean_changed_px": 6.7,
+        "median_changed_px": 0.0,
+        "max_changed_px": 118
+      },
+      "dp1_sweep_2_motion": {
+        "frames_in_window": 31,
+        "frames_with_pixel_change": 29,
+        "total_changed_px": 6521,
+        "mean_changed_px": 210.4,
+        "median_changed_px": 230.0,
+        "max_changed_px": 267,
+        "first_centroid": [1327.9, 835.3],
+        "last_centroid": [639.9, 281.6],
+        "observed_displacement": [-688.0, -553.7],
+        "observed_distance_px": 883.1,
+        "expected_canvas_displacement": [-688.3, -554.8],
+        "expected_canvas_distance_px": 884.1,
+        "displacement_error_px": [0.3, 1.1],
+        "localized_cursor_frames": 29,
+        "localized_centroid_offset_from_hotspot_px": {
+          "min": 2.7,
+          "median": 16.5,
+          "mean": 15.9,
+          "max": 23.1
+        }
+      },
+      "dp1_sweep_2_post_dwell": {
+        "frames_in_window": 17,
+        "frames_with_pixel_change": 2,
+        "total_changed_px": 4,
+        "mean_changed_px": 0.2,
+        "median_changed_px": 0.0,
+        "max_changed_px": 3
+      }
+    }
+  },
+  "clock_alignment": {
+    "frames_json_version": 1,
+    "timescale": 30,
+    "timebase": {"num": 1, "den": 1},
+    "frame_count": 123,
+    "distinct_frame_timestamps": 73,
+    "frames_span_ns": [441528745097160, 441532612412873],
+    "frames_span_s": 3.8673,
+    "epoch_offset_ns": 0,
+    "gestures": [
+      {
+        "label": "dp1_sweep_1_down_right",
+        "clock": "CLOCK_MONOTONIC",
+        "sample_count": 105,
+        "strictly_monotonic": true,
+        "all_within_frame_span": true,
+        "offset_from_frame0_s": 0.8357,
+        "margin_before_last_frame_s": 1.9968,
+        "nearest_frame_delta_ms": {
+          "min": 0.623,
+          "median": 8.954,
+          "mean": 8.453,
+          "p95": 15.548,
+          "max": 15.896
+        }
+      },
+      {
+        "label": "dp1_sweep_2_up_left",
+        "clock": "CLOCK_MONOTONIC",
+        "sample_count": 103,
+        "strictly_monotonic": true,
+        "all_within_frame_span": true,
+        "offset_from_frame0_s": 2.5029,
+        "margin_before_last_frame_s": 0.3553,
+        "nearest_frame_delta_ms": {
+          "min": 1.119,
+          "median": 7.8,
+          "mean": 8.419,
+          "p95": 15.134,
+          "max": 17.461
+        }
+      }
+    ]
+  },
+  "capture_health": {
+    "stop_reason": "requested",
+    "finalize_error": null,
+    "is_finalized": true,
+    "is_complete": true,
+    "cursor": {"value": true, "source": "effective"},
+    "canvas": {"value": [1920, 1080], "source": "effective"},
+    "scale": {"value": 0.821917808219178, "source": "effective"},
+    "fps": {"value": "30/1", "source": "effective"},
+    "encoder": {"value": "h264", "source": "effective"},
+    "profile": {"value": "High", "source": "effective"},
+    "audio_source": {"value": "silent", "source": "effective"},
+    "refresh_hz": {"value": 59.951, "source": "effective"},
+    "chapters": {"outcome": "written"},
+    "ffprobe_chapters": [
+      {"title": "Start", "start_time": "0.000000", "end_time": "0.825000"},
+      {"title": "dp1_sweep_1_start", "start_time": "0.825000", "end_time": "1.871000"},
+      {"title": "dp1_sweep_1_end", "start_time": "1.871000", "end_time": "2.487000"},
+      {"title": "dp1_sweep_2_start", "start_time": "2.487000", "end_time": "3.512000"},
+      {"title": "dp1_sweep_2_end", "start_time": "3.512000", "end_time": "4.100000"}
+    ],
+    "frame_counts": {
+      "written": 123,
+      "repeated": 50,
+      "superseded": 59,
+      "lost": 0
+    },
+    "stop_evidence": {
+      "gate_closed_before_detach": true,
+      "receiver_detached_before_portal_close": true,
+      "stop_request_host_ticks": 441532870648990,
+      "capture_stop_host_ticks": 441532915446920,
+      "capture_stop_source": "effective",
+      "producer_stopped_method": "pw_registry_global_remove_cookie_correlated",
+      "producer_stopped_latency_ms": 44.798,
+      "stop_rpc_roundtrip_ms": 146.347,
+      "under_1000ms_budget": true
+    },
+    "witness_note": "Standalone capture-helper --job-dir exercises LinuxBackend + WaylandStream::close_and_observe_stop (gate_closed + receiver_detached + pw_registry cookie-correlated producer_stopped -> CaptureRecord.capture_stop_host_ticks). v3-source-witness-v1 runs via SourceBackend when demogeek-capture-supervisor launches capture-helper with --source-witness-fd/--source-session/--source-supervision/--source-instance.",
+    "helper_exit_code": 0,
+    "helper_stderr": ""
+  },
+  "negative_controls": {
+    "linux_window_bounds": {
+      "com.t3tools.T3Code": [12.0, 38.0, 1896.0, 1030.0],
+      "demogeek": [2930.0, 58.0, 967.0, 1051.0]
+    },
+    "filmed_admit": {
+      "outside_window": {"refused": true, "code": "target_outside_window"},
+      "in_keepout": {"refused": true, "code": "target_in_keepout"},
+      "valid_interior": {"admitted": true, "samples": 88}
+    },
+    "recipient_hit_test": {
+      "com.t3tools.T3Code": {
+        "point": [412.0, 438.0],
+        "found_app": "com.t3tools.T3Code",
+        "same_app_match": true,
+        "wrong_app_mismatch_point_covered": true
+      },
+      "demogeek": {
+        "point": [3230.0, 358.0],
+        "found_app": "demogeek",
+        "same_app_match": true,
+        "wrong_app_mismatch_point_covered": true
+      },
+      "empty_desktop_dp1": {
+        "point": [2100.0, 200.0],
+        "raised_lookup_error": true,
+        "error_type": "LookupError"
+      },
+      "offscreen": {
+        "point": [-50.0, -50.0],
+        "raised_lookup_error": true,
+        "error_type": "LookupError"
+      }
+    },
+    "live_abort_and_escape": {
+      "outcome": "aborted:cancelled",
+      "causes": ["cancelled"],
+      "samples_planned": 110,
+      "samples_posted": 15,
+      "stopped_mid_flight": true,
+      "stopped_at": [422.0, 307.0],
+      "escape_protocol": "zwp_virtual_keyboard_v1",
+      "escape_ok": true,
+      "escape_error": null,
+      "left_button_down": false
+    },
+    "hyprland_input_guard": {
+      "baseline_foreign_input": null,
+      "post_in_window_foreign_input": null,
+      "live_cross_window_focus_change_detected": "aborted:pointer_contended:focus_changed:0xaaaaf92bffb0"
+    }
+  },
+  "cleanup": {
+    "orig_cursor": [1255.0, 162.0],
+    "restored_cursor": [1255.0, 162.0],
+    "left_button_down_final": false,
+    "scratch_removed": true,
+    "git_status_clean": true
+  }
+}

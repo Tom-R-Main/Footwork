@@ -19,6 +19,7 @@ from __future__ import annotations
 import itertools
 import math
 import struct
+import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -229,7 +230,10 @@ def _acknowledge(poster: Poster, clock: Clock, expected: tuple[float, float], to
         while True:
             loc = _check_pointer(poster, expected, tolerance, cancelled)
             now = clock.now()
-            matched = struct.pack("ff", *loc) == struct.pack("ff", *expected)
+            if hasattr(poster, "location_matches"):
+                matched = bool(poster.location_matches(loc, expected))
+            else:
+                matched = struct.pack("ff", *loc) == struct.pack("ff", *expected)
             if now - posted_at > settings.max_gap_s or (not matched and now >= deadline):
                 result.stall_gap_s = now - posted_at
                 raise _Abort("playback_stall")
@@ -403,6 +407,8 @@ class MonotonicClock:
 class QuartzPoster:
     """Posts tagged left-button events through the HID event tap at absolute points, with no warp."""
 
+    posted_basis = "CGEventPost call entry/return; not OS delivery"
+
     def __init__(self) -> None:
         import Quartz
 
@@ -493,6 +499,26 @@ class QuartzPoster:
         return bool(
             q.CGEventSourceButtonState(q.kCGEventSourceStateCombinedSessionState, q.kCGMouseButtonLeft)
         )
+
+
+_QUARTZ_POSTER_CLS = QuartzPoster
+
+
+def default_poster() -> Poster:
+    """Return the real-pointer poster for the current platform.
+
+    Honors test/caller overrides of ``drag.QuartzPoster`` before platform dispatch so
+    existing platform-neutral tests injecting fake posters continue working unchanged.
+    """
+    if QuartzPoster is not _QUARTZ_POSTER_CLS:
+        return QuartzPoster()
+    if sys.platform == "darwin":
+        return QuartzPoster()
+    if sys.platform == "linux":
+        from jevdual.linux_pointer import create_linux_poster
+
+        return create_linux_poster()
+    raise RuntimeError(f"no real-pointer poster is available on platform {sys.platform!r}")
 
 
 def path_points(plan: DragPlan) -> Sequence[tuple[float, float]]:

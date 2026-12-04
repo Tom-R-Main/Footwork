@@ -3180,7 +3180,7 @@ class NativeBridge:
             plan = d.plan_drag(start, end, settings, seed=seed)
         except d.DragRefused as exc:
             return self._not_sent("drag", source, label, exc.code, str(exc), "desktop")
-        poster, clock = d.QuartzPoster(), d.MonotonicClock()
+        poster, clock = d.default_poster(), d.MonotonicClock()
         here = poster.location()
         approach = None
         if self.filmed is not None:

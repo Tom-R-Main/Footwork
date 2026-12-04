@@ -10,9 +10,10 @@ Linux desktop support is a **preview**. A native shutdown defect was reproduced 
 | --- | --- |
 | Browser | Footwork-owned Chrome/Chromium profile, strict process identity and window recovery |
 | Native desktop | X11/AT-SPI, explicit Mousepad document and exact-text operations |
+| Filmed real-pointer | Hyprland/wlroots Wayland (`zwlr_virtual_pointer_manager_v1`) live-qualified with DemoGeek `ScreenCast` v6; X11 `XTest` live-qualified under isolated `Xvfb`; GNOME/KDE `RemoteDesktop` portal contract-tested |
 | Agent integration | Scoped MCP append, duplicate prevention and retained restart results |
 | Optional tools | Synthetic OCR checks and simulator initialization; physical devices need qualification |
-| Other Linux desktops | Wayland and shared foreground control are unqualified |
+| Other Linux desktops | GNOME/KDE live Wayland filming and shared foreground desktop coexistence remain unqualified |
 
 The portable product wheel uses Python for its optional Rust acceleration. Desktop control still needs the pinned native CUA wheel for the consumer's architecture and compatible Linux libraries. Consumer installation uses binary packages; it does not compile CUA or the optional Rust core. A source build belongs on the builder.
 
@@ -56,6 +57,21 @@ Linux text operations use a bounded AT-SPI adapter with process incarnation, X11
 The MCP destination is an explicitly named, existing, owned Mousepad document. Its binding requires the qualified `/usr/bin/mousepad` process and the full absolute path in the window title. Basename-only titles, other applications and changed identities refuse. A leading modified marker is supported. A title match is document binding, not persistence proof. Historical operation completion and current agreement remain separate after restart.
 
 Linux save dispatch retains its delivery receipt but does not infer a saved-file path for arbitrary apps. Use `check-file` or `check-artifact` with the explicitly selected path to establish persistence. The acceptance harness invokes save through the scoped native bridge and then runs the public artifact checker. It does not bypass the public command's model guard or claim that a model-backed save journey was tested.
+
+## Filmed real-pointer delivery
+
+Linux filmed pointer gestures (`drag.default_poster()`, `GestureTrace`, and Linux safety guards in `jevdual/python/jevdual/linux_pointer.py`, `linux_wayland_pointer.py`, `linux_x11_pointer.py`, `linux_portal_pointer.py`, and `linux_guards.py`) use real OS cursor input in compositor logical coordinates and stamp `pointer-gestures.jsonl` in `CLOCK_MONOTONIC` nanoseconds (`timebase = 1/1`), aligning directly with DemoGeek Linux `capture-helper` `frames.json` display host ticks without epoch translation:
+
+- **Hyprland / wlroots Wayland (`WlrVirtualPointerPoster`, primary):** pure-Python Wayland `AF_UNIX` wire-protocol client driving `zwlr_virtual_pointer_manager_v1` for absolute/button motion and `zwp_virtual_keyboard_manager_v1` (`KEY_ESC`) for drag cancellation. A guarded motion-only `HyprctlFallbackPoster` (`hyprctl dispatch movecursor`) is selected only when the virtual-pointer global is absent and refuses clicks/drags.
+- **GNOME / KDE Wayland (`PortalRemoteDesktopPoster`):** `org.freedesktop.portal.RemoteDesktop` with `ConnectToEIS` + `libei` as primary transport, explicit D-Bus `NotifyPointer*` fallback when EIS is unavailable, and `0600` atomic restore-token custody redacted from logs and traces.
+- **X11 (`XTestPoster`):** `libX11` / `libXtst` pointer motion, button press/release, `Escape`, real `XQueryPointer` (`Button1Mask`) button-state readback, and `XQueryKeymap` foreign-input checks.
+- **Logical HiDPI & safety guards:** Multi-monitor logical geometry matches DemoGeek's compositor coordinate space (for example `DP-1` `2560x1440 @ 1.25x` -> `2048x1152` alongside `HDMI-A-1` `1920x1080 @ 1.0x`). `linux_window_bounds`, `app_at(point)` (active-workspace, z-order, and blocking overlay-layer checks), `HyprlandInputGuard` focus/overlay contention checks, and fail-closed `button_state_unreadable` on uncertain Wayland/portal release enforce Footwork's filmed-pointer safety invariants.
+
+Qualification evidence is recorded in the [Linux real-pointer acceptance report](../results/linux-real-pointer-acceptance-20261129/report.md) (`acceptance.json`):
+
+- **Hyprland 0.56.2 (`omarchy`, live `ScreenCast` v6 embedded-cursor take):** `WlrVirtualPointerPoster` achieved `0.0` logical px landing error across `DP-1` (`1.25x`) and `HDMI-A-1` (`1.0x`), visible localized cursor-sprite motion in decoded `1920x1080 @ 30 fps` MP4 frames (`0.3–1.2 px` displacement agreement vs planned canvas path; `0.0` median changed px during dwells), `100%` `CLOCK_MONOTONIC` ns overlap across `208` posted samples vs `take.frames.json` (`0` epoch offset, `4` verified MP4 chapters), `44.798 ms` `pw_registry` cookie-correlated `producer_stopped` latency (`< 1000 ms`, `0` lost frames), and passing live negative controls (`target_outside_window`, `target_in_keepout`, `point_covered`, `recipient_unreadable`, mid-flight cancel + `Escape`, and live focus-change contention).
+- **X11 (`XTestPoster`):** verified live under isolated `Xvfb` (`tests/test_linux_x11_pointer.py::test_xtest_poster_live_under_isolated_xvfb`) with real `Button1Mask` down/up verification and clean cancellation.
+- **GNOME / KDE Wayland (`PortalRemoteDesktopPoster`):** contract-tested (`tests/test_linux_portal_pointer.py`); live desktop filming on GNOME Mutter and KDE KWin Wayland remains future host-specific qualification.
 
 ## Optional tools
 
@@ -102,4 +118,4 @@ For optional tools, run `scripts/linux/qualify_optional.py` with the installed P
 
 For a lightweight prerequisite inventory, `python3 -I -S jevdual/python/jevdual/host_probe.py` needs only Python. It reads selected host/cgroup facts without opening a desktop or network connection. PID limits/current/events, memory/swap counters and selected PID1 facts are diagnostic snapshots; inaccessible, hidden or delegated limits and actual orphan-reaping behavior remain unknown. Finite observed limits are not capacity reservations.
 
-Wayland, shared-desktop foreground coexistence, physical devices, the actual Meta sandbox and provider-backed planning were not exercised. The reports identify tested artifacts; they do not establish compatibility with every Linux distribution or a published binary release.
+GNOME/KDE live Wayland filming, shared-desktop foreground coexistence, physical devices, the actual Meta sandbox and provider-backed planning were not exercised. The reports identify tested artifacts; they do not establish compatibility with every Linux distribution or a published binary release.
