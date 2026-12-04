@@ -120,6 +120,8 @@ def qualified_control_identity(candidate: Any) -> tuple[Any, ...] | None:
 
     row = get("native_row_control")
     if row is not None:
+        if isinstance(row, dict) and row.get("secret_redacted"):
+            return None
         from jevdual.native_row import identity, section
         key = identity(row)
         if key is not None and get("role") == {"AXButton": "button", "AXPopUpButton": "combobox"}[row["role"]] and get("label") == row["name"] and get("section") == section(row):
@@ -127,6 +129,8 @@ def qualified_control_identity(candidate: Any) -> tuple[Any, ...] | None:
         return None
     window = get("native_window_control")
     if isinstance(window, dict) and get("role") == "button":
+        if window.get("secret_redacted"):
+            return None
         fields = ("pid", "window_id", "window_hash", "button_hash")
         if (window.get("subrole") == "AXFullScreenButton"
                 and all(type(window.get(key)) is int and window[key] >= 0 for key in fields)

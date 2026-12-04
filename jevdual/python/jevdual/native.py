@@ -1616,6 +1616,14 @@ class NativeBridge:
         """The id in ``fresh`` of the decided element ``id`` of ``nm``, under ``_live``'s rules."""
         cand = nm.menu.candidate(id)
         assert cand is not None
+        if any(
+            isinstance(ctrl, dict) and ctrl.get("secret_redacted")
+            for ctrl in (cand.native_row_control, cand.native_window_control, cand.native_infobar_control)
+        ):
+            raise NativeBridgeError(
+                "target_secret_redacted",
+                "the selected native control identity contained a redacted secret and cannot be re-targeted",
+            )
         self._require_unambiguous(nm, id)
         key = (cand.role, cand.label, cand.section, cand.placeholder, qualified_link_href(cand), qualified_control_identity(cand))
         same = fresh.menu.candidate(id)

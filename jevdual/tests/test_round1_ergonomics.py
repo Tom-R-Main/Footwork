@@ -453,9 +453,32 @@ def test_cmd_look_json_real_secret_scrub_menu_bar_until_and_unscrubbable_fail_cl
     assert rec_pin["elements"][1]["native_window"] == "{secret_withheld}"
     assert rec_pin["elements"][2]["native_infobar"] == "{secret_withheld}"
 
-    # Scrubbable secret inside native_row_control / native_window_control / native_infobar_control is also scrubbed
+    # Scrubbable secret inside native_row_control, native_window_control, AND native_infobar_control
+    # is redacted AND tombstoned so it cannot collide with or retarget a literal "{secret}" row.
+    from jevdual.menu import qualified_control_identity
+    from jevdual.native import NativeBridge, NativeBridgeError
+
     monkeypatch.setenv("FOOTWORK_SECRET_API", secret_val)
-    nm_row = NativeMenu(
+    real_row_pred = {
+        "version": 2,
+        "pid": 10,
+        "window_id": 20,
+        "document_url": f"http://127.0.0.1/?t={secret_val}",
+        "table_headers": ["Token"],
+        "row_values": [secret_val],
+        "key_column": "Token",
+        "key_value": secret_val,
+        "role": "AXButton",
+        "name": "Edit",
+        "action": "AXPress",
+    }
+    literal_row_pred = {
+        **real_row_pred,
+        "document_url": "http://127.0.0.1/?t={secret}",
+        "row_values": ["{secret}"],
+        "key_value": "{secret}",
+    }
+    nm_controls = NativeMenu(
         Menu(
             "http://x",
             "Table",
@@ -466,12 +489,22 @@ def test_cmd_look_json_real_secret_scrub_menu_bar_until_and_unscrubbable_fail_cl
                     role="button",
                     label="Edit",
                     operations=("click",),
-                    native_row_control={
-                        "key_column": "Token",
-                        "key_value": secret_val,
-                        "row_values": [secret_val],
-                        "document_url": f"http://127.0.0.1/?t={secret_val}",
-                    },
+                    section=f"Token={secret_val}",
+                    native_row_control=real_row_pred,
+                ),
+                Candidate(
+                    id=2,
+                    role="button",
+                    label="FullScreen",
+                    operations=("click",),
+                    native_window_control={"title": f"Win {secret_val}", "pid": 10, "window_id": 20},
+                ),
+                Candidate(
+                    id=3,
+                    role="button",
+                    label="CloseBar",
+                    operations=("click",),
+                    native_infobar_control={"message": f"Info {secret_val}"},
                 ),
             ),
             {},
@@ -485,10 +518,48 @@ def test_cmd_look_json_real_secret_scrub_menu_bar_until_and_unscrubbable_fail_cl
         False,
         False,
     )
-    scrubbed_row = fw_session.scrub(st, nm_row)
-    rec_row = fw_session.observation_record(scrubbed_row, receipt=None, state=st)
-    assert secret_val not in json.dumps(rec_row)
-    assert rec_row["elements"][0]["native_row"]["key_value"] == "{secret}"
+    scrubbed_controls = fw_session.scrub(st, nm_controls)
+    rec_controls = fw_session.observation_record(scrubbed_controls, receipt=None, state=st)
+    assert secret_val not in json.dumps(rec_controls)
+    assert rec_controls["elements"][0]["native_row"]["key_value"] == "{secret}"
+    assert rec_controls["elements"][0]["native_row"]["secret_redacted"] is True
+    assert rec_controls["elements"][1]["native_window"]["title"] == "Win {secret}"
+    assert rec_controls["elements"][1]["native_window"]["secret_redacted"] is True
+    assert rec_controls["elements"][2]["native_infobar"]["message"] == "Info {secret}"
+    assert rec_controls["elements"][2]["native_infobar"]["secret_redacted"] is True
+
+    # Redacted row loses qualification and refuses _rematch against a literal "{secret}" row
+    assert qualified_control_identity(scrubbed_controls.menu.candidate(1)) is None
+    fresh_literal = NativeMenu(
+        Menu(
+            "http://x",
+            "Table",
+            "Row",
+            (
+                Candidate(
+                    id=1,
+                    role="button",
+                    label="Edit",
+                    operations=("click",),
+                    section="Token={secret}",
+                    native_row_control=literal_row_pred,
+                ),
+            ),
+            {},
+        ),
+        {},
+        "s2",
+        10,
+        20,
+        "DemoApp",
+        True,
+        False,
+        False,
+    )
+    bridge = NativeBridge(driver=None, pid=10, window_id=20)
+    with pytest.raises(NativeBridgeError) as rematch_exc:
+        bridge._rematch(scrubbed_controls, fresh_literal, 1, "click")
+    assert rematch_exc.value.reason == "target_secret_redacted"
 
 
 def test_apps_window_owner_pid_preference_fail_open_and_ungrouped_all(

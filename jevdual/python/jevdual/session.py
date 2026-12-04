@@ -871,15 +871,23 @@ def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
             return {s_nested(k): s_nested(v) for k, v in x.items()}
         return x
 
+    def s_control(ctrl: Any) -> Any:
+        if ctrl is None:
+            return None
+        scrubbed = s_nested(ctrl)
+        if scrubbed != ctrl and isinstance(scrubbed, dict):
+            return {**scrubbed, "secret_redacted": True}
+        return scrubbed
+
     m = nm.menu
     candidates = tuple(
         dataclasses.replace(
             c, label=s(c.label), value=s(c.value), section=s(c.section),
             placeholder=s(c.placeholder), href=s(c.href),
             native_dom_id=s(c.native_dom_id), native_document_url=s(c.native_document_url),
-            native_row_control=s_nested(c.native_row_control),
-            native_window_control=s_nested(c.native_window_control),
-            native_infobar_control=s_nested(c.native_infobar_control),
+            native_row_control=s_control(c.native_row_control),
+            native_window_control=s_control(c.native_window_control),
+            native_infobar_control=s_control(c.native_infobar_control),
             native_control_qualified=(False if s(c.native_dom_id) != c.native_dom_id
                                       or s(c.native_document_url) != c.native_document_url else c.native_control_qualified),
         )
