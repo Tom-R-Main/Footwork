@@ -871,11 +871,20 @@ def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
             return {s_nested(k): s_nested(v) for k, v in x.items()}
         return x
 
+    def has_secret(x: Any) -> bool:
+        if isinstance(x, str):
+            return any(v in x for v in vals)
+        if isinstance(x, (list, tuple)):
+            return any(has_secret(item) for item in x)
+        if isinstance(x, dict):
+            return any(has_secret(k) or has_secret(v) for k, v in x.items())
+        return False
+
     def s_control(ctrl: Any) -> Any:
         if ctrl is None:
             return None
         scrubbed = s_nested(ctrl)
-        if scrubbed != ctrl and isinstance(scrubbed, dict):
+        if (scrubbed != ctrl or has_secret(ctrl)) and isinstance(scrubbed, dict):
             return {**scrubbed, "secret_redacted": True}
         return scrubbed
 
@@ -888,8 +897,8 @@ def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
             native_row_control=s_control(c.native_row_control),
             native_window_control=s_control(c.native_window_control),
             native_infobar_control=s_control(c.native_infobar_control),
-            native_control_qualified=(False if s(c.native_dom_id) != c.native_dom_id
-                                      or s(c.native_document_url) != c.native_document_url else c.native_control_qualified),
+            native_control_qualified=(False if has_secret(c.native_dom_id)
+                                      or has_secret(c.native_document_url) else c.native_control_qualified),
         )
         for c in m.candidates
     )

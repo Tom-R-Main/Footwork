@@ -561,6 +561,42 @@ def test_cmd_look_json_real_secret_scrub_menu_bar_until_and_unscrubbable_fail_cl
         bridge._rematch(scrubbed_controls, fresh_literal, 1, "click")
     assert rematch_exc.value.reason == "target_secret_redacted"
 
+    # Sentinel-equal secret value ("{secret}") still tombstones controls & blocks _rematch
+    monkeypatch.setenv("FOOTWORK_SECRET_API", "{secret}")
+    st_sentinel = fw_session.SessionState(dir=str(sess_dir), app="DemoApp", pid=10, window_id=20, task="t", secret_names=["API"])
+    nm_sentinel = NativeMenu(
+        Menu(
+            "http://x",
+            "Table",
+            "Row",
+            (
+                Candidate(
+                    id=1,
+                    role="button",
+                    label="Edit",
+                    operations=("click",),
+                    section="Token={secret}",
+                    native_row_control=literal_row_pred,
+                ),
+            ),
+            {},
+        ),
+        {},
+        "s3",
+        10,
+        20,
+        "DemoApp",
+        True,
+        False,
+        False,
+    )
+    scrubbed_sentinel = fw_session.scrub(st_sentinel, nm_sentinel)
+    assert scrubbed_sentinel.menu.candidate(1).native_row_control["secret_redacted"] is True
+    assert qualified_control_identity(scrubbed_sentinel.menu.candidate(1)) is None
+    with pytest.raises(NativeBridgeError) as sentinel_exc:
+        bridge._rematch(scrubbed_sentinel, fresh_literal, 1, "click")
+    assert sentinel_exc.value.reason == "target_secret_redacted"
+
 
 def test_apps_window_owner_pid_preference_fail_open_and_ungrouped_all(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
