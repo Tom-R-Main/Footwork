@@ -860,12 +860,26 @@ def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
             x = x.replace(v, "{secret}")
         return x
 
+    def s_nested(x: Any) -> Any:
+        if isinstance(x, str):
+            return s(x)
+        if isinstance(x, list):
+            return [s_nested(item) for item in x]
+        if isinstance(x, tuple):
+            return tuple(s_nested(item) for item in x)
+        if isinstance(x, dict):
+            return {s_nested(k): s_nested(v) for k, v in x.items()}
+        return x
+
     m = nm.menu
     candidates = tuple(
         dataclasses.replace(
             c, label=s(c.label), value=s(c.value), section=s(c.section),
             placeholder=s(c.placeholder), href=s(c.href),
             native_dom_id=s(c.native_dom_id), native_document_url=s(c.native_document_url),
+            native_row_control=s_nested(c.native_row_control),
+            native_window_control=s_nested(c.native_window_control),
+            native_infobar_control=s_nested(c.native_infobar_control),
             native_control_qualified=(False if s(c.native_dom_id) != c.native_dom_id
                                       or s(c.native_document_url) != c.native_document_url else c.native_control_qualified),
         )
@@ -1162,11 +1176,11 @@ def observation_record(
         if qualified_link_href(c) is not None:
             item["href"] = "{secret_withheld}" if withheld else c.href
         if c.native_row_control is not None:
-            item["native_row"] = c.native_row_control
+            item["native_row"] = "{secret_withheld}" if withheld else c.native_row_control
         elif c.native_window_control is not None:
-            item["native_window"] = c.native_window_control
+            item["native_window"] = "{secret_withheld}" if withheld else c.native_window_control
         elif c.native_infobar_control is not None:
-            item["native_infobar"] = c.native_infobar_control
+            item["native_infobar"] = "{secret_withheld}" if withheld else c.native_infobar_control
         elif qualified_control_identity(c) is not None:
             item["dom_id"] = "{secret_withheld}" if withheld else c.native_dom_id
             item["document"] = "{secret_withheld}" if withheld else c.native_document_url

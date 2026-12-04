@@ -402,12 +402,41 @@ def test_cmd_look_json_real_secret_scrub_menu_bar_until_and_unscrubbable_fail_cl
     assert env3["data"]["page_text"]["shown"] == "{secret_withheld}"
     assert env3["data"]["menu_bar"] == ["{secret_withheld}"]
 
-    # 2-char PIN secret ("42") also withholds rather than leaking plaintext
+    # 2-char PIN secret ("42") also withholds rather than leaking plaintext (including nested row/window/infobar controls)
     monkeypatch.setenv("FOOTWORK_SECRET_PIN", "42")
     st_pin = fw_session.SessionState(dir=str(sess_dir), app="DemoApp", pid=10, window_id=20, task="t", secret_names=["PIN"])
     st_pin.save()
     nm_pin = NativeMenu(
-        Menu("http://x", "PIN 42", "entered 42", (Candidate(id=1, role="textbox", label="PIN", operations=("type",), value="42"),), {}),
+        Menu(
+            "http://x",
+            "PIN 42",
+            "entered 42",
+            (
+                Candidate(
+                    id=1,
+                    role="button",
+                    label="RowAction",
+                    operations=("click",),
+                    value="42",
+                    native_row_control={"key_column": "PIN", "key_value": "42", "row_values": ["42"]},
+                ),
+                Candidate(
+                    id=2,
+                    role="button",
+                    label="WinAction",
+                    operations=("click",),
+                    native_window_control={"title": "PIN 42"},
+                ),
+                Candidate(
+                    id=3,
+                    role="button",
+                    label="BarAction",
+                    operations=("click",),
+                    native_infobar_control={"message": "code 42"},
+                ),
+            ),
+            {},
+        ),
         {},
         "s",
         10,
@@ -420,6 +449,46 @@ def test_cmd_look_json_real_secret_scrub_menu_bar_until_and_unscrubbable_fail_cl
     rec_pin = fw_session.observation_record(nm_pin, receipt=None, state=st_pin)
     assert rec_pin["secrets_withheld"] is True
     assert "42" not in json.dumps(rec_pin)
+    assert rec_pin["elements"][0]["native_row"] == "{secret_withheld}"
+    assert rec_pin["elements"][1]["native_window"] == "{secret_withheld}"
+    assert rec_pin["elements"][2]["native_infobar"] == "{secret_withheld}"
+
+    # Scrubbable secret inside native_row_control / native_window_control / native_infobar_control is also scrubbed
+    monkeypatch.setenv("FOOTWORK_SECRET_API", secret_val)
+    nm_row = NativeMenu(
+        Menu(
+            "http://x",
+            "Table",
+            "Row",
+            (
+                Candidate(
+                    id=1,
+                    role="button",
+                    label="Edit",
+                    operations=("click",),
+                    native_row_control={
+                        "key_column": "Token",
+                        "key_value": secret_val,
+                        "row_values": [secret_val],
+                        "document_url": f"http://127.0.0.1/?t={secret_val}",
+                    },
+                ),
+            ),
+            {},
+        ),
+        {},
+        "s",
+        10,
+        20,
+        "DemoApp",
+        True,
+        False,
+        False,
+    )
+    scrubbed_row = fw_session.scrub(st, nm_row)
+    rec_row = fw_session.observation_record(scrubbed_row, receipt=None, state=st)
+    assert secret_val not in json.dumps(rec_row)
+    assert rec_row["elements"][0]["native_row"]["key_value"] == "{secret}"
 
 
 def test_apps_window_owner_pid_preference_fail_open_and_ungrouped_all(
