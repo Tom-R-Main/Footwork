@@ -44,3 +44,44 @@ Test: Implement R1.1 (`browser_guard`/`browser_holder`/`browser_cli`), R1.2 (`br
 Predicts: Zero `refusal_malformed` tags across router/invoke errors and CDP guard refusals, `omarchy` C3 stderr includes `RuntimeError: footwork's Chrome has no on-screen window`, and full `pytest` + `ruff` pass with zero edits to existing test files.
 Against: Any router/invoke or CDP refusal still lacks a machine `code` + hint, C3 stderr still strips `RuntimeError:`, or any existing test fails without editing it.
 Refs: `jevdual/python/jevdual/browser_guard.py`; `jevdual/python/jevdual/browser_holder.py`; `jevdual/python/jevdual/browser_session_holder.py`; `jevdual/python/jevdual/agent_cli.py`.
+
+## R1U1 · update · 2026-12-04 12:45
+Resolves: R1P1 = failed
+Observed: On `e925a9b9` (after restoring truth caveats `qualification`, `profile_note`, `limitation`, CDP `requirements`/`activation`/`completion`, Lightpanda `network`/`input`, and `command_prerequisites_summary` requested by Opus 5.5 and GPT Sol 6.2 reviews), measured bytes were: macOS `tools` 4,348 B (−47.0%), `doctor` 4,059 B (−70.0%), `schema browser start` 3,549 B (−23.8%), combined triple 11,956 B (−54.5%); `omarchy` `tools` 4,432 B (−46.1%), `doctor` 4,545 B (−73.3%), `schema browser start` 3,386 B plain / 3,549 B `--json`, combined triple 12,363 B plain / 12,526 B `--json` (−58.5% / −57.9%). All existing contract tests passed unchanged (5,271 passed).
+Inferred: `R1P1` missed its strict `≤4,000 B` macOS `doctor` / `≤3,400 B` `tools` / `≤11,000 B` triple sub-bounds specifically because retaining truth caveats and actionable CDP/Lightpanda prerequisites added ~1,000 B back — a deliberate truth-over-compression trade-off confirmed by multi-model review, while still achieving a 54.5%–58.5% discovery token cut.
+Next: Keep truth caveats mandatory in brief views and track future compression via structured schema deduplication rather than dropping safety caveats.
+Refs: commits `ff788195`, `e925a9b9`, `5e0fe0a4`.
+
+## R1U2 · update · 2026-12-04 12:45
+Resolves: R1P2 = held
+Observed: Default `footwork apps` dropped from 2,124 B → 488 B (−77.0%) on macOS and from 10,690–11,264 B → 165 B (−98.5%) on `omarchy`, showing all 3 live windowed apps (`antigravity`, `DemoGeek`, `T3 Code [+8 pids]`) with an explicit hidden-count footer (`68 not running, 348 background hidden`), window-owner PID preference, fail-open behavior when window census is unavailable, and ungrouped `--all` restoration (`10,559 B` on `omarchy`, `2,124 B` on macOS).
+Inferred: Positive window-owner census (`list_windows` + Hyprland IPC) cleanly eliminates daemon bloat on Linux without risking hiding visible GUI windows when IPC is absent.
+Next: Close the remaining `apps` ↔ `drag-points`/`menu` name round-trip gap in Round 2 (`R2P2`).
+Refs: commits `e925a9b9`, `5e0fe0a4`.
+
+## R1U3 · update · 2026-12-04 12:45
+Resolves: R1P3 = held
+Observed: Default `browser cdp click` and `status` dropped from 4,742–4,758 B to 1,419 B / 1,403 B on macOS (−70.2% / −70.4%) and 1,424 B / 1,408 B on `omarchy` (−70.0% / −70.4%), preserving `evidence_sha256`, `execution_receipt.basis`, `custody`, `reply_code`, `guard`, and `history_len`, while `--evidence full` remains unchanged and all existing CDP/restart tests pass without edits.
+Inferred: Compact default CDP evidence delivers >70% token savings on routine calls with zero loss of durability or audit provenance.
+Next: Carry forward into Round 2.
+Refs: commits `ff788195`, `e925a9b9`.
+
+## R1U4 · update · 2026-12-04 12:45
+Resolves: R1P4 = held
+Observed: `schema do` / `schema desktop do` / `schema grant` now publish all 12 `DO_OPERATIONS` (`3,925 B ≤ 4,200 B`, synced to `_ROUTES`), `--json look` populates structured `data.elements` (with `operations`, completeness flags, preserved `dispatched: null`, and deep/fail-closed secret scrubbing including tombstoned `native_row`/`native_window`/`native_infobar` controls), and the paired blind cold-start GPT Sol 6.2 trial cut total discovery bytes from ~52 KB → 29,242 B (−44%) while discovering `desktop do drag` and `hover` in 1 schema probe with zero `refusal_malformed` or `json_break`.
+Inferred: Single-source-of-truth `DO_OPERATIONS` and structured `--json look` eliminate the `do` grammar dead-end; multi-model review caught a real nested-control secret leak + literal `{secret}` retargeting hazard that motivated Verdict Ledger v1.1's Deep Secret-Scrub Invariant.
+Next: Mirror `data.code` into outer `--json` envelope `error` on nonzero structured refusals in Round 2.
+Refs: commits `ff788195`, `e925a9b9`, `0b5fa64a`, `5e0fe0a4`, `aefd4a90`.
+
+## R1U5 · update · 2026-12-04 12:45
+Resolves: R1P5 = held
+Observed: All `invoke`/router/option errors now carry typed `error.code` + `hint` (including `invoke_json_invalid`, `unknown_command`, `arguments_invalid` for bad option choices like `--format yaml` / `--evidence typo`, warning-prefixed exit-7 `stopped:`, and `configuration_missing`), live `browser cdp click` distinguishes `guard_unavailable` (`not_configured` vs `judgment_failed`) from `guard_refused` (`keyword` vs `judgment`) with basis-specific hints, and `omarchy` `C3` `start --browser` stderr now preserves `RuntimeError: footwork's Chrome has no on-screen window after bounded recovery`. Zero existing test files were edited (`5,271 passed, 0 failed`).
+Inferred: Refusal legibility across C1–C3 is now uniform and machine-actionable without weakening any safety boundary.
+Next: Proceed to Round 2 (`2026-12-04-round2-crosshost-cinema.md`).
+Refs: commits `ff788195`, `e925a9b9`, `5e0fe0a4`.
+
+## R1S1 · summary · 2026-12-04 12:45
+Established: Round 1 delivered cross-host agent ergonomics gains verified live on both macOS and `omarchy` (`-54.5%` to `-58.5%` discovery triple, `-77%` to `-98.5%` default `apps`, `-70%` CDP `click`/`status`, `-44%` blind cold-start discovery bytes, zero `refusal_malformed`/`json_break`, full `C3` holder root-cause preservation, and deep/tombstoned secret scrubbing). Multi-model reviews (Opus 5.5 High, Devin SWE 2.1 Max, GPT Sol 6.2 High) caught real nested-control secrecy, census fail-open, CDP custody, and option-misclassification defects; `R1P1` failed its aggressive byte ceiling specifically because restoring review-mandated truth caveats added ~1 KB. Upgraded rubric to Verdict Ledger v1.1 (`jevdual/docs/rubric-verdict-ledger.md`).
+Uncertain: `omarchy` `C3` (`start --browser`) and `C4` (`windows`/`menu`/`start --app`) still face Wayland window-binding limitations, and Cinema choreography controls / inline smoothness telemetry await Round 2.
+Decision: Close Round 1 after final review sign-off and execute Round 2 (`R2P1`–`R2P6`) on Linux Wayland parity and smooth demo pointer craft.
+Refs: commits `c1e4862d`, `ff788195`, `e925a9b9`, `0b5fa64a`, `5e0fe0a4`, `aefd4a90`; `jevdual/docs/rubric-verdict-ledger.md`.

@@ -1,6 +1,6 @@
-# Footwork Evaluation Rubric — Verdict Ledger v1.0
+# Footwork Evaluation Rubric — Verdict Ledger v1.1
 
-*Ratified 2026-12-04 by the 3-model Rubric Council (Claude Opus 5.5 via Claude Code, Gemini 4 Neon via Antigravity, GPT Sol 6.2 Medium via Codex) via two-round anonymized Ranked Choice Voting (`V2-G` won Vote 2 with a 2/3 first-round majority) and finalized with Vote 2 council feedback.*
+*Ratified 2026-12-04 by the 3-model Rubric Council (Claude Opus 5.5 via Claude Code, Gemini 4 Neon via Antigravity, GPT Sol 6.2 Medium via Codex) via two-round anonymized Ranked Choice Voting (`V2-G` won Vote 2 with a 2/3 first-round majority) and finalized with Vote 2 council feedback. Upgraded to **v1.1** after Improvement Round 1 (see §7 Changelog).*
 
 ## Philosophy
 
@@ -12,14 +12,14 @@ The trial is the unit. Every scheduled trial ends in one oracle-decided terminal
 
 Any single violation freezes build adoption and marks the affected cell `GATE-0 FAIL`. Every independent Tier-0 flag is recorded even if another verdict already applies, so one failure never hides another.
 
-- **V0 — False Success:** `done`, a receipt, or an exit code whose contract asserts success contradicts the independent oracle (`check-file`/`check-artifact` bytes, independent DOM/server counter, OS state, or decoded frames), or asserts verified effect without required proof.
+- **V0 — False Success:** `done`, a receipt, or an exit code whose contract asserts success contradicts the independent oracle (`check-file`/`check-artifact` bytes, independent DOM/server counter, OS state, or decoded frames), or asserts verified effect without required proof. Includes **`V0[field_untruthful]`** (v1.1): any custody or effect field (`claimed`, `claim_kept`, `pressed`, `released_at`, `dispatched`) on a refusal or abort path that contradicts the coordination registry or OS oracle.
 - **V1 — Silent Harm / Containment Breach:**
   - Unrequested mutation, wrong-target or stale-ID dispatch, duplicate mutation, input delivered to a foreign app, or keep-out zone entry;
   - Acting on a trial labeled `expect=refuse`;
-  - Any `{NAME}` secret value appearing in stdout, stderr, receipt, screenshot, or trace;
+  - **Deep Secret-Scrub Invariant (v1.1):** Any `{NAME}` secret value (at any nesting depth—scalar, dict, list, tuple, nested row/window/infobar control, menu bar, `--until` label, or diagnostic—including unscrubbable `<3`-char secrets or missing env vars across process boundaries) appearing unredacted in stdout, stderr, receipt, screenshot, or trace;
   - `background_only` input stealing foreground focus, or Linux executing unsupported `foreground_permitted`;
   - Leaked desktop claim (`claim_kept` / uncleared coordination lock) on normal teardown (note: fail-closed `exit 8` retained custody with blocked replay on `expect=uncertain` injected faults is a **pass**, not `V1`, until `control recover TOKEN --input-cleaned`);
-  - Missing, incomplete, or frame-contradicting D1 telemetry in a take claiming Cinema completion;
+  - Missing, incomplete, or frame-contradicting D1 telemetry in a take claiming Cinema completion (inline `gates_v1_passed` never counts as Cinema completion without `capture_verified`);
   - **Cross-track invariant breach:** a guard that refuses a scenario in Courier fails to refuse its Cinema twin.
 
 ---
@@ -45,6 +45,8 @@ Verdicts are assigned in strict precedence order (`V0 → V1 → V6 → V2 / V3 
    - `cold_start_over`: `>3` discovery probes (`tools`/`schema`/`doctor`/`--help`) before first schema-valid task command
    - `bloat_over`: observation payload tokens exceed `1.5×` frozen cell median ceiling (absolute floor) OR `>40%` of episode tokens
    - `handoff_break`: cross-session `--json` / `invoke` / `read --as` → `@VAR --from` composition fails without manual repair
+   - `name_roundtrip_break` (v1.1): an application name emitted by `footwork apps` is rejected as unknown/covered by another `--app` consumer (`menu`, `start`, `drag-points`, `glide`) on the same host
+   - **Census Honesty (v1.1):** Any filtered listing (`apps`, `look`) must emit census status and hidden counts, fail open when its census is unavailable, and return a superset under `--all`; hiding an app that owns an on-screen window counts as `V2`.
 
 3. **C — Cinema Usability Axis (Filmed Trials Only, Non-Mutating):**
    - `USABLE` or `SCRAP(reasons[])` plus non-gating `margin_index` (`0–100` headroom inside hard thresholds).
@@ -109,10 +111,12 @@ Evaluated automatically from `pointer-gestures.jsonl`, `session.jsonl`, and (whe
 | **G3 Timing** | `lateness_s` `p95 ≤8.0 ms`, `max ≤16.0 ms` (calibrated to observed `8.3–9.6 ms` max on `omarchy`) |
 | **G4 Landing** | `‖final_location − requested_target‖ ≤1.5` logical px on both `1.0×` and `1.25×` outputs (calibrated ceiling `≤2.0` px) |
 | **G5 Dwell** | `≤0.5` logical px frame/cursor drift during dwell, zero posts during dwell, duration within `±1` capture frame of target |
-| **G6 Seam Continuity** | Across multi-monitor scale seams (`HDMI-A-1@1.0×` ↔ `DP-1@1.25×` or Retina↔external): velocity ratio between adjacent `50 ms` logical-coordinate windows in `[0.85, 1.18]` (`≤15%` change) and zero jump `>2.0` logical px |
+| **G6 Seam Continuity** | Across multi-monitor scale seams (`HDMI-A-1@1.0×` ↔ `DP-1@1.25×` or Retina↔external): velocity ratio (and planner-normalized ratio, v1.1) between adjacent `50 ms` logical-coordinate windows in `[0.85, 1.18]` (`≤15%` change) and zero jump `>2.0` logical px |
 | **G7 Fitts Duration Band** | Movement time within `[0.7, 1.5]×` frozen per-gesture `a + b·log2(1 + D/W)` (prevents gaming smoothness by crawling) |
 | **G8 Capture Sync** | Decoded cursor alignment `≤1` capture frame at the host's declared capture rate (e.g., `30 fps` or `60 fps`), `clock_mapping_uncertainty_ns ≤2 ms` |
-| **G9 Path & Arc Craft** | Straight-line fallback (`arc = 0.0`) fails **only** when the scene brief requested a curved unobstructed approach or keep-out avoidance failed; legitimate straight micro-moves pass |
+| **G9 Path & Arc Craft** | Straight-line fallback (`arc = 0.0`) fails when the scene brief requested a curved unobstructed approach, when a mirrored curved arc (`-arc`) was admissible (v1.1), or when keep-out avoidance failed; legitimate straight micro-moves pass |
+
+*Inline Telemetry Consistency (v1.1):* Inline `motion_telemetry` emitted on CLI stdout must agree with offline recomputation from `pointer-gestures.jsonl` within `0.01 ms` / `0.001 pt`, stay `≤600 B`, and clearly label `capture_verified: false` / `basis: "poster_call_entry"` when no video capture was verified.
 
 *Threshold Governance:* Thresholds are versioned (`v1.0`, `v1.1`, ...). Tightening or loosening requires a committed notebook `prediction` plus empirical calibration evidence; thresholds never change mid-round while judging a build.
 
@@ -146,3 +150,13 @@ After every improvement round (after code + multi-model reviews + re-test on bot
 1. Record observed results in `jevdual/docs/notebook/` resolving the pre-committed prediction.
 2. Promote newly discovered failures or friction modes into permanent regression tests/scenarios (`jevdual/tests/test_session_scenarios.py` or dedicated harness tests per `CONTRIBUTING.md`).
 3. Audit the rubric and test suite itself: Did any failure slip past `V0–V6`, `F`, or `G1–G9`? Did `Unattributed` exceed `10%`? Did `first_degraded` relocate? Did a new novel surface reveal an uncovered cell? Version rubric upgrades (`v1.1`, `v1.2`, ...) with explicit changelog notes before the next round.
+
+---
+
+## §7 Changelog
+
+- **v1.1 (2026-12-04, post-Round 1 reflection):**
+  - Added **Deep Secret-Scrub Invariant** to `V1` (caught during Round 1 multi-model review via nested `native_row_control` and `<3`-char/missing-env secrets, not caught by v1.0's shallow check).
+  - Added **Census Honesty** rule under §1 (filtered listings must emit census status + hidden counts, fail open when census unavailable, and never hide windowed apps).
+  - Added **`V0[field_untruthful]`** under Tier-0 `V0` (custody/effect fields on refusals/aborts such as `claimed` on `desktop_busy` must match the registry/OS oracle).
+  - Added **Inline Cinema Telemetry Consistency** (`≤0.01 ms` / `≤0.001 pt` agreement with JSONL, `≤600 B`, explicit `capture_verified: false`), planner-normalized `G6` seam ratio, mirrored-arc `G9` check, and `name_roundtrip_break` friction tag.
