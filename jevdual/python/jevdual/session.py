@@ -230,7 +230,13 @@ async def run_command(args: Any) -> int:
             window = ""
             if raw.get("mode") == "browser" and args.cmd != "start" and raw.get("pid") and raw.get("window_id"):
                 window = f"{raw['pid']}/{raw['window_id']}"
-            resources = [app_resource(app, window=window)]
+            if sys.platform == "linux" and not window and app:
+                from jevdual.linux_guards import linux_desktop_aliases
+
+                alias_names = (app, *linux_desktop_aliases(app))
+                resources = sorted({app_resource(n) for n in alias_names if n and n.strip()})
+            else:
+                resources = [app_resource(app, window=window)]
             posture = getattr(args, "mode", None) or raw.get("posture", "background_only")
             mutating = args.cmd in {"start", "do", "park", "point"} or (args.cmd == "s1" and args.act)
             if mutating and args.cmd != "start" and raw.get("mode") == "browser" and not raw.get("browser_target"):
@@ -844,6 +850,13 @@ def _scrub_text(state: SessionState, text: str) -> str:
     for v in vals:
         text = text.replace(v, "{secret}")
     return text
+
+
+def _scrub_or_withhold(state: SessionState, text: str) -> str:
+    """Withhold ``text`` if any session secret cannot be scrubbed; otherwise scrub secret values."""
+    if _unscrubbable_secret_names(state):
+        return "{secret_withheld}"
+    return _scrub_text(state, text)
 
 
 def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
@@ -1638,44 +1651,50 @@ async def cmd_point(args: Any) -> int:
     try:
         hits = await asyncio.to_thread(ax.labelled, ax.window_element(state.pid, state.window_id), args.label)
     except ax.AXError as exc:
-        print(f"point refused: {exc}", file=sys.stderr)
+        safe_exc = _scrub_or_withhold(state, str(exc))
+        print(f"point refused: {safe_exc}", file=sys.stderr)
         if fmt == "json":
-            print(json.dumps({"outcome": "refused", "code": "ax_error", "reason": str(exc)}, sort_keys=True))
+            print(json.dumps({"outcome": "refused", "code": "ax_error", "reason": safe_exc}, sort_keys=True))
         return 4
     exact = [h for h in hits if h[1].casefold() == args.label.casefold()]
     hits = exact or hits
     names = sorted({h[1] for h in hits})
     if len(names) != 1:
-        why = "no element" if not names else f"{len(names)} elements ({', '.join(repr(n[:40]) for n in names[:4])})"
-        print(f"point refused: {why} named {args.label!r}", file=sys.stderr)
+        safe_names = [_scrub_or_withhold(state, n) for n in names[:4]]
+        safe_arg = _scrub_or_withhold(state, args.label)
+        why = "no element" if not names else f"{len(names)} elements ({', '.join(repr(n[:40]) for n in safe_names)})"
+        safe_reason = f"{why} named {safe_arg!r}"
+        print(f"point refused: {safe_reason}", file=sys.stderr)
         if fmt == "json":
             print(
                 json.dumps(
                     {
                         "outcome": "refused",
                         "code": "target_not_found" if not names else "target_ambiguous",
-                        "reason": _scrub_text(state, f"{why} named {args.label!r}"),
+                        "reason": safe_reason,
                     },
                     sort_keys=True,
                 )
             )
         return 4
     role, name, frame = hits[0]
+    safe_name = _scrub_or_withhold(state, name)
     try:
-        record = await filmed.approach((frame.x, frame.y, frame.w, frame.h), name)
+        record = await filmed.approach((frame.x, frame.y, frame.w, frame.h), safe_name)
     except FilmedRefusal as refusal:
+        safe_reason = _scrub_or_withhold(state, refusal.reason)
         state.filmed = filmed.to_record()
-        state.log({"kind": "point", "label": _scrub_text(state, name), "refused": refusal.code, "reason": _scrub_text(state, refusal.reason)})
+        state.log({"kind": "point", "label": safe_name, "refused": refusal.code, "reason": safe_reason})
         state.save()
-        print(f"point refused: {refusal.code}: {refusal.reason}", file=sys.stderr)
+        print(f"point refused: {refusal.code}: {safe_reason}", file=sys.stderr)
         if fmt == "json":
             print(
                 json.dumps(
                     {
                         "outcome": "refused",
                         "code": refusal.code,
-                        "reason": _scrub_text(state, refusal.reason),
-                        "label": _scrub_text(state, name),
+                        "reason": safe_reason,
+                        "label": safe_name,
                     },
                     sort_keys=True,
                 )
@@ -1689,7 +1708,7 @@ async def cmd_point(args: Any) -> int:
             "outcome": record.get("outcome", "arrived"),
             "kind": "point",
             "role": role,
-            "label": _scrub_text(state, name),
+            "label": safe_name,
             "from": list(record["from"]) if "from" in record else None,
             "to": list(record["to"]) if "to" in record else None,
             "samples": record.get("samples", 0),
@@ -1698,7 +1717,7 @@ async def cmd_point(args: Any) -> int:
             payload["motion_telemetry"] = record["motion_telemetry"]
         print(json.dumps(payload, sort_keys=True))
     else:
-        print(f"pointing at {role} {name[:60]!r} ({record.get('samples', 0)} samples)")
+        print(f"pointing at {role} {safe_name[:60]!r} ({record.get('samples', 0)} samples)")
     return 0
 
 
@@ -1756,14 +1775,15 @@ async def cmd_park(args: Any) -> int:
     try:
         record = filmed.place(point) if getattr(args, "place", False) else await filmed.park(point)
     except FilmedRefusal as refusal:
+        safe_reason = _scrub_or_withhold(state, refusal.reason)
         state.filmed = filmed.to_record()
-        state.log({"kind": "park", "refused": refusal.code, "reason": refusal.reason})
+        state.log({"kind": "park", "refused": refusal.code, "reason": safe_reason})
         state.save()
-        print(f"park refused: {refusal.code}: {refusal.reason}", file=sys.stderr)
+        print(f"park refused: {refusal.code}: {safe_reason}", file=sys.stderr)
         if fmt == "json":
             print(
                 json.dumps(
-                    {"outcome": "refused", "code": refusal.code, "reason": refusal.reason},
+                    {"outcome": "refused", "code": refusal.code, "reason": safe_reason},
                     sort_keys=True,
                 )
             )

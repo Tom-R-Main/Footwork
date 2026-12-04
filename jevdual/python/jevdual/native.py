@@ -3907,18 +3907,27 @@ async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -
         # the Driver lists installed apps too, with pid 0: say so instead of a window-discovery error
         raise LookupError(f"{app_name!r} is installed but not running; open it first")
     saw_any_window = False
+    titled_candidates: list[tuple[int, Any]] = []
+    untitled_candidates: list[tuple[int, Any]] = []
     for pid in running_pids:
         wins = await driver.list_windows(list_windows_input(pid=pid, on_screen_only=True))
         if wins.windows:
             saw_any_window = True
-        titled = [w for w in wins.windows if w.title]
-        if title_contains:
-            titled = [w for w in titled if title_contains.casefold() in w.title.casefold()]
-        elif not titled:
-            titled = list(wins.windows)
-        if titled:
-            w = max(titled, key=lambda w: w.bounds.width * w.bounds.height)
-            return pid, w.window_id, w.title
+        for w in wins.windows:
+            if title_contains:
+                if w.title and title_contains.casefold() in w.title.casefold():
+                    titled_candidates.append((pid, w))
+            elif w.title:
+                titled_candidates.append((pid, w))
+            else:
+                untitled_candidates.append((pid, w))
+    chosen_pool = titled_candidates or ([] if title_contains else untitled_candidates)
+    if chosen_pool:
+        pid, w = max(
+            chosen_pool,
+            key=lambda pw: (pw[1].bounds.width * pw[1].bounds.height, pw[0], pw[1].window_id),
+        )
+        return pid, w.window_id, w.title
     if not saw_any_window:
         for pid in running_pids:
             if _has_native_wayland_hyprland_window(pid):

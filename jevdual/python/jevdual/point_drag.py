@@ -554,10 +554,9 @@ async def cmd_drag_points(args: Any) -> int:
                         return False, None, type(exc).__name__
 
                 def pointer() -> list[float] | None:
-                    try:
-                        return list(poster.location())
-                    except Exception:  # noqa: BLE001 - the report goes out without it
-                        return None
+                    trace.measure_final(poster)
+                    loc = trace.record.get("final_location")
+                    return list(loc) if isinstance(loc, (list, tuple)) else None
 
                 up, after_ms, unread = read()
                 if not releases() or not up:

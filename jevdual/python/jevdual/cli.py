@@ -289,7 +289,7 @@ def _hyprland_window_rows(pid: int) -> list[dict[str, Any]] | None:
                 "title": item.get("title"),
                 "xwayland": xwayland,
                 "bounds": bounds,
-                "bindable": xwayland is True,
+                "bindable": False,
             }
         )
     return out
@@ -371,8 +371,8 @@ async def cmd_windows(args: argparse.Namespace) -> int:
                     payload["source"] = "hyprland.ipc"
                     payload["association_verified"] = False
                     payload["hint"] = (
-                        "Hyprland IPC inventory; native Wayland windows (xwayland: false) have "
-                        "bindable: false for X11/AT-SPI binding"
+                        "Hyprland IPC inventory only (window_id is a compositor ID, not a verified "
+                        "X11/CUA handle; bindable is false)"
                     )
     if failure:
         payload["error"] = failure

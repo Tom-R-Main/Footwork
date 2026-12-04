@@ -791,6 +791,8 @@ def _known_cmd_hint(args: list[str]) -> str:
 
 _UNKNOWN_SUBCMD_RE = re.compile(r": error: argument (?:cmd|command|llm_cmd|\{[^}]*\}): invalid choice:", re.DOTALL)
 _STOPPED_LINE_RE = re.compile(r"^stopped:\s+([A-Za-z0-9_-]+):")
+_NOT_STARTING_CODE_RE = re.compile(r"^not starting:\s+([a-z][a-z0-9_]+):")
+_STRUCTURED_CODE_RE = re.compile(r"^[a-z][a-z0-9_:-]{1,63}$")
 _CONFIG_MISSING_RE = re.compile(r"(?:is not set|names no secret)")
 
 
@@ -831,10 +833,28 @@ def _classify_error(
                 elif reason == "window_native_wayland":
                     hint = "relaunch the app with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb"
                 elif reason == "browser_window_native_wayland":
-                    hint = "set FOOTWORK_CHROME_OZONE=x11 and run `footwork browser restart`"
+                    hint = (
+                        "stop any running Footwork Chrome, ensure an X11/XWayland socket is reachable, "
+                        "and re-run with FOOTWORK_CHROME_OZONE=x11"
+                    )
                 else:
                     hint = _known_cmd_hint(args)
                 return {"code": reason, "hint": hint}
+    if code == 2:
+        for line in reversed(stderr.splitlines()):
+            match = _NOT_STARTING_CODE_RE.match(line.strip())
+            if match:
+                reason = match.group(1)
+                if reason == "window_native_wayland":
+                    return {"code": reason, "hint": "relaunch the app with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb"}
+                if reason == "browser_window_native_wayland":
+                    return {
+                        "code": reason,
+                        "hint": (
+                            "stop any running Footwork Chrome, ensure an X11/XWayland socket is reachable, "
+                            "and re-run with FOOTWORK_CHROME_OZONE=x11"
+                        ),
+                    }
     return None
 
 
@@ -877,7 +897,7 @@ def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
         error_obj = _classify_error(code, stderr, caught, args)
         if error_obj is None and code != 0 and isinstance(data, dict):
             code_val = data.get("code") if isinstance(data.get("code"), str) else data.get("error")
-            if isinstance(code_val, str) and code_val:
+            if isinstance(code_val, str) and _STRUCTURED_CODE_RE.fullmatch(code_val):
                 hint_val = data.get("hint") if isinstance(data.get("hint"), str) and data.get("hint") else _known_cmd_hint(args)
                 error_obj = {"code": _redact_arguments(code_val, args), "hint": hint_val}
         if error_obj is not None and "hint" in error_obj:

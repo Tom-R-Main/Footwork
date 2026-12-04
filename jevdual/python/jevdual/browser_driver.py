@@ -149,7 +149,10 @@ class NativeWaylandBrowserWindow(RuntimeError):
     """Raised when Footwork's Chrome mapped a native Wayland window that CUA X11 cannot bind."""
 
     code = "browser_window_native_wayland"
-    hint = "set FOOTWORK_CHROME_OZONE=x11 and run `footwork browser restart`"
+    hint = (
+        "stop any running Footwork Chrome, ensure an X11/XWayland display socket is reachable, "
+        "and re-run with FOOTWORK_CHROME_OZONE=x11"
+    )
 
 
 def _ozone_x11_enabled() -> bool:
@@ -1107,22 +1110,25 @@ async def bind_footwork_chrome(
         # (BH4). An existing browser without a window is recovered at once.
         recover_after = time.monotonic() + (RECOVERY_GRACE_S if launch is not None else 0.0)
         while True:
+            if launch is not None and launch.poll() is not None:
+                raise RuntimeError(f"owned Chrome exited (rc={launch.returncode}) before window binding")
             if not identity():
                 raise RuntimeError('owned Chrome identity changed during window binding')
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise RuntimeError("footwork's Chrome has no on-screen window after bounded recovery")
-            wins = await asyncio.wait_for(driver.list_windows(list_windows_input(pid=pid, on_screen_only=True)),
-                                          timeout=remaining)
+            wins = await asyncio.wait_for(
+                driver.list_windows(list_windows_input(pid=pid, on_screen_only=True)),
+                timeout=min(remaining, 3.0),
+            )
             if wins.windows:
                 if any(w.pid != pid for w in wins.windows):
                     raise RuntimeError('window discovery returned an unrelated browser process')
                 break
-            if _hyprland_native_wayland_chrome(pid):
+            if await asyncio.to_thread(_hyprland_native_wayland_chrome, pid):
                 raise NativeWaylandBrowserWindow(
-                    "browser_window_native_wayland: footwork's Chrome opened a native Wayland window "
-                    "that X11 window binding cannot attach; set FOOTWORK_CHROME_OZONE=x11 and run "
-                    "`footwork browser restart`"
+                    f"browser_window_native_wayland: footwork's Chrome opened a native Wayland window "
+                    f"that X11 window binding cannot attach; {NativeWaylandBrowserWindow.hint}"
                 )
             if helper is None and time.monotonic() < recover_after:
                 await asyncio.sleep(.1)

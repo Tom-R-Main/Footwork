@@ -222,10 +222,17 @@ def _normalize_planned_points(planned: Sequence[Any] | None) -> list[tuple[int, 
 def _seam_metrics(
     pts: Sequence[tuple[int, float, float]], displays: Sequence[dict[str, Any]] | None
 ) -> tuple[bool, float | None, float | None]:
-    """Detect display-seam crossings and compute worst extrapolated jump (pt) and 50 ms velocity ratio."""
+    """Detect display-seam crossings and compute worst extrapolated jump (pt) and 50 ms velocity ratio.
+
+    Returns raw (unrounded) floats so gate comparisons never suffer rounding slack.
+    Requires >= 40 ms of real motion coverage on BOTH sides of a crossing before reporting a 50 ms
+    velocity ratio; when a crossing occurs on the very first segment (``i == 0``), ``seam_jump_pt``
+    is ``None`` (unmeasurable) rather than ``0.0``.
+    """
     if not displays or len(pts) < 2:
         return False, None, None
     window_ns = 50_000_000
+    min_window_ns = 40_000_000
     crossed = False
     max_jump: float | None = None
     worst_ratio: float | None = None
@@ -239,6 +246,7 @@ def _seam_metrics(
             continue
         crossed = True
         step_ab = math.dist((ax, ay), (bx, by))
+        jump: float | None = None
         if i >= 1:
             t_prev, px, py = pts[i - 1]
             dt_prev = t_a - t_prev
@@ -250,9 +258,8 @@ def _seam_metrics(
                 jump = math.dist((bx, by), (ex, ey))
             else:
                 jump = abs(step_ab - math.dist((px, py), (ax, ay)))
-        else:
-            jump = 0.0
-        max_jump = jump if max_jump is None else max(max_jump, jump)
+        if jump is not None:
+            max_jump = jump if max_jump is None else max(max_jump, jump)
 
         dist_before = 0.0
         dt_before = 0
@@ -280,7 +287,7 @@ def _seam_metrics(
             if t1 >= t_b + window_ns:
                 break
 
-        if dt_before > 0 and dt_after > 0:
+        if dt_before >= min_window_ns and dt_after >= min_window_ns:
             v_before = dist_before / (dt_before / 1e9)
             v_after = dist_after / (dt_after / 1e9)
             if v_before > 0 and v_after > 0:
@@ -289,11 +296,7 @@ def _seam_metrics(
                 if dev > worst_dev:
                     worst_dev = dev
                     worst_ratio = ratio
-    return (
-        crossed,
-        round(max_jump, 3) if max_jump is not None else None,
-        round(worst_ratio, 4) if worst_ratio is not None else None,
-    )
+    return crossed, max_jump, worst_ratio
 
 
 def motion_telemetry(
@@ -312,49 +315,54 @@ def motion_telemetry(
     """Compute compact (<=600 B) Cinema smoothness telemetry from motion posts alone.
 
     Only G1, G2, G3, G4, and G6 can be assessed at the poster boundary; G5, G7, G8, and G9 are
-    never claimed here, and ``capture_verified`` is always ``False``.
+    never claimed here, and ``capture_verified`` is always ``False``. All gate comparisons use raw
+    unrounded values; rounding is applied only for serialized output.
     """
     motion = _normalize_motion_points(posts)
     samples = len(motion)
     duration_s = round((motion[-1][0] - motion[0][0]) / 1e9, 4) if samples >= 2 else 0.0
     gaps_ms = [(b[0] - a[0]) / 1e6 for a, b in itertools.pairwise(motion)]
-    p99_gap_ms = round(_nearest_rank_percentile(gaps_ms, 0.99), 2) if gaps_ms else None
-    max_gap_ms = round(max(gaps_ms), 2) if gaps_ms else None
+    raw_p99_gap = _nearest_rank_percentile(gaps_ms, 0.99) if gaps_ms else None
+    raw_max_gap = max(gaps_ms) if gaps_ms else None
 
     lat_ms = [float(v) * 1000.0 for v in lateness_s] if lateness_s else []
-    lateness_p95_ms = round(_nearest_rank_percentile(lat_ms, 0.95), 2) if lat_ms else None
-    lateness_max_ms = round(max(lat_ms), 2) if lat_ms else None
+    raw_lat_p95 = _nearest_rank_percentile(lat_ms, 0.95) if lat_ms else None
+    raw_lat_max = max(lat_ms) if lat_ms else None
 
-    landing_err_pt: float | None = None
+    raw_landing: float | None = None
     if target is not None and final is not None:
-        landing_err_pt = round(
-            math.dist((float(target[0]), float(target[1])), (float(final[0]), float(final[1]))), 3
-        )
+        raw_landing = math.dist((float(target[0]), float(target[1])), (float(final[0]), float(final[1])))
 
-    seam_crossed, seam_jump_pt, seam_vel_ratio_50ms = _seam_metrics(motion, displays)
+    seam_crossed, raw_seam_jump, raw_seam_ratio = _seam_metrics(motion, displays)
     planned_pts = _normalize_planned_points(planned)
-    _p_crossed, _p_jump, seam_vel_ratio_planned = _seam_metrics(planned_pts, displays) if seam_crossed else (False, None, None)
+    _p_crossed, _p_jump, raw_planned_ratio = (
+        _seam_metrics(planned_pts, displays) if seam_crossed else (False, None, None)
+    )
 
-    g1: bool | None = (
-        None
-        if outcome_ok is None
-        else bool(outcome_ok and samples > 0 and completeness == "complete" and geometry_complete is True and post_errors == 0)
-    )
-    g2: bool | None = None if p99_gap_ms is None or max_gap_ms is None else (p99_gap_ms <= 16.7 and max_gap_ms <= 33.0)
-    g3: bool | None = (
-        None
-        if lateness_p95_ms is None or lateness_max_ms is None
-        else (lateness_p95_ms <= 8.0 and lateness_max_ms <= 16.0)
-    )
-    g4: bool | None = None if landing_err_pt is None else (landing_err_pt <= 1.5)
-    g6: bool | None = None
-    if seam_crossed and seam_vel_ratio_50ms is not None:
-        norm_ratio = (
-            seam_vel_ratio_50ms / seam_vel_ratio_planned
-            if seam_vel_ratio_planned is not None and seam_vel_ratio_planned > 0
-            else seam_vel_ratio_50ms
+    if outcome_ok is None:
+        g1: bool | None = None
+    elif samples == 0 and outcome_ok and completeness == "complete" and geometry_complete is True and post_errors == 0:
+        # Zero-motion arrival (pointer already at waypoint): no motion stream to evaluate for G1.
+        g1 = None
+    else:
+        g1 = bool(
+            outcome_ok and samples > 0 and completeness == "complete" and geometry_complete is True and post_errors == 0
         )
-        g6 = (0.85 <= norm_ratio <= 1.18) and (seam_jump_pt is None or seam_jump_pt <= 2.0)
+    g2: bool | None = (
+        None if raw_p99_gap is None or raw_max_gap is None else (raw_p99_gap <= 16.7 and raw_max_gap <= 33.0)
+    )
+    g3: bool | None = (
+        None if raw_lat_p95 is None or raw_lat_max is None else (raw_lat_p95 <= 8.0 and raw_lat_max <= 16.0)
+    )
+    g4: bool | None = None if raw_landing is None else (raw_landing <= 1.5)
+    g6: bool | None = None
+    if seam_crossed and raw_seam_ratio is not None and raw_seam_jump is not None:
+        norm_ratio = (
+            raw_seam_ratio / raw_planned_ratio
+            if raw_planned_ratio is not None and raw_planned_ratio > 0
+            else raw_seam_ratio
+        )
+        g6 = (0.85 <= norm_ratio <= 1.18) and (raw_seam_jump <= 2.0)
 
     gates_v1: dict[str, bool | None] = {"G1": g1, "G2": g2, "G3": g3, "G4": g4, "G6": g6}
     gates_assessed = [k for k, v in gates_v1.items() if v is not None]
@@ -362,15 +370,15 @@ def motion_telemetry(
     return {
         "samples": samples,
         "duration_s": duration_s,
-        "p99_gap_ms": p99_gap_ms,
-        "max_gap_ms": max_gap_ms,
-        "lateness_p95_ms": lateness_p95_ms,
-        "lateness_max_ms": lateness_max_ms,
-        "landing_err_pt": landing_err_pt,
+        "p99_gap_ms": round(raw_p99_gap, 2) if raw_p99_gap is not None else None,
+        "max_gap_ms": round(raw_max_gap, 2) if raw_max_gap is not None else None,
+        "lateness_p95_ms": round(raw_lat_p95, 2) if raw_lat_p95 is not None else None,
+        "lateness_max_ms": round(raw_lat_max, 2) if raw_lat_max is not None else None,
+        "landing_err_pt": round(raw_landing, 3) if raw_landing is not None else None,
         "seam_crossed": seam_crossed,
-        "seam_jump_pt": seam_jump_pt,
-        "seam_vel_ratio_50ms": seam_vel_ratio_50ms,
-        "seam_vel_ratio_planned": seam_vel_ratio_planned,
+        "seam_jump_pt": round(raw_seam_jump, 3) if raw_seam_jump is not None else None,
+        "seam_vel_ratio_50ms": round(raw_seam_ratio, 4) if raw_seam_ratio is not None else None,
+        "seam_vel_ratio_planned": round(raw_planned_ratio, 4) if raw_planned_ratio is not None else None,
         "gates_v1": gates_v1,
         "gates_assessed": gates_assessed,
         "gates_v1_passed": gates_v1_passed,
@@ -382,8 +390,19 @@ def motion_telemetry(
 def aggregate_motion_telemetry(legs: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Summarize per-leg ``motion_telemetry`` dicts into a compact aggregate."""
     valid = [leg for leg in legs if isinstance(leg, dict) and "error" not in leg]
+    telemetry_errors = len(legs) - len(valid)
     if not valid:
-        return {"legs": len(legs), "samples": 0, "duration_s": 0.0, "capture_verified": False, "basis": "poster_call_entry"}
+        out: dict[str, Any] = {
+            "legs": len(legs),
+            "samples": 0,
+            "duration_s": 0.0,
+            "gates_v1_passed": None,
+            "capture_verified": False,
+            "basis": "poster_call_entry",
+        }
+        if telemetry_errors:
+            out["telemetry_errors"] = telemetry_errors
+        return out
     samples = sum(int(leg.get("samples", 0)) for leg in valid)
     duration_s = round(sum(float(leg.get("duration_s", 0.0)) for leg in valid), 4)
     p99s = [float(leg["p99_gap_ms"]) for leg in valid if leg.get("p99_gap_ms") is not None]
@@ -398,7 +417,12 @@ def aggregate_motion_telemetry(legs: Sequence[dict[str, Any]]) -> dict[str, Any]
         vals = [leg.get("gates_v1", {}).get(gate) for leg in valid if leg.get("gates_v1", {}).get(gate) is not None]
         gates_v1[gate] = all(vals) if vals else None
     gates_assessed = [k for k, v in gates_v1.items() if v is not None]
-    return {
+    gates_passed = (
+        None
+        if telemetry_errors > 0 or not gates_assessed
+        else all(gates_v1[k] is True for k in gates_assessed)
+    )
+    out = {
         "legs": len(legs),
         "samples": samples,
         "duration_s": duration_s,
@@ -411,7 +435,10 @@ def aggregate_motion_telemetry(legs: Sequence[dict[str, Any]]) -> dict[str, Any]
         "seam_jump_pt": round(max(jumps), 3) if jumps else None,
         "gates_v1": gates_v1,
         "gates_assessed": gates_assessed,
-        "gates_v1_passed": all(gates_v1[k] is True for k in gates_assessed) if gates_assessed else None,
+        "gates_v1_passed": gates_passed,
         "capture_verified": False,
         "basis": "poster_call_entry",
     }
+    if telemetry_errors:
+        out["telemetry_errors"] = telemetry_errors
+    return out

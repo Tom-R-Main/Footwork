@@ -302,14 +302,15 @@ class Filmed:
 
         trace = GestureTrace(self, "place", "setup", here, target) if self.trace_path else None
         outcome = "exception"
+        finished_trace = None
         try:
             (trace.poster(poster) if trace else poster).move(*target)
             outcome = "arrived"
         finally:
             if trace is not None:
-                trace.finish(poster, outcome)
+                finished_trace = trace.finish(poster, outcome)
         self.last_pointer = target
-        record = {
+        record: dict[str, Any] = {
             "kind": "place",
             "label": "setup",
             "from": here,
@@ -317,6 +318,24 @@ class Filmed:
             "samples": 1,
             "outcome": "arrived",
         }
+        if trace is not None and finished_trace is not None:
+            try:
+                from jevdual.pointer_trace import motion_telemetry
+
+                record["motion_telemetry"] = motion_telemetry(
+                    trace.posts,
+                    lateness_s=[],
+                    target=target,
+                    final=finished_trace.get("final_location"),
+                    displays=finished_trace.get("displays"),
+                    planned=None,
+                    completeness=finished_trace.get("completeness"),
+                    geometry_complete=finished_trace.get("geometry_complete"),
+                    post_errors=len(trace.errors),
+                    outcome_ok=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - telemetry must not alter outcome
+                record["motion_telemetry"] = {"error": type(exc).__name__}
         self.gestures.append(record)
         return record
 

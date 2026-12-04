@@ -12,6 +12,7 @@ import functools
 import json
 import os
 import re
+import stat
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -119,16 +120,35 @@ def _default_desktop_dirs() -> tuple[str, ...]:
 
 
 def _parse_desktop_entry(path: Path) -> tuple[str, str] | None:
-    """Return ``(Name, StartupWMClass)`` from ``[Desktop Entry]`` for non-hidden ``Type=Application``."""
+    """Return ``(Name, StartupWMClass)`` from ``[Desktop Entry]`` for non-hidden ``Type=Application``.
+
+    Opens with ``O_NONBLOCK`` and requires ``S_ISREG`` via ``fstat`` so FIFOs and device files
+    never block or exhaust memory.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     try:
-        st = path.stat()
-        if st.st_size > _DESKTOP_MAX_BYTES:
-            return None
-        raw = path.read_bytes()
+        fd = os.open(path, flags)
     except OSError:
         return None
-    if len(raw) > _DESKTOP_MAX_BYTES:
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > _DESKTOP_MAX_BYTES:
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while total <= _DESKTOP_MAX_BYTES:
+            chunk = os.read(fd, min(8192, _DESKTOP_MAX_BYTES + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > _DESKTOP_MAX_BYTES:
+            return None
+        raw = b"".join(chunks)
+    except OSError:
         return None
+    finally:
+        os.close(fd)
     text = raw.decode("utf-8", errors="replace")
     in_entry = False
     entry_type = ""
@@ -164,67 +184,84 @@ def _parse_desktop_entry(path: Path) -> tuple[str, str] | None:
 
 @functools.lru_cache(maxsize=16)
 def _scan_desktop_index(dir_strs: tuple[str, ...]) -> dict[str, frozenset[str]]:
-    """Build casefolded ``Name`` -> fail-closed alias set ``{desktop-id stem, StartupWMClass}``."""
-    # Higher-precedence XDG dir overrides same desktop-id stem; multiple distinct stems sharing one Name fail closed.
-    stems_seen: dict[str, tuple[str, str, str] | None] = {}  # stem_cf -> (stem, name_cf, wm_class) or None (shadowed)
+    """Build symmetric, fail-closed alias equivalence groups from XDG ``.desktop`` files.
+
+    Higher-precedence XDG directories shadow the same desktop-id stem. Any token (``Name``,
+    desktop-id stem, or ``StartupWMClass``) claimed by more than one distinct desktop-id stem is
+    stripped globally so colliding display names or ``StartupWMClass`` values fail closed.
+    """
+    stems_seen: dict[str, tuple[str, str, str] | None] = {}  # stem_cf -> (stem, name, wm_class) or None (shadowed)
     visited = 0
     for d_str in dir_strs:
         root = Path(d_str)
         if not root.is_dir():
             continue
-        try:
-            paths = sorted(root.rglob("*.desktop"))
-        except OSError:
-            continue
-        for path in paths:
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames.sort()
+            filenames.sort()
+            for fname in filenames:
+                if not fname.endswith(".desktop"):
+                    continue
+                if visited >= _DESKTOP_MAX_FILES:
+                    break
+                visited += 1
+                path = Path(dirpath) / fname
+                try:
+                    rel = path.relative_to(root)
+                except ValueError:
+                    continue
+                stem = rel.as_posix().removesuffix(".desktop").replace("/", "-")
+                if not stem:
+                    continue
+                stem_cf = stem.casefold()
+                if stem_cf in stems_seen:
+                    continue  # higher-precedence XDG directory already defined or masked this desktop ID
+                parsed = _parse_desktop_entry(path)
+                if parsed is None:
+                    stems_seen[stem_cf] = None
+                    continue
+                name, wm_class = parsed
+                stems_seen[stem_cf] = (stem, name.strip(), wm_class.strip())
             if visited >= _DESKTOP_MAX_FILES:
                 break
-            visited += 1
-            try:
-                rel = path.relative_to(root)
-            except ValueError:
-                continue
-            stem = rel.as_posix().removesuffix(".desktop").replace("/", "-")
-            if not stem:
-                continue
-            stem_cf = stem.casefold()
-            if stem_cf in stems_seen:
-                continue  # higher-precedence XDG directory already defined or masked this desktop ID
-            parsed = _parse_desktop_entry(path)
-            if parsed is None:
-                stems_seen[stem_cf] = None
-                continue
-            name, wm_class = parsed
-            stems_seen[stem_cf] = (stem, name.strip().casefold(), wm_class.strip())
         if visited >= _DESKTOP_MAX_FILES:
             break
 
-    by_name: dict[str, dict[str, set[str]]] = {}
+    # Count distinct desktop-id stems owning each casefolded token across Name, stem, and StartupWMClass.
+    token_owners: dict[str, set[str]] = {}
+    stem_tokens: dict[str, list[str]] = {}
     for stem_cf, entry in stems_seen.items():
         if entry is None:
             continue
-        stem, name_cf, wm_class = entry
-        if not name_cf:
-            continue
-        aliases = {stem}
-        if wm_class:
-            aliases.add(wm_class)
-        by_name.setdefault(name_cf, {})[stem_cf] = aliases
+        stem, name, wm_class = entry
+        tokens = [t for t in (name, stem, wm_class) if t]
+        stem_tokens[stem_cf] = tokens
+        for tok in tokens:
+            token_owners.setdefault(tok.casefold(), set()).add(stem_cf)
 
+    # Strip any token owned by >1 distinct stem (catches duplicate Name=, colliding StartupWMClass, or cross-collisions).
+    colliding = {tok_cf for tok_cf, owners in token_owners.items() if len(owners) > 1}
     index: dict[str, frozenset[str]] = {}
-    for name_cf, stem_map in by_name.items():
-        if len(stem_map) == 1:
-            only_aliases = next(iter(stem_map.values()))
-            index[name_cf] = frozenset(only_aliases)
-        else:
-            index[name_cf] = frozenset()  # fail closed on multi-stem ambiguity
+    for stem_cf, tokens in stem_tokens.items():
+        # If the entry's own Name= collided across multiple stems, fail closed for the whole entry.
+        entry = stems_seen[stem_cf]
+        assert entry is not None
+        if entry[1].casefold() in colliding:
+            continue
+        safe_tokens = [t for t in tokens if t.casefold() not in colliding]
+        group = frozenset(safe_tokens)
+        if len(group) < 2:
+            continue
+        for tok in safe_tokens:
+            index[tok.casefold()] = group
     return index
 
 
 def linux_desktop_aliases(named: str, *, dirs: Sequence[Path] | None = None) -> frozenset[str]:
-    """Resolve XDG ``.desktop`` aliases (desktop-id stem and ``StartupWMClass``) for ``named``.
+    """Resolve symmetric XDG ``.desktop`` aliases (``Name``, desktop-id stem, ``StartupWMClass``) for ``named``.
 
-    Fails closed (empty set) when multiple distinct desktop IDs declare the same ``Name=``.
+    Fails closed (empty set) when multiple distinct desktop IDs declare the same ``Name=`` or
+    collide on ``StartupWMClass``/stem.
     """
     key = named.strip().casefold()
     if not key:

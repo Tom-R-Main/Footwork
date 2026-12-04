@@ -170,8 +170,8 @@ async def cmd_glide(args: Any) -> int:
             report["hint"] = hint
         return _say(report, EXIT_REFUSED, f"not glided: {code}: {reason}")
 
-    def aborted(cause: str, poster: Any, reason: str = "") -> int:
-        if report["moves_posted"] == 0:
+    def aborted(cause: str, poster: Any, reason: str = "", *, force_moved: bool = False) -> int:
+        if report["moves_posted"] == 0 and not force_moved:
             return refused(cause.partition(":")[0], reason or f"stopped before anything was posted ({cause})")
         try:
             report["pointer_after"] = list(poster.location())
@@ -340,12 +340,32 @@ async def cmd_glide(args: Any) -> int:
 
         with activated(claim):
             poster, clock = d.default_poster(), d.MonotonicClock()
-            if poster.left_button_down():
+            poster_cls = type(poster).__name__
+            if poster_cls == "WlrVirtualPointerPoster":
+                report["button_state_basis"] = "synthetic_only"
+            elif poster_cls == "HyprctlFallbackPoster":
+                report["button_state_basis"] = "unverified"
+            else:
+                report["button_state_basis"] = "global_os"
+            try:
+                btn_down = poster.left_button_down()
+            except Exception as exc:  # noqa: BLE001
+                return refused(
+                    "button_state_unreadable",
+                    f"could not read left button state before gliding ({type(exc).__name__}: {str(exc)[:80]})",
+                )
+            if btn_down:
                 return refused(
                     "button_down",
                     "the left button is already down; glide never moves the pointer while a button is held",
                 )
-            here = poster.location()
+            try:
+                here = poster.location()
+            except Exception as exc:  # noqa: BLE001
+                return refused(
+                    "pointer_unreadable",
+                    f"could not read initial pointer location ({type(exc).__name__}: {str(exc)[:80]})",
+                )
             if not _on_a_display(here, displays):
                 return refused("point_off_display", f"the pointer is at {here[0]:g},{here[1]:g}, on no display")
             report["pointer_before"] = list(here)
@@ -430,6 +450,10 @@ async def cmd_glide(args: Any) -> int:
                     return aborted(bad[0], poster, bad[1])
 
                 if plan is None:
+                    try:
+                        loc_now: list[float] | None = list(poster.location())
+                    except Exception:  # noqa: BLE001
+                        loc_now = None
                     leg_entry: dict[str, Any] = {
                         "leg": idx,
                         "from": list(leg_start),
@@ -441,7 +465,7 @@ async def cmd_glide(args: Any) -> int:
                             [],
                             lateness_s=[],
                             target=leg_end,
-                            final=list(poster.location()),
+                            final=loc_now,
                             displays=None,
                             planned=None,
                             outcome_ok=True,
@@ -470,9 +494,26 @@ async def cmd_glide(args: Any) -> int:
                             trace=trace,
                         )
                     except Exception as exc:  # noqa: BLE001
-                        trace.finish(poster, f"error:{type(exc).__name__}", result)
+                        finished = trace.finish(poster, f"error:{type(exc).__name__}", result)
+                        posted_before_err = sum(1 for p in trace.posts if p[4] == "move")
+                        report["moves_posted"] += posted_before_err
                         report["error"] = type(exc).__name__
-                        return aborted(f"error:{type(exc).__name__}", poster)
+                        had_post_attempt = posted_before_err > 0 or bool(trace.errors)
+                        if had_post_attempt:
+                            report["post_error_uncertain"] = True
+                        report["legs"].append(
+                            {
+                                "leg": idx,
+                                "from": list(leg_start),
+                                "to": list(leg_end),
+                                "arc": arc_used,
+                                "samples": len(plan.samples),
+                                "posted": posted_before_err,
+                                "outcome": f"error:{type(exc).__name__}",
+                                "motion_telemetry": {"error": type(exc).__name__},
+                            }
+                        )
+                        return aborted(f"error:{type(exc).__name__}", poster, force_moved=had_post_attempt)
                     finished = trace.finish(poster, result.outcome, result)
                     report["moves_posted"] += result.posted_drags
                     try:
@@ -506,7 +547,11 @@ async def cmd_glide(args: Any) -> int:
                         return aborted(result.outcome.removeprefix("aborted:"), poster)
 
                 if dwell_s > 0:
-                    dwell_abort = await owned_thread(_dwell_wait, dwell_s, poster, clock, stopped, leg_end)
+                    try:
+                        dwell_abort = await owned_thread(_dwell_wait, dwell_s, poster, clock, stopped, leg_end)
+                    except Exception as exc:  # noqa: BLE001
+                        report["error"] = type(exc).__name__
+                        return aborted(f"error:{type(exc).__name__}", poster)
                     if dwell_abort is not None:
                         return aborted(dwell_abort, poster)
 
