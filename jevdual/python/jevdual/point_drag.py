@@ -40,6 +40,7 @@ import os
 import signal
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -111,16 +112,37 @@ def app_at(point: Point) -> str:
     return name
 
 
-def same_app(found: str, named: str) -> bool:
+def _default_app_aliases(named: str) -> frozenset[str]:
+    """Resolve platform app aliases (fail-closed XDG ``.desktop`` aliases on Linux; empty elsewhere)."""
+    if sys.platform != "linux":
+        return frozenset()
+    from jevdual.linux_guards import linux_desktop_aliases
+
+    return linux_desktop_aliases(named)
+
+
+def app_claim_resources(app: str, *, aliases: Callable[[str], frozenset[str]] | None = None) -> list[str]:
+    """Desktop plus every coordination resource spelling for ``app`` so alias matching cannot split custody."""
+    from jevdual.coordination import app_resource
+
+    alias_fn = _default_app_aliases if aliases is None else aliases
+    names = (app, *alias_fn(app))
+    return ["desktop", *sorted({app_resource(n) for n in names if n and n.strip()})]
+
+
+def same_app(found: str, named: str, *, aliases: Callable[[str], frozenset[str]] | None = None) -> bool:
     """Whether the application a hit test found is the one the caller named: the names themselves,
-    case and surrounding space apart, and "Chrome" for "Google Chrome". Not the registry's
-    normalisation, which makes two spellings of one resource conflict and so also takes Chromium for
-    Google Chrome and drops a suffix: right for a claim, wrong for where a press may go (PTD18)."""
+    case and surrounding space apart, "Chrome" for "Google Chrome", or an exact fail-closed
+    ``.desktop`` alias on Linux. Never uses substring/reverse-DNS tail matching (PTD18)."""
     def plain(name: str) -> str:
         name = name.strip().casefold()
         return "google chrome" if name == "chrome" else name
 
-    return plain(found) == plain(named)
+    if plain(found) == plain(named):
+        return True
+    alias_fn = _default_app_aliases if aliases is None else aliases
+    resolved = {plain(a) for a in alias_fn(named) if a and a.strip()}
+    return plain(found) in resolved
 
 
 def add_parser(sub: Any) -> None:
@@ -146,6 +168,15 @@ def add_parser(sub: Any) -> None:
     dp.add_argument("--duration", type=float, metavar="SECONDS",
                     help="how long the drag's motion takes, press hold and settle apart (default: the "
                     f"planner's, about 0.6 s for a short drag); not shorter than that, at most {MAX_DURATION_S:g}")
+    dp.add_argument("--timing", metavar="PROFILE",
+                    help="planner timing profile: CALM, DELIBERATE, FITTS, FIXED, NATIVE, RELAXED, STEADY "
+                    "(default: STEADY)")
+    dp.add_argument("--arc", default="auto", metavar="AUTO_OR_FLOAT",
+                    help="path curvature: 'auto' (default 0.1 with mirror fallback) or float in [-0.5, 0.5]")
+    dp.add_argument("--press-hold", type=float, metavar="SECONDS",
+                    help="hold after mouse down before dragging, in [0.05, 1.0] s (default: 0.12)")
+    dp.add_argument("--settle", type=float, metavar="SECONDS",
+                    help="settle after last drag sample before release, in [0.05, 2.0] s (default: 0.15)")
     dp.add_argument("--record", metavar="FILE", help="append the drag's pointer_gesture/1 record to FILE")
     dp.set_defaults(fn=cmd_drag_points)
 
@@ -215,11 +246,10 @@ async def cmd_drag_points(args: Any) -> int:
         CoordinationError,
         Coordinator,
         activated,
-        app_resource,
         conflicts,
         owned_thread,
     )
-    from jevdual.pointer_trace import CLOCK, GestureTrace, uptime_raw_ns
+    from jevdual.pointer_trace import CLOCK, GestureTrace, motion_telemetry, uptime_raw_ns
 
     start, end = (float(args.x0), float(args.y0)), (float(args.x1), float(args.y1))
     report: dict[str, Any] = {
@@ -233,8 +263,10 @@ async def cmd_drag_points(args: Any) -> int:
     def stopped() -> bool:
         return stop["by"] is not None
 
-    def refused(code: str, reason: str) -> int:
+    def refused(code: str, reason: str, *, hint: str | None = None) -> int:
         report.update(outcome="refused", code=code, reason=reason, stopped_by=stop["by"])
+        if hint:
+            report["hint"] = hint
         return _say(report, EXIT_REFUSED, f"not dragged: {code}: {reason}")
 
     def not_pressed(cause: str, moves: int | None, reason: str = "") -> int:
@@ -278,16 +310,113 @@ async def cmd_drag_points(args: Any) -> int:
         if duration > MAX_DURATION_S:
             return refused("duration_unreachable", f"{duration:g} s is over the {MAX_DURATION_S:g} s this "
                            "command will hold the desktop and the button for")
-    settings = d.DragSettings()
+    base_settings = d.DragSettings()
+    raw_timing = getattr(args, "timing", None)
+    timing: str | None = None
+    if raw_timing is not None:
+        cand_timing = str(raw_timing).strip().upper()
+        if cand_timing not in d.TIMING_CHOICES:
+            return refused(
+                "choreography_out_of_range",
+                f"--timing must be one of {', '.join(d.TIMING_CHOICES)}, got {raw_timing!r}",
+                hint=f"choose --timing from: {', '.join(d.TIMING_CHOICES)}",
+            )
+        timing = cand_timing
+
+    raw_arc = getattr(args, "arc", "auto")
+    arc_auto = raw_arc is None or str(raw_arc).strip().casefold() == "auto"
+    explicit_arc: float | None = None
+    if not arc_auto:
+        try:
+            explicit_arc = float(raw_arc)
+        except (TypeError, ValueError):
+            return refused(
+                "choreography_out_of_range",
+                f"--arc must be 'auto' or a float in [{d.ARC_MIN:g}, {d.ARC_MAX:g}], got {raw_arc!r}",
+                hint=f"pass --arc auto or a number in [{d.ARC_MIN:g}, {d.ARC_MAX:g}]",
+            )
+        if not math.isfinite(explicit_arc) or not (d.ARC_MIN <= explicit_arc <= d.ARC_MAX):
+            return refused(
+                "choreography_out_of_range",
+                f"--arc {explicit_arc:g} is outside [{d.ARC_MIN:g}, {d.ARC_MAX:g}]",
+                hint=f"pass --arc auto or a number in [{d.ARC_MIN:g}, {d.ARC_MAX:g}]",
+            )
+
+    press_hold = getattr(args, "press_hold", None)
+    if press_hold is not None:
+        press_hold = float(press_hold)
+        if not math.isfinite(press_hold) or not (d.PRESS_HOLD_MIN_S <= press_hold <= d.PRESS_HOLD_MAX_S):
+            return refused(
+                "choreography_out_of_range",
+                f"--press-hold {press_hold:g} s is outside [{d.PRESS_HOLD_MIN_S:g}, {d.PRESS_HOLD_MAX_S:g}] s",
+                hint=f"pass --press-hold between {d.PRESS_HOLD_MIN_S:g} and {d.PRESS_HOLD_MAX_S:g}",
+            )
+    else:
+        press_hold = base_settings.press_hold_s
+
+    settle = getattr(args, "settle", None)
+    if settle is not None:
+        settle = float(settle)
+        if not math.isfinite(settle) or not (d.SETTLE_MIN_S <= settle <= d.SETTLE_MAX_S):
+            return refused(
+                "choreography_out_of_range",
+                f"--settle {settle:g} s is outside [{d.SETTLE_MIN_S:g}, {d.SETTLE_MAX_S:g}] s",
+                hint=f"pass --settle between {d.SETTLE_MIN_S:g} and {d.SETTLE_MAX_S:g}",
+            )
+    else:
+        settle = base_settings.settle_s
+
+    arc_candidates = (
+        d.mirrored_arcs((base_settings.arc_size, 0.0)) if arc_auto else (explicit_arc,)
+    )
     seed = f"drag-points|{start[0]!r},{start[1]!r}|{end[0]!r},{end[1]!r}"
-    try:
-        plan = d.plan_drag(start, end, settings, seed=seed)
-        if duration is not None:
-            plan = _stretched(plan, duration, settings)
-    except d.DragRefused as exc:
-        return refused(exc.code, str(exc).split(": ", 1)[-1])
-    report.update(planned_motion_s=round(plan.samples[-1].t, 4), press_hold_s=settings.press_hold_s,
-                  settle_s=settings.settle_s)
+    plan = None
+    settings = replace(base_settings, press_hold_s=press_hold, settle_s=settle)
+    off_sample: Point | None = None
+    chosen_arc = settings.arc_size
+    for cand_arc in arc_candidates:
+        assert cand_arc is not None
+        trial_settings = replace(base_settings, arc_size=cand_arc, press_hold_s=press_hold, settle_s=settle)
+        try:
+            trial_plan = d.plan_drag(start, end, trial_settings, seed=seed, timing=timing)
+            if duration is not None:
+                trial_plan = _stretched(trial_plan, duration, trial_settings)
+        except d.DragRefused as exc:
+            return refused(exc.code, str(exc).split(": ", 1)[-1])
+        bad = next(((s.x, s.y) for s in trial_plan.samples if not _on_a_display((s.x, s.y), displays)), None)
+        if bad is None:
+            plan = trial_plan
+            settings = trial_settings
+            chosen_arc = cand_arc
+            break
+        off_sample = bad
+    if plan is None:
+        assert off_sample is not None
+        hint = (
+            f"try --arc {-explicit_arc:g} or --arc auto"
+            if explicit_arc is not None and explicit_arc != 0.0
+            else "choose points whose path stays on active displays"
+        )
+        return refused(
+            "path_off_display",
+            f"planned sample {off_sample[0]:g},{off_sample[1]:g} leaves active displays (arc={arc_candidates[-1]:g})",
+            hint=hint,
+        )
+    report.update(
+        planned_motion_s=round(plan.samples[-1].t, 4),
+        press_hold_s=settings.press_hold_s,
+        settle_s=settings.settle_s,
+        settings={
+            "timing": timing or "STEADY",
+            "arc": chosen_arc,
+            "arc_mode": "auto" if arc_auto else "explicit",
+            "press_hold_s": settings.press_hold_s,
+            "settle_s": settings.settle_s,
+        },
+    )
+    warnings = d.plan_warnings(plan)
+    if warnings:
+        report["plan_warnings"] = warnings
 
     # one name for both uses: the hit test strips surrounding space, and so must the registry's key
     app = (getattr(args, "app", None) or "").strip()
@@ -297,8 +426,8 @@ async def cmd_drag_points(args: Any) -> int:
     found_elsewhere = elsewhere()
     if found_elsewhere is not None:
         return refused(*found_elsewhere)
-    resources = ["desktop", app_resource(app)]
-    report.update(app=app, claimed=sorted(resources))
+    resources = app_claim_resources(app)
+    report.update(app=app, requested=sorted(resources), claimed=[])
     owner = getattr(args, "owner", None) or f"drag-points:{os.getpid()}"
     registry = Coordinator()
     # the signals are taken before the desktop is, and given back after it: a process ended by one while
@@ -323,6 +452,7 @@ async def cmd_drag_points(args: Any) -> int:
             # does not wait: a caller mid-film wants the refusal, not a drag that begins half a minute late
             claim = registry.claim(owner, resources, timeout=0.0)
             await claim.__aenter__()
+            report["claimed"] = sorted(resources)
         except CoordinationError as exc:
             claim = None
             held = registry.status()
@@ -343,10 +473,27 @@ async def cmd_drag_points(args: Any) -> int:
                 return refused("point_off_display", f"the pointer is at {here[0]:g},{here[1]:g}, on no display")
             approach_plan = None
             if math.dist(here, start) >= AT_START_PT:
-                try:
-                    approach_plan = d.plan_path(here, start, settings, seed=seed + "|approach")
-                except d.DragRefused as exc:
-                    return refused(exc.code, "the approach: " + str(exc).split(": ", 1)[-1])
+                approach_arcs = (
+                    d.mirrored_arcs((settings.arc_size, 0.0)) if arc_auto else (settings.arc_size,)
+                )
+                off_app: Point | None = None
+                for app_arc in approach_arcs:
+                    app_settings = replace(settings, arc_size=app_arc)
+                    try:
+                        cand_app = d.plan_path(here, start, app_settings, seed=seed + "|approach", timing=timing)
+                    except d.DragRefused as exc:
+                        return refused(exc.code, "the approach: " + str(exc).split(": ", 1)[-1])
+                    bad = next(((s.x, s.y) for s in cand_app.samples if not _on_a_display((s.x, s.y), displays)), None)
+                    if bad is None:
+                        approach_plan = cand_app
+                        break
+                    off_app = bad
+                if approach_plan is None:
+                    assert off_app is not None
+                    return refused(
+                        "path_off_display",
+                        f"the approach leaves active displays at {off_app[0]:g},{off_app[1]:g}",
+                    )
             report["pointer_before"] = list(here)
 
             if approach_plan is not None:
@@ -459,6 +606,21 @@ async def cmd_drag_points(args: Any) -> int:
                 release_error = getattr(result if result is not None else failure, "release_error", None)
                 if release_error:
                     report["release_error"] = release_error
+                try:
+                    report["motion_telemetry"] = motion_telemetry(
+                        trace.posts,
+                        lateness_s=(result.lateness_s if result is not None else None),
+                        target=(end if outcome == "dropped" else None),
+                        final=(report.get("pointer_after") if outcome == "dropped" else None),
+                        displays=trace.record.get("displays"),
+                        planned=(plan.samples if plan is not None else None),
+                        completeness=("post_error_outcome_unknown" if trace.errors else trace.record.get("completeness")),
+                        geometry_complete=trace.record.get("geometry_complete"),
+                        post_errors=len(trace.errors),
+                        outcome_ok=(outcome == "dropped" and not kept and "extra_release" not in report),
+                    )
+                except Exception as exc:  # noqa: BLE001 - telemetry must never alter command outcome or exit code
+                    report["motion_telemetry"] = {"error": type(exc).__name__}
                 if kept:
                     claim.abandon()
                     report["claim_kept"] = claim.token

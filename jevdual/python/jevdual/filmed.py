@@ -114,7 +114,8 @@ class Filmed:
                 "target_outside_window", f"{end} is not inside the scene window {self.window}"
             )
         why = ""
-        for arc in self.arcs:
+        tried = drag.mirrored_arcs(self.arcs)
+        for arc in tried:
             settings = drag.DragSettings(arc_size=arc)
             plan = drag.plan_path(start, end, settings, seed="filmed", planner=planner, timing=self.timing)
             pts = [(s.x, s.y) for s in plan.samples]
@@ -128,7 +129,7 @@ class Filmed:
                 else f"enters the keep-out at {crossing[0][0]:.0f},{crossing[0][1]:.0f}"
             )
         code = "path_crosses_keepout" if "keep-out" in why else "path_outside_window"
-        raise FilmedRefusal(code, f"every arc {self.arcs} {why}; route it with footwork park X Y first")
+        raise FilmedRefusal(code, f"every arc {tried} {why}; route it with footwork park X Y first")
 
     # ---- moving
 
@@ -202,7 +203,24 @@ class Filmed:
             )
             if result.outcome != "arrived":
                 if trace is not None:
-                    trace.finish(poster, result.outcome, result)
+                    finished = trace.finish(poster, result.outcome, result)
+                    try:
+                        from jevdual.pointer_trace import motion_telemetry
+
+                        record["motion_telemetry"] = motion_telemetry(
+                            trace.posts,
+                            lateness_s=result.lateness_s,
+                            target=None,
+                            final=None,
+                            displays=finished.get("displays"),
+                            planned=plan.samples,
+                            completeness=finished.get("completeness"),
+                            geometry_complete=finished.get("geometry_complete"),
+                            post_errors=len(trace.errors),
+                            outcome_ok=False,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - telemetry must not alter outcome
+                        record["motion_telemetry"] = {"error": type(exc).__name__}
                 self.end_take(result.outcome.removeprefix("aborted:"))
                 self.last_pointer = None
                 self.gestures.append(record)
@@ -212,6 +230,7 @@ class Filmed:
                 )
             dwell_end = clock.now() + self.dwell_s
             dwell_outcome = result.outcome
+            finished_trace = None
             try:
                 clock.sleep_until(dwell_end)
             except BaseException:
@@ -219,12 +238,45 @@ class Filmed:
                 raise
             finally:
                 if trace is not None:
-                    trace.finish(poster, dwell_outcome, result)
+                    finished_trace = trace.finish(poster, dwell_outcome, result)
+            if trace is not None and finished_trace is not None:
+                try:
+                    from jevdual.pointer_trace import motion_telemetry
+
+                    record["motion_telemetry"] = motion_telemetry(
+                        trace.posts,
+                        lateness_s=result.lateness_s,
+                        target=end,
+                        final=finished_trace.get("final_location"),
+                        displays=finished_trace.get("displays"),
+                        planned=plan.samples,
+                        completeness=finished_trace.get("completeness"),
+                        geometry_complete=finished_trace.get("geometry_complete"),
+                        post_errors=len(trace.errors),
+                        outcome_ok=(dwell_outcome == "arrived"),
+                    )
+                except Exception as exc:  # noqa: BLE001 - telemetry must not alter outcome
+                    record["motion_telemetry"] = {"error": type(exc).__name__}
         else:
             if self.trace_path:
-                from jevdual.pointer_trace import GestureTrace
+                from jevdual.pointer_trace import GestureTrace, motion_telemetry
 
-                GestureTrace(self, kind, label, here, end).finish(poster, "arrived")
+                finished_trace = GestureTrace(self, kind, label, here, end).finish(poster, "arrived")
+                try:
+                    record["motion_telemetry"] = motion_telemetry(
+                        [],
+                        lateness_s=[],
+                        target=end,
+                        final=finished_trace.get("final_location"),
+                        displays=finished_trace.get("displays"),
+                        planned=None,
+                        completeness=finished_trace.get("completeness"),
+                        geometry_complete=finished_trace.get("geometry_complete"),
+                        post_errors=0,
+                        outcome_ok=True,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    record["motion_telemetry"] = {"error": type(exc).__name__}
             record.update(samples=0, outcome="arrived")
         self.last_pointer = end
         self.gestures.append(record)

@@ -8,7 +8,10 @@ footwork schema                        # envelope and command schemas (`schema d
 footwork doctor                        # brief readiness by default (--detail full for paths & artifact pins)
 footwork --json look --session DIR     # structured observation data (elements, receipt, page_text)
 footwork --json apps                   # running desktop apps grouped by PID (--all includes non-running/background)
+footwork --json glide X0 Y0 X1 Y1 --mode exclusive_desktop --app NAME  # smooth multi-waypoint pointer glide (no button)
 ```
+
+On Linux Hyprland Wayland sessions, `windows --pid PID` falls back to read-only Hyprland IPC (`source: "hyprland.ipc"`, `xwayland`, `bindable`) when X11 window discovery returns empty, `find_window` / `menu` refuse native Wayland windows with typed `window_native_wayland` (`GDK_BACKEND=x11` / `QT_QPA_PLATFORM=xcb`), and `start --browser` fails fast with `browser_window_native_wayland` unless `FOOTWORK_CHROME_OZONE=x11` is opted in for Footwork's owned Chrome.
 
 The catalog states each family's actual commands and prerequisites. Missing hardware, OS permissions, optional runtimes or an injected browser adapter remain explicit gaps; discovery does not grant access.
 

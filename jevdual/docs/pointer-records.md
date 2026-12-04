@@ -151,6 +151,29 @@ drag, which rests before its release). SIGKILL cannot be handled: the registry t
 orphaned, and the button is whatever it was.
 
 `button_up_ms_after_release` is the time from the return of the release's post to the
-reading that said the button was up. `claimed` lists what was claimed: the desktop and
-the application named with `--app`. `--duration` takes at most 30 s, and a slower drag has more posts along the same
-path, none planned further apart than the plain drag's.
+reading that said the button was up. `requested` lists the resources the command intends to
+claim (desktop plus `--app` and any fail-closed Linux `.desktop` aliases); `claimed` is `[]`
+on every pre-claim refusal (`no_stop_signals`, `app_busy`, `desktop_busy`) and populated only
+after the registry grants the claim. `--duration` takes at most 30 s, and a slower drag has
+more posts along the same path, none planned further apart than the plain drag's.
+
+### Choreography controls, `glide`, and inline `motion_telemetry`
+
+- `drag-points` accepts bounded choreography flags: `--timing` (`CALM`, `DELIBERATE`, `FITTS`,
+  `FIXED`, `NATIVE`, `RELAXED`, `STEADY`), `--arc` (`auto` or float in `[-0.5, 0.5]`),
+  `--press-hold` (`[0.05, 1.0]` s), and `--settle` (`[0.05, 2.0]` s). Out-of-range values
+  refuse with `choreography_out_of_range` (exit 4, zero posts). Planned paths that leave active
+  displays refuse with `path_off_display` (with `--arc auto` trying mirrored arcs first).
+- `footwork glide X0 Y0 [X1 Y1 ...] --mode exclusive_desktop --app NAME` glides smoothly through
+  1 to 16 waypoints (total planned time `<=60` s, optional `--dwell` in `[0, 5]` s) without ever
+  pressing a mouse button. It refuses `button_down` at start, hit-tests every waypoint before
+  posting and before each leg, refuses `path_hot_corner` (`<=8` pt from a display corner), and
+  exits `0` (arrived), `4` (nothing posted), or `5` (moved then stopped).
+- `drag-points`, `glide`, `park --format json`, and `point --format json` emit compact
+  `motion_telemetry` (`<=600` B, `basis: "poster_call_entry"`, `capture_verified: false`) with
+  `p99_gap_ms`, `max_gap_ms`, `lateness_p95_ms`, `lateness_max_ms`, `landing_err_pt`, display-seam
+  metrics (`seam_crossed`, `seam_jump_pt`, `seam_vel_ratio_50ms`, `seam_vel_ratio_planned`), and
+  poster-boundary `gates_v1` (`G1`, `G2`, `G3`, `G4`, `G6`). Telemetry failures never alter
+  command exit codes.
+- Filmed `Filmed.admit()` tries mirrored negative arcs `(0.18, 0.1, 0.05, -0.18, -0.1, -0.05, 0.0)`
+  before falling back to a straight line when a one-sided keep-out blocks positive arcs.

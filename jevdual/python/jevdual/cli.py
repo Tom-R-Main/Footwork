@@ -234,6 +234,67 @@ async def cmd_apps(args: argparse.Namespace) -> int:
     return 0
 
 
+def _hyprland_window_rows(pid: int) -> list[dict[str, Any]] | None:
+    """Read-only Hyprland IPC window inventory for one exact PID on Linux Wayland.
+
+    Returns ``None`` when not on Linux, when no Hyprland socket is configured, or if IPC fails.
+    Never reads or returns titles belonging to other processes.
+    """
+    if sys.platform != "linux":
+        return None
+    from jevdual.linux_guards import hypr_numeric_window_id
+    from jevdual.linux_pointer import LinuxPointerUnavailable, hyprland_ipc_query, hyprland_socket_path
+
+    sock = hyprland_socket_path()
+    if sock is None:
+        return None
+    try:
+        raw = hyprland_ipc_query("j/clients", socket_path=sock, timeout_s=2.0)
+        data = json.loads(raw)
+    except (OSError, ValueError, TypeError, LinuxPointerUnavailable):
+        return None
+    if not isinstance(data, list):
+        return None
+    out: list[dict[str, Any]] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        item_pid = item.get("pid")
+        if type(item_pid) is not int or item_pid != pid:
+            continue
+        if not bool(item.get("mapped", False)) or bool(item.get("hidden", True)):
+            continue
+        stable_id = str(item.get("stableId") or "")
+        address = str(item.get("address") or "")
+        wid = hypr_numeric_window_id(stable_id, address)
+        raw_xw = item.get("xwayland")
+        xwayland = raw_xw if isinstance(raw_xw, bool) else None
+        at = item.get("at")
+        size = item.get("size")
+        bounds: list[float] | None = None
+        if (
+            isinstance(at, list)
+            and len(at) >= 2
+            and isinstance(size, list)
+            and len(size) >= 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (at[0], at[1], size[0], size[1]))
+            and float(size[0]) > 0
+            and float(size[1]) > 0
+        ):
+            bounds = [float(at[0]), float(at[1]), float(size[0]), float(size[1])]
+        out.append(
+            {
+                "pid": item_pid,
+                "window_id": wid,
+                "title": item.get("title"),
+                "xwayland": xwayland,
+                "bounds": bounds,
+                "bindable": xwayland is True,
+            }
+        )
+    return out
+
+
 async def cmd_windows(args: argparse.Namespace) -> int:
     """Inventory only; a listed ID grants no action or modal/parent association."""
     from jevdual.effectors import desktop_effector
@@ -279,6 +340,40 @@ async def cmd_windows(args: argparse.Namespace) -> int:
                     await driver.shutdown()
             except Exception:  # noqa: BLE001 - cleanup failure is an explicit unsuccessful inventory
                 failure = "window_inventory_cleanup_failed"
+    if not failure and not rows:
+        hypr_rows = _hyprland_window_rows(args.pid)
+        if hypr_rows:
+            if len(hypr_rows) > 256:
+                failure = "window_inventory_limit"
+            else:
+                seen_hypr: set[int] = set()
+                validated: list[dict[str, Any]] = []
+                for row in hypr_rows:
+                    pid = row.get("pid")
+                    identifier = row.get("window_id")
+                    title = row.get("title")
+                    if type(pid) is not int or pid != args.pid:
+                        failure = "window_inventory_owner_unverified"
+                        break
+                    if type(identifier) is not int or not 0 < identifier <= 0xFFFFFFFF:
+                        failure = "window_inventory_id_unreadable"
+                        break
+                    if identifier in seen_hypr:
+                        failure = "window_inventory_duplicate_id"
+                        break
+                    if title is not None and (not isinstance(title, str) or len(title) > 4096):
+                        failure = "window_inventory_title_unreadable"
+                        break
+                    seen_hypr.add(identifier)
+                    validated.append(row)
+                if not failure:
+                    rows = validated
+                    payload["source"] = "hyprland.ipc"
+                    payload["association_verified"] = False
+                    payload["hint"] = (
+                        "Hyprland IPC inventory; native Wayland windows (xwayland: false) have "
+                        "bindable: false for X11/AT-SPI binding"
+                    )
     if failure:
         payload["error"] = failure
     elif not rows:
@@ -664,10 +759,12 @@ def build_parser() -> argparse.ArgumentParser:
     pk.add_argument("x", type=float, nargs="?")
     pk.add_argument("y", type=float, nargs="?")
     pk.add_argument("--place", action="store_true", help="setup only, off camera: one move, no path admission")
+    pk.add_argument("--format", choices=("text", "json"), default="text", help="output format (default text)")
     common(pk)
     pk.set_defaults(fn=S.cmd_park)
     pt = sub.add_parser("point", help="filmed take: move the pointer over the one element named LABEL, delivering nothing")
     pt.add_argument("label", help="the accessible name, or its unique start (Scene 1:)")
+    pt.add_argument("--format", choices=("text", "json"), default="text", help="output format (default text)")
     common(pt)
     pt.set_defaults(fn=S.cmd_point)
     ko = sub.add_parser("keep-out", help="filmed take: set the keep-out (X,Y,W,H viewport CSS px) or turn it off")
@@ -811,9 +908,11 @@ def build_parser() -> argparse.ArgumentParser:
     common(stt)
     stt.set_defaults(fn=S.cmd_status)
     from jevdual.coordination_cli import add_parser
+    from jevdual.glide import add_parser as add_glide
     from jevdual.point_drag import add_parser as add_drag_points
 
     add_drag_points(sub)
+    add_glide(sub)
     add_parser(sub)
     return ap
 

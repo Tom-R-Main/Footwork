@@ -3859,6 +3859,30 @@ def with_save_readback(eff: NativeEffect, rb: dict[str, Any]) -> NativeEffect:
     )
 
 
+class NativeWaylandWindow(LookupError):
+    """Raised on Linux when an app's mapped Hyprland window is native Wayland (not XWayland)."""
+
+    code = "window_native_wayland"
+    hint = "relaunch with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb"
+
+
+def _has_native_wayland_hyprland_window(pid: int) -> bool:
+    """True when live Hyprland IPC reports a mapped non-hidden native Wayland client for ``pid``."""
+    if sys.platform != "linux":
+        return False
+    from jevdual.linux_guards import parse_hyprland_clients
+    from jevdual.linux_pointer import LinuxPointerUnavailable, hyprland_ipc_query, hyprland_socket_path
+
+    sock = hyprland_socket_path()
+    if sock is None:
+        return False
+    try:
+        clients = parse_hyprland_clients(hyprland_ipc_query("j/clients", socket_path=sock))
+    except (OSError, ValueError, TypeError, LinuxPointerUnavailable):
+        return False
+    return any(c.mapped and not c.hidden and c.pid == pid and c.xwayland is False for c in clients)
+
+
 async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -> tuple[int, int, str]:
     """``(pid, window_id, title)`` of the largest on-screen titled window of a running app (whose title
     contains ``title_contains`` when given), or raise ``LookupError``."""
@@ -3867,24 +3891,45 @@ async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -
     apps = await driver.list_apps(list_apps_input())
     match = [a for a in apps.apps if a.name == app_name]
     if not match:
+        target_cf = app_name.strip().casefold()
+        match = [a for a in apps.apps if isinstance(a.name, str) and a.name.strip().casefold() == target_cf]
+        distinct = sorted({a.name for a in match})
+        if len(distinct) > 1:
+            raise LookupError(f"{app_name!r} is ambiguous (matches {', '.join(repr(n) for n in distinct)})")
+    if not match:
         raise LookupError(f"{app_name!r} is not running (Driver list_apps)")
-    pid = match[0].pid
-    if not pid or pid <= 0 or getattr(match[0], "running", True) is False:
+    running_pids: list[int] = []
+    for row in match:
+        pid = row.pid
+        if pid and pid > 0 and getattr(row, "running", True) is not False and pid not in running_pids:
+            running_pids.append(pid)
+    if not running_pids:
         # the Driver lists installed apps too, with pid 0: say so instead of a window-discovery error
         raise LookupError(f"{app_name!r} is installed but not running; open it first")
-    wins = await driver.list_windows(list_windows_input(pid=pid, on_screen_only=True))
-    titled = [w for w in wins.windows if w.title]
-    if title_contains:
-        titled = [w for w in titled if title_contains.casefold() in w.title.casefold()]
-    elif not titled:
-        titled = list(wins.windows)
-    if not titled:
-        raise LookupError(
-            f"{app_name!r} (pid {pid}) has no on-screen window"
-            + (f" titled {title_contains!r}" if title_contains else "")
-        )
-    w = max(titled, key=lambda w: w.bounds.width * w.bounds.height)
-    return pid, w.window_id, w.title
+    saw_any_window = False
+    for pid in running_pids:
+        wins = await driver.list_windows(list_windows_input(pid=pid, on_screen_only=True))
+        if wins.windows:
+            saw_any_window = True
+        titled = [w for w in wins.windows if w.title]
+        if title_contains:
+            titled = [w for w in titled if title_contains.casefold() in w.title.casefold()]
+        elif not titled:
+            titled = list(wins.windows)
+        if titled:
+            w = max(titled, key=lambda w: w.bounds.width * w.bounds.height)
+            return pid, w.window_id, w.title
+    if not saw_any_window:
+        for pid in running_pids:
+            if _has_native_wayland_hyprland_window(pid):
+                raise NativeWaylandWindow(
+                    f"window_native_wayland: {app_name!r} (pid {pid}) is a native Wayland window that "
+                    f"X11/AT-SPI cannot bind; {NativeWaylandWindow.hint}"
+                )
+    raise LookupError(
+        f"{app_name!r} (pid {running_pids[0]}) has no on-screen window"
+        + (f" titled {title_contains!r}" if title_contains else "")
+    )
 
 
 async def find_window_for_pid(

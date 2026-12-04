@@ -560,7 +560,8 @@ async def test_the_named_application_is_claimed_with_the_desktop(desk, capsys, t
         assert await point_drag.cmd_drag_points(args) == EXIT_REFUSED
         said = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
         assert said["code"] == "app_busy" and "Canvas App" in said["reason"] and desk.events == []
-        assert said["app"] == "Canvas App" and said["claimed"] == ["app/canvas%20app", "desktop"]
+        assert said["app"] == "Canvas App" and said["requested"] == ["app/canvas%20app", "desktop"]
+        assert said["claimed"] == []
     assert await point_drag.cmd_drag_points(args) == 0
     assert registry.status()["requests"] == []
 
@@ -579,7 +580,7 @@ async def test_a_name_the_hit_test_accepts_claims_the_resource_a_session_holds(d
         assert await point_drag.cmd_drag_points(args) == EXIT_REFUSED
         said = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
         assert said["code"] == "app_busy" and desk.events == [], said
-        assert said["claimed"] == ["app/canvas%20app", "desktop"]
+        assert said["requested"] == ["app/canvas%20app", "desktop"] and said["claimed"] == []
 
 
 def test_a_name_of_only_spaces_is_no_name(desk, capsys):

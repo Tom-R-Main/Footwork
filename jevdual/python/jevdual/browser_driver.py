@@ -145,12 +145,54 @@ def _incarnation(pid: int) -> float:
 ACCESSIBILITY_SWITCH = "--force-renderer-accessibility"
 
 
+class NativeWaylandBrowserWindow(RuntimeError):
+    """Raised when Footwork's Chrome mapped a native Wayland window that CUA X11 cannot bind."""
+
+    code = "browser_window_native_wayland"
+    hint = "set FOOTWORK_CHROME_OZONE=x11 and run `footwork browser restart`"
+
+
+def _ozone_x11_enabled() -> bool:
+    return sys.platform == "linux" and os.environ.get("FOOTWORK_CHROME_OZONE", "").strip().casefold() == "x11"
+
+
+def _hyprland_native_wayland_chrome(pid: int) -> bool:
+    """True when Hyprland IPC shows a mapped native Wayland client owned by ``pid`` (or its direct child)."""
+    if sys.platform != "linux":
+        return False
+    from jevdual.linux_guards import parse_hyprland_clients
+    from jevdual.linux_pointer import LinuxPointerUnavailable, hyprland_ipc_query, hyprland_socket_path
+
+    sock = hyprland_socket_path()
+    if sock is None:
+        return False
+    try:
+        clients = parse_hyprland_clients(hyprland_ipc_query("j/clients", socket_path=sock))
+    except (OSError, ValueError, TypeError, LinuxPointerUnavailable):
+        return False
+    for client in clients:
+        if not client.mapped or client.hidden or client.xwayland is not False:
+            continue
+        if client.pid == pid:
+            return True
+        try:
+            import psutil
+
+            if psutil.Process(client.pid).ppid() == pid:
+                return True
+        except (OSError, psutil.Error):
+            pass
+    return False
+
+
 def _chrome_args(url: str | None = None, *, new_window: bool = False,
-                 page_accessibility: bool = False) -> list[str]:
-    """The launch's arguments. ``page_accessibility`` adds the one switch and changes nothing else."""
+                 page_accessibility: bool = False, ozone_x11: bool = False) -> list[str]:
+    """The launch's arguments. ``page_accessibility`` and ``ozone_x11`` add only their switch."""
     args = [chrome_executable(), f"--user-data-dir={PROFILE_DIR}", f"--remote-debugging-port={PORT}",
             "--remote-debugging-address=127.0.0.1", "--no-first-run", "--no-default-browser-check",
             "--window-size=1200,900"]
+    if ozone_x11:
+        args.append("--ozone-platform=x11")
     if page_accessibility:
         args.append(ACCESSIBILITY_SWITCH)
     if new_window:
@@ -188,7 +230,7 @@ def _begin_chrome(url: str | None, *, page_accessibility: bool = False) -> tuple
 
     checkpoint()
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    process = subprocess.Popen(_chrome_args(url, page_accessibility=page_accessibility),
+    process = subprocess.Popen(_chrome_args(url, page_accessibility=page_accessibility, ozone_x11=_ozone_x11_enabled()),
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                start_new_session=True)
     _CHROME_LAUNCHES[process.pid] = process
@@ -1076,12 +1118,18 @@ async def bind_footwork_chrome(
                 if any(w.pid != pid for w in wins.windows):
                     raise RuntimeError('window discovery returned an unrelated browser process')
                 break
+            if _hyprland_native_wayland_chrome(pid):
+                raise NativeWaylandBrowserWindow(
+                    "browser_window_native_wayland: footwork's Chrome opened a native Wayland window "
+                    "that X11 window binding cannot attach; set FOOTWORK_CHROME_OZONE=x11 and run "
+                    "`footwork browser restart`"
+                )
             if helper is None and time.monotonic() < recover_after:
                 await asyncio.sleep(.1)
                 continue
             if helper is None:
                 if sys.platform == 'linux':
-                    args = _chrome_args(url or 'about:blank', new_window=True)
+                    args = _chrome_args(url or 'about:blank', new_window=True, ozone_x11=_ozone_x11_enabled())
                     args.extend(_recovery_flags(pid, incarnation))
                 elif sys.platform == 'darwin':
                     args = ['open', '-na', 'Google Chrome', '--args', f'--user-data-dir={PROFILE_DIR}',

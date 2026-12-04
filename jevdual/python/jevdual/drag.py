@@ -134,6 +134,44 @@ class Clock(Protocol):
     def sleep_until(self, t: float) -> None: ...
 
 
+#: valid CUA CursorMotionTiming member names exposed by choreography flags
+TIMING_CHOICES: tuple[str, ...] = ("CALM", "DELIBERATE", "FITTS", "FIXED", "NATIVE", "RELAXED", "STEADY")
+#: bounded choreography limits
+ARC_MIN = -0.5
+ARC_MAX = 0.5
+PRESS_HOLD_MIN_S = 0.05
+PRESS_HOLD_MAX_S = 1.0
+SETTLE_MIN_S = 0.05
+SETTLE_MAX_S = 2.0
+#: Cinema G2 hard max inter-sample gap (seconds)
+G2_MAX_GAP_S = 0.033
+
+
+def plan_warnings(plan: DragPlan) -> list[str]:
+    """Return advisory Cinema warnings for a planned trajectory (never changes admission)."""
+    gaps = [b.t - a.t for a, b in itertools.pairwise(plan.samples)]
+    if gaps and max(gaps) > G2_MAX_GAP_S:
+        return ["planned_gap_exceeds_G2"]
+    return []
+
+
+def mirrored_arcs(arcs: Sequence[float]) -> tuple[float, ...]:
+    """Order arc fallbacks: positives first, then their mirrored negatives, then ``0.0`` last."""
+    ordered: list[float] = []
+    for a in arcs:
+        if a > 0 and a not in ordered:
+            ordered.append(a)
+    for a in arcs:
+        if a < 0 and a not in ordered:
+            ordered.append(a)
+    for a in list(ordered):
+        if a > 0 and -a not in ordered:
+            ordered.append(-a)
+    if any(a == 0 for a in arcs):
+        ordered.append(0.0)
+    return tuple(ordered)
+
+
 def plan_drag(
     start: tuple[float, float],
     end: tuple[float, float],
@@ -141,13 +179,14 @@ def plan_drag(
     *,
     seed: str = "drag",
     planner: Any = None,
+    timing: str | None = None,
 ) -> DragPlan:
     """Plan a drag path with CUA's motion planner; refuses a drag too short to register as one."""
     if math.dist(start, end) < settings.min_distance_pt:
         raise DragRefused(
             "drag_too_short", f"{math.dist(start, end):.1f} pt is under {settings.min_distance_pt} pt"
         )
-    return plan_path(start, end, settings, seed=seed, planner=planner)
+    return plan_path(start, end, settings, seed=seed, planner=planner, timing=timing)
 
 
 def plan_path(

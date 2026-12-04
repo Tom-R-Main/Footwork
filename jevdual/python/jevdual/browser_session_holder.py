@@ -720,7 +720,10 @@ def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any
             process.wait(timeout=10)
     raw_log = (runtime / LOG_FILE).read_text(errors="replace")[-4096:]
     summary = _failure_line(raw_log)
-    raise HolderUnavailable(f"the browser holder did not become ready: {summary} (log: {runtime / LOG_FILE})")
+    err = HolderUnavailable(f"the browser holder did not become ready: {summary} (log: {runtime / LOG_FILE})")
+    if "browser_window_native_wayland" in summary:
+        err.code = "browser_window_native_wayland"  # type: ignore[attr-defined]
+    raise err
 
 
 async def _settle(task: asyncio.Future[Any]) -> None:

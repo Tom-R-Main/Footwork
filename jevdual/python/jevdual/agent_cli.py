@@ -35,6 +35,7 @@ LEGACY = (
     "snapshot-file",
     "status",
     "drag-points",
+    "glide",
     "llm",
 )
 SESSION = {
@@ -689,8 +690,8 @@ def _doctor(args: list[str]) -> int:
 
 
 def _maybe_inject_json_format(routed: list[str], json_mode: bool) -> list[str]:
-    """For --json look and --json apps, request structured JSON unless caller specified --format or --help."""
-    if not json_mode or not routed or routed[0] not in ("look", "apps"):
+    """For --json look/apps/park/point, request structured JSON unless caller specified --format or --help."""
+    if not json_mode or not routed or routed[0] not in ("look", "apps", "park", "point"):
         return routed
     rest = routed[1:]
     if any(a in ("-h", "--help", "--format") or a.startswith("--format=") for a in rest):
@@ -825,11 +826,14 @@ def _classify_error(
             match = _STOPPED_LINE_RE.match(line.strip())
             if match:
                 reason = match.group(1)
-                hint = (
-                    "start a session first with `footwork start TASK ... --session DIR`"
-                    if reason == "session_not_found"
-                    else _known_cmd_hint(args)
-                )
+                if reason == "session_not_found":
+                    hint = "start a session first with `footwork start TASK ... --session DIR`"
+                elif reason == "window_native_wayland":
+                    hint = "relaunch the app with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb"
+                elif reason == "browser_window_native_wayland":
+                    hint = "set FOOTWORK_CHROME_OZONE=x11 and run `footwork browser restart`"
+                else:
+                    hint = _known_cmd_hint(args)
                 return {"code": reason, "hint": hint}
     return None
 
@@ -871,6 +875,11 @@ def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
         else:
             stdout = ""
         error_obj = _classify_error(code, stderr, caught, args)
+        if error_obj is None and code != 0 and isinstance(data, dict):
+            code_val = data.get("code") if isinstance(data.get("code"), str) else data.get("error")
+            if isinstance(code_val, str) and code_val:
+                hint_val = data.get("hint") if isinstance(data.get("hint"), str) and data.get("hint") else _known_cmd_hint(args)
+                error_obj = {"code": _redact_arguments(code_val, args), "hint": hint_val}
         if error_obj is not None and "hint" in error_obj:
             error_obj = {**error_obj, "hint": _redact_arguments(error_obj["hint"], args)}
         _emit(

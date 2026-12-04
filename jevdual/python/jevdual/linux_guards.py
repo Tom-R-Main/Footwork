@@ -8,10 +8,12 @@ and X11 sessions.
 from __future__ import annotations
 
 import ctypes
+import functools
 import json
 import os
 import re
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,7 @@ class HyprClient:
     app_class: str
     pid: int
     stable_id: str
+    xwayland: bool | None = None
 
     @property
     def bounds(self) -> tuple[float, float, float, float]:
@@ -100,6 +103,136 @@ def normalize_linux_app_name(raw_class: str) -> str:
     return cleaned
 
 
+_DESKTOP_MAX_FILES = 4096
+_DESKTOP_MAX_BYTES = 65536
+
+
+def _default_desktop_dirs() -> tuple[str, ...]:
+    xdg_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    xdg_dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    out: list[str] = []
+    for base in [xdg_home, *(d for d in xdg_dirs.split(":") if d)]:
+        app_dir = str(Path(base) / "applications")
+        if app_dir not in out:
+            out.append(app_dir)
+    return tuple(out)
+
+
+def _parse_desktop_entry(path: Path) -> tuple[str, str] | None:
+    """Return ``(Name, StartupWMClass)`` from ``[Desktop Entry]`` for non-hidden ``Type=Application``."""
+    try:
+        st = path.stat()
+        if st.st_size > _DESKTOP_MAX_BYTES:
+            return None
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if len(raw) > _DESKTOP_MAX_BYTES:
+        return None
+    text = raw.decode("utf-8", errors="replace")
+    in_entry = False
+    entry_type = ""
+    hidden = False
+    name = ""
+    wm_class = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if in_entry:
+                break
+            in_entry = stripped == "[Desktop Entry]"
+            continue
+        if not in_entry or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if key == "Type":
+            entry_type = value
+        elif key == "Hidden":
+            hidden = value.casefold() == "true"
+        elif key == "Name":
+            name = value
+        elif key == "StartupWMClass":
+            wm_class = value
+    if entry_type != "Application" or hidden or not name:
+        return None
+    return name, wm_class
+
+
+@functools.lru_cache(maxsize=16)
+def _scan_desktop_index(dir_strs: tuple[str, ...]) -> dict[str, frozenset[str]]:
+    """Build casefolded ``Name`` -> fail-closed alias set ``{desktop-id stem, StartupWMClass}``."""
+    # Higher-precedence XDG dir overrides same desktop-id stem; multiple distinct stems sharing one Name fail closed.
+    stems_seen: dict[str, tuple[str, str, str] | None] = {}  # stem_cf -> (stem, name_cf, wm_class) or None (shadowed)
+    visited = 0
+    for d_str in dir_strs:
+        root = Path(d_str)
+        if not root.is_dir():
+            continue
+        try:
+            paths = sorted(root.rglob("*.desktop"))
+        except OSError:
+            continue
+        for path in paths:
+            if visited >= _DESKTOP_MAX_FILES:
+                break
+            visited += 1
+            try:
+                rel = path.relative_to(root)
+            except ValueError:
+                continue
+            stem = rel.as_posix().removesuffix(".desktop").replace("/", "-")
+            if not stem:
+                continue
+            stem_cf = stem.casefold()
+            if stem_cf in stems_seen:
+                continue  # higher-precedence XDG directory already defined or masked this desktop ID
+            parsed = _parse_desktop_entry(path)
+            if parsed is None:
+                stems_seen[stem_cf] = None
+                continue
+            name, wm_class = parsed
+            stems_seen[stem_cf] = (stem, name.strip().casefold(), wm_class.strip())
+        if visited >= _DESKTOP_MAX_FILES:
+            break
+
+    by_name: dict[str, dict[str, set[str]]] = {}
+    for stem_cf, entry in stems_seen.items():
+        if entry is None:
+            continue
+        stem, name_cf, wm_class = entry
+        if not name_cf:
+            continue
+        aliases = {stem}
+        if wm_class:
+            aliases.add(wm_class)
+        by_name.setdefault(name_cf, {})[stem_cf] = aliases
+
+    index: dict[str, frozenset[str]] = {}
+    for name_cf, stem_map in by_name.items():
+        if len(stem_map) == 1:
+            only_aliases = next(iter(stem_map.values()))
+            index[name_cf] = frozenset(only_aliases)
+        else:
+            index[name_cf] = frozenset()  # fail closed on multi-stem ambiguity
+    return index
+
+
+def linux_desktop_aliases(named: str, *, dirs: Sequence[Path] | None = None) -> frozenset[str]:
+    """Resolve XDG ``.desktop`` aliases (desktop-id stem and ``StartupWMClass``) for ``named``.
+
+    Fails closed (empty set) when multiple distinct desktop IDs declare the same ``Name=``.
+    """
+    key = named.strip().casefold()
+    if not key:
+        return frozenset()
+    dir_strs = _default_desktop_dirs() if dirs is None else tuple(str(Path(d)) for d in dirs)
+    return _scan_desktop_index(dir_strs).get(key, frozenset())
+
+
 def parse_hyprland_clients(payload: Any) -> list[HyprClient]:
     """Parse ``hyprctl -j clients`` into ``HyprClient`` records."""
     data = json.loads(payload) if isinstance(payload, (str, bytes, bytearray)) else payload
@@ -134,6 +267,8 @@ def parse_hyprland_clients(payload: Any) -> list[HyprClient]:
         monitor = item.get("monitor", 0)
         mon_id = int(monitor) if isinstance(monitor, int) and not isinstance(monitor, bool) else 0
         app_class = str(item.get("class") or item.get("initialClass") or "").strip()
+        raw_xwayland = item.get("xwayland")
+        xwayland = raw_xwayland if isinstance(raw_xwayland, bool) else None
         clients.append(
             HyprClient(
                 address=str(item.get("address") or ""),
@@ -151,6 +286,7 @@ def parse_hyprland_clients(payload: Any) -> list[HyprClient]:
                 app_class=app_class,
                 pid=pid,
                 stable_id=str(item.get("stableId") or ""),
+                xwayland=xwayland,
             )
         )
     return clients

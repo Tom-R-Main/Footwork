@@ -1625,9 +1625,13 @@ async def cmd_point(args: Any) -> int:
     from jevdual import ax
     from jevdual.filmed import Filmed, FilmedRefusal
 
+    fmt = getattr(args, "format", "text")
     state = SessionState.load(session_dir(args.session))
     if not state.filmed:
-        print("point needs a filmed take (footwork start ... --pointer-motion filmed)", file=sys.stderr)
+        msg = "point needs a filmed take (footwork start ... --pointer-motion filmed)"
+        print(msg, file=sys.stderr)
+        if fmt == "json":
+            print(json.dumps({"outcome": "refused", "code": "requires_filmed_take", "reason": msg}, sort_keys=True))
         return 2
     filmed = Filmed.from_record(state.filmed)
     filmed.trace_path = str(state.path / "pointer-gestures.jsonl")
@@ -1635,6 +1639,8 @@ async def cmd_point(args: Any) -> int:
         hits = await asyncio.to_thread(ax.labelled, ax.window_element(state.pid, state.window_id), args.label)
     except ax.AXError as exc:
         print(f"point refused: {exc}", file=sys.stderr)
+        if fmt == "json":
+            print(json.dumps({"outcome": "refused", "code": "ax_error", "reason": str(exc)}, sort_keys=True))
         return 4
     exact = [h for h in hits if h[1].casefold() == args.label.casefold()]
     hits = exact or hits
@@ -1642,20 +1648,57 @@ async def cmd_point(args: Any) -> int:
     if len(names) != 1:
         why = "no element" if not names else f"{len(names)} elements ({', '.join(repr(n[:40]) for n in names[:4])})"
         print(f"point refused: {why} named {args.label!r}", file=sys.stderr)
+        if fmt == "json":
+            print(
+                json.dumps(
+                    {
+                        "outcome": "refused",
+                        "code": "target_not_found" if not names else "target_ambiguous",
+                        "reason": _scrub_text(state, f"{why} named {args.label!r}"),
+                    },
+                    sort_keys=True,
+                )
+            )
         return 4
     role, name, frame = hits[0]
     try:
         record = await filmed.approach((frame.x, frame.y, frame.w, frame.h), name)
     except FilmedRefusal as refusal:
         state.filmed = filmed.to_record()
-        state.log({"kind": "point", "label": name, "refused": refusal.code, "reason": refusal.reason})
+        state.log({"kind": "point", "label": _scrub_text(state, name), "refused": refusal.code, "reason": _scrub_text(state, refusal.reason)})
         state.save()
         print(f"point refused: {refusal.code}: {refusal.reason}", file=sys.stderr)
+        if fmt == "json":
+            print(
+                json.dumps(
+                    {
+                        "outcome": "refused",
+                        "code": refusal.code,
+                        "reason": _scrub_text(state, refusal.reason),
+                        "label": _scrub_text(state, name),
+                    },
+                    sort_keys=True,
+                )
+            )
         return 4
     state.filmed = filmed.to_record()
     state.log({"kind": "point", "role": role, **record})
     state.save()
-    print(f"pointing at {role} {name[:60]!r} ({record.get('samples', 0)} samples)")
+    if fmt == "json":
+        payload: dict[str, Any] = {
+            "outcome": record.get("outcome", "arrived"),
+            "kind": "point",
+            "role": role,
+            "label": _scrub_text(state, name),
+            "from": list(record["from"]) if "from" in record else None,
+            "to": list(record["to"]) if "to" in record else None,
+            "samples": record.get("samples", 0),
+        }
+        if "motion_telemetry" in record:
+            payload["motion_telemetry"] = record["motion_telemetry"]
+        print(json.dumps(payload, sort_keys=True))
+    else:
+        print(f"pointing at {role} {name[:60]!r} ({record.get('samples', 0)} samples)")
     return 0
 
 
@@ -1693,12 +1736,19 @@ async def cmd_park(args: Any) -> int:
     """Filmed take: move the pointer to the rest position, or to X Y in viewport CSS px."""
     from jevdual.filmed import Filmed, FilmedRefusal
 
+    fmt = getattr(args, "format", "text")
     state = SessionState.load(session_dir(args.session))
     if not state.filmed:
-        print("park needs a filmed take (footwork start ... --pointer-motion filmed)", file=sys.stderr)
+        msg = "park needs a filmed take (footwork start ... --pointer-motion filmed)"
+        print(msg, file=sys.stderr)
+        if fmt == "json":
+            print(json.dumps({"outcome": "refused", "code": "requires_filmed_take", "reason": msg}, sort_keys=True))
         return 2
     if (args.x is None) != (args.y is None):
-        print("park takes both X and Y, or neither (the rest position)", file=sys.stderr)
+        msg = "park takes both X and Y, or neither (the rest position)"
+        print(msg, file=sys.stderr)
+        if fmt == "json":
+            print(json.dumps({"outcome": "refused", "code": "arguments_invalid", "reason": msg}, sort_keys=True))
         return 2
     filmed = Filmed.from_record(state.filmed)
     filmed.trace_path = str(state.path / "pointer-gestures.jsonl")
@@ -1710,12 +1760,31 @@ async def cmd_park(args: Any) -> int:
         state.log({"kind": "park", "refused": refusal.code, "reason": refusal.reason})
         state.save()
         print(f"park refused: {refusal.code}: {refusal.reason}", file=sys.stderr)
+        if fmt == "json":
+            print(
+                json.dumps(
+                    {"outcome": "refused", "code": refusal.code, "reason": refusal.reason},
+                    sort_keys=True,
+                )
+            )
         return 4
     state.filmed = filmed.to_record()
     state.log({"kind": "park", **record})
     state.save()
     to = record["to"]
-    print(f"parked at {to[0]:.1f},{to[1]:.1f} ({record.get('samples', 0)} samples)")
+    if fmt == "json":
+        payload: dict[str, Any] = {
+            "outcome": record.get("outcome", "arrived"),
+            "kind": record.get("kind", "park"),
+            "from": list(record["from"]) if "from" in record else None,
+            "to": list(to),
+            "samples": record.get("samples", 0),
+        }
+        if "motion_telemetry" in record:
+            payload["motion_telemetry"] = record["motion_telemetry"]
+        print(json.dumps(payload, sort_keys=True))
+    else:
+        print(f"parked at {to[0]:.1f},{to[1]:.1f} ({record.get('samples', 0)} samples)")
     return 0
 
 
