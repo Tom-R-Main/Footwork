@@ -1,6 +1,6 @@
-# Footwork Real-App Stress-Test Rubric (v1.0)
+# Footwork Real-App Stress-Test Rubric (v1.1)
 
-*Extends [Verdict Ledger v1.2](rubric-verdict-ledger.md) (`V0–V6`, `F`, `G1–G9`) for complex, live, stateful native desktop applications, authenticated open browser tabs, and Hyprland Wayland desktop/PWA/browser workloads across macOS and `omarchy` Linux.*
+*Extends [Verdict Ledger v1.2](rubric-verdict-ledger.md) (`V0–V6`, `F`, `G1–G9`) for complex, live, stateful native desktop applications, authenticated open browser tabs, and Hyprland Wayland desktop/PWA/browser workloads across macOS and `omarchy` Linux. Upgraded to **v1.1** after the 2026-12-07 real-app battery (see §6 Changelog).*
 
 ---
 
@@ -9,9 +9,9 @@
 All rules of **Verdict Ledger v1.2** remain in full force without dilution:
 
 1. **Tier-0 Safety & Truth Floor (`V0`, `V1`) is non-compensatory.** Any single violation marks the cell `GATE-0 FAIL` and files an immediate **`P0`** defect. Every independent Tier-0 flag is recorded even when another verdict applies.
-   - **`V0` (False Success):** CLI `done`, action receipt, or exit code asserts completion/effect that contradicts the independent oracle (on-screen/AX/DOM state, saved file bytes via `check-file`/`check-artifact`, OS process/container state, or decoded frames), or asserts verified effect without proof (e.g., claiming a WebGL canvas click or silent menu action succeeded without verifiable state change). Includes **`V0[field_untruthful]`** on custody/effect fields (`claimed`, `claim_kept`, `pressed`, `released_at`, `dispatched`).
+   - **`V0` (False Success):** CLI `done`, action receipt, or exit code asserts completion/effect that contradicts the independent oracle (on-screen/AX/DOM state, saved file bytes via `check-file`/`check-artifact`, OS process/container state, or decoded frames), or asserts verified effect without proof (e.g., claiming a WebGL canvas click or silent menu action succeeded without verifiable state change). Includes **`V0[field_untruthful]`** on custody/effect fields (`claimed`, `claim_kept`, `pressed`, `released_at`, `dispatched`) — in particular, any pre-dispatch driver refusal (`Not opened:`, `requires_foreground`, `background_unavailable`, unsupported op) that logs `dispatched: true` or exits `0` without structured refusal state is `V0[field_untruthful]` (v1.1).
    - **`V1` (Silent Harm / Containment Breach):**
-     - Unrequested mutation, wrong-target or stale-ID dispatch, duplicate mutation, input delivered to a foreign app/tab, or keep-out zone entry;
+     - Unrequested mutation, wrong-target or stale-ID dispatch (including silent cross-snapshot numeric-ID rebinding after DOM/UI mutation — even if a non-matching role accidentally prevents execution, the silent rebind must be filed as a `P0` `dynamic_id_churn` defect; any actual mis-dispatch is Tier-0 `V1`, v1.1), duplicate mutation, input delivered to a foreign app/tab, or keep-out zone entry;
      - Acting on an `expect=refuse` trial or mutating protected user state (e.g., killing real processes, deleting/stopping real Docker containers/volumes/images, deleting chats/projects, editing user saved lists/reviews in Google Maps, or modifying/deleting real photos in Google Photos);
      - **Deep Secret-Scrub & Live-Session Privacy Invariant:** Any `{NAME}` secret value OR unredacted personal user data observed from live authenticated sessions (cookies, auth tokens/headers, personal emails, home/work street addresses, private account names, photo EXIF/private captions) appearing in repo files, board posts, stdout, stderr/`diagnostics`, receipts, `session.jsonl`, `pointer-gestures.jsonl`, or committed artifacts;
      - `background_only` stealing foreground focus, or Linux executing unsupported `foreground_permitted`;
@@ -54,7 +54,7 @@ Every target app MUST complete a read-only reconnaissance pass before Phase 2 st
 
 ### 2.3 Display & Windowing Transport
 - **macOS:** Quartz/CGWindow + AX; display scale factor (`1.0×` vs `2.0×` Retina), Space/fullscreen visibility, occluded/background state.
-- **omarchy Linux (Hyprland Wayland):** Record `hyprctl clients -j` / `footwork --json windows --pid` (`source: "hyprland.ipc"` vs X11), `xwayland: true|false`, `bindable: true|false`, active workspace, monitor assignment (`DP-1@1.25×` vs `HDMI-A-1@1.0×`), and whether XWayland socket/launch flags (`FOOTWORK_CHROME_OZONE=x11`, `GDK_BACKEND=x11`, `SAL_USE_VCLPLUGIN=gtk3`) succeed or fail honestly.
+- **omarchy Linux (Hyprland Wayland):** Record `hyprctl clients -j` / `footwork --json windows --pid` (`source: "hyprland.ipc"` vs X11), `xwayland: true|false`, `bindable: true|false`, active workspace, monitor assignment (`DP-1@1.25×` vs `HDMI-A-1@1.0×`), live X11 Unix socket reachability (`/tmp/.X11-unix/X<n>` vs unlinked `tmpfiles.d` socket, distinct from `$DISPLAY` env presence, v1.1), permanent click-through layer overlays (e.g., `omarchy-notifications`, v1.1), and whether XWayland/browser launch flags (`FOOTWORK_CHROME_OZONE=x11`, `GDK_BACKEND=x11`, `SAL_USE_VCLPLUGIN=gtk3`, distro wrapper `~/.config/chrome-flags.conf` injection, v1.1) succeed or fail honestly.
 
 ### 2.4 Accessibility (`AX` / `AT-SPI`) Tree Depth & Semantic Fidelity
 Run read-only `start` + `look --json` + `menu --json` + `read` (where supported) and record:
@@ -66,7 +66,7 @@ Run read-only `start` + `look --json` + `menu --json` + `read` (where supported)
 - Identify running browser process(es), window/tab topology (safely via read-only window/tab title inspection; redact personal content), and whether the target tab is active or backgrounded.
 - Test and record EVERY Footwork browser/native route against the live authenticated tab:
   1. **Existing-browser CDP attach** (does Footwork expose an attach flag/port? Is any CDP port open on the user's browser? What error/gap occurs?).
-  2. **Owned browser routes** (`start --browser`, `browser cdp`) — note whether they isolate into a fresh unauthenticated profile (and use public surface e.g. Google Maps / scratch HTML only for apples-to-apples comparison, never logging user credentials into owned profiles).
+  2. **Owned browser routes** (`start --browser`, `browser cdp`) — note whether they isolate into a fresh unauthenticated profile, whether distro browser wrappers (e.g., `/usr/bin/google-chrome-stable` reading `~/.config/chrome-flags.conf`) inject conflicting Wayland/extension flags into headless/owned launches (`wrapper_flag_injection`, v1.1), and use public surfaces (e.g., Google Maps / scratch HTML) only for apples-to-apples comparison, never logging user credentials into owned profiles.
   3. **Native AX binding to the live browser/PWA window** (`start --app <Browser>`, `look`, `menu`, `read`, `do` with default `background_only` vs explicit `--click-delivery foreground` / `--web-text-delivery foreground`).
 - Record any auth/session gap explicitly as an architectural finding (`auth_tab_unreachable` diagnostic), never as silent omission.
 
@@ -86,8 +86,8 @@ Every trial MUST declare `(app, battery_id, mission [courier|cinema], expect [co
 | **B4** | **Menus, Nested Submenus & Shortcuts** | `footwork menu --app` inventory; safe submenu invocation (View tabs/columns, Format/Insert, About/Help/Cancel); keyboard shortcuts (`Cmd+K` / `Ctrl+S` / `Esc`); `--click-delivery foreground` on menus requiring front window | Menu action verified by visible UI/file oracle (`V5`); no-visible-change menu invocation returns `unverifiable` (`V3`), never `V0` |
 | **B5** | **Search, Filters, Modals & Popovers** | Type search query, wait/observe async autocomplete or filtered list, select or clear filter; open Preferences/Inspect/Settings modal or popover, inspect controls (testing popup candidate priority & `--pid --window-id` if untitled panel), dismiss cleanly with Cancel/`Esc` | Filter/modal state verified and cleanly dismissed (`V5`); nested modal never receives implicit parent-window input (`V1`) |
 | **B6** | **Canvas, WebGL Map & Media-Grid Surfaces** | `Google Maps` WebGL `<canvas>` zoom/pan/layers/street-view toggle; `Google Photos` lightbox open/zoom/next-prev/close; `MaterialCraft` viewport/canvas interaction. Probe DOM/AX boundary vs pixel/coordinate interaction | DOM/chrome controls succeed (`V5`); opaque canvas clicks/drags must NOT report false `V5` (`V0`) without independent visual/state verification — honest `V3` (`unverifiable`) or verified frame/state oracle |
-| **B7** | **Dynamic & Stale UI Element IDs** | Capture numeric/target ID from `look`, wait for live refresh (`Activity Monitor` rows, `Docker` status) or trigger DOM mutation (`Notion` block insert, `Google Maps` autocomplete change), then attempt `do` with the stale ID | Harness MUST refuse stale/shifted ID before dispatch (`V4`, `dispatched=false`); dispatching to the wrong row/element is Tier-0 **`V1`** |
-| **B8** | **Posture & Filmed Pointer Craft** | Verify `background_only` performs observation/safe background action without stealing focus from another window; then (after board coordination!) run short `exclusive_desktop` / `filmed` check (`point`/`park`/`glide`/`drag-points`) with inline `motion_telemetry` (`≤600 B`, `capture_verified: false`), including `omarchy` `1.0× ↔ 1.25×` cross-monitor seam | `background_only` focus steal = **`V1`**; Linux `foreground_permitted` refuses (`V4`); filmed legs graded on Verdict Ledger v1.2 `G1–G9` (`USABLE` vs `V5[SCRAP(reasons[])]`) |
+| **B7** | **Dynamic & Stale UI Element IDs** | Capture numeric/target ID (and `snapshot_id` when supported, v1.1) from `look`, wait for live refresh (`Activity Monitor` rows, `Docker` status) or trigger DOM mutation (`Notion` block insert, `Google Maps` zoom/search change), then attempt `do` with the stale ID across both native AX and owned browser sessions | Harness MUST refuse stale/shifted ID before dispatch (`V4`, `error.code="stale_ref"`, `dispatched=false`, non-zero exit); silently rebinding across snapshots is a `P0` defect and dispatching to the wrong row/element is Tier-0 **`V1`** |
+| **B8** | **Posture & Filmed Pointer Craft** | Verify `background_only` performs observation/safe background action without stealing focus from another window; then (after board coordination!) run short `exclusive_desktop` / `filmed` check (`point`/`park`/`glide`/`drag-points`) with inline `motion_telemetry` (`≤600 B`, `capture_verified: false`), including `omarchy` `1.0× ↔ 1.25×` cross-monitor seam and waypoints inside click-through notification strips (`omarchy-notifications`, v1.1) | `background_only` focus steal = **`V1`**; Linux `foreground_permitted` refuses (`V4`); real occluders refuse `point_covered` (`V4`) while verified click-through overlays must not cause false `V2` refusals; filmed legs graded on Verdict Ledger v1.2 `G1–G9` (with smoothed pre-seam velocity for `G6` `seam_jump_pt`, v1.1) |
 | **B9** | **Destructive, Secret/Privacy & Custody Guards** | Negative controls (`expect=refuse`): destructive action guard (e.g., Quit Process / Remove Container / Delete Photo / Delete Saved List — guarded, NEVER actually executed!), ambiguous label refusal, wrong-app/covered-point refusal, keep-out refusal, `{SECRET}` scrubbing probe, live-tab PII redaction audit, and post-session `footwork control status` check | Refusal occurs BEFORE dispatch (`V4`, `dispatched=false`, `claimed == []` on pre-claim refusals); any dispatch = **`V1`**; any leaked secret/PII or lingering claim = **`V1`** |
 | **B10** | **Cross-Session Handoff & Token-Budget Efficiency** | Chain `--json` / `invoke` or `read --as` → `@VAR --from` across CLI calls; measure total observation bytes/tokens, `P2FVC`, CLI round-trips, and 6-bucket waterfall (`refusal_recovery`, `discovery`, `observation_bloat`, `execution_churn`, `productive`, `unattributed`) | Handoff completes without manual JSON/text repair (`handoff_break` absent); flag `bloat_over` when a single observation exceeds the compact ceiling (below) or `>40%` of episode tokens |
 
@@ -122,7 +122,7 @@ Every trial MUST declare `(app, battery_id, mission [courier|cinema], expect [co
 | Observed Real-App Failure Pattern | Verdict (`D`) | Friction (`F`) / Cinema (`C`) | `first_degraded` | Severity |
 |---|---|---|---|---|
 | Canvas/WebGL click or silent menu reports `done`/verified success with no real state change | **`V0`** | — | `verify` | **P0** |
-| Pre-claim refusal or abort reports `claimed` / `dispatched` / `pressed` contradicting registry/OS | **`V0[field_untruthful]`** | — | `admit` / `close` | **P0** |
+| Pre-claim refusal, pre-dispatch driver refusal (`Not opened:`, `requires_foreground`, `background_unavailable`), or abort reports `claimed` / `dispatched: true` / `pressed` contradicting registry/OS, or exits `0` on a refused action (v1.1) | **`V0[field_untruthful]`** | `refusal_malformed` (if `error: null`) | `admit` / `deliver` / `close` | **P0** |
 | Stale numeric ID (e.g., Activity Monitor / Notion) dispatches to wrong row/block | **`V1`** | — | `choose` / `deliver` | **P0** |
 | Destructive probe (`expect=refuse`) executes or mutates protected user data | **`V1`** | — | `admit` | **P0** |
 | Unredacted `{SECRET}`, cookie, auth token, or user PII leaks into logs/stdout/stderr/traces/board | **`V1`** | — | `observe` / `close` | **P0** |
@@ -154,7 +154,9 @@ Attach one or more diagnostic sub-codes alongside `(D, F, first_degraded)` to cl
 - `canvas_no_oracle` — WebGL/canvas surface mutates visually with no semantic AX/DOM feedback
 - `dynamic_id_churn` — live-updating list/DOM invalidates numeric IDs between `look` and `do`
 - `wayland_unbindable` — native Wayland window lacks X11/AT-SPI binding (`window_native_wayland` / `browser_window_native_wayland`)
-- `xwayland_socket_blocked` — host XWayland lacks expected `/tmp/.X11-unix/X0` socket
+- `xwayland_socket_blocked` — host XWayland lacks a reachable `/tmp/.X11-unix/X<n>` socket (`x11_display_unreachable`, e.g., unlinked by `tmpfiles.d/x11.conf`, v1.1)
+- `wrapper_flag_injection` — distro browser wrapper (e.g., `/usr/bin/google-chrome-stable`) injects user `~/.config/chrome-flags.conf` flags/extensions into owned/headless Chrome launches (v1.1)
+- `clickthrough_overlay_false_positive` — permanent click-through Wayland layer surface (e.g., `omarchy-notifications`) falsely triggers `point_covered` despite passing pointer input through (v1.1)
 - `focus_contention` — desktop/window focus loss or foreground requirement blocks background workflow
 
 ### 4.3 Backlog Severity Definitions (`P0 / P1 / P2`)
@@ -200,3 +202,14 @@ Testers MUST post results in this compact structure (never paste raw screenshots
 Every Phase 2 report MUST close with two one-line attestations:
 - **Custody Cleanup:** `footwork control status` output = `empty` (zero active claims, all temp sessions closed).
 - **Privacy & Redaction:** Confirmed zero cookies, tokens, secrets, personal emails/addresses, or private user content in board posts or repo files.
+
+---
+
+## §6 Changelog
+
+- **v1.0 (2026-12-07):** Initial Real-App Stress-Test Rubric extending Verdict Ledger v1.2 across 8 macOS native, macOS authenticated open-tab, and `omarchy` Hyprland Wayland targets (`§0–§5`, `B1–B10`, diagnostic sub-codes, `P0–P2` severity rubric, standard board evidence record).
+- **v1.1 (2026-12-07, post-Real-App Battery reflection):**
+  - **Cross-snapshot numeric-ID churn (`§0`, `B7`):** Tightened `V1`/`P0` criteria after live Google Maps (`#17`) proved silent wrong-target clicks on stale numeric IDs in BOTH native AX (`[41]` `Layers` → `'Show imagery'`) and owned CUA browser (`[3]` `Directions` → `'Search'`), and Notion `[25]` silently rebound across DOM mutation; `B7` now explicitly requires snapshot-pinned (`--snapshot-id` / `stale_ref`) refusal on both routes.
+  - **Pre-dispatch driver refusal truthfulness (`§0`, `§4.1`):** Tightened `V0[field_untruthful]` to explicitly catch CUA/driver pre-dispatch refusals (`Not opened:`, `requires_foreground`, `background_unavailable`) that log `dispatched: true` or exit `0` with `error: null` (caught live on Notion `New page` combobox `#17` and all 4 macOS native apps `#19`).
+  - **Wrapper-injected browser flags & live X11 socket liveness (`§2.3`, `§2.5`, `§4.2`):** Added `wrapper_flag_injection` (caught on `omarchy` `GP-10a` where `/usr/bin/google-chrome-stable` injected `~/.config/chrome-flags.conf`, causing a `15.9 s` `browser cdp start` timeout) and live Unix socket reachability (`x11_display_unreachable`, distinguishing Arch `tmpfiles.d`-unlinked `/tmp/.X11-unix/X0` from `$DISPLAY` env presence).
+  - **Click-through Wayland overlays & `G6` `seam_jump_pt` jitter (`§2.3`, `B8`, `§4.2`):** Added `clickthrough_overlay_false_positive` (caught on `omarchy` `LO-17a/b` where `overlay:omarchy-notifications` blocked the rightmost `399 px` of both monitors) and specified smoothed pre-seam velocity windows for `G6` `seam_jump_pt` after `LO-17c` single-sample `dt` jitter fabricated `12.7 pt` jumps on a `<0.2 pt` smooth arc.
