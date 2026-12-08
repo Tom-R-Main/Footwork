@@ -94,7 +94,14 @@ _SECTION_ROLES = frozenset(
      "AXRow", "AXCell", "AXOutlineRow"}
 )
 _MENU_BAR_ROLES = frozenset({"AXMenuBar", "AXMenuBarItem"})
+_CHROME_CONTAINER_ROLES = frozenset({"AXToolbar", "AXTabGroup"})
+_DENSE_TABLE_ROLES = frozenset({"AXOutline", "AXTable"})
+_POPUP_LIST_ROLES = frozenset({"AXList", "AXMenu", "AXComboBox", "AXPopUpButton"})
+_SCROLL_ACTIONS = frozenset({"AXScrollDownByPage", "AXScrollUpByPage", "AXScrollLeftByPage", "AXScrollRightByPage", "scroll"})
+_LINUX_DOCUMENT_TEXT_ROLES = frozenset({"paragraph", "document frame", "document_frame", "document text"})
+_INDEXED_PARAGRAPH_LINE = re.compile(r'^\s*- \[\d+\] (?:paragraph|document frame|document_frame|document text) = "([^"]*)"\s*$', re.IGNORECASE)
 _TEXT_ROLES = frozenset({"textbox", "searchbox", "combobox"})
+_CHROME_CONTROL_ID_START = -100
 _LABEL_CAP = 80
 _VALUE_CAP = 120
 FOREGROUND_WEB_TEXT_CUA_VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1"
@@ -106,6 +113,27 @@ FOREGROUND_CONNECTED_CUA_VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.hel
 FOREGROUND_LOCATE_CUA_VERSION = FOREGROUND_CONNECTED_CUA_VERSION + ".locate10"
 FOREGROUND_WEB_TEXT_CUA_VERSIONS = frozenset({FOREGROUND_WEB_TEXT_CUA_VERSION, FOREGROUND_HELPTAG_CUA_VERSION,
                                              FOREGROUND_CONNECTED_CUA_VERSION, FOREGROUND_LOCATE_CUA_VERSION})
+_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?")
+_PRE_DISPATCH_REFUSAL_CODES = frozenset({
+    "select_menu_would_raise_window",
+    "background_unavailable",
+    "requires_foreground",
+})
+_ELECTRON_APP_NAMES = frozenset({
+    "docker desktop",
+    "grok bot",
+    "slack",
+    "discord",
+    "code",
+    "visual studio code",
+    "cursor",
+    "notion",
+    "linear",
+    "figma",
+    "electron",
+    "obsidian",
+    "spotify",
+})
 _INVISIBLE = re.compile("[" + "\u200e\u200f\u202a-\u202e\u2066-\u2069" + "]")
 _WS = re.compile(r"\s+")
 #: ``AXStaticText = "..."`` optionally followed by ``[actions=[...]]`` or other bracketed attributes
@@ -379,7 +407,7 @@ def _prune(
 
     named = []
     for c in candidates:
-        if c.label == c.role and c.role not in _TEXT_ROLES:
+        if c.label == c.role and c.role not in _TEXT_ROLES and c.role != "scrollable":
             omitted["unnamed"] = omitted.get("unnamed", 0) + 1
             continue
         named.append(c)
@@ -442,6 +470,24 @@ def child_text_labels(tree_markdown: str | None) -> dict[int, str]:
     return out
 
 
+def _in_popup_list(el: Any, by_index: dict[int, Any]) -> bool:
+    """True when ``el`` sits inside a popup/dropdown list container (where AXStaticText can be an option)."""
+    parent = _get(el, "parent_index")
+    seen = 0
+    while parent is not None and seen < 16:
+        p = by_index.get(int(parent))
+        if p is None:
+            return False
+        role = _get(p, "role")
+        if role in _POPUP_LIST_ROLES:
+            return True
+        if role in ("AXWindow", "AXWebArea", "AXApplication"):
+            return False
+        parent = _get(p, "parent_index")
+        seen += 1
+    return False
+
+
 def menu_from_snapshot(
     snapshot: Any,
     *,
@@ -456,6 +502,7 @@ def menu_from_snapshot(
     mac_census_only: set[int] | None = None,
     mac_fullscreen: dict[int, dict[str, Any]] | None = None,
     mac_infobar: dict[int, dict[str, Any]] | None = None,
+    mac_chrome: list[dict[str, Any]] | None = None,
 ) -> NativeMenu:
     """Build the System 1 menu from a Driver ``get_window_state`` result (SDK object or dict)."""
     b = budget or MenuBudget()
@@ -494,19 +541,33 @@ def menu_from_snapshot(
         mapped = ROLE_MAP.get(ax_role)
         text_proof = (linux_text or {}).get(int(idx), {})
         if linux_role:
-            from jevdual.linux_projection import project_element
+            from jevdual.linux_projection import normalize_role, project_element
 
-            mapped = project_element(
-                ax_role, actions,
-                editable=text_proof.get("writable") is True,
-                multiline=text_proof.get("multiline") is True,
-            )
+            norm_linux = normalize_role(ax_role)
+            if norm_linux in _LINUX_DOCUMENT_TEXT_ROLES and text_proof.get("writable") is True:
+                doc_ops: tuple[Operation, ...] = ("type", "enter", "append") if text_proof.get("multiline") is True else ("type", "enter")
+                mapped = ("textbox", doc_ops)
+            else:
+                mapped = project_element(
+                    ax_role, actions,
+                    editable=text_proof.get("writable") is True,
+                    multiline=text_proof.get("multiline") is True,
+                )
             if mapped is None:
                 omitted["unmapped_role"] = omitted.get("unmapped_role", 0) + 1
                 continue
         if mapped is None and ax_role == "AXImage" and "AXOpen" in actions:
             # a Finder icon-view item: an image that opens (P0 breadth, 2026-09-25); clicking selects it
             mapped = ("file", ("click",))
+        if mapped is None and ax_role == "AXGroup" and (actions & _SCROLL_ACTIONS) and "AXPress" not in actions:
+            mapped = ("scrollable", ("scroll",))
+        if mapped is None and ax_role == "AXStaticText":
+            # Exclude non-actionable AccessKit/UI AXStaticText labels (e.g. MaterialCraft)
+            # from clickable candidates while keeping selectable popup list options intact.
+            if "AXPress" not in actions or (not _in_popup_list(el, by_index) and _get(el, "selected") is None):
+                omitted["unmapped_role"] = omitted.get("unmapped_role", 0) + 1
+                continue
+            mapped = ("statictext", ("click",))
         if mapped is None:
             if "AXPress" not in actions:
                 omitted["unmapped_role"] = omitted.get("unmapped_role", 0) + 1
@@ -522,6 +583,8 @@ def menu_from_snapshot(
         mac_proof = (mac_text or {}).get(int(idx), {})
         raw_value = text_proof.get("value") if linux_role else mac_proof.get("value", _get(el, "value"))
         placeholder = _clean(mac_proof.get("placeholder"), _LABEL_CAP) or None
+        sensitive = ax_role == "AXSecureTextField" or (linux_role and ax_role.casefold() == "password text")
+        multiline = ax_role == "AXTextArea" or (linux_role and text_proof.get("multiline") is True)
         label = _clean(_get(el, "label"), _LABEL_CAP)
         if not label:
             label = _clean(_get(el, "value_description"), _LABEL_CAP)
@@ -530,9 +593,7 @@ def menu_from_snapshot(
         if not label and role not in _TEXT_ROLES:
             label = _clean(raw_value, _LABEL_CAP)
         if not label:
-            label = role
-        sensitive = ax_role == "AXSecureTextField" or (linux_role and ax_role.casefold() == "password text")
-        multiline = ax_role == "AXTextArea" or (linux_role and text_proof.get("multiline") is True)
+            label = "text area" if multiline else role
         if role in _TEXT_ROLES and any(
             value not in (None, "") and label == _clean(value, _LABEL_CAP)
             for value in (raw_value, _get(el, "value"))
@@ -602,6 +663,50 @@ def menu_from_snapshot(
             fx, fy, fw, fh = (_get(frame, k) for k in ("x", "y", "w", "h"))
             if None not in (fx, fy, fw, fh):
                 frames[cand.id] = (float(fx), float(fy), float(fw), float(fh))
+
+    if mac_chrome:
+        chrome_id = _CHROME_CONTROL_ID_START
+        for item in mac_chrome:
+            if item.get("enabled") is False:
+                continue
+            c_ax_role = str(item.get("role") or "")
+            mapped = ROLE_MAP.get(c_ax_role)
+            if mapped is None:
+                continue
+            c_role, c_ops = mapped
+            c_label = _clean(item.get("label"), _LABEL_CAP) or c_role
+            if c_label == c_role and c_role not in _TEXT_ROLES:
+                continue
+            while chrome_id in by_index:
+                chrome_id -= 1
+            c_val_raw = item.get("value")
+            c_val = _clean(c_val_raw, _VALUE_CAP) if c_role in _TEXT_ROLES and c_val_raw not in (None, "") else None
+            c_checked = _checked(c_val_raw) if c_role in ("checkbox", "radio", "switch") else None
+            c_frame = item.get("frame")
+            candidates.append(
+                Candidate(
+                    id=chrome_id,
+                    label=c_label,
+                    role=c_role,
+                    operations=c_ops,
+                    value=c_val,
+                    checked=c_checked,
+                    selected=item.get("selected"),
+                    section=_clean(item.get("section"), 60) or "Toolbar",
+                    placeholder=_clean(item.get("placeholder"), _LABEL_CAP) or None,
+                    offscreen=_offscreen(c_frame, bounds),
+                )
+            )
+            by_index[chrome_id] = {"element_index": chrome_id, "role": c_ax_role, "_chrome_supplement": True}
+            ax_roles[chrome_id] = c_ax_role
+            tokens[chrome_id] = f"ax-chrome:{chrome_id}"
+            if c_role in _TEXT_ROLES and c_val_raw is not None:
+                values[chrome_id] = str(c_val_raw)
+            if c_frame is not None:
+                fx, fy, fw, fh = (_get(c_frame, k) for k in ("x", "y", "w", "h"))
+                if None not in (fx, fy, fw, fh):
+                    frames[chrome_id] = (float(fx), float(fy), float(fw), float(fh))
+            chrome_id -= 1
 
     if mac_fullscreen and FULLSCREEN_CONTROL_ID not in by_index:
         proof = mac_fullscreen[FULLSCREEN_CONTROL_ID]
@@ -684,17 +789,32 @@ def menu_from_snapshot(
 
     def priority(candidate: Candidate) -> tuple[int, bool]:
         current = by_index[candidate.id]
+        if _get(current, "_chrome_supplement"):
+            return 1, candidate.offscreen
         seen: set[int] = set()
+        in_chrome = candidate.role == "tab" and candidate.id not in web
+        in_dense_table = False
         while current is not None:
             index = int(_get(current, "element_index"))
             if index in seen:
                 break
             seen.add(index)
-            if _get(current, "role") in popup_roles or index in selected_lists:
+            cur_role = _get(current, "role")
+            if cur_role in popup_roles or index in selected_lists:
                 return 0, candidate.offscreen
+            if cur_role in _CHROME_CONTAINER_ROLES and candidate.id not in web:
+                in_chrome = True
+            if cur_role in _DENSE_TABLE_ROLES:
+                in_dense_table = True
             parent = _get(current, "parent_index")
             current = by_index.get(int(parent)) if parent is not None else None
-        return (1 if candidate.role in _TEXT_ROLES else 2), candidate.offscreen
+        if in_chrome:
+            return 1, candidate.offscreen
+        if candidate.role in _TEXT_ROLES and not in_dense_table:
+            return 2, candidate.offscreen
+        if in_dense_table and candidate.role in ("option", "treeitem"):
+            return 4, candidate.offscreen
+        return 3, candidate.offscreen
 
     candidates.sort(key=priority)
     candidates, tokens, frames = _prune(candidates, tokens, frames, omitted, b)
@@ -711,11 +831,23 @@ def menu_from_snapshot(
         # come from independent complete reads, never CUA's 4096-char preview.
         static = project_static_text(_get(snapshot, "tree_markdown"), max_chars=b.max_page_text_chars)
         parts = [*static.lines, *(str(p["value"]) for p in linux_text.values() if p.get("value"))]
+        # Indexed AT-SPI paragraph / document_frame lines (e.g. LibreOffice Writer) are counted as
+        # ambiguous by project_static_text because of the [N] prefix; extract their display text
+        # into page_text when not already covered by qualified linux_text reads.
+        extracted_indexed = 0
+        for raw_ln in (_get(snapshot, "tree_markdown") or "").splitlines():
+            m = _INDEXED_PARAGRAPH_LINE.match(raw_ln)
+            if m:
+                txt = m.group(1).strip()
+                if txt and txt not in parts:
+                    parts.append(txt)
+                    extracted_indexed += 1
         page_text = "\n".join(parts)
-        if static.lines:
+        if static.lines or extracted_indexed:
             omitted["static_text_preview"] = 1
-        if static.ambiguous_records:
-            omitted["static_text_ambiguous"] = static.ambiguous_records
+        remaining_ambiguous = max(0, static.ambiguous_records - extracted_indexed)
+        if remaining_ambiguous:
+            omitted["static_text_ambiguous"] = remaining_ambiguous
         if static.input_truncated or static.output_truncated:
             omitted["text_truncated"] = 1
         if len(page_text) > b.max_page_text_chars:
@@ -858,11 +990,28 @@ def _foreground_web_text_version() -> str:
         return ""
 
 
+def has_foreground_web_text_capability(ver: str) -> bool:
+    """True when ``cua-driver`` version carries the ``focus1`` capability or is semver >= 0.73
+    (where confirmed key focus for foreground web text was upstreamed)."""
+    if not isinstance(ver, str) or not ver.strip():
+        return False
+    base, _, local = ver.strip().partition("+")
+    if local and "focus1" in local.split("."):
+        return True
+    m = _SEMVER_RE.match(base)
+    if m:
+        major, minor = int(m.group(1)), int(m.group(2))
+        if (major, minor) >= (0, 73):
+            return True
+    return False
+
+
 def require_foreground_web_text_runtime() -> None:
-    if sys.platform != "darwin" or _foreground_web_text_version() not in FOREGROUND_WEB_TEXT_CUA_VERSIONS:
+    ver = _foreground_web_text_version()
+    if sys.platform != "darwin" or not has_foreground_web_text_capability(ver):
         raise NativeBridgeError(
             "foreground_web_text_runtime_unqualified",
-            f"requires macOS and qualified cua-driver in {sorted(FOREGROUND_WEB_TEXT_CUA_VERSIONS)}; no input sent",
+            f"requires macOS and cua-driver with focus1 capability or version >= 0.73 (got {ver!r}); no input sent",
         )
 
 
@@ -944,8 +1093,202 @@ def _enum_name(v: Any) -> str | None:
     return str(name).lower() if name is not None else str(v).lower()
 
 
+def _pre_dispatch_refusal(result: Any) -> tuple[str, str] | None:
+    """Detect explicit pre-dispatch CUA driver refusals where zero input was sent.
+
+    Returns ``(code, reason)`` for qualified pre-dispatch refusals (``Not opened:``,
+    ``select_menu_would_raise_window``, ``background_unavailable``, ``requires_foreground``,
+    ``Background delivery is not available``), or ``None`` for opaque/uncertain errors.
+    """
+    if isinstance(result, BaseException):
+        # Only typed SDK tool errors (e.g. cua_driver.DriverError.Tool with error_code/tool)
+        # carry pre-dispatch refusal semantics; generic RuntimeError stays uncertain.
+        err_code = getattr(result, "error_code", None)
+        has_tool_attr = hasattr(result, "tool")
+        if err_code is None and not has_tool_attr:
+            return None
+        msg = str(getattr(result, "message", None) or result)
+        if isinstance(err_code, str) and err_code in _PRE_DISPATCH_REFUSAL_CODES:
+            return err_code, msg
+        if msg.startswith("Not opened:") or "select_menu_would_raise_window" in msg:
+            return (
+                str(err_code) if isinstance(err_code, str) and err_code else "select_menu_would_raise_window",
+                msg,
+            )
+        if "Background delivery is not available" in msg:
+            return (
+                str(err_code) if isinstance(err_code, str) and err_code else "background_unavailable",
+                msg,
+            )
+        if has_tool_attr and "requires_foreground" in msg:
+            return (
+                str(err_code) if isinstance(err_code, str) and err_code else "requires_foreground",
+                msg,
+            )
+        return None
+
+    action = getattr(result, "action", None)
+    count = getattr(getattr(action, "delivery", None), "delivered_count", None)
+    if type(count) is int and count > 0:
+        return None
+    action_effect = _enum_name(getattr(action, "effect", None))
+    if action_effect not in (None, "refused"):
+        return None
+
+    summary = str(getattr(action, "summary", None) or getattr(result, "text", "") or "")
+    code = getattr(result, "error_code", None) or getattr(getattr(action, "error", None), "code", None)
+    structured = getattr(result, "structured_json", None)
+    if structured is not None:
+        try:
+            record = json.loads(structured) if isinstance(structured, str) else structured
+        except (TypeError, ValueError):
+            record = None
+        if isinstance(record, dict):
+            rec_code = record.get("code")
+            if isinstance(rec_code, str) and rec_code in _PRE_DISPATCH_REFUSAL_CODES and (
+                record.get("effect") in ("refused", "none")
+                or record.get("dispatched") is False
+                or isinstance(record.get("escalation"), dict)
+                or isinstance(record.get("suggestion"), str)
+            ):
+                return rec_code, summary or str(record.get("detail") or record.get("reason") or rec_code)
+
+    if getattr(result, "is_error", False):
+        if summary.startswith("Not opened:") or "select_menu_would_raise_window" in summary:
+            return str(code or "select_menu_would_raise_window"), summary
+        if "Background delivery is not available" in summary:
+            return str(code or "background_unavailable"), summary
+        if code == "requires_foreground" and "foreground" in summary.casefold():
+            return "requires_foreground", summary
+    return None
+
+
+def check_stale_numeric_ref(prior: NativeMenu, current: NativeMenu, id: int) -> str | None:
+    """Verify numeric ``id`` in ``current`` still names the same control as in ``prior``.
+
+    Returns a clear refusal message naming old vs new label/role when the numeric ID
+    shifted or vanished across snapshots, or ``None`` when identity still matches.
+    """
+    old = prior.menu.candidate(id)
+    if old is None:
+        return None
+    cur = current.menu.candidate(id)
+    if cur is None:
+        return (
+            f"[{id}] was {old.label!r} ({old.role}) in snapshot {prior.snapshot_id!r}, "
+            f"now missing in {current.snapshot_id!r}; nothing dispatched"
+        )
+    old_key = (old.role, old.label, old.section, qualified_link_href(old), qualified_control_identity(old))
+    cur_key = (cur.role, cur.label, cur.section, qualified_link_href(cur), qualified_control_identity(cur))
+    if old_key != cur_key:
+        return (
+            f"[{id}] shifted from {old.label!r} ({old.role}) in snapshot {prior.snapshot_id!r} "
+            f"to {cur.label!r} ({cur.role}) in {current.snapshot_id!r}; nothing dispatched"
+        )
+    return None
+
+
+def verify_typed_field_match(
+    before_cand: Candidate,
+    after: NativeMenu,
+    before: NativeMenu,
+    id: int,
+    intended: str,
+) -> tuple[Candidate | None, str | None, bool]:
+    """Match a typed field in ``after`` across placeholder->value shifts and cleared placeholder readbacks.
+
+    Returns ``(matched_candidate, observed_value, matches_intended)``.
+    """
+    same = after.menu.candidate(id)
+    identity = (before_cand.role, before_cand.label, before_cand.section, before_cand.placeholder)
+    qualified = id not in after.ambiguous_targets and (
+        not before_cand.placeholder or before.text_scope_signature == after.text_scope_signature
+    )
+    matched: Candidate | None = None
+    if qualified and same is not None and (same.role, same.label, same.section, same.placeholder) == identity:
+        matched = same
+    else:
+        # Handle placeholder->value label shifts (e.g. Google Maps 'Search Google Maps' -> 'combobox',
+        # Notion 'textbox' -> 'text area') when the field stays uniquely identifiable by role/section/frame.
+        before_frame = before.frames.get(id)
+        generic_labels = {before_cand.role, "text area"}
+        prior_label_ephemeral = (
+            before_cand.label in generic_labels
+            or (before_cand.placeholder is not None and before_cand.label == before_cand.placeholder)
+            or (before_cand.role in _TEXT_ROLES and same is not None and same.label in generic_labels)
+        )
+
+        def _same_frame(cid: int) -> bool:
+            if before_frame is None:
+                return False
+            af = after.frames.get(cid)
+            if af is None:
+                return False
+            return all(abs(a - b) <= 3.0 for a, b in zip(before_frame, af, strict=True))
+
+        if prior_label_ephemeral:
+            if (
+                same is not None
+                and same.id not in after.ambiguous_targets
+                and same.role == before_cand.role
+                and same.section == before_cand.section
+                and (_same_frame(same.id) or before_frame is None)
+                and (
+                    same.label in generic_labels
+                    or same.label == before_cand.label
+                    or (before_cand.placeholder and same.placeholder == before_cand.placeholder)
+                )
+            ):
+                matched = same
+            elif before_frame is not None:
+                frame_hits = [
+                    c
+                    for c in after.menu.candidates
+                    if c.id not in after.ambiguous_targets
+                    and c.role == before_cand.role
+                    and c.section == before_cand.section
+                    and _same_frame(c.id)
+                ]
+                if len(frame_hits) == 1:
+                    matched = frame_hits[0]
+    if matched is None:
+        return None, None, False
+    got = after.values.get(matched.id, "")
+    if got.strip() == intended.strip():
+        return matched, got, True
+    # Cleared-to-placeholder readback (e.g. egui/MaterialCraft reporting placeholder 'Search' as AXValue).
+    if intended == "":
+        placeholders = {
+            p.strip()
+            for p in (before_cand.placeholder, matched.placeholder)
+            if isinstance(p, str) and p.strip()
+        }
+        if got.strip() in placeholders:
+            return matched, got, True
+    return matched, got, False
+
+
 def effect_from_action_result(operation: str, target: int, label: str, result: Any) -> NativeEffect:
     """Map an SDK ``ActionResult`` (or a ``ToolResult`` carrying one) to :class:`NativeEffect`."""
+    refusal = _pre_dispatch_refusal(result)
+    if refusal is not None:
+        ref_code, ref_msg = refusal
+        action = getattr(result, "action", None) or result
+        delivered = _enum_name(getattr(getattr(action, "delivery", None), "mode", None))
+        return NativeEffect(
+            operation,
+            target,
+            label,
+            "refused",
+            None,
+            (),
+            ref_msg[:200],
+            ref_code,
+            driver_delivery=delivered,
+            dispatched=False,
+            delivered_count=0,
+            delivery_basis="qualified_gate",
+        )
     action = getattr(result, "action", None) or result
     effect = _enum_name(getattr(action, "effect", None)) or "unverifiable"
     route = _enum_name(getattr(action, "route", None))
@@ -1165,6 +1508,8 @@ class NativeBridge:
         self._foreground_inputs = 0
         self._ax = ax
         self.last: NativeMenu | None = None
+        self._snapshots: dict[str, NativeMenu] = {}
+        self._chrome_refs: dict[int, Any] = {}
         self.dispatches = 0
 
     @property
@@ -1223,11 +1568,43 @@ class NativeBridge:
                 **({"row_trace_url": trace[1]} if trace else {}),
             )
         )
+        electron_ax_asleep = False
+        if sys.platform == "darwin":
+            raw_els = list(_get(snap, "elements") or [])
+            app_label = str(_get(snap, "app_name") or "")
+            has_web = any(_get(el, "in_web_content") for el in raw_els)
+            if not has_web and self._is_electron_app(app_label) and callable(getattr(self.ax, "show_web_content", None)):
+                try:
+                    await asyncio.to_thread(self.ax.show_web_content, self.pid)
+                except Exception as exc:  # noqa: BLE001 - best-effort wake
+                    log.debug("Electron AX wake ignored for pid %s: %s", self.pid, exc)
+                await asyncio.sleep(0.15)
+                snap = await self.driver.get_window_state(
+                    window_state_input(
+                        pid=self.pid,
+                        window_id=self.window_id,
+                        session=self.session,
+                        query=query,
+                        include_accessibility_tree=True,
+                        include_screenshot=capture_path is not None,
+                        screenshot_out_file=capture_path,
+                        max_elements=max_elements,
+                        max_depth=None,
+                        max_dimension=None,
+                        max_image_dimension=None,
+                        full_output=True,
+                        **(row_snapshot_options() if self.window_controls else {}),
+                        **({"row_trace_url": trace[1]} if trace else {}),
+                    )
+                )
+                if not any(_get(el, "in_web_content") for el in (_get(snap, "elements") or [])):
+                    electron_ax_asleep = True
         self.last = None
         linux_text = None
         if sys.platform == "linux":
             from jevdual.linux_projection import PASSWORD_ROLES, TEXT_ROLES, normalize_role
 
+            qualifiable_roles = TEXT_ROLES | _LINUX_DOCUMENT_TEXT_ROLES
             linux_text = {}
             deadline = asyncio.get_running_loop().time() + 12.0
             attempts = 0
@@ -1235,7 +1612,8 @@ class NativeBridge:
                 role = str(_get(element, "role") or "")
                 index = _get(element, "element_index")
                 frame = _get(element, "frame")
-                if (normalize_role(role) not in TEXT_ROLES or normalize_role(role) in PASSWORD_ROLES
+                norm_role = normalize_role(role)
+                if (norm_role not in qualifiable_roles or norm_role in PASSWORD_ROLES
                         or index is None or frame is None or not _get(element, "element_token")):
                     continue
                 if attempts >= 32 or asyncio.get_running_loop().time() >= deadline:
@@ -1265,16 +1643,22 @@ class NativeBridge:
         mac_census_only = None
         mac_fullscreen = None
         mac_infobar = None
+        mac_chrome = None
         self._infobar_refs = {}
         self._fullscreen_refs = {}
+        self._chrome_refs = {}
         if sys.platform == "darwin":
             mac_fullscreen = await asyncio.to_thread(self._fullscreen_identity, snap)
             mac_infobar = await asyncio.to_thread(self._infobar_identity, snap)
-            mac_text = await asyncio.to_thread(self._web_text_attributes, snap)
-            mac_sections = await asyncio.to_thread(self._web_control_sections, snap)
-            mac_links = await asyncio.to_thread(self._link_resources, snap)
-            mac_controls = await asyncio.to_thread(self._control_identities, snap, mac_sections)
-            mac_opaque_controls, mac_census_only = await asyncio.to_thread(self._opaque_control_identities, snap)
+            ax_resolve, cached_win = await asyncio.to_thread(self._build_ax_resolver, snap)
+            mac_text = await asyncio.to_thread(self._web_text_attributes, snap, ax_resolve)
+            mac_sections = await asyncio.to_thread(self._web_control_sections, snap, ax_resolve)
+            mac_links = await asyncio.to_thread(self._link_resources, snap, ax_resolve)
+            mac_controls = await asyncio.to_thread(self._control_identities, snap, mac_sections, ax_resolve)
+            mac_opaque_controls, mac_census_only = await asyncio.to_thread(
+                self._opaque_control_identities, snap, ax_resolve, cached_win
+            )
+            mac_chrome = await asyncio.to_thread(self._truncated_chrome_supplement, snap)
         observed = menu_from_snapshot(
             snap, budget=budget, include_menu_bar=include_menu_bar, linux_text=linux_text,
             mac_text=mac_text,
@@ -1285,7 +1669,10 @@ class NativeBridge:
             mac_census_only=mac_census_only,
             mac_fullscreen=mac_fullscreen,
             mac_infobar=mac_infobar,
+            mac_chrome=mac_chrome,
         )
+        if electron_ax_asleep:
+            observed.menu.omitted["electron_ax_asleep_requires_foreground"] = 1
         if linux_text is not None:
             # Linux window managers may report the desktop ID as the app name.
             # Resolve its display name only through a unique same-process row;
@@ -1324,7 +1711,101 @@ class NativeBridge:
                               "qualify_rows": True, "full_output": True, "include_accessibility_tree": True,
                               "max_elements": max_elements, "query": query}, snap, observed.menu.candidates)
         self.last = observed
+        if observed.snapshot_id:
+            self._snapshots[observed.snapshot_id] = observed
+            if len(self._snapshots) > 16:
+                oldest = next(iter(self._snapshots))
+                del self._snapshots[oldest]
         return self.last
+
+    def _is_electron_app(self, app_name: str) -> bool:
+        """Best-effort check whether ``self.pid`` / ``app_name`` is an Electron/Chromium desktop app."""
+        if app_name.strip().casefold() in _ELECTRON_APP_NAMES:
+            return True
+        try:
+            import psutil
+
+            proc = psutil.Process(self.pid)
+            exe = proc.exe() or ""
+            if "electron" in exe.casefold():
+                return True
+            parent_dir = Path(exe).resolve().parent.parent
+            if (parent_dir / "Frameworks" / "Electron Framework.framework").exists() or (
+                parent_dir / "Resources" / "app.asar"
+            ).exists():
+                return True
+        except Exception as exc:  # noqa: BLE001 - test pids or exited procs are never Electron
+            log.debug("Electron detection skipped for pid %s: %s", self.pid, exc)
+        return False
+
+    def _build_ax_resolver(self, snapshot: Any) -> tuple[Callable[[str, Any], Any], Any]:
+        """Build a per-observation single-walk AX resolver to eliminate redundant O(N) root walks."""
+        rows = list(_get(snapshot, "elements") or [])
+        needed_roles: set[str] = set()
+        for row in rows:
+            role = _get(row, "role")
+            if not _get(row, "element_token") or _get(row, "element_index") is None:
+                continue
+            if (role in _TEXT_AX_ROLES and _get(row, "in_web_content")) or (
+                role in ("AXLink", "AXButton", "AXPopUpButton") and _get(row, "enabled") is not False
+            ):
+                needed_roles.add(role)
+        indexer = getattr(self.ax, "index_window_roles", None)
+        if not needed_roles or not callable(indexer):
+            return (lambda role, frame: self.ax.resolve(self.pid, self.window_id, role, frame)), None
+        from jevdual import ax as _real_ax
+
+        if self.ax is _real_ax and (
+            self.ax.resolve is not _real_ax._REAL_RESOLVE
+            or self.ax.window_element is not _real_ax._REAL_WINDOW_ELEMENT
+        ):
+            return (lambda role, frame: self.ax.resolve(self.pid, self.window_id, role, frame)), None
+        try:
+            win, by_role = indexer(self.pid, self.window_id, needed_roles)
+        except Exception:  # noqa: BLE001 - fall back to direct resolve on error
+            return (lambda role, frame: self.ax.resolve(self.pid, self.window_id, role, frame)), None
+        frame_cache: dict[int, Any] = {}
+
+        def _cached_frame(el: Any) -> Any:
+            key = id(el)
+            if key not in frame_cache:
+                frame_cache[key] = self.ax.frame_of(el)
+            return frame_cache[key]
+
+        def resolve_cached(role: str, frame: Any) -> Any:
+            cands = by_role.get(role)
+            if cands is None:
+                return self.ax.resolve(self.pid, self.window_id, role, frame)
+            hits = cands
+            if frame is not None and len(cands) > 1:
+                hits = [e for e in cands if (f := _cached_frame(e)) is not None and f.near(frame)]
+            if len(hits) != 1:
+                raise self.ax.AXError(
+                    "element_ambiguous" if hits else "element_missing",
+                    f"{len(hits)} {role} elements match in window {self.window_id}"
+                    + (f" at {frame}" if frame is not None else ""),
+                )
+            return hits[0]
+
+        return resolve_cached, win
+
+    def _truncated_chrome_supplement(self, snapshot: Any) -> list[dict[str, Any]]:
+        """When a macOS snapshot is truncated/incomplete and contains no AXToolbar/AXTabGroup
+        chrome (e.g. Activity Monitor's 521-row AXOutline starving AXToolbar), read top-level
+        window chrome directly via bounded AX traversal."""
+        if not (_get(snapshot, "truncated") or not _get(snapshot, "elements_complete", True)):
+            return []
+        rows = _get(snapshot, "elements") or []
+        if any(_get(r, "role") in _CHROME_CONTAINER_ROLES for r in rows):
+            return []
+        getter = getattr(self.ax, "window_chrome_elements", None)
+        if not callable(getter):
+            return []
+        try:
+            items = getter(self.pid, self.window_id)
+        except Exception:  # noqa: BLE001 - unreadable chrome never breaks observation
+            return []
+        return list(items) if isinstance(items, list) else []
 
     def _fullscreen_identity(self, snapshot: Any) -> dict[int, dict[str, Any]]:
         """Project independent native window semantics, never infer a cached SDK token by geometry."""
@@ -1354,13 +1835,14 @@ class NativeBridge:
         except Exception:  # noqa: BLE001 - unreadable native semantics never expose a new control
             return {}
 
-    def _web_text_attributes(self, snapshot: Any) -> dict[int, dict[str, Any]]:
+    def _web_text_attributes(self, snapshot: Any, resolve_fn: Callable[[str, Any], Any] | None = None) -> dict[int, dict[str, Any]]:
         """Read real AX values and placeholders before deduplication and identity classification.
 
         The pinned CUA contract substitutes AXPlaceholderValue for an empty AXValue and omits a
         separate placeholder field. This bounded, read-only supplement keeps them separate even
         after typing. Secure fields are never read. Unresolved fields retain conservative projection.
         """
+        resolve_el = resolve_fn or (lambda r, f: self.ax.resolve(self.pid, self.window_id, r, f))
         out: dict[int, dict[str, Any]] = {}
         attempts = 0
         rows = list(_get(snapshot, "elements") or [])
@@ -1385,7 +1867,7 @@ class NativeBridge:
                 coordinates = [_get(frame, key) for key in ("x", "y", "w", "h")]
                 if any(value is None for value in coordinates):
                     continue
-                element = self.ax.resolve(self.pid, self.window_id, role, self.ax.Frame(*coordinates))
+                element = resolve_el(role, self.ax.Frame(*coordinates))
                 actual = self.ax.value(element)
                 placeholder = self.ax.placeholder(element)
                 proof = {"value": actual}
@@ -1403,8 +1885,9 @@ class NativeBridge:
                         out[index]["placeholder_qualified"] = False
         return out
 
-    def _link_resources(self, snapshot: Any) -> dict[int, str]:
+    def _link_resources(self, snapshot: Any, resolve_fn: Callable[[str, Any], Any] | None = None) -> dict[int, str]:
         """Read exact bound AXLink URLs before pruning; incomplete peer groups stay ambiguous."""
+        resolve_el = resolve_fn or (lambda r, f: self.ax.resolve(self.pid, self.window_id, r, f))
         out: dict[int, str] = {}
         attempts = 0
         for row in _get(snapshot, "elements") or []:
@@ -1417,7 +1900,7 @@ class NativeBridge:
                 coordinates = [_get(frame, key) for key in ("x", "y", "w", "h")]
                 if any(value is None for value in coordinates):
                     continue
-                element = self.ax.resolve(self.pid, self.window_id, "AXLink", self.ax.Frame(*coordinates))
+                element = resolve_el("AXLink", self.ax.Frame(*coordinates))
                 label = _get(row, "label") or _get(row, "value_description")
                 if not isinstance(label, str) or not label:
                     continue
@@ -1428,7 +1911,10 @@ class NativeBridge:
                 continue
         return out
 
-    def _control_identities(self, snapshot: Any, sections: dict[int, str]) -> dict[int, tuple[str, str]]:
+    def _control_identities(
+        self, snapshot: Any, sections: dict[int, str], resolve_fn: Callable[[str, Any], Any] | None = None
+    ) -> dict[int, tuple[str, str]]:
+        resolve_el = resolve_fn or (lambda r, f: self.ax.resolve(self.pid, self.window_id, r, f))
         rows = list(_get(snapshot, "elements") or [])
         by_index = {int(_get(row, "element_index")): row for row in rows if _get(row, "element_index") is not None}
         groups: dict[tuple[str, str, str | None], list[Any]] = {}
@@ -1455,7 +1941,7 @@ class NativeBridge:
                     if any(value is None for value in coordinates) or not isinstance(label, str) or not label:
                         break
                     expected_frame = self.ax.Frame(*coordinates)
-                    element = self.ax.resolve(self.pid, self.window_id, _get(row, "role"), expected_frame)
+                    element = resolve_el(_get(row, "role"), expected_frame)
                     actual_frame = self.ax.frame_of(element)
                     if actual_frame is None or not actual_frame.near(expected_frame):
                         break
@@ -1478,8 +1964,11 @@ class NativeBridge:
                         for row, proof in zip(peers, proofs, strict=True)})
         return out
 
-    def _opaque_control_identities(self, snapshot: Any) -> tuple[dict[int, tuple[str, str]], set[int]]:
+    def _opaque_control_identities(
+        self, snapshot: Any, resolve_fn: Callable[[str, Any], Any] | None = None, cached_win: Any = None
+    ) -> tuple[dict[int, tuple[str, str]], set[int]]:
         """Bounded all-observed web-button census, including named/disabled ID collisions."""
+        resolve_el = resolve_fn or (lambda r, f: self.ax.resolve(self.pid, self.window_id, r, f))
         rows = [row for row in (_get(snapshot, "elements") or [])
                 if _get(row, "in_web_content") and _get(row, "role") in ("AXButton", "AXPopUpButton")]
         if not rows or len(rows) > 64:
@@ -1489,7 +1978,7 @@ class NativeBridge:
             return {}, set()
         proofs, census_only = [], set()
         try:
-            window = self.ax.window_element(self.pid, self.window_id)
+            window = cached_win if cached_win is not None else self.ax.window_element(self.pid, self.window_id)
             for row in rows:
                 index, frame = _get(row, "element_index"), _get(row, "frame")
                 coordinates = [_get(frame, key) for key in ("x", "y", "w", "h")]
@@ -1502,7 +1991,7 @@ class NativeBridge:
                     census_only.add(int(index))
                 else:
                     expected = self.ax.Frame(*coordinates)
-                    element = self.ax.resolve(self.pid, self.window_id, _get(row, "role"), expected)
+                    element = resolve_el(_get(row, "role"), expected)
                     actual = self.ax.frame_of(element)
                     if actual is None or not actual.near(expected):
                         return {}, set()
@@ -1530,12 +2019,15 @@ class NativeBridge:
         except Exception:  # noqa: BLE001 - unreadable census never grants opaque identity
             return {}, set()
 
-    def _web_control_sections(self, snapshot: Any) -> dict[int, str]:
+    def _web_control_sections(
+        self, snapshot: Any, resolve_fn: Callable[[str, Any], Any] | None = None
+    ) -> dict[int, str]:
         """Recover explicit AX ancestor labels for repeated web controls whose groups CUA drops.
 
         Qualification is all-or-none per duplicate group. An unreadable peer might have the same
         section as the selected control; keeping only a successful read would hide that ambiguity.
         """
+        resolve_el = resolve_fn or (lambda r, f: self.ax.resolve(self.pid, self.window_id, r, f))
         groups: dict[tuple[str, str], list[Any]] = {}
         for row in _get(snapshot, "elements") or []:
             role = _get(row, "role")
@@ -1558,7 +2050,7 @@ class NativeBridge:
                     coordinates = [_get(frame, key) for key in ("x", "y", "w", "h")]
                     if any(value is None for value in coordinates):
                         continue
-                    element = self.ax.resolve(self.pid, self.window_id, role, self.ax.Frame(*coordinates))
+                    element = resolve_el(role, self.ax.Frame(*coordinates))
                     section = _clean(self.ax.semantic_section(element), 60)
                     if section:
                         qualified[int(_get(row, "element_index"))] = section
@@ -1637,9 +2129,14 @@ class NativeBridge:
             matches = [c for c in fresh.menu.candidates
                        if (c.role, c.label, c.section, c.placeholder, qualified_link_href(c), qualified_control_identity(c)) == key]
             if len(matches) != 1:
+                shifted = (
+                    f" (now occupied by {same.label!r} ({same.role}))"
+                    if same is not None and (same.role, same.label) != (cand.role, cand.label)
+                    else ""
+                )
                 raise NativeBridgeError(
                     "target_changed",
-                    f"[{id}] {cand.label!r} is {'gone' if not matches else 'no longer unique'} in the window now",
+                    f"[{id}] {cand.label!r} is {'gone' if not matches else 'no longer unique'} in the window now{shifted}",
                 )
             hit = matches[0]
         self._require_unambiguous(fresh, hit.id)
@@ -1683,8 +2180,15 @@ class NativeBridge:
         if isinstance(outcome, NativeEffect):
             return dataclasses.replace(outcome, delivery=delivery)
         if isinstance(outcome, BaseException):
+            refusal = _pre_dispatch_refusal(outcome)
+            if refusal is not None:
+                ref_code, ref_msg = refusal
+                return self._not_sent(operation, target, label, ref_code, ref_msg, delivery)
             code = (
-                getattr(outcome, "code", None) or getattr(outcome, "reason", None) or type(outcome).__name__
+                getattr(outcome, "error_code", None)
+                or getattr(outcome, "code", None)
+                or getattr(outcome, "reason", None)
+                or type(outcome).__name__
             )
             from jevdual.ax import AXError
 
@@ -1789,6 +2293,32 @@ class NativeBridge:
             args["element_token"] = token
         if self.session:
             args["session"] = self.session
+        if sys.platform == "linux":
+            # Linux has no background keyboard delivery; match hotkey(): escalate to foreground
+            # when posture permits (exclusive_desktop), or return a truthful pre-dispatch refusal.
+            if self.policy.mode == "background_only":
+                return self._not_sent(
+                    operation,
+                    target,
+                    label,
+                    "background_input_unsupported",
+                    "Linux background key delivery is not available; use exclusive_desktop foreground posture",
+                    "background",
+                )
+            fg_args = {**args, "delivery_mode": "foreground"}
+
+            async def linux_foreground_call() -> Any:
+                if self.observation_guard is not None:
+                    await self.observe()
+                return await self.driver.call_tool("press_key", json.dumps(fg_args))
+
+            return await self._foreground(
+                operation,
+                target,
+                label,
+                linux_foreground_call,
+                why=f"{label} (Linux key delivery requires foreground)",
+            )
         try:
             outcome = await self.driver.call_tool("press_key", json.dumps(args))
         except Exception as exc:  # noqa: BLE001 - delivery may be uncertain
@@ -1914,9 +2444,12 @@ class NativeBridge:
             insertion_started = True
             before, after = ax.insert_at_end(el, sep + text, expect=exact)
         except ax.AXError as exc:
-            # insert_at_end checks this precondition before its first write. Other errors
+            # insert_at_end checks these preconditions before its first write. Other errors
             # from inside insertion may originate from the readback after a successful write.
-            not_sent = not insertion_started or exc.reason == "precondition_changed"
+            not_sent = not insertion_started or exc.reason in (
+                "precondition_changed",
+                "insert_unsupported_libreoffice",
+            )
             return NativeEffect(
                 "append",
                 id,
@@ -2063,6 +2596,10 @@ class NativeBridge:
         }
         if self.filmed is not None:
             args["delay_ms"] = self.filmed.type_delay_ms
+        elif sys.platform == "darwin":
+            # cua #7077: delay_ms=0 triggers type_text_batched which silently drops 0/620 chars
+            # in background Chromium/Electron; positive pacing lands reliably.
+            args["delay_ms"] = 1
         if self.session:
             args["session"] = self.session
         try:
@@ -2083,19 +2620,12 @@ class NativeBridge:
             return eff
         after = await self._observe_after_input()
         self.last = None
-        same = after.menu.candidate(id)
-        identity = (cand.role, cand.label, cand.section, cand.placeholder)
-        qualified = (id not in after.ambiguous_targets and (
-            not cand.placeholder or nm.text_scope_signature == after.text_scope_signature
-        ))
-        got = after.values.get(id, "") if qualified and same is not None and (
-            same.role, same.label, same.section, same.placeholder
-        ) == identity else None
-        if got is not None and got.strip() == text.strip():
+        matched, got, matches_text = verify_typed_field_match(cand, after, nm, id, text)
+        if matches_text:
             return dataclasses.replace(
                 eff, effect="confirmed", evidence=(*eff.evidence, "value_readback: the field holds the text")
             )
-        if got is None:
+        if matched is None:
             return dataclasses.replace(
                 eff, effect="unverifiable",
                 evidence=(*eff.evidence, "value_readback unavailable: field identity is no longer qualified"),
@@ -3332,6 +3862,10 @@ class NativeBridge:
         web_text_range: tuple[int, int] | None = None,
         click_delivery: str | None = None,
         operator_window_control: bool = False,
+        prior: NativeMenu | None = None,
+        snapshot_id: str | None = None,
+        expected_label: str | None = None,
+        expected_role: str | None = None,
     ) -> NativeEffect:
         """Dispatch exactly one operation. The caller must reobserve afterwards; ``self.last`` is
         cleared so a second act on the same snapshot is refused as stale."""
@@ -3339,6 +3873,54 @@ class NativeBridge:
             raise NativeBridgeError(
                 "unknown_operation", "An exact append precondition only applies to append"
             )
+        if prior is None and snapshot_id is not None and snapshot_id != nm.snapshot_id:
+            prior = self._snapshots.get(snapshot_id)
+            if prior is None:
+                cur_cand = nm.menu.candidate(id)
+                return self._not_sent(
+                    operation,
+                    id,
+                    cur_cand.label if cur_cand is not None else "",
+                    "stale_ref",
+                    f"stale_ref: [{id}] came from snapshot {snapshot_id!r}, current is {nm.snapshot_id!r}; nothing dispatched",
+                    "background",
+                )
+        if prior is not None:
+            mismatch = check_stale_numeric_ref(prior, nm, id)
+            if mismatch is not None:
+                cur_cand = nm.menu.candidate(id)
+                old_cand = prior.menu.candidate(id)
+                return self._not_sent(
+                    operation,
+                    id,
+                    cur_cand.label if cur_cand is not None else (old_cand.label if old_cand is not None else ""),
+                    "stale_ref",
+                    mismatch,
+                    "background",
+                )
+        if expected_label is not None or expected_role is not None:
+            cur_cand = nm.menu.candidate(id)
+            if cur_cand is None:
+                return self._not_sent(
+                    operation,
+                    id,
+                    expected_label or "",
+                    "stale_ref",
+                    f"stale_ref: [{id}] expected {expected_label!r} ({expected_role or '?'}), now missing; nothing dispatched",
+                    "background",
+                )
+            if (expected_label is not None and cur_cand.label != expected_label) or (
+                expected_role is not None and cur_cand.role != expected_role
+            ):
+                return self._not_sent(
+                    operation,
+                    id,
+                    cur_cand.label,
+                    "stale_ref",
+                    f"stale_ref: [{id}] shifted from {expected_label or cur_cand.label!r} ({expected_role or cur_cand.role}) "
+                    f"to {cur_cand.label!r} ({cur_cand.role}); nothing dispatched",
+                    "background",
+                )
         cand, token = self._require_fresh(nm, id)
         if cand.native_row_control is not None:
             if (not self.window_controls or not operator_window_control or operation != "click"
@@ -3467,11 +4049,14 @@ class NativeBridge:
                     args["session"] = self.session
                 outcome = await self.driver.call_tool("set_value", json.dumps(args))
             elif operation == "scroll":
+                direction = (text or "").strip().casefold()
+                if direction not in ("up", "down", "left", "right"):
+                    direction = "down"
                 args = {
                     "pid": self.pid,
                     "window_id": self.window_id,
                     "element_token": token,
-                    "direction": "down",
+                    "direction": direction,
                     "by": "page",
                     "amount": 1,
                     "delivery_mode": "background",
@@ -3480,9 +4065,10 @@ class NativeBridge:
                     args["session"] = self.session
                 outcome = await self.driver.call_tool("scroll", json.dumps(args))
                 if not effect_from_action_result(operation, id, label, outcome).dispatched:
-                    # a wheel the Driver will not aim at this element: Page Down to the element instead,
+                    # a wheel the Driver will not aim at this element: Page Down/Up to the element instead,
                     # through the key route and so through the posture (2026-09-25: a Chrome list refused)
-                    return await self._key_route("scroll", id, label, "pagedown", [], token)
+                    fallback_key = {"up": "pageup", "down": "pagedown", "left": "left", "right": "right"}[direction]
+                    return await self._key_route("scroll", id, label, fallback_key, [], token)
             else:
                 raise NativeBridgeError("unsupported", f"{operation!r} has no native dispatch yet")
         except NativeBridgeError:
@@ -3780,7 +4366,33 @@ class NativeBridge:
         eff = dataclasses.replace(eff, route=eff.route or ("accessibility" if eff.dispatched else None))
         if eff.delivery_basis == "ax_menu_effect_readback":
             return eff
-        return await self._after_save(eff, path=path)
+        if not eff.dispatched:
+            return eff
+        if is_save(path=path):
+            return await self._after_save(eff, path=path)
+        if (
+            not preview_path
+            and eff.delivery_basis == "ax_menu_press_ack"
+            and self.driver is not None
+            and callable(getattr(self.driver, "get_window_state", None))
+        ):
+            try:
+                from jevdual.effects import diff
+
+                after = await self.observe()
+                delta = diff(nm.menu, after.menu)
+                if delta.visible_change:
+                    eff = dataclasses.replace(
+                        eff,
+                        effect="confirmed",
+                        evidence=(*eff.evidence, f"window_diff: {delta.summary}"),
+                        summary=f"{eff.summary}; {delta.summary}"[:200],
+                    )
+            except Exception as exc:  # noqa: BLE001 - observation failure leaves ack honest as unverifiable
+                log.debug("post-menu observation diff unavailable: %s", exc)
+            finally:
+                self.last = None
+        return eff
 
     async def verify(self, predicates: list[Any], *, timeout_ms: int | None = None) -> tuple[str, str]:
         """Run the Driver's ``verify_state`` and return ``(status, text)`` with status one of

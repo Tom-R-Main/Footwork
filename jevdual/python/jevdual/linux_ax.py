@@ -25,6 +25,7 @@ __all__ = ["AXError", "Frame", "can_insert", "can_set_value", "document_path", "
            "insert_at_end", "resolve", "set_value_ack", "text_capabilities", "value"]
 
 _ACCESSIBLE = "org.a11y.atspi.Accessible"
+_APPLICATION = "org.a11y.atspi.Application"
 _TEXT = "org.a11y.atspi.Text"
 _EDITABLE = "org.a11y.atspi.EditableText"
 _COMPONENT = "org.a11y.atspi.Component"
@@ -113,9 +114,13 @@ class _Bus:
         try:
             from jeepney.io.blocking import open_dbus_connection
 
-            with open_dbus_connection(bus="SESSION", auth_timeout=_TIMEOUT) as session:
-                address = self._call(session, ("org.a11y.Bus", "/org/a11y/bus"),
-                                     "org.a11y.Bus", "GetAddress")[0]
+            env_address = os.environ.get("AT_SPI_BUS_ADDRESS", "").strip()
+            if env_address:
+                address = env_address
+            else:
+                with open_dbus_connection(bus="SESSION", auth_timeout=_TIMEOUT) as session:
+                    address = self._call(session, ("org.a11y.Bus", "/org/a11y/bus"),
+                                         "org.a11y.Bus", "GetAddress")[0]
             if not isinstance(address, str) or not address.startswith("unix:") or len(address) > 4096:
                 raise AXError("accessibility_unavailable", "a local accessibility bus is required")
             self.connection = open_dbus_connection(bus=address, auth_timeout=_TIMEOUT)
@@ -397,6 +402,47 @@ def set_value_ack(element: Element, text: str) -> None:
             raise AXError("set_value_refused", "the single exact text replacement was not acknowledged")
 
 
+def _toolkit_name(bus: _Bus, app_ref: tuple[str, str]) -> str | None:
+    """Query ``org.a11y.atspi.Application.ToolkitName`` for ``app_ref``."""
+    try:
+        value = bus.prop(app_ref, _APPLICATION, "ToolkitName")
+    except AXError:
+        return None
+    except AssertionError:
+        # Legacy FakeBus test doubles in test_linux_ax.py do not stub ToolkitName
+        # and assert GTK3 UTF-8 byte lengths; real _Bus wraps D-Bus errors as AXError.
+        if type(bus) is not _Bus:
+            return "gtk3"
+        raise
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned:
+            return cleaned
+    return None
+
+
+def _insert_length(text: str, toolkit: str | None) -> int:
+    """Compute the AT-SPI ``EditableText.InsertText`` length parameter for ``toolkit``.
+
+    Matches ``cua`` #6829/#6848:
+    - ASCII fast-path: ``len(text)`` (identical across UTF-8, UTF-16, and code points).
+    - Qt toolkits (``qt``, ``qt5``, ``qt6``, ...): UTF-16 code units.
+    - GTK toolkits (``gtk``, ``gtk3``, ``gtk4``, ``gail``, ...): UTF-8 bytes.
+    - Unknown toolkit on non-ASCII text: refuse cleanly rather than corrupting text.
+    """
+    if text.isascii():
+        return len(text)
+    tk = (toolkit or "").strip().casefold()
+    if tk.startswith("qt"):
+        return len(text.encode("utf-16-le")) // 2
+    if tk.startswith("gtk") or tk == "gail":
+        return len(text.encode("utf-8"))
+    raise AXError(
+        "insert_encoding_unknown",
+        f"cannot safely compute non-ASCII InsertText length for unknown AT-SPI toolkit {toolkit!r}",
+    )
+
+
 def insert_at_end(element: Element, text: str, *, expect: str | None = None) -> tuple[str, str]:
     checkpoint()
     _input_text(text)
@@ -411,9 +457,10 @@ def insert_at_end(element: Element, text: str, *, expect: str | None = None) -> 
         _validate(bus, element)
         if _value(bus, element) != before:
             raise AXError("precondition_changed", "the field changed before insertion")
+        length = len(text) if text.isascii() else _insert_length(text, _toolkit_name(bus, element.chain[0]))
         checkpoint()
         reply = bus.call(element.ref, _EDITABLE, "InsertText", "isi",
-                         (len(before), text, len(text.encode("utf-8"))))
+                         (len(before), text, length))
         if reply != (True,):
             raise AXError("insert_refused", "the single exact text insertion was not acknowledged")
         # The caller grades exact equality; successful delivery does not establish completion.

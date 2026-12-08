@@ -22,12 +22,43 @@ from typing import Any
 from jevdual.coordination import checkpoint
 
 _FRAME_TOL = 3.0
+#: Bounded AX messaging timeout (seconds) so wedged/XPC-blocked apps (cua #9253)
+#: cannot hang Footwork indefinitely on attribute/menu reads.
+AX_MESSAGING_TIMEOUT_S = 1.5
 
 
 class AXError(Exception):
     def __init__(self, reason: str, message: str):
         super().__init__(message)
         self.reason = reason
+
+
+def _apply_timeout(el: Any, timeout_s: float = AX_MESSAGING_TIMEOUT_S) -> Any:
+    """Apply a bounded AXUIElementSetMessagingTimeout when the runtime exposes it."""
+    if el is None:
+        return None
+    try:
+        from ApplicationServices import AXUIElementSetMessagingTimeout
+    except ImportError:
+        return el
+    if callable(AXUIElementSetMessagingTimeout):
+        try:
+            AXUIElementSetMessagingTimeout(el, float(timeout_s))
+        except Exception:  # noqa: BLE001, S110 - test stubs or non-AX refs may reject timeout setting
+            pass
+    return el
+
+
+def _app_element(pid: int, *, timeout_s: float = AX_MESSAGING_TIMEOUT_S) -> Any:
+    from ApplicationServices import AXUIElementCreateApplication
+
+    return _apply_timeout(AXUIElementCreateApplication(pid), timeout_s)
+
+
+def _system_element(*, timeout_s: float = AX_MESSAGING_TIMEOUT_S) -> Any:
+    from ApplicationServices import AXUIElementCreateSystemWide
+
+    return _apply_timeout(AXUIElementCreateSystemWide(), timeout_s)
 
 
 def _hi() -> Any:
@@ -50,10 +81,10 @@ def _attr(el: Any, name: str) -> Any:
 def window_element(pid: int, window_id: int) -> Any:
     """The exact AXWindow or independently associated AXSheet with the requested CGWindowID."""
     import objc
-    from ApplicationServices import AXUIElementCreateApplication
+    from ApplicationServices import AXUIElementGetPid
 
     get_window = _hi()
-    app = AXUIElementCreateApplication(pid)
+    app = _app_element(pid)
     windows = list(_attr(app, "AXWindows") or ())
 
     def number(element: Any) -> int | None:
@@ -62,12 +93,24 @@ def window_element(pid: int, window_id: int) -> Any:
 
     for w in windows:
         if number(w) == window_id:
-            return w
-    from ApplicationServices import AXUIElementGetPid
+            return _apply_timeout(w)
 
     def owned(element: Any) -> bool:
         error, owner = AXUIElementGetPid(element, None)
         return error == 0 and owner == pid
+
+    # cua #8980: off-Space windows can be absent from AXWindows while still exposed via
+    # AXFocusedWindow or AXMainWindow. Only accept an exact AXWindow owned by pid;
+    # AXSheet continues through the bounded parent-window association proof below.
+    for attr_name in ("AXFocusedWindow", "AXMainWindow"):
+        candidate = _attr(app, attr_name)
+        if (
+            candidate is not None
+            and _attr(candidate, "AXRole") == "AXWindow"
+            and owned(candidate)
+            and number(candidate) == window_id
+        ):
+            return _apply_timeout(candidate)
 
     if len(windows) > 64:
         raise AXError("window_resolution_limit", "too many top-level windows for bounded modal resolution")
@@ -175,6 +218,106 @@ def elements_by_role(root: Any, role: str, *, limit: int = 4000) -> list[Any]:
     return out
 
 
+def index_window_roles(
+    pid: int, window_id: int, roles: set[str] | frozenset[str], *, limit: int = 4000
+) -> tuple[Any, dict[str, list[Any]]]:
+    """Single bounded tree walk collecting elements for every requested AXRole at once.
+
+    Avoids O(N) root-to-leaf walks when observing rich browser/Electron windows.
+    """
+    win = window_element(pid, window_id)
+    want = set(roles)
+    by_role: dict[str, list[Any]] = {r: [] for r in want}
+    if not want:
+        return win, by_role
+    stack = [win]
+    seen = 0
+    while stack and seen < limit:
+        el = stack.pop()
+        seen += 1
+        role = _attr(el, "AXRole")
+        if role in by_role:
+            by_role[role].append(el)
+        stack.extend(reversed(list(_attr(el, "AXChildren") or ())))
+    return win, by_role
+
+
+def window_chrome_elements(pid: int, window_id: int, *, limit: int = 128) -> list[dict[str, Any]]:
+    """Collect interactive controls from top-level AXToolbar / AXTabGroup chrome directly,
+    skipping dense AXOutline/AXTable/AXWebArea bodies that can exhaust depth-first budgets."""
+    win = window_element(pid, window_id)
+    top_children = list(_attr(win, "AXChildren") or ())
+    chrome_roots = [
+        child for child in top_children if _attr(child, "AXRole") in ("AXToolbar", "AXTabGroup")
+    ]
+    if not chrome_roots:
+        return []
+    out: list[dict[str, Any]] = []
+    skip_roles = {"AXOutline", "AXTable", "AXWebArea", "AXMenuBar"}
+    interactive_roles = {
+        "AXButton",
+        "AXMenuButton",
+        "AXPopUpButton",
+        "AXComboBox",
+        "AXCheckBox",
+        "AXRadioButton",
+        "AXTextField",
+        "AXSearchField",
+        "AXTab",
+        "AXDisclosureTriangle",
+    }
+    stack: list[tuple[Any, str | None]] = [
+        (root, str(_attr(root, "AXRole") or "").removeprefix("AX") or None)
+        for root in reversed(chrome_roots)
+    ]
+    seen = 0
+    while stack and seen < limit:
+        node, section = stack.pop()
+        seen += 1
+        role = _attr(node, "AXRole")
+        if not isinstance(role, str) or role in skip_roles:
+            continue
+        title = _attr(node, "AXTitle")
+        desc = _attr(node, "AXDescription")
+        val = _attr(node, "AXValue")
+        placeholder_val = _attr(node, "AXPlaceholderValue")
+        if role in ("AXToolbar", "AXTabGroup", "AXRadioGroup", "AXGroup"):
+            group_name = (
+                title.strip()
+                if isinstance(title, str) and title.strip()
+                else (desc.strip() if isinstance(desc, str) and desc.strip() else section)
+            )
+        else:
+            group_name = section
+        if role in interactive_roles:
+            label = ""
+            for raw in (title, desc, placeholder_val):
+                if isinstance(raw, str) and raw.strip():
+                    label = raw.strip()
+                    break
+            if label or role in ("AXSearchField", "AXTextField", "AXComboBox"):
+                frame = frame_of(node)
+                enabled = _attr(node, "AXEnabled")
+                selected = _attr(node, "AXSelected")
+                out.append(
+                    {
+                        "role": role,
+                        "label": label,
+                        "value": str(val) if isinstance(val, (str, int, float, bool)) else None,
+                        "placeholder": str(placeholder_val) if isinstance(placeholder_val, str) and placeholder_val else None,
+                        "enabled": bool(enabled) if enabled is not None else True,
+                        "selected": bool(selected) if isinstance(selected, (bool, int)) else None,
+                        "section": group_name,
+                        "frame": {"x": frame.x, "y": frame.y, "w": frame.w, "h": frame.h} if frame else None,
+                        "actions": ["AXPress"] if role not in ("AXTextField", "AXSearchField") else [],
+                        "element": node,
+                    }
+                )
+        children = list(_attr(node, "AXChildren") or ())
+        stack.extend((child, group_name) for child in reversed(children))
+    return out
+
+
 def resolve(pid: int, window_id: int, role: str, frame: Frame | None) -> Any:
     """The one element of ``role`` in the window: the only one of that role, or among several the one at
     ``frame`` (screen points, the Driver's element frame). Ambiguity is refused, never guessed."""
@@ -190,6 +333,10 @@ def resolve(pid: int, window_id: int, role: str, frame: Frame | None) -> Any:
             + (f" at {frame}" if frame is not None else ""),
         )
     return hits[0]
+
+
+_REAL_RESOLVE = resolve
+_REAL_WINDOW_ELEMENT = window_element
 
 
 def _fullscreen_attr(element: Any, name: str, *, optional: bool = False) -> Any:
@@ -439,10 +586,10 @@ def show_web_content(pid: int) -> str:
     builds it asynchronously afterwards; a window read before that shows no AXWebArea. The Driver makes
     the same opt-in whenever it reads a native Chromium window: AXManualAccessibility, which has no
     screen-reader side effects, and AXEnhancedUserInterface only where the first is unsupported."""
-    from ApplicationServices import AXUIElementCreateApplication, AXUIElementSetAttributeValue
+    from ApplicationServices import AXUIElementSetAttributeValue
 
     checkpoint()
-    app = AXUIElementCreateApplication(pid)
+    app = _app_element(pid)
     error = AXUIElementSetAttributeValue(app, "AXManualAccessibility", True)
     if not error:
         return "AXManualAccessibility"
@@ -480,9 +627,9 @@ def web_area_at(x: float, y: float) -> tuple[int | None, bool]:
     web area of that window. A native surface over a page (a browser's permission bubble, another
     application's floating window) is not inside the page's web area."""
     import objc
-    from ApplicationServices import AXUIElementCopyElementAtPosition, AXUIElementCreateSystemWide
+    from ApplicationServices import AXUIElementCopyElementAtPosition
 
-    err, node = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), x, y, None)
+    err, node = AXUIElementCopyElementAtPosition(_system_element(), x, y, None)
     if err != 0 or node is None:
         return None, False
     in_web = False
@@ -738,6 +885,48 @@ def value(el: Any) -> str:
     return str(v)
 
 
+def _owning_app_name(el: Any) -> str:
+    """Best-effort owning application AXTitle for an AXUIElement, or empty string if unreadable."""
+    try:
+        from ApplicationServices import AXUIElementGetPid
+    except ImportError:
+        return ""
+    if not callable(AXUIElementGetPid):
+        return ""
+    try:
+        err, pid = AXUIElementGetPid(el, None)
+    except Exception:  # noqa: BLE001
+        return ""
+    if err != 0 or not isinstance(pid, int) or pid <= 0:
+        return ""
+    try:
+        app = _app_element(pid)
+        title = _attr(app, "AXTitle")
+        return str(title).strip() if isinstance(title, str) else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _is_libreoffice_element(el: Any) -> bool:
+    """True when ``el`` belongs to LibreOffice on macOS (cua #9135: writing AXSelectedText
+    crashes ImpEditEngine::ImpInsertText)."""
+    if "libreoffice" in _owning_app_name(el).casefold():
+        return True
+    node = el
+    for _ in range(16):
+        try:
+            role = _attr(node, "AXRole")
+            if role == "AXApplication":
+                title = _attr(node, "AXTitle")
+                return isinstance(title, str) and "libreoffice" in title.casefold()
+            node = _attr(node, "AXParent")
+            if node is None:
+                break
+        except Exception:  # noqa: BLE001
+            break
+    return False
+
+
 def can_insert(el: Any) -> bool:
     """Read-only qualification for the caret-and-insert route used by ``insert_at_end``.
 
@@ -746,6 +935,8 @@ def can_insert(el: Any) -> bool:
     """
     from ApplicationServices import AXUIElementIsAttributeSettable
 
+    if _is_libreoffice_element(el):
+        return False
     for name in ("AXSelectedTextRange", "AXSelectedText"):
         err, settable = AXUIElementIsAttributeSettable(el, name, None)
         if err or not settable:
@@ -790,11 +981,9 @@ def focus_text_field_ack(el: Any) -> None:
 
 def focused_element_matches(pid: int, window_id: int, el: Any) -> bool:
     """Independent application focused-element equality and exact key-window identity."""
-    from ApplicationServices import AXUIElementCreateApplication
-
     if focused_window_id(pid) != window_id:
         return False
-    focused = _attr(AXUIElementCreateApplication(pid), "AXFocusedUIElement")
+    focused = _attr(_app_element(pid), "AXFocusedUIElement")
     return same_element(focused, el)
 
 
@@ -850,9 +1039,8 @@ def focused_finder_editor(pid: int, window_id: int, frame: Frame, expect: str) -
     This exception is not used for arbitrary text fields or other apps.
     """
     import objc
-    from ApplicationServices import AXUIElementCreateApplication
 
-    app = AXUIElementCreateApplication(pid)
+    app = _app_element(pid)
     if _attr(app, "AXTitle") not in ("Finder", None):
         raise AXError("file_editor_wrong_app", "the transient editor does not belong to Finder")
     element = _attr(app, "AXFocusedUIElement")
@@ -881,11 +1069,10 @@ def finder_completion_editor(pid: int, window_id: int, expect: str) -> Any:
     normal filename AXURL/inode target after the window is reacquired.
     """
     import objc
-    from ApplicationServices import AXUIElementCreateApplication
 
     from jevdual.finder_targets import _attribute_names, _read_attribute
 
-    app = AXUIElementCreateApplication(pid)
+    app = _app_element(pid)
     if _attr(app, "AXTitle") != "Finder":
         raise AXError("file_editor_wrong_app", "the completion editor does not belong to Finder")
     element = _attr(app, "AXFocusedUIElement")
@@ -913,9 +1100,8 @@ def finder_selection_state(el: Any) -> dict[str, Any]:
 
 def finder_window_context(pid: int) -> dict[str, Any]:
     import objc
-    from ApplicationServices import AXUIElementCreateApplication
 
-    app = AXUIElementCreateApplication(pid)
+    app = _app_element(pid)
     result = {}
     for attribute, key in (("AXMainWindow", "main_window_id"), ("AXFocusedWindow", "focused_window_id")):
         element = _attr(app, attribute)
@@ -1034,6 +1220,11 @@ def insert_at_end(el: Any, text: str, *, expect: str | None = None) -> tuple[str
     from ApplicationServices import AXUIElementSetAttributeValue, AXValueCreate, kAXValueCFRangeType
     from Foundation import NSMakeRange
 
+    if _is_libreoffice_element(el):
+        raise AXError(
+            "insert_unsupported_libreoffice",
+            "AXSelectedText insertion is disabled on macOS LibreOffice (cua #9135: ImpEditEngine crash)",
+        )
     before = value(el)
     if expect is not None and before != expect:
         raise AXError("precondition_changed", "the field changed between the read and the insertion")
@@ -1052,9 +1243,8 @@ def insert_at_end(el: Any, text: str, *, expect: str | None = None) -> tuple[str
 def focused_window_id(pid: int) -> int | None:
     """CGWindowID of the process's focused (key) window, or None."""
     import objc
-    from ApplicationServices import AXUIElementCreateApplication
 
-    w = _attr(AXUIElementCreateApplication(pid), "AXFocusedWindow")
+    w = _attr(_app_element(pid), "AXFocusedWindow")
     if w is None:
         return None
     wid = ctypes.c_uint32(0)
@@ -1066,13 +1256,13 @@ def title_bar_point(pid: int, window_id: int) -> tuple[float, float] | None:
     its rename popover) and right of the window buttons, or None when a hit test there does not land on
     that window (another window covers it, or it has no frame)."""
     import objc
-    from ApplicationServices import AXUIElementCopyElementAtPosition, AXUIElementCreateSystemWide
+    from ApplicationServices import AXUIElementCopyElementAtPosition
 
     f = frame_of(window_element(pid, window_id))
     if f is None or f.w < 120:
         return None
     x, y = f.x + min(90.0, f.w / 4), f.y + 12
-    err, hit = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), x, y, None)
+    err, hit = AXUIElementCopyElementAtPosition(_system_element(), x, y, None)
     win = _attr(hit, "AXWindow") if err == 0 and hit is not None else None
     if win is None and err == 0 and _attr(hit, "AXRole") == "AXWindow":
         win = hit
@@ -1133,9 +1323,7 @@ def _menu_items(node: Any) -> list[Any]:
 def menu_paths(pid: int, *, limit: int = 400) -> list[str]:
     """Every menu item under the app's menu bar as a path ("File > Save"), two levels deep, read through AX
     (the observation's element cap dropped them all on Dictionary, Q19 frozen re-drive)."""
-    from ApplicationServices import AXUIElementCreateApplication
-
-    bar = _attr(AXUIElementCreateApplication(pid), "AXMenuBar")
+    bar = _attr(_app_element(pid), "AXMenuBar")
     out: list[str] = []
     for top in _menu_items(bar) if bar is not None else []:
         head = str(_attr(top, "AXTitle") or "").strip()
@@ -1156,9 +1344,9 @@ def press_menu(pid: int, path: list[str]) -> None:
     selected nothing in the background, and selected all with the window in front), and it never
     activates the app itself, unlike the Driver's invoke_menu, which took the front back from a person
     who had moved away during the step."""
-    from ApplicationServices import AXUIElementCreateApplication, AXUIElementPerformAction
+    from ApplicationServices import AXUIElementPerformAction
 
-    node = _attr(AXUIElementCreateApplication(pid), "AXMenuBar")
+    node = _attr(_app_element(pid), "AXMenuBar")
     if node is None:
         raise AXError("menu_missing", f"pid {pid} has no menu bar")
     for depth, name in enumerate(path):
@@ -1180,9 +1368,7 @@ def press_menu(pid: int, path: list[str]) -> None:
 
 def menu_item_enabled(pid: int, path: list[str]) -> bool:
     """Read the exact menu item's validated enabled state after opening its menu."""
-    from ApplicationServices import AXUIElementCreateApplication
-
-    node = _attr(AXUIElementCreateApplication(pid), "AXMenuBar")
+    node = _attr(_app_element(pid), "AXMenuBar")
     if node is None:
         raise AXError("menu_missing", "the application menu bar is unavailable")
     for name in path:

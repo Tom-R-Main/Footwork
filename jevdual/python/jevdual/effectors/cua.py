@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import re
+import sys
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Any
@@ -264,6 +265,8 @@ def click_input(**fields: Any) -> Any:
 
 
 def row_snapshot_options() -> dict[str, bool]:
+    if sys.platform != "darwin":
+        return {}
     return {"qualify_rows": True} if hasattr(_sdk(), "ExpectedRow") else {}
 
 

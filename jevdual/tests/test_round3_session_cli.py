@@ -1,0 +1,931 @@
+"""Round 3 Track D regression tests: Session CLI, JSON error contract, refusal exit codes, and custody."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from jevdual import agent_cli, glide, point_drag
+from jevdual import cli as fw_cli
+from jevdual import session as fw_session
+from jevdual.coordination import CoordinationError, Coordinator, app_resource
+from jevdual.menu import Candidate, Menu
+from jevdual.native import NativeMenu
+
+
+def _make_nm(
+    candidates: list[Candidate],
+    *,
+    snapshot_id: str = "snap-1",
+    app_name: str = "DemoApp",
+    pid: int = 100,
+    window_id: int = 200,
+    title: str = "Demo Window",
+    page_text: str = "hello world",
+    omitted: dict[str, Any] | None = None,
+    elements_complete: bool = True,
+    truncated: bool = False,
+) -> NativeMenu:
+    by_op: dict[str, tuple[Candidate, ...]] = {}
+    for c in candidates:
+        for op in c.operations:
+            by_op[op] = (*by_op.get(op, ()), c)
+    menu = Menu(
+        url="app://DemoApp",
+        title=title,
+        page_text=page_text,
+        candidates=tuple(candidates),
+        by_operation=by_op,
+        omitted=omitted or {},
+    )
+    return NativeMenu(
+        menu,
+        {},
+        snapshot_id,
+        pid,
+        window_id,
+        app_name,
+        elements_complete,
+        False,
+        truncated,
+    )
+
+
+class _FakeDriver:
+    async def shutdown(self) -> None:
+        pass
+
+
+def _init_session(
+    tmp_path: Path,
+    cands: list[Candidate],
+    *,
+    app: str = "DemoApp",
+    pid: int = 100,
+    window_id: int = 200,
+    snapshot_id: str = "snap-1",
+    posture: str = "background_only",
+    mode: str = "native",
+) -> Path:
+    sess = tmp_path / "sess"
+    sess.mkdir(parents=True, exist_ok=True)
+    nm = _make_nm(cands, snapshot_id=snapshot_id, app_name=app, pid=pid, window_id=window_id)
+    st = fw_session.SessionState(
+        dir=str(sess),
+        app=app,
+        pid=pid,
+        window_id=window_id,
+        task="track d test",
+        posture=posture,
+        mode=mode,
+    )
+    st.remember(nm)
+    st.save()
+    return sess
+
+
+# ── 1. Truthful refusal exit codes & structured --json error.code ────────────
+
+
+@pytest.mark.parametrize(
+    ("eff_kwargs", "expected_code"),
+    [
+        (
+            {
+                "effect": "refused",
+                "dispatched": False,
+                "error_code": "requires_foreground",
+                "summary": "requires_foreground: action needs foreground posture",
+            },
+            "requires_foreground",
+        ),
+        (
+            {
+                "effect": "refused",
+                "dispatched": False,
+                "error_code": "background_unavailable",
+                "summary": "Background delivery is not available for this control",
+            },
+            "background_unavailable",
+        ),
+        (
+            # Even if a driver forgets dispatched=False on CUA #7664 "Not opened:", cmd_do must treat it as refused!
+            {
+                "effect": "refused",
+                "dispatched": True,
+                "error_code": None,
+                "summary": 'Not opened: [14] AXPopUpButton "New page" is a web dropdown (<select>)',
+            },
+            "select_menu_would_raise_window",
+        ),
+        (
+            {
+                "effect": "refused",
+                "dispatched": False,
+                "error_code": "unsupported_operation",
+                "summary": "unsupported_operation: scroll not available",
+            },
+            "unsupported_operation",
+        ),
+        (
+            {
+                "effect": "refused",
+                "dispatched": False,
+                "error_code": "stale_ref",
+                "summary": "stale_ref: element identity drifted",
+            },
+            "stale_ref",
+        ),
+    ],
+)
+def test_json_do_pre_dispatch_driver_refusals_exit_4_with_structured_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    eff_kwargs: dict[str, Any],
+    expected_code: str,
+) -> None:
+    cand = Candidate(id=14, role="combobox", label="New page", operations=("click",))
+    sess = _init_session(tmp_path, [cand], snapshot_id="snap-14")
+    nm = _make_nm([cand], snapshot_id="snap-14")
+
+    class RefusingBridge:
+        async def observe(self, *, screenshot_path: str | None = None) -> NativeMenu:
+            return nm
+
+        async def act(self, _nm: Any, _op: str, _cid: int, _text: str | None, **_kw: Any) -> Any:
+            return SimpleNamespace(**eff_kwargs)
+
+    async def fake_bind(_state: Any) -> tuple[Any, Any]:
+        return _FakeDriver(), RefusingBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind)
+    rc = fw_cli.main(["--json", "do", "click", "14", "--no-judge", "--settle", "0", "--session", str(sess)])
+    assert rc == 4
+    env = json.loads(capsys.readouterr().out)
+    assert env["exit_code"] == 4
+    assert env["command_completed"] is False
+    assert env["error"] is not None
+    assert env["error"]["code"] == expected_code
+    assert env["error"]["message"]
+    assert env["data"]["dispatched"] is False
+    assert env["data"]["effect"] == "refused"
+
+
+@pytest.mark.parametrize("code_name", ["stale_ref", "unsupported_operation"])
+def test_stale_ref_and_unsupported_operation_exit_4_even_without_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    code_name: str,
+) -> None:
+    cand = Candidate(id=5, role="button", label="Go", operations=("click",))
+    sess = _init_session(tmp_path, [cand], snapshot_id="snap-5")
+    nm = _make_nm([cand], snapshot_id="snap-5")
+
+    class RefusingBridge:
+        async def observe(self, *, screenshot_path: str | None = None) -> NativeMenu:
+            return nm
+
+        async def act(self, _nm: Any, _op: str, _cid: int, _text: str | None, **_kw: Any) -> Any:
+            return SimpleNamespace(
+                effect="refused",
+                dispatched=False,
+                error_code=code_name,
+                summary=f"{code_name}: refused before dispatch",
+            )
+
+    async def fake_bind(_state: Any) -> tuple[Any, Any]:
+        return _FakeDriver(), RefusingBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind)
+    rc = fw_cli.main(["do", "click", "5", "--no-judge", "--settle", "0", "--session", str(sess)])
+    assert rc == 4
+    captured = capsys.readouterr()
+    assert code_name in captured.err
+
+
+def test_do_navigate_on_native_returns_typed_v4_refusal_not_attribute_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cand = Candidate(id=1, role="button", label="Reload", operations=("click",))
+    sess = _init_session(tmp_path, [cand], app="Google Chrome", snapshot_id="snap-nav")
+
+    class NativeOnlyBridge:
+        # Deliberately no .navigate attribute, matching NativeBridge!
+        async def observe(self, *, screenshot_path: str | None = None) -> NativeMenu:
+            return _make_nm([cand], app_name="Google Chrome", snapshot_id="snap-nav")
+
+    async def fake_bind(_state: Any) -> tuple[Any, Any]:
+        return _FakeDriver(), NativeOnlyBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind)
+    # 1) --json mode: exit=4, structured error.code == navigate_unsupported_on_native
+    rc_json = fw_cli.main(
+        ["--json", "do", "navigate", "https://www.notion.so", "--no-judge", "--session", str(sess)]
+    )
+    assert rc_json == 4
+    env = json.loads(capsys.readouterr().out)
+    assert env["exit_code"] == 4
+    assert env["command_completed"] is False
+    assert env["error"]["code"] == "navigate_unsupported_on_native"
+    assert env["error"]["message"]
+    assert env["error"].get("hint")
+    assert env["data"]["dispatched"] is False
+
+    # 2) Plain text mode: ALSO exit=4 (never AttributeError exit=7)
+    rc_txt = fw_cli.main(["do", "navigate", "https://www.notion.so", "--no-judge", "--session", str(sess)])
+    assert rc_txt == 4
+    err = capsys.readouterr().err
+    assert "navigate_unsupported_on_native" in err
+    assert "AttributeError" not in err
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "stderr", "stdout", "argv", "expected_code"),
+    [
+        (2, "TYPESAFE_API_KEY missing\n", "", ["done"], "missing_api_key"),
+        (2, "not starting: 'Docker' is not running\n", "", ["start", "t", "--app", "Docker"], "app_not_running"),
+        (
+            2,
+            "not starting: pid 61924 has no on-screen window\n",
+            "",
+            ["start", "t", "--pid", "61924"],
+            "no_windows_for_pid",
+        ),
+        (3, "", "paused before dispatch: judgment_unavailable: missing key\n", ["do", "click", "1"], "judgment_unavailable"),
+        (3, "", "paused before dispatch: keyword 'delete' on button 'Delete'\n", ["do", "click", "1"], "authorization_required"),
+        (4, "'Label' matches 2 elements: [130] 'Label', [129] 'Label'\n", "", ["do", "click", "Label"], "target_ambiguous"),
+        (4, "id 99 is not on the current observation; run `footwork look`\n", "", ["do", "click", "99"], "selector_not_found"),
+        (5, "not completed: unresolved custody: pending input\n", "", ["done"], "unresolved_custody"),
+        (6, "look: timed out after 1s; exact candidate label 'CPU' not observed\n", "", ["look", "--until", "CPU"], "observation_timeout"),
+        (7, "stopped: CoordinationError: resources busy; inspect footwork control status\n", "", ["start", "t", "--app", "X"], "coordination_refused"),
+        (7, "stopped: session_not_found: No initialized session\n", "", ["look"], "session_not_found"),
+    ],
+)
+def test_all_nonzero_json_exits_populate_structured_error_and_redact_secrets(
+    capsys: pytest.CaptureFixture[str],
+    exit_code: int,
+    stderr: str,
+    stdout: str,
+    argv: list[str],
+    expected_code: str,
+) -> None:
+    def fake_legacy(_args: list[str]) -> int:
+        if stdout:
+            print(stdout, end="")
+        if stderr:
+            print(stderr, end="", file=sys.stderr)
+        return exit_code
+
+    rc = agent_cli.route(["--json", *argv], fake_legacy)
+    assert rc == exit_code
+    env = json.loads(capsys.readouterr().out)
+    assert env["exit_code"] == exit_code
+    assert env["command_completed"] is False
+    assert env["error"] is not None
+    assert env["error"]["code"] == expected_code
+    assert env["error"]["message"]
+
+    # Secret passed via --secret is redacted inside error.message too
+    def leak_legacy(_args: list[str]) -> int:
+        print("stopped: RuntimeError: failed with secret-xyz-999", file=sys.stderr)
+        return 7
+
+    rc_sec = agent_cli.route(["--json", "run", "--secret", "API=secret-xyz-999"], leak_legacy)
+    assert rc_sec == 7
+    raw = capsys.readouterr().out
+    assert "secret-xyz-999" not in raw
+    env_sec = json.loads(raw)
+    assert env_sec["error"]["code"] == "RuntimeError"
+    assert "[REDACTED]" in env_sec["error"]["message"]
+
+
+# ── 2. Op-compatible label disambiguation, scroll <dir>, snapshot-id guard ───
+
+
+def test_op_compatible_label_disambiguation_materialcraft_repro(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    textbox = Candidate(id=130, role="textbox", label="Label", operations=("click", "type", "append"))
+    static = Candidate(id=129, role="statictext", label="Label", operations=("click",))
+    nm = _make_nm([textbox, static], app_name="MaterialCraft", snapshot_id="snap-mc")
+
+    # 1) Direct resolve_label with op="type" disambiguates to [130] textbox!
+    rid, why = fw_session.resolve_label(nm, "Label", op="type")
+    assert rid == 130 and why == ""
+
+    # 2) With op="click" both are click-compatible -> still refuses as ambiguous!
+    rid_click, why_click = fw_session.resolve_label(nm, "Label", op="click")
+    assert rid_click is None and "matches 2 elements" in why_click
+
+    # 3) End-to-end CLI `do type "Label" "fw_probe_mat"` dispatches to [130]!
+    sess = _init_session(tmp_path, [textbox, static], app="MaterialCraft", snapshot_id="snap-mc")
+    calls: list[tuple[str, int, str | None]] = []
+    after_textbox = Candidate(
+        id=130, role="textbox", label="Label", value="fw_probe_mat", operations=("click", "type", "append")
+    )
+
+    class McBridge:
+        def __init__(self) -> None:
+            self.n = 0
+
+        async def observe(self, *, screenshot_path: str | None = None) -> NativeMenu:
+            self.n += 1
+            if self.n == 1:
+                return nm
+            return _make_nm([after_textbox, static], app_name="MaterialCraft", snapshot_id="snap-mc-2")
+
+        async def act(self, _nm: Any, op: str, cid: int, text: str | None, **_kw: Any) -> Any:
+            calls.append((op, cid, text))
+            return SimpleNamespace(effect="confirmed", dispatched=True, error_code=None, summary="typed")
+
+    async def fake_bind(_state: Any) -> tuple[Any, Any]:
+        return _FakeDriver(), McBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind)
+    rc = fw_cli.main(
+        ["--json", "do", "type", "Label", "fw_probe_mat", "--no-judge", "--settle", "0", "--session", str(sess)]
+    )
+    assert rc == 0
+    assert calls == [("type", 130, "fw_probe_mat")]
+    env = json.loads(capsys.readouterr().out)
+    assert env["exit_code"] == 0 and env["error"] is None
+
+
+def test_do_scroll_direction_never_matches_download_label(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # 1) parse_do recognizes directions without turning them into labels
+    assert fw_session.parse_do(["scroll", "down"]) == ("scroll", None, "down", (), ())
+    assert fw_session.parse_do(["scroll", "UP"]) == ("scroll", None, "up", (), ())
+    assert fw_session.parse_do(["scroll", "left", "39"]) == ("scroll", 39, "left", (), ())
+    assert fw_session.parse_do(["scroll", "39", "right"]) == ("scroll", 39, "right", (), ())
+    assert fw_session.parse_do(["scroll", "39"]) == ("scroll", 39, None, (), ())
+
+    # 2) With a "Download CSV" button AND a scrollable list, `do scroll down` scrolls [39], never "Download CSV"
+    dl_btn = Candidate(id=10, role="button", label="Download CSV", operations=("click",))
+    scroll_list = Candidate(id=39, role="scrollable", label="Results", operations=("scroll",))
+    sess = _init_session(tmp_path, [dl_btn, scroll_list], snapshot_id="snap-scr")
+    calls: list[tuple[str, int, str | None]] = []
+
+    class ScrollBridge:
+        async def observe(self, *, screenshot_path: str | None = None) -> NativeMenu:
+            return _make_nm([dl_btn, scroll_list], snapshot_id="snap-scr")
+
+        async def act(self, _nm: Any, op: str, cid: int, text: str | None, **_kw: Any) -> Any:
+            calls.append((op, cid, text))
+            return SimpleNamespace(effect="confirmed", dispatched=True, error_code=None, summary="scrolled")
+
+    async def fake_bind(_state: Any) -> tuple[Any, Any]:
+        return _FakeDriver(), ScrollBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind)
+    rc = fw_cli.main(["do", "scroll", "down", "--no-judge", "--settle", "0", "--session", str(sess)])
+    assert rc == 0
+    assert calls == [("scroll", 39, "down")]
+    capsys.readouterr()
+
+    # 3) With ONLY "Download CSV" and zero scrollable containers, `do scroll down` refuses cleanly (never hits id 10!)
+    sess2 = _init_session(tmp_path / "no_scroll", [dl_btn], snapshot_id="snap-noscr")
+    calls.clear()
+
+    class NoScrollBridge:
+        async def observe(self, *, screenshot_path: str | None = None) -> NativeMenu:
+            return _make_nm([dl_btn], snapshot_id="snap-noscr")
+
+        async def act(self, _nm: Any, op: str, cid: int, text: str | None, **_kw: Any) -> Any:
+            calls.append((op, cid, text))
+            return SimpleNamespace(effect="confirmed", dispatched=True, error_code=None, summary="unexpected")
+
+    async def fake_bind2(_state: Any) -> tuple[Any, Any]:
+        return _FakeDriver(), NoScrollBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind2)
+    rc2 = fw_cli.main(["--json", "do", "scroll", "down", "--no-judge", "--settle", "0", "--session", str(sess2)])
+    assert rc2 == 4
+    assert calls == []
+    env2 = json.loads(capsys.readouterr().out)
+    assert env2["error"]["code"] == "selector_not_found"
+    assert "Download" not in env2["diagnostics"]
+
+
+def test_look_emits_snapshot_id_and_do_snapshot_id_guard_refuses_stale_ref(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    btn = Candidate(id=1, role="button", label="Refresh", operations=("click",))
+    sess = _init_session(tmp_path, [btn], snapshot_id="snap-initial")
+    dispatched_calls: list[int] = []
+    bind_calls = 0
+
+    class SnapBridge:
+        async def observe(self, *, screenshot_path: str | None = None) -> NativeMenu:
+            return _make_nm([btn], snapshot_id="snap-live-1")
+
+        async def act(self, _nm: Any, _op: str, cid: int, _text: str | None, **_kw: Any) -> Any:
+            dispatched_calls.append(cid)
+            return SimpleNamespace(effect="confirmed", dispatched=True, error_code=None, summary="ok")
+
+    async def fake_bind(_state: Any) -> tuple[Any, Any]:
+        nonlocal bind_calls
+        bind_calls += 1
+        return _FakeDriver(), SnapBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind)
+
+    # 1) look --json emits snapshot_id
+    rc_look = fw_cli.main(["--json", "look", "--session", str(sess)])
+    assert rc_look == 0
+    look_env = json.loads(capsys.readouterr().out)
+    assert look_env["data"]["snapshot_id"] == "snap-live-1"
+    assert fw_session.SessionState.load(sess).last_snapshot == "snap-live-1"
+
+    # 2) Mismatched --snapshot-id refuses BEFORE bind() and dispatch with exit=4 stale_ref
+    bind_before = bind_calls
+    rc_stale = fw_cli.main(
+        [
+            "--json",
+            "do",
+            "click",
+            "1",
+            "--snapshot-id",
+            "snap-old-0",
+            "--no-judge",
+            "--settle",
+            "0",
+            "--session",
+            str(sess),
+        ]
+    )
+    assert rc_stale == 4
+    assert bind_calls == bind_before
+    assert dispatched_calls == []
+    stale_env = json.loads(capsys.readouterr().out)
+    assert stale_env["error"]["code"] == "stale_ref"
+    assert stale_env["data"]["dispatched"] is False
+    assert stale_env["data"]["expected_snapshot_id"] == "snap-old-0"
+    assert stale_env["data"]["current_snapshot_id"] == "snap-live-1"
+
+    # 3) Matching --snapshot-id proceeds cleanly
+    rc_ok = fw_cli.main(
+        [
+            "--json",
+            "do",
+            "click",
+            "1",
+            "--snapshot-id",
+            "snap-live-1",
+            "--no-judge",
+            "--settle",
+            "0",
+            "--session",
+            str(sess),
+        ]
+    )
+    assert rc_ok == 0
+    assert dispatched_calls == [1]
+    capsys.readouterr()
+
+    # 4) schema do documents --snapshot-id
+    rc_sch = fw_cli.main(["schema", "do"])
+    assert rc_sch == 0
+    sch = json.loads(capsys.readouterr().out)
+    assert any(opt["name"] == "snapshot_id" and "--snapshot-id" in opt["flags"] for opt in sch["arguments"])
+
+
+# ── 3. cmd_menu --menu-bar, --pid inference, done --no-judge, read JSON, 0-win ─
+
+
+def test_cmd_menu_menu_bar_independent_of_window_body_truncation(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from jevdual import ax, effectors, native
+
+    class FakeBridge:
+        def __init__(self, *_a: Any, **_k: Any) -> None:
+            pass
+
+        async def observe(self, *, include_menu_bar: bool = False) -> NativeMenu:
+            assert include_menu_bar is True
+            # Reproduce Activity Monitor: 0 window-body candidates due to AXOutline cap truncation
+            return _make_nm(
+                [],
+                app_name="Activity Monitor",
+                pid=47347,
+                window_id=40853,
+                title="Activity Monitor (All Processes)",
+                omitted={"elements_incomplete": True, "truncated": True},
+                elements_complete=False,
+                truncated=True,
+            )
+
+    async def fake_find_window(_drv: Any, app_name: str, **_kw: Any) -> tuple[int, int, str]:
+        assert app_name == "Activity Monitor"
+        return 47347, 40853, "Activity Monitor (All Processes)"
+
+    monkeypatch.setattr(effectors, "desktop_effector", lambda: _FakeDriver())
+    monkeypatch.setattr(native, "find_window", fake_find_window)
+    monkeypatch.setattr(native, "NativeBridge", FakeBridge)
+    monkeypatch.setattr(
+        ax,
+        "menu_paths",
+        lambda pid: ["View > All Processes", "View > My Processes", "Window > CPU History"] if pid == 47347 else [],
+    )
+
+    rc = fw_cli.main(["--json", "menu", "--app", "Activity Monitor", "--menu-bar"])
+    assert rc == 0
+    env = json.loads(capsys.readouterr().out)
+    assert env["error"] is None
+    assert env["data"]["menu_bar"] == ["View > All Processes", "View > My Processes", "Window > CPU History"]
+    assert "menu bar (3 items):" in env["output"]
+    assert "View > All Processes" in env["output"]
+
+
+def test_start_pid_without_app_infers_app_name_and_explicit_mismatch_still_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from jevdual import effectors, native
+
+    nm = _make_nm(
+        [Candidate(id=1, role="tab", label="CPU", operations=("click",))],
+        app_name="Activity Monitor",
+        pid=47347,
+        window_id=40853,
+        title="Activity Monitor",
+        snapshot_id="snap-am",
+    )
+
+    class PidBridge:
+        async def observe(self, *, screenshot_path: str | None = None) -> NativeMenu:
+            return nm
+
+    async def fake_find_for_pid(_drv: Any, pid: int, **_kw: Any) -> tuple[int, str]:
+        assert pid == 47347
+        return 40853, "Activity Monitor"
+
+    monkeypatch.setattr(effectors, "require_available", lambda _kind: None)
+    monkeypatch.setattr(effectors, "desktop_effector", lambda: _FakeDriver())
+    monkeypatch.setattr(native, "require_accessibility", lambda: None)
+    monkeypatch.setattr(native, "find_window_for_pid", fake_find_for_pid)
+    monkeypatch.setattr(fw_session, "_native_bridge", lambda *_a, **_k: PidBridge())
+
+    # 1) Plain `start --pid 47347 --window-id 40853` omitting --app infers "Activity Monitor"
+    sess1 = tmp_path / "am1"
+    rc1 = fw_cli.main(["start", "Inspect CPU", "--pid", "47347", "--window-id", "40853", "--session", str(sess1)])
+    assert rc1 == 0, capsys.readouterr()
+    out1 = capsys.readouterr().out
+    assert "bound Activity Monitor window 40853" in out1
+    assert fw_session.SessionState.load(sess1).app == "Activity Monitor"
+
+    # 2) `desktop start --pid 47347 --window-id 40853` omitting --app ALSO works
+    sess2 = tmp_path / "am2"
+    rc2 = fw_cli.main(
+        ["desktop", "start", "Inspect CPU", "--pid", "47347", "--window-id", "40853", "--session", str(sess2)]
+    )
+    assert rc2 == 0
+    assert fw_session.SessionState.load(sess2).app == "Activity Monitor"
+    capsys.readouterr()
+
+    # 3) Explicit wrong `--app "Google Chrome"` with `--pid 47347` STILL fails!
+    sess3 = tmp_path / "am3"
+    rc3 = fw_cli.main(
+        [
+            "--json",
+            "start",
+            "Inspect CPU",
+            "--app",
+            "Google Chrome",
+            "--pid",
+            "47347",
+            "--window-id",
+            "40853",
+            "--session",
+            str(sess3),
+        ]
+    )
+    assert rc3 == 2
+    env3 = json.loads(capsys.readouterr().out)
+    assert "does not match the requested app and PID" in env3["diagnostics"]
+    assert not (sess3 / "session.json").exists()
+
+
+def test_done_no_judge_closes_offline_without_claiming_verification(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import jevdual.keys
+
+    monkeypatch.setattr(jevdual.keys, "load_keys", lambda *a, **k: {})
+    cand = Candidate(id=1, role="button", label="OK", operations=("click",))
+    sess = _init_session(tmp_path, [cand])
+
+    # 1) Default `done` WITHOUT --no-judge still requires TYPESAFE_API_KEY
+    rc_default = fw_cli.main(["--json", "done", "Finished", "--session", str(sess)])
+    assert rc_default == 2
+    env_def = json.loads(capsys.readouterr().out)
+    assert env_def["error"]["code"] == "missing_api_key"
+    assert fw_session.SessionState.load(sess).status == "open"
+
+    # 2) `done --no-judge` STILL refuses unresolved pending input (custody invariant preserved!)
+    st_pending = fw_session.SessionState.load(sess)
+    st_pending.pending = {"line": "click(OK)", "dispatched": True, "driver_effect": "unverifiable"}
+    st_pending.save()
+    rc_pending = fw_cli.main(["--json", "done", "Finished", "--no-judge", "--session", str(sess)])
+    assert rc_pending == 5
+    env_pend = json.loads(capsys.readouterr().out)
+    assert env_pend["error"]["code"] == "unresolved_custody"
+    assert fw_session.SessionState.load(sess).status == "open"
+
+    # Clear pending action, now `done --no-judge` closes cleanly offline
+    st_clean = fw_session.SessionState.load(sess)
+    st_clean.pending = None
+    st_clean.save()
+    rc_ok = fw_cli.main(["--json", "done", "Finished offline", "--no-judge", "--session", str(sess)])
+    assert rc_ok == 0
+    env_ok = json.loads(capsys.readouterr().out)
+    assert env_ok["error"] is None
+    assert env_ok["effect_verification"] == "not_asserted"
+    assert env_ok["data"]["status"] == "done"
+    assert env_ok["data"]["judge_skipped"] is True
+    assert env_ok["data"]["effect_verification"] == "not_asserted"
+    assert env_ok["data"]["answer"] == "Finished offline"
+    assert fw_session.SessionState.load(sess).status == "done"
+    records = [json.loads(line) for line in (sess / "session.jsonl").read_text().splitlines()]
+    done_rec = next(r for r in records if r["kind"] == "done")
+    assert done_rec["judge_skipped"] is True
+    assert done_rec["effect_verification"] == "not_asserted"
+    assert done_rec["band"] == "not_judged"
+
+    # 3) schema done documents --no-judge
+    rc_sch = fw_cli.main(["schema", "done"])
+    assert rc_sch == 0
+    sch = json.loads(capsys.readouterr().out)
+    assert any(opt["name"] == "no_judge" and "--no-judge" in opt["flags"] for opt in sch["arguments"])
+
+
+def test_cmd_read_json_populates_structured_data_alongside_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    field = Candidate(id=7, role="textbox", label="Total", value="$42.00", operations=("type",))
+    sess = _init_session(tmp_path, [field])
+    nm = _make_nm([field], snapshot_id="snap-read")
+
+    class ReadBridge:
+        async def observe(self, *, screenshot_path: str | None = None) -> NativeMenu:
+            return nm
+
+    async def fake_bind(_state: Any) -> tuple[Any, Any]:
+        return _FakeDriver(), ReadBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind)
+    rc = fw_cli.main(["--json", "read", "7", "--as", "price", "--session", str(sess)])
+    assert rc == 0
+    env = json.loads(capsys.readouterr().out)
+    assert env["error"] is None
+    assert "carried" in env["output"]
+    assert env["data"] is not None
+    assert env["data"]["alias"] == "price"
+    assert env["data"]["value"] == "$42.00"
+    assert env["data"]["element_id"] == 7
+
+
+def test_start_zero_window_helper_includes_sibling_windowed_app_hint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from jevdual import effectors, native
+
+    class DockerFakeDriver:
+        async def list_apps(self, _inp: Any) -> Any:
+            return SimpleNamespace(
+                apps=[
+                    SimpleNamespace(name="Docker", pid=61924, running=True),
+                    SimpleNamespace(name="Docker Desktop", pid=61958, running=True),
+                    SimpleNamespace(name="Finder", pid=500, running=True),
+                ]
+            )
+
+        async def list_windows(self, _inp: Any) -> Any:
+            return SimpleNamespace(
+                windows=[
+                    SimpleNamespace(pid=61958, window_id=2879, title="Docker Desktop"),
+                    SimpleNamespace(pid=500, window_id=10, title="Finder"),
+                ]
+            )
+
+        async def shutdown(self) -> None:
+            pass
+
+    async def fake_find_window(_drv: Any, app_name: str, **_kw: Any) -> tuple[int, int, str]:
+        raise LookupError(f"{app_name!r} (pid 61924) has no on-screen window")
+
+    monkeypatch.setattr(effectors, "require_available", lambda _kind: None)
+    monkeypatch.setattr(effectors, "desktop_effector", lambda: DockerFakeDriver())
+    monkeypatch.setattr(native, "require_accessibility", lambda: None)
+    monkeypatch.setattr(native, "find_window", fake_find_window)
+
+    sess = tmp_path / "docker"
+    rc = fw_cli.main(["--json", "start", "Inspect containers", "--app", "Docker", "--session", str(sess)])
+    assert rc == 2
+    env = json.loads(capsys.readouterr().out)
+    assert env["error"]["code"] == "no_on_screen_window"
+    assert "Docker Desktop" in env["diagnostics"]
+    assert "61958" in env["diagnostics"]
+    assert "Docker Desktop" in env["error"]["message"]
+
+
+# ── 4. Stale-reservation liveness & --session reuse in glide / drag-points ───
+
+
+async def test_coordination_records_owner_pid_migrates_legacy_db_and_reports_liveness(
+    tmp_path: Path,
+) -> None:
+    # 1) Create a legacy 5-column SQLite registry (without owner_pid) and verify clean migration
+    legacy_path = tmp_path / "legacy.sqlite"
+    conn = sqlite3.connect(legacy_path)
+    conn.execute(
+        "CREATE TABLE reservations (token TEXT PRIMARY KEY, owner TEXT NOT NULL, "
+        "desktop TEXT NOT NULL, resources TEXT NOT NULL, state TEXT NOT NULL)"
+    )
+    conn.execute(
+        "INSERT INTO reservations VALUES (?,?,?,?,?)",
+        ("legacy-tok", "/tmp/old-shoot", "console", json.dumps(["desktop"]), "active"),
+    )
+    conn.commit()
+    conn.close()
+
+    store = Coordinator(legacy_path)
+    legacy_row = next(r for r in store.status()["reservations"] if r["token"] == "legacy-tok")
+    assert legacy_row["owner_pid"] is None
+    assert legacy_row["owner_alive"] is False
+
+    # 2) New reservation records owner_pid and reports owner_alive == True
+    fresh_store = Coordinator(tmp_path / "fresh.sqlite")
+    async with fresh_store.claim("owner-live", ["desktop", "app/demo"]) as claim:
+        token = fresh_store.reserve(claim, claim.resources)
+    row = next(r for r in fresh_store.status()["reservations"] if r["token"] == token)
+    assert row["owner_pid"] == os.getpid()
+    assert row["owner_alive"] is True
+
+    # 3) Simulate dead holder PID -> owner_alive == False, STILL fail-closed (never auto-revoked!),
+    #    and refusal message gives actionable control status + control yield <token> hint!
+    with fresh_store.db() as db:
+        db.execute("UPDATE reservations SET owner_pid=? WHERE token=?", (999_999_999, token))
+    stale_row = next(r for r in fresh_store.status()["reservations"] if r["token"] == token)
+    assert stale_row["owner_alive"] is False
+    assert stale_row["state"] == "active"
+
+    with pytest.raises(CoordinationError) as exc_info:
+        async with fresh_store.claim("other", ["desktop"], timeout=0.0):
+            pytest.fail("stale reservation must stay fail-closed and never auto-revoke")
+    msg = str(exc_info.value)
+    assert "busy" in msg
+    assert "footwork control status" in msg
+    assert f"footwork control yield {token}" in msg
+    assert "no longer running" in msg
+    # Confirm reservation is still active until explicit yield
+    assert next(r for r in fresh_store.status()["reservations"] if r["token"] == token)["state"] == "active"
+
+
+async def test_glide_and_drag_points_session_reuse_reservation_without_leaking_claims(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from jevdual import drag as d
+
+    registry = Coordinator(tmp_path / "coord.sqlite")
+    monkeypatch.setattr("jevdual.coordination.Coordinator", lambda path=None: Coordinator(path or registry.path))
+
+    sess = tmp_path / "mc-filmed"
+    sess.mkdir()
+    owner = str(sess.resolve())
+    resources = ["desktop", app_resource("MaterialCraft")]
+    async with registry.claim(owner, resources) as initial:
+        token = registry.reserve(initial, resources)
+    fw_session.SessionState(
+        dir=owner,
+        app="MaterialCraft",
+        pid=64766,
+        window_id=74419,
+        task="film",
+        posture="exclusive_desktop",
+        coordination_token=token,
+    ).save()
+
+    class FakePoster:
+        def __init__(self) -> None:
+            self.pos = (200.0, 200.0)
+            self.down_state = False
+
+        def left_button_down(self) -> bool:
+            return self.down_state
+
+        def location(self) -> tuple[float, float]:
+            return self.pos
+
+        def foreign_input(self) -> None:
+            return None
+
+        def move(self, x: float, y: float) -> None:
+            self.pos = (x, y)
+
+        def down(self, x: float, y: float) -> None:
+            self.pos = (x, y)
+            self.down_state = True
+
+        def drag(self, x: float, y: float) -> None:
+            self.pos = (x, y)
+
+        def up(self, x: float, y: float) -> None:
+            self.pos = (x, y)
+            self.down_state = False
+
+        def escape(self) -> None:
+            pass
+
+    class FastClock:
+        def __init__(self) -> None:
+            self.t = 0.0
+
+        def now(self) -> float:
+            return self.t
+
+        def sleep_until(self, target: float) -> None:
+            self.t = max(self.t, target)
+
+    monkeypatch.setattr(point_drag, "display_bounds", lambda: [(0.0, 0.0, 1512.0, 982.0)])
+    monkeypatch.setattr(point_drag, "app_at", lambda _pt: "MaterialCraft")
+    monkeypatch.setattr(d, "default_poster", lambda: FakePoster())
+    monkeypatch.setattr(d, "MonotonicClock", lambda: FastClock())
+
+    # 1) Without --session, glide and drag-points self-block with desktop_busy
+    rc_gl_busy = await glide.cmd_glide(
+        glide.arguments("300", "300", "--mode", "exclusive_desktop", "--app", "MaterialCraft", "--dwell", "0")
+    )
+    assert rc_gl_busy == point_drag.EXIT_REFUSED
+    assert json.loads(capsys.readouterr().out)["code"] == "desktop_busy"
+
+    rc_dp_busy = await point_drag.cmd_drag_points(
+        point_drag.arguments("200", "200", "320", "320", "--mode", "exclusive_desktop", "--app", "MaterialCraft")
+    )
+    assert rc_dp_busy == point_drag.EXIT_REFUSED
+    assert json.loads(capsys.readouterr().out)["code"] == "desktop_busy"
+
+    # 2) With --session, glide reuses the session's reservation (and infers --app when omitted!)
+    rc_gl_ok = await glide.cmd_glide(
+        glide.arguments("300", "300", "--mode", "exclusive_desktop", "--session", str(sess), "--dwell", "0")
+    )
+    assert rc_gl_ok == 0
+    gl_report = json.loads(capsys.readouterr().out)
+    assert gl_report["outcome"] == "arrived"
+    assert gl_report["session"] == owner
+    assert gl_report["reservation"] == token
+    assert registry.status()["requests"] == []
+
+    # 3) With --session, drag-points ALSO reuses the session's reservation cleanly
+    rc_dp_ok = await point_drag.cmd_drag_points(
+        point_drag.arguments(
+            "200", "200", "320", "320", "--mode", "exclusive_desktop", "--session", str(sess), "--app", "MaterialCraft"
+        )
+    )
+    assert rc_dp_ok == 0
+    dp_report = json.loads(capsys.readouterr().out)
+    assert dp_report["outcome"] == "dropped"
+    assert dp_report["session"] == owner
+    assert dp_report["reservation"] == token
+    assert registry.status()["requests"] == []
+
+    # 4) After yielding the reservation, control status has zero active reservations and --session fails closed
+    registry.revoke(token)
+    assert [r for r in registry.status()["reservations"] if r["state"] == "active"] == []
+    assert registry.status()["requests"] == []
+
+    rc_revoked = await glide.cmd_glide(
+        glide.arguments("300", "300", "--mode", "exclusive_desktop", "--session", str(sess), "--dwell", "0")
+    )
+    assert rc_revoked == point_drag.EXIT_REFUSED
+    revoked_report = json.loads(capsys.readouterr().out)
+    assert revoked_report["code"] == "reservation_unavailable"
+    assert revoked_report["claimed"] == []

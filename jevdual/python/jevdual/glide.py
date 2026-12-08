@@ -82,9 +82,14 @@ def add_parser(sub: Any) -> None:
     )
     gl.add_argument("--owner", help="who the desktop is claimed for in the coordination registry (default: this process)")
     gl.add_argument(
+        "--session",
+        metavar="DIR",
+        help="reuse an active session's coordination owner and reservation token instead of self-blocking",
+    )
+    gl.add_argument(
         "--app",
         metavar="NAME",
-        help="required: the application every waypoint is in. Claimed with the desktop and hit-tested before posting and before each leg",
+        help="required (unless inferred from --session): the application every waypoint is in. Claimed with the desktop and hit-tested before posting and before each leg",
     )
     gl.add_argument(
         "--timing",
@@ -273,7 +278,15 @@ async def cmd_glide(args: Any) -> int:
                 hint="keep waypoints more than 8 pt away from display corners",
             )
 
-    app = (getattr(args, "app", None) or "").strip()
+    session_app, owner, reservation, resolved_session, custody_error = point_drag.resolve_session_custody(
+        args, default_owner=f"glide:{os.getpid()}"
+    )
+    if resolved_session is not None:
+        report["session"] = resolved_session
+    if custody_error is not None:
+        return refused(*custody_error)
+
+    app = (getattr(args, "app", None) or session_app or "").strip()
     if not app:
         return refused(
             "app_required",
@@ -302,7 +315,8 @@ async def cmd_glide(args: Any) -> int:
 
     resources = app_claim_resources(app)
     report.update(app=app, requested=sorted(resources), claimed=[])
-    owner = getattr(args, "owner", None) or f"glide:{os.getpid()}"
+    if reservation:
+        report["reservation"] = reservation
     registry = Coordinator()
 
     loop, handled = asyncio.get_running_loop(), []
@@ -324,11 +338,17 @@ async def cmd_glide(args: Any) -> int:
     claim = None
     try:
         try:
-            claim = registry.claim(owner, resources, timeout=0.0)
+            claim = registry.claim(owner, resources, reservation=reservation, timeout=0.0)
             await claim.__aenter__()
             report["claimed"] = sorted(resources)
         except CoordinationError as exc:
             claim = None
+            if reservation and "reservation unavailable" in str(exc):
+                return refused(
+                    "reservation_unavailable",
+                    f"session reservation {reservation} is unavailable ({exc})",
+                    hint="inspect `footwork control status` or start a fresh reserved session",
+                )
             held = registry.status()
             others = [row["resources"] for row in held["requests"] if row["state"] != "waiting"]
             others += [row["resources"] for row in held["reservations"] if row["state"] == "active"]

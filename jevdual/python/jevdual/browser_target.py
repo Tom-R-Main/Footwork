@@ -8,9 +8,20 @@ from __future__ import annotations
 
 import asyncio
 import json
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener
 
 from .coordination import CoordinationError
+
+#: Non-web Chrome page targets (extension side panels, DevTools, chrome-untrusted) that must not
+#: poison target discovery or trigger false ambiguity (browser-use #4133).
+_NON_WEB_URL_PREFIXES = ("chrome-extension://", "devtools://", "chrome-untrusted://")
+
+
+def _is_web_page_target(row: dict[str, object]) -> bool:
+    if row.get("type") != "page":
+        return False
+    url = str(row.get("url") or "").strip().lower()
+    return not url.startswith(_NON_WEB_URL_PREFIXES)
 
 
 def _catalog(pid):
@@ -19,7 +30,9 @@ def _catalog(pid):
     if browser.chrome_pid() != pid:
         raise CoordinationError("owned browser process unavailable")
     incarnation = browser._incarnation(pid)
-    with urlopen(f"http://127.0.0.1:{browser.PORT}/json/list", timeout=2) as response:
+    # Bypass HTTP_PROXY/ALL_PROXY for loopback DevTools polling (browser-use #5048).
+    opener = build_opener(ProxyHandler({}))
+    with opener.open(f"http://127.0.0.1:{browser.PORT}/json/list", timeout=2) as response:
         raw = response.read(1_048_577)
     if len(raw) > 1_048_576:
         raise CoordinationError("owned browser target catalogue exceeds its bound")
@@ -29,7 +42,7 @@ def _catalog(pid):
     if browser.chrome_pid() != pid or browser._incarnation(pid) != incarnation:
         raise CoordinationError("owned browser process changed while reading targets")
     return {"pid": pid, "incarnation": incarnation, "port": browser.PORT,
-            "profile": str(browser.PROFILE_DIR.resolve())}, [row for row in rows if row.get("type") == "page"]
+            "profile": str(browser.PROFILE_DIR.resolve())}, [row for row in rows if _is_web_page_target(row)]
 
 
 def _resolve(pid, url, expected):

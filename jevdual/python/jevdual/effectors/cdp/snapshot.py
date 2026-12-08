@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 #: computed styles requested from DOMSnapshot, in this order
-STYLES = ("display", "visibility", "opacity", "pointer-events", "cursor")
+STYLES = ("display", "visibility", "opacity", "pointer-events", "cursor", "position")
 #: CUA's DEFAULT_SEMANTIC_NODE_BUDGET and MAX_SEMANTIC_TEXT_CHARS
 REF_BUDGET = 300
 MAX_TEXT = 1000
@@ -33,6 +33,7 @@ _CLICK_ROLES = frozenset({
     "button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox",
     "menuitemradio", "option", "treeitem", "slider", "spinbutton", "combobox", "listbox", "summary",
 })
+_OVERLAY_ROLES = frozenset({"dialog", "alertdialog", "menu", "listbox"})
 _KEPT_STATES = ("checked", "disabled", "editable", "expanded", "focused", "focusable", "pressed", "required",
                 "selected")
 _CONTENT_ROLES = frozenset({"statictext", "heading", "link", "listitem", "cell", "paragraph"})
@@ -46,6 +47,11 @@ class DomMeta:
     order: int
     hidden: bool
     transparent: bool
+    in_overlay: bool = False
+    fixed: bool = False
+    display_contents: bool = False
+    parent_backend: int | None = None
+    child_backends: tuple[int, ...] = ()
 
 
 @dataclass
@@ -63,6 +69,7 @@ def _hiding_style(prop: str, value: str) -> bool:
     value = value.strip().removesuffix("!important").strip().lower()
     prop = prop.strip().lower()
     if prop == "display":
+        # display:contents removes only the element's own box, never hiding visible children (#6314).
         return value == "none"
     if prop == "visibility":
         return value == "hidden"
@@ -72,6 +79,14 @@ def _hiding_style(prop: str, value: str) -> bool:
         except ValueError:
             return False
     return False
+
+
+def _style_value(inline: list[tuple[str, str]], prop: str) -> str:
+    found = ""
+    for p, v in inline:
+        if p.strip().lower() == prop:
+            found = v.strip().removesuffix("!important").strip().lower()
+    return found
 
 
 def _inline(attrs: dict[str, str]) -> list[tuple[str, str]]:
@@ -88,26 +103,63 @@ def dom_index(document: dict[str, Any]) -> dict[int, DomMeta]:
     index: dict[int, DomMeta] = {}
     order = 0
 
-    def walk(node: dict[str, Any], hidden: bool, transparent: bool) -> None:
+    def walk(
+        node: dict[str, Any],
+        hidden: bool,
+        transparent: bool,
+        in_overlay: bool,
+        fixed: bool,
+        parent_backend: int | None,
+    ) -> int | None:
         nonlocal order
+        tag = str(node.get("nodeName") or "").lower()
         attrs = _attributes(node)
+        inline = _inline(attrs)
         hidden = hidden or "hidden" in attrs or attrs.get("aria-hidden") == "true" or any(
-            _hiding_style(p, v) for p, v in _inline(attrs)
+            _hiding_style(p, v) for p, v in inline
         )
         transparent = transparent or any(p.strip().lower() == "opacity" and _hiding_style(p, v)
-                                         for p, v in _inline(attrs))
+                                         for p, v in inline)
+        display_contents = _style_value(inline, "display") == "contents"
+        node_fixed = fixed or _style_value(inline, "position") == "fixed"
+        is_overlay = not hidden and (
+            attrs.get("role", "").strip().lower() in _OVERLAY_ROLES
+            or attrs.get("aria-modal", "").strip().lower() == "true"
+            or (tag == "dialog" and "open" in attrs)
+        )
+        node_in_overlay = (in_overlay or is_overlay) and not hidden
         backend = node.get("backendNodeId")
-        if isinstance(backend, int):
-            index[backend] = DomMeta(str(node.get("nodeName") or "").lower(), attrs, order, hidden, transparent)
+        my_backend = backend if isinstance(backend, int) else None
+        if my_backend is not None:
+            index[my_backend] = DomMeta(
+                tag,
+                attrs,
+                order,
+                hidden,
+                transparent,
+                in_overlay=node_in_overlay,
+                fixed=node_fixed,
+                display_contents=display_contents,
+                parent_backend=parent_backend,
+            )
             order += 1
+        next_parent = my_backend if my_backend is not None else parent_backend
+        child_ids: list[int] = []
         for child in node.get("children") or []:
-            walk(child, hidden, transparent)
+            cid = walk(child, hidden, transparent, node_in_overlay, node_fixed, next_parent)
+            if cid is not None:
+                child_ids.append(cid)
         for shadow in node.get("shadowRoots") or []:
             if shadow.get("shadowRootType") != "user-agent":
-                walk(shadow, hidden, transparent)
+                cid = walk(shadow, hidden, transparent, node_in_overlay, node_fixed, next_parent)
+                if cid is not None:
+                    child_ids.append(cid)
         # contentDocument belongs to a child frame: not observed here
+        if my_backend is not None and child_ids:
+            index[my_backend].child_backends = tuple(child_ids)
+        return my_backend
 
-    walk(document.get("root") or {}, False, False)
+    walk(document.get("root") or {}, False, False, False, False, None)
     return index
 
 
@@ -160,19 +212,27 @@ def _states(node: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _visibility(dom: DomMeta | None, layout: Layout | None, viewport: tuple[float, float, float, float] | None) -> str:
-    rendered = layout is not None and layout.bounds is not None and layout.bounds[2] > 0 and layout.bounds[3] > 0
+def _visibility(
+    dom: DomMeta | None,
+    layout: Layout | None,
+    viewport: tuple[float, float, float, float] | None,
+    *,
+    is_fixed: bool = False,
+    fallback_bounds: tuple[float, float, float, float] | None = None,
+) -> str:
+    own_bounds = layout.bounds if layout is not None else None
+    own_rendered = own_bounds is not None and own_bounds[2] > 0 and own_bounds[3] > 0
+    bounds = own_bounds if own_rendered else fallback_bounds
+    rendered = bounds is not None and bounds[2] > 0 and bounds[3] > 0
     if (dom is not None and (dom.transparent or (dom.hidden and not rendered))) or (
         layout is not None and any(_hiding_style(p, v) for p, v in layout.styles.items())
     ):
         return "css_hidden"
-    if layout is None:
-        return "unknown"
     if not rendered:
-        return "no_layout"
+        return "unknown" if layout is None else "no_layout"
     if viewport is None:
         return "unknown"
-    x, y, w, h = layout.bounds  # type: ignore[misc]
+    x, y, w, h = bounds  # type: ignore[misc]
     vx, vy, vw, vh = viewport
 
     def meets(m: float) -> bool:
@@ -180,11 +240,19 @@ def _visibility(dom: DomMeta | None, layout: Layout | None, viewport: tuple[floa
 
     if meets(0):
         return "in_viewport"
+    # Exclude scroll-unreachable off-screen chrome (#6635): negative document coordinates
+    # cannot be scrolled above/left of (0, 0), and fixed elements outside the viewport stay off-screen.
+    if x + w <= 0 or y + h <= 0:
+        return "unreachable_offscreen"
+    if is_fixed:
+        return "unreachable_offscreen"
     return "near_viewport" if meets(NEAR_VIEWPORT_MARGIN) else "offscreen"
 
 
 def _actions(role: str, dom: DomMeta | None, states: dict[str, Any]) -> list[str]:
-    if states.get("disabled") is True:
+    natively_disabled = dom is not None and "disabled" in dom.attrs
+    # Chrome marks aria-disabled="true" in AX disabled even on natively focusable ARIA widgets (#6314).
+    if states.get("disabled") is True and (natively_disabled or not states.get("focusable")):
         return []
     actions = ["click"] if role in _CLICK_ROLES else []
     tag = dom.tag if dom else ""
@@ -233,6 +301,103 @@ def compose(
         return Composed({"status": "ok", "page": {"url": url},
                          "snapshot": {"id": snapshot_id, "complete": False}, "refs": []}, {})
     names = {n.get("nodeId"): _clean(_ax_value(n.get("name"))) for n in nodes if isinstance(n, dict)}
+    ax_by_id = {n.get("nodeId"): n for n in nodes if isinstance(n, dict) and n.get("nodeId")}
+    fixed_cache: dict[int, bool] = {}
+
+    def is_fixed_node(backend: int | None) -> bool:
+        if backend is None:
+            return False
+        if backend in fixed_cache:
+            return fixed_cache[backend]
+        seen: list[int] = []
+        cur: int | None = backend
+        result = False
+        while cur is not None and cur not in fixed_cache and len(seen) < 128:
+            seen.append(cur)
+            m = dom.get(cur)
+            lay = layout.get(cur)
+            if (m is not None and m.fixed) or (
+                lay is not None and lay.styles.get("position", "").strip().lower() == "fixed"
+            ):
+                result = True
+                break
+            cur = m.parent_backend if m is not None else None
+        if cur is not None and cur in fixed_cache:
+            result = fixed_cache[cur]
+        for bid in seen:
+            fixed_cache[bid] = result
+        return result
+
+    contents_bounds_cache: dict[int, tuple[float, float, float, float] | None] = {}
+
+    def contents_fallback_bounds(backend: int | None) -> tuple[float, float, float, float] | None:
+        if backend is None:
+            return None
+        m = dom.get(backend)
+        lay = layout.get(backend)
+        is_contents = (m is not None and m.display_contents) or (
+            lay is not None and lay.styles.get("display", "").strip().lower() == "contents"
+        )
+        if not is_contents or m is None:
+            return None
+        if backend in contents_bounds_cache:
+            return contents_bounds_cache[backend]
+        # Union visible descendant boxes so display:contents wrappers inherit rendered geometry (#6314).
+        stack = list(m.child_backends)
+        visited: set[int] = {backend}
+        min_x = min_y = float("inf")
+        max_x = max_y = float("-inf")
+        found = False
+        while stack and len(visited) < 256:
+            cid = stack.pop()
+            if cid in visited:
+                continue
+            visited.add(cid)
+            cm = dom.get(cid)
+            clay = layout.get(cid)
+            if cm is not None and (cm.hidden or cm.transparent):
+                continue
+            if clay is not None and any(_hiding_style(p, v) for p, v in clay.styles.items()):
+                continue
+            if clay is not None and clay.bounds is not None and clay.bounds[2] > 0 and clay.bounds[3] > 0:
+                bx, by, bw, bh = clay.bounds
+                min_x = min(min_x, bx)
+                min_y = min(min_y, by)
+                max_x = max(max_x, bx + bw)
+                max_y = max(max_y, by + bh)
+                found = True
+            elif cm is not None and cm.child_backends:
+                stack.extend(cm.child_backends)
+        result = (min_x, min_y, max_x - min_x, max_y - min_y) if found else None
+        contents_bounds_cache[backend] = result
+        return result
+
+    ax_overlay_cache: dict[str, bool] = {}
+
+    def in_ax_overlay(node_id: Any) -> bool:
+        if not isinstance(node_id, str):
+            return False
+        if node_id in ax_overlay_cache:
+            return ax_overlay_cache[node_id]
+        trail: list[str] = []
+        cur: Any = node_id
+        found = False
+        while isinstance(cur, str) and cur not in ax_overlay_cache and len(trail) < 128:
+            trail.append(cur)
+            ax_node = ax_by_id.get(cur)
+            if ax_node is None:
+                break
+            ax_role = (_clean(_ax_value(ax_node.get("role"))) or "").lower()
+            if ax_role in _OVERLAY_ROLES:
+                found = True
+                break
+            cur = ax_node.get("parentId")
+        if isinstance(cur, str) and cur in ax_overlay_cache:
+            found = ax_overlay_cache[cur]
+        for nid in trail:
+            ax_overlay_cache[nid] = found
+        return found
+
     title = None
     composed = []
     for fallback, node in enumerate(nodes):
@@ -253,20 +418,32 @@ def compose(
             # a password's inner text is one bullet per character. Observed on Chrome 156, 2026-10-31.
             continue
         meta = dom.get(backend) if isinstance(backend, int) else None
+        lay = layout.get(backend) if isinstance(backend, int) else None
         states = _states(node)
         value = None if _sensitive(meta) else _clean(_ax_value(node.get("value")))
+        vis = _visibility(
+            meta,
+            lay,
+            viewport,
+            is_fixed=is_fixed_node(backend if isinstance(backend, int) else None),
+            fallback_bounds=contents_fallback_bounds(backend if isinstance(backend, int) else None),
+        )
         composed.append({
             "order": meta.order if meta else len(dom) + fallback,
             "backend": backend if isinstance(backend, int) else None,
             "role": role, "name": name, "value": value, "states": states,
-            "visibility": _visibility(meta, layout.get(backend) if isinstance(backend, int) else None, viewport),
+            "visibility": vis,
             "actions": _actions(role, meta, states),
+            "in_overlay": bool((meta is not None and meta.in_overlay) or in_ax_overlay(node.get("nodeId"))),
         })
     composed.sort(key=lambda n: n["order"])
-    visible = [n for n in composed if n["visibility"] != "css_hidden"]
+    visible = [n for n in composed if n["visibility"] not in ("css_hidden", "unreachable_offscreen")]
     actionable = [n for n in visible if n["actions"] and n["backend"] is not None]
+    # Prioritize controls inside open overlays/dialogs/menus ahead of background page controls
+    # before REF_BUDGET truncation (#6524). Relative DOM order within each group is preserved.
+    prioritized = [n for n in actionable if n["in_overlay"]] + [n for n in actionable if not n["in_overlay"]]
     refs, backend_of = [], {}
-    for i, n in enumerate(actionable[:REF_BUDGET], start=1):
+    for i, n in enumerate(prioritized[:REF_BUDGET], start=1):
         ref = f"{snapshot_id}:{i}"
         backend_of[ref] = n["backend"]
         entry = {"ref": ref, "role": n["role"], "name": n["name"], "actions": n["actions"],
@@ -278,6 +455,7 @@ def compose(
                if n["name"] and n["role"] in _CONTENT_ROLES]
     omitted = {
         "css_hidden": sum(1 for n in composed if n["visibility"] == "css_hidden"),
+        "unreachable_offscreen": sum(1 for n in composed if n["visibility"] == "unreachable_offscreen"),
         "offscreen": sum(1 for n in visible if n["visibility"] == "offscreen"),
         "no_layout": sum(1 for n in visible if n["visibility"] == "no_layout"),
         "unknown": sum(1 for n in visible if n["visibility"] == "unknown"),

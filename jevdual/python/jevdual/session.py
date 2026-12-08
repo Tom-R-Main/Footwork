@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import copy
 import dataclasses
 import html
@@ -49,6 +50,246 @@ from jevdual.menu import (
 from jevdual.native import NativeBridge, NativeBridgeError, NativeMenu
 
 SETTLE_S = 1.0
+_CLI_JSON_MODE: contextvars.ContextVar[bool] = contextvars.ContextVar("footwork_cli_json_mode", default=False)
+_CLI_SNAPSHOT_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar("footwork_cli_snapshot_id", default=None)
+_CLI_DONE_NO_JUDGE: contextvars.ContextVar[bool] = contextvars.ContextVar("footwork_cli_done_no_judge", default=False)
+_CLI_APP_EXPLICIT: contextvars.ContextVar[bool] = contextvars.ContextVar("footwork_cli_app_explicit", default=True)
+_CLI_RESULT_HOOK: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "footwork_cli_result_hook", default=None
+)
+_PRE_DISPATCH_REFUSAL_CODES = frozenset(
+    {
+        "requires_foreground",
+        "background_unavailable",
+        "background_input_unsupported",
+        "foreground_unavailable",
+        "unsupported_operation",
+        "stale_ref",
+        "navigate_unsupported_on_native",
+        "select_menu_would_raise_window",
+    }
+)
+_ALWAYS_NONZERO_REFUSAL_CODES = frozenset(
+    {"stale_ref", "unsupported_operation", "navigate_unsupported_on_native"}
+)
+_REFUSAL_SLUG_RE = re.compile(r"^[a-z][a-z0-9_:-]{1,63}$")
+_SCROLL_DIRECTIONS = frozenset({"up", "down", "left", "right"})
+
+
+def _record_cli_data(data: dict[str, Any]) -> None:
+    hook = _CLI_RESULT_HOOK.get()
+    if hook is not None:
+        hook["data"] = data
+
+
+def _record_cli_error(
+    code: str,
+    message: str,
+    *,
+    hint: str | None = None,
+    data: dict[str, Any] | None = None,
+) -> None:
+    hook = _CLI_RESULT_HOOK.get()
+    if hook is not None:
+        err: dict[str, Any] = {"code": code, "message": message}
+        if hint:
+            err["hint"] = hint
+        hook["error"] = err
+        if data is not None:
+            hook["data"] = data
+
+
+def _infer_refusal_code(raw_code: str | None, summary: str | None) -> str:
+    code = (raw_code or "").strip()
+    if code and _REFUSAL_SLUG_RE.fullmatch(code):
+        return code
+    text = summary or ""
+    low = text.casefold()
+    if "stale_ref" in low:
+        return "stale_ref"
+    if "navigate_unsupported_on_native" in low:
+        return "navigate_unsupported_on_native"
+    if "select_menu_would_raise_window" in low or "not opened:" in low:
+        return "select_menu_would_raise_window"
+    if "requires_foreground" in low:
+        return "requires_foreground"
+    if "background_unavailable" in low or "background delivery is not available" in low:
+        return "background_unavailable"
+    if "background_input_unsupported" in low:
+        return "background_input_unsupported"
+    if "foreground_unavailable" in low:
+        return "foreground_unavailable"
+    if "unsupported_operation" in low or ("has no " in low and " operation" in low):
+        return "unsupported_operation"
+    if ":" in text:
+        head = text.split(":", 1)[0].strip()
+        if _REFUSAL_SLUG_RE.fullmatch(head):
+            return head
+    return "action_refused"
+
+
+def _is_pre_dispatch_driver_refusal(eff: Any) -> bool:
+    if getattr(eff, "dispatched", True) is False:
+        return True
+    if getattr(eff, "effect", None) != "refused":
+        return False
+    raw_code = (getattr(eff, "error_code", None) or "").strip()
+    if raw_code in _PRE_DISPATCH_REFUSAL_CODES:
+        return True
+    summary = getattr(eff, "summary", None) or ""
+    low = summary.casefold()
+    return any(
+        marker in low
+        for marker in (
+            "not opened:",
+            "requires_foreground",
+            "background_unavailable",
+            "background delivery is not available",
+            "select_menu_would_raise_window",
+            "unsupported_operation",
+            "stale_ref",
+        )
+    )
+
+
+def _outer_app_bundle(exe_path: str | None) -> str | None:
+    if not exe_path:
+        return None
+    parts = Path(exe_path).parts
+    for idx, part in enumerate(parts):
+        if part.endswith(".app"):
+            return str(Path(*parts[: idx + 1]))
+    return None
+
+
+async def _sibling_windowed_app_hint(driver: Any, app_name: str | None, pid: int | None) -> str:
+    """When a macOS LSUIElement / 0-window helper fails start, suggest a sibling windowed app if present."""
+    from jevdual.effectors.cua import list_apps_input, list_windows_input
+
+    try:
+        async with asyncio.timeout(2.0):
+            apps_res = await driver.list_apps(list_apps_input())
+            wins_res = await driver.list_windows(list_windows_input(pid=None, on_screen_only=True))
+    except Exception:  # noqa: BLE001 - diagnostic hint must never mask the primary refusal
+        return ""
+    window_pids = {
+        int(w.pid)
+        for w in getattr(wins_res, "windows", ()) or ()
+        if isinstance(getattr(w, "pid", None), int) and w.pid > 0
+    }
+    if not window_pids:
+        return ""
+    target_bundle: str | None = None
+    target_name = (app_name or "").strip()
+    all_apps = list(getattr(apps_res, "apps", ()) or ())
+    if pid is not None and not target_name:
+        for a in all_apps:
+            if getattr(a, "pid", None) == pid and getattr(a, "name", None):
+                target_name = str(a.name).strip()
+                break
+    if pid is not None:
+        with contextlib.suppress(Exception):
+            import psutil
+
+            target_bundle = _outer_app_bundle(psutil.Process(pid).exe())
+    elif target_name:
+        low_target = target_name.casefold()
+        for a in all_apps:
+            if str(getattr(a, "name", "") or "").strip().casefold() == low_target and getattr(a, "pid", 0):
+                with contextlib.suppress(Exception):
+                    import psutil
+
+                    target_bundle = _outer_app_bundle(psutil.Process(int(a.pid)).exe())
+                    if target_bundle:
+                        break
+    siblings: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    low_name = target_name.casefold()
+    for a in all_apps:
+        apid = int(getattr(a, "pid", 0) or 0)
+        aname = str(getattr(a, "name", "") or "").strip()
+        if not aname or apid <= 0 or apid not in window_pids or apid == pid:
+            continue
+        matched = False
+        if target_bundle:
+            with contextlib.suppress(Exception):
+                import psutil
+
+                if _outer_app_bundle(psutil.Process(apid).exe()) == target_bundle:
+                    matched = True
+        if not matched and low_name and aname.casefold() != low_name:
+            alow = aname.casefold()
+            if alow.startswith((low_name + " ", low_name + "-")) or low_name in alow.split():
+                matched = True
+        if matched and (aname, apid) not in seen:
+            seen.add((aname, apid))
+            siblings.append((aname, apid))
+    if not siblings:
+        return ""
+    first_name, _ = siblings[0]
+    listed = ", ".join(f"{name!r} (pid {spid})" for name, spid in siblings[:3])
+    return f"; sibling windowed app running: {listed} — try `--app {first_name!r}`"
+
+
+async def cmd_menu(args: Any) -> int:
+    """Print the menu System 1 would see; collect AXMenuBar items independently of window-body truncation."""
+    from jevdual import ax
+    from jevdual.effectors import desktop_effector
+    from jevdual.native import NativeBridge, find_window
+
+    t0 = time.perf_counter()
+    driver = desktop_effector()
+    menus: list[str] | None = None
+    try:
+        pid, wid, title = await find_window(driver, args.app, title_contains=getattr(args, "window", None) or "")
+        include_bar = bool(getattr(args, "menu_bar", False))
+        nm = await NativeBridge(driver, pid, wid).observe(include_menu_bar=include_bar)
+        if include_bar:
+            with contextlib.suppress(Exception):
+                menus = ax.menu_paths(pid)
+    finally:
+        await driver.shutdown()
+    m = nm.menu
+    elapsed = time.perf_counter() - t0
+    if _CLI_JSON_MODE.get():
+        payload: dict[str, Any] = {
+            "schema": "footwork.menu",
+            "version": 1,
+            "app": args.app,
+            "pid": pid,
+            "window_id": wid,
+            "title": title,
+            "elapsed_s": round(elapsed, 3),
+            "omitted": dict(m.omitted),
+            "candidates": [
+                {
+                    "id": c.id,
+                    "role": c.role,
+                    "label": c.label,
+                    **({"value": c.value} if c.value else {}),
+                    **({"section": c.section} if c.section else {}),
+                    **({"operations": sorted(c.operations)} if c.operations else {}),
+                }
+                for c in m.candidates
+            ],
+            "page_text_chars": len(m.page_text),
+            "page_text_preview": m.page_text[:600],
+        }
+        if menus is not None:
+            payload["menu_bar"] = list(menus)
+        _record_cli_data(payload)
+    print(f"{args.app}: window {wid} {title!r} in {elapsed:.1f}s")
+    print(f"{len(m.candidates)} candidates, omitted {m.omitted}, page text {len(m.page_text)} chars")
+    for c in m.candidates:
+        extra = f" value={c.value!r}" if c.value else ""
+        sect = f" [{c.section}]" if c.section else ""
+        print(f"  [{c.id:>4}] {c.role:<10} {c.label!r}{extra}{sect}")
+    if menus is not None:
+        print(f"menu bar ({len(menus)} items):")
+        for path in menus:
+            print(f"  {path}")
+    print("page text:", m.page_text[:600].replace("\n", " / "))
+    return 0
 #: every Candidate field the effect diff reads (identity and state). A session written before a field
 #: was added reads it back as None, which the diff treats as "not observed", never as a change.
 _CAND_FIELDS = (
@@ -209,6 +450,11 @@ async def run_command(args: Any) -> int:
             resources.append("desktop")
         async with registry.claim(f"legacy:{os.getpid()}", resources) as claim:
             with activated(claim):
+                if args.cmd == "menu":
+                    from jevdual.cli import cmd_menu as _legacy_cmd_menu
+
+                    if getattr(args, "fn", None) is _legacy_cmd_menu:
+                        return await cmd_menu(args)
                 return await args.fn(args)
     directory = session_dir(args.session).resolve()
     args.session = str(directory)
@@ -227,6 +473,14 @@ async def run_command(args: Any) -> int:
                 raise CoordinationError("session directory binding changed; refusing writes outside the owned session")
             app = ("Google Chrome" if getattr(args, "browser", False) else
                    getattr(args, "app", "") if args.cmd == "start" else raw.get("app", ""))
+            explicit_pid = getattr(args, "pid", None) if args.cmd == "start" else None
+            if (
+                args.cmd == "start"
+                and not getattr(args, "browser", False)
+                and explicit_pid is not None
+                and (not app or not _CLI_APP_EXPLICIT.get())
+            ):
+                app = f"pid:{explicit_pid}"
             window = ""
             if raw.get("mode") == "browser" and args.cmd != "start" and raw.get("pid") and raw.get("window_id"):
                 window = f"{raw['pid']}/{raw['window_id']}"
@@ -359,6 +613,11 @@ def _operation_request(args: Any) -> dict[str, Any]:
         **({"web_text_delivery": args.web_text_delivery} if getattr(args, "web_text_delivery", None) else {}),
         **({"web_text_range": args.web_text_range} if getattr(args, "web_text_range", None) is not None else {}),
         **({"click_delivery": args.click_delivery} if getattr(args, "click_delivery", None) else {}),
+        **(
+            {"snapshot_id": getattr(args, "snapshot_id", None) or _CLI_SNAPSHOT_ID.get()}
+            if (getattr(args, "snapshot_id", None) or _CLI_SNAPSHOT_ID.get())
+            else {}
+        ),
     }
     if getattr(args, "_native_scope", None):
         request["native_scope"] = dict(args._native_scope)
@@ -1242,6 +1501,7 @@ def observation_record(
     record: dict[str, Any] = {
         "schema": "footwork.observation",
         "version": 1,
+        "snapshot_id": getattr(nm, "snapshot_id", None) or "",
         "app": nm.app_name,
         "title": "{secret_withheld}" if withheld else m.title,
         "incomplete": bool(flags),
@@ -2075,11 +2335,20 @@ async def _start_new(args: Any) -> int:
                     finder_scope["destination_window"] = destinations[0]
         except LookupError as exc:
             # not running, installed but not running, or no on-screen window: say which, no traceback
-            print(f"not starting: {exc}", file=sys.stderr)
+            msg = str(exc)
+            if "has no on-screen window" in msg:
+                app_for_hint = args.app if (getattr(args, "app", None) and _CLI_APP_EXPLICIT.get()) else None
+                hint_suffix = await _sibling_windowed_app_hint(driver, app_for_hint, explicit_pid)
+                if hint_suffix:
+                    msg += hint_suffix
+                err_code = "no_windows_for_pid" if explicit_pid is not None else "no_on_screen_window"
+                _record_cli_error(err_code, msg)
+            print(f"not starting: {msg}", file=sys.stderr)
             return 2
+        app_explicit = bool(getattr(args, "app", None)) and _CLI_APP_EXPLICIT.get()
         state = SessionState(
             dir=str(d),
-            app=args.app,
+            app=args.app or "",
             pid=pid,
             window_id=wid,
             task=args.task,
@@ -2119,7 +2388,23 @@ async def _start_new(args: Any) -> int:
         )
         if explicit_pid is not None:
             initial = await bridge.observe()
-            if initial.app_name != args.app or (initial.pid, initial.window_id) != (pid, wid):
+            if (initial.pid, initial.window_id) != (pid, wid):
+                print(
+                    "not starting: the observed process/window does not match the requested app and PID",
+                    file=sys.stderr,
+                )
+                return 2
+            if not app_explicit:
+                inferred = (initial.app_name or "").strip()
+                if not inferred:
+                    print(
+                        f"not starting: could not infer application name for PID {pid}; pass --app explicitly",
+                        file=sys.stderr,
+                    )
+                    return 2
+                args.app = inferred
+                state.app = inferred
+            elif initial.app_name != args.app:
                 print(
                     "not starting: the observed process/window does not match the requested app and PID",
                     file=sys.stderr,
@@ -2600,9 +2885,9 @@ DO_OPERATIONS: dict[str, dict[str, Any]] = {
         "notes": "press Enter/Return on TARGET",
     },
     "scroll": {
-        "words": "scroll TARGET",
+        "words": "scroll [DIRECTION] [TARGET]",
         "example": ["scroll", "39"],
-        "notes": "scroll one page down on TARGET",
+        "notes": "scroll a direction (up|down|left|right) or TARGET id/label",
     },
     "hover": {
         "words": "hover TARGET",
@@ -2668,6 +2953,23 @@ def parse_do(words: list[str]) -> tuple[str, int | None, str | None, tuple[str, 
             raise SystemExit('drag needs a source and a destination, e.g. drag 12 30 or drag "Card A" "Done"')
         source = int(words[1]) if words[1].lstrip("-").isdigit() else words[1]
         return op, source, words[2], (), ()  # type: ignore[return-value]
+    if op == "scroll":
+        if len(words) < 2:
+            raise SystemExit(
+                'scroll needs a direction (up|down|left|right) or an element id/label, e.g. scroll down or scroll 39'
+            )
+        first = words[1]
+        if first.casefold() in _SCROLL_DIRECTIONS:
+            direction = first.casefold()
+            if len(words) == 2:
+                return op, None, direction, (), ()
+            target_tok = words[2]
+            target_val = int(target_tok) if target_tok.lstrip("-").isdigit() else target_tok
+            return op, target_val, direction, (), ()  # type: ignore[return-value]
+        text = " ".join(words[2:]) if len(words) > 2 else None
+        if first.lstrip("-").isdigit():
+            return op, int(first), text, (), ()
+        return op, first, text, (), ()  # type: ignore[return-value]
     if len(words) < 2:
         raise SystemExit(f'{op} needs an element id or a label, e.g. {op} 65 or {op} "Telephone"')
     text = " ".join(words[2:]) if len(words) > 2 else None
@@ -2708,11 +3010,21 @@ def _selector_candidates(menu: Menu, label: str) -> tuple[list[Candidate], str]:
     return exact or [c for c in pool if low in c.label.casefold()], ""
 
 
-def resolve_label(nm: Any, label: str) -> tuple[int | None, str]:
-    """Resolve a label, optionally section:<exact ancestor>::<role:label>."""
+def resolve_label(nm: Any, label: str, *, op: str | None = None) -> tuple[int | None, str]:
+    """Resolve a label, optionally section:<exact ancestor>::<role:label>.
+
+    When multiple elements match ``label`` and ``op`` is given, filter by operation compatibility
+    (``op in candidate.operations``) before declaring ``target_ambiguous``.
+    """
     hits, invalid = _selector_candidates(nm.menu, label)
     if invalid:
         return None, invalid
+    if len(hits) > 1 and op is not None:
+        compatible = [c for c in hits if op in c.operations]
+        if len(compatible) == 1:
+            return compatible[0].id, ""
+        if len(compatible) >= 2:
+            hits = compatible
     if len(hits) == 1:
         return hits[0].id, ""
     if not hits:
@@ -2723,7 +3035,7 @@ def resolve_label(nm: Any, label: str) -> tuple[int | None, str]:
             why += "; this observation is incomplete, so absence is not established"
         return None, why
     return None, f"{label!r} matches {len(hits)} elements: " + ", ".join(
-        f"[{c.id}] {c.label!r}" for c in hits[:6]
+        f"[{c.id}] {c.label!r} ({c.role})" for c in hits[:6]
     )
 
 
@@ -2794,6 +3106,39 @@ async def cmd_do(args: Any) -> int:
         print("--token requires a durable session started with --authority", file=sys.stderr)
         return 2
     op, cid, raw_text, keys, path = parse_do(args.words)
+    expected_snapshot = getattr(args, "snapshot_id", None) or _CLI_SNAPSHOT_ID.get()
+    if expected_snapshot is not None and expected_snapshot != state.last_snapshot:
+        msg = (
+            f"stale_ref: requested --snapshot-id {expected_snapshot!r} does not match current session "
+            f"snapshot {state.last_snapshot!r}; run `footwork look` and retry."
+        )
+        print(msg, file=sys.stderr)
+        state.log(
+            {
+                "kind": "attempted_action",
+                "schema_version": "1",
+                "op": op,
+                "dispatched": False,
+                "code": "stale_ref",
+                "reason": msg,
+                "requested_selector": str(cid) if cid is not None else None,
+                "expected_snapshot": expected_snapshot,
+                "previous_observation": state.last_snapshot,
+            }
+        )
+        _record_cli_error(
+            "stale_ref",
+            msg,
+            hint="run `footwork look` to obtain the current snapshot_id",
+            data={
+                "effect": "refused",
+                "dispatched": False,
+                "code": "stale_ref",
+                "expected_snapshot_id": expected_snapshot,
+                "current_snapshot_id": state.last_snapshot,
+            },
+        )
+        return 4
     web_text_delivery = getattr(args, "web_text_delivery", None)
     click_delivery = getattr(args, "click_delivery", None)
     if click_delivery:
@@ -2875,9 +3220,43 @@ async def cmd_do(args: Any) -> int:
         )
     driver, bridge = await bind(state)
     try:
-        if operations is not None and op == "navigate" and not callable(getattr(bridge, "navigate", None)):
-            print("not admitted: this native adapter does not support navigate", file=sys.stderr)
-            return 2
+        if op == "navigate" and not callable(getattr(bridge, "navigate", None)):
+            if operations is not None:
+                print("not admitted: this native adapter does not support navigate", file=sys.stderr)
+                _record_cli_error(
+                    "navigate_unsupported_on_native",
+                    "this native adapter does not support navigate",
+                    hint="use `footwork start --browser --url <URL>` for browser navigation",
+                )
+                return 2
+            msg = (
+                "navigate_unsupported_on_native: native sessions do not support `do navigate`; "
+                "use `footwork start --browser --url <URL>` for browser navigation, or focus the "
+                "app's address bar with `do hotkey cmd l` + `do type` + `do enter`."
+            )
+            print(msg, file=sys.stderr)
+            state.log(
+                {
+                    "kind": "attempted_action",
+                    "schema_version": "1",
+                    "op": "navigate",
+                    "dispatched": False,
+                    "code": "navigate_unsupported_on_native",
+                    "reason": msg,
+                }
+            )
+            _record_cli_error(
+                "navigate_unsupported_on_native",
+                msg,
+                hint="use `footwork start --browser --url <URL>` or address-bar `do type` + `do enter`",
+                data={
+                    "effect": "refused",
+                    "dispatched": False,
+                    "code": "navigate_unsupported_on_native",
+                    "reason": msg,
+                },
+            )
+            return 4
         before = state.last_menu()
         # the ids the operator chose from: the observation before this command, not the fresh one
         chosen_from = {c["id"]: c["label"] for c in state.last_candidates}
@@ -2914,7 +3293,20 @@ async def cmd_do(args: Any) -> int:
             }
             if destination is not None:
                 record["requested_destination"] = destination
-            state.log(_safe_operation_value(state, record, text if secret_used else None))
+            safe_record = _safe_operation_value(state, record, text if secret_used else None)
+            state.log(safe_record)
+            _record_cli_error(
+                code,
+                str(safe_record.get("reason") or reason),
+                data={
+                    "effect": "refused",
+                    "dispatched": False,
+                    "code": code,
+                    "reason": str(safe_record.get("reason") or reason),
+                    "op": op,
+                    "snapshot_id": nm.snapshot_id,
+                },
+            )
             return 4
 
         if receipt:
@@ -2969,7 +3361,7 @@ async def cmd_do(args: Any) -> int:
                 file_target, rid = _file_target(state, nm, cid)
                 why = ""
             else:
-                rid, why = resolve_label(nm, cid)
+                rid, why = resolve_label(nm, cid, op=op)
             if rid is None:
                 print(why, file=sys.stderr)
                 return targeting_refused(_selector_failure_code(nm, why), "selector did not resolve uniquely")
@@ -2979,6 +3371,30 @@ async def cmd_do(args: Any) -> int:
                 return targeting_refused("target_changed", "row selector changed recipient since look")
             cid = rid
             chosen_from = {}  # a label is resolved on the fresh observation; nothing to compare
+        elif op == "scroll" and cid is None:
+            scrollables = [c for c in nm.menu.candidates if "scroll" in c.operations]
+            if len(scrollables) == 1:
+                cid = scrollables[0].id
+                chosen_from = {}
+            elif len(scrollables) > 1:
+                why = (
+                    f"scroll {text or 'down'}: {len(scrollables)} scrollable containers found; pass an explicit target id: "
+                    + ", ".join(f"[{c.id}] {c.label!r} ({c.role})" for c in scrollables[:6])
+                )
+                print(why, file=sys.stderr)
+                return targeting_refused("target_ambiguous", why)
+            elif not callable(getattr(bridge, "scroll", None)):
+                why = (
+                    f"scroll {text or 'down'}: no scrollable container on the current observation "
+                    "(pass an explicit target id or use `do key PageDown`/`do key PageUp`)"
+                )
+                print(why, file=sys.stderr)
+                code_scroll = (
+                    "selector_not_observed"
+                    if any(nm.menu.omitted.get(k) for k in ("cap", "elements_incomplete", "truncated"))
+                    else "selector_not_found"
+                )
+                return targeting_refused(code_scroll, why)
         if cid is not None:
             target = nm.menu.candidate(cid)
             known = chosen_from.get(cid)
@@ -3133,6 +3549,11 @@ async def cmd_do(args: Any) -> int:
                 state.log({"kind": "paused", "code": "judgment_unavailable", "op": op, "reason": reason})
                 state.save()
                 print(f"paused before dispatch: {reason}")
+                _record_cli_error(
+                    "judgment_unavailable",
+                    reason,
+                    hint="export TYPESAFE_API_KEY or pass --no-judge for keyword/replacement-only checks",
+                )
                 return 3
         if getattr(args, "no_judge", False):
             print("judgment mode: explicit --no-judge; keyword/replacement-only checks, no Jev judgment")
@@ -3147,7 +3568,7 @@ async def cmd_do(args: Any) -> int:
         )
         if op == "navigate":
             action = dataclasses.replace(action, label=f"navigate to {shown_text}", route="click")
-        line = f"{op}({target.label if target else (shown_text if op == 'navigate' else ('+'.join(keys) if keys else ' > '.join(path)))})"
+        line = f"{op}({target.label if target else (shown_text if op in ('navigate', 'scroll') else ('+'.join(keys) if keys else ' > '.join(path)))})"
         if destination is not None and target is not None:
             line = f"drag({target.label} -> {destination.label})"
         if carried is not None:
@@ -3221,6 +3642,11 @@ async def cmd_do(args: Any) -> int:
             print(
                 f"to allow exactly this, once: footwork grant {' '.join(args.words)}   "
                 f"(broad: --authorize {label!r}, any {label!r} anywhere)"
+            )
+            _record_cli_error(
+                "authorization_required",
+                hit,
+                hint=f"footwork grant {' '.join(args.words)}",
             )
             return 3
         state.step += 1
@@ -3317,6 +3743,8 @@ async def cmd_do(args: Any) -> int:
             elif op == "drag":
                 assert target is not None and destination is not None
                 eff = await bridge.drag(nm, target.id, destination.id)
+            elif op == "scroll" and target is None:
+                eff = await bridge.scroll(nm, text or "down")
             else:
                 assert target is not None
                 route_arg = getattr(args, "route", None)
@@ -3337,11 +3765,13 @@ async def cmd_do(args: Any) -> int:
             bridge_returned = True
             driver_effect = eff.effect
             dispatched = getattr(eff, "dispatched", True)
-            if not getattr(eff, "dispatched", True):
+            if _is_pre_dispatch_driver_refusal(eff):
                 # the action itself was not dispatched. A filmed approach may already have moved the
                 # pointer before it refused; its summary says so.
+                dispatched = False
                 driver_effect = "not sent"
-                error = f"{eff.error_code}: {eff.summary[:140]}"
+                refusal_code = _infer_refusal_code(getattr(eff, "error_code", None), getattr(eff, "summary", None))
+                error = f"{refusal_code}: {eff.summary[:140]}"
             elif eff.effect == "refused":
                 driver_effect = "unverifiable"
                 error = f"input outcome unknown: {eff.error_code or ''} {eff.summary[:100]}".strip()
@@ -3535,6 +3965,30 @@ async def cmd_do(args: Any) -> int:
     finally:
         await driver.shutdown()
     print(render_observation(nm, text_chars=args.text, receipt=receipt))
+    was_pre_dispatch_refusal = dispatched is False or (
+        receipt is not None and receipt.get("effect") == "refused" and receipt.get("dispatched") is False
+    )
+    if was_pre_dispatch_refusal:
+        refusal_code = _infer_refusal_code(
+            getattr(eff, "error_code", None) if eff is not None else None,
+            error or (receipt.get("evidence") if receipt else ""),
+        )
+        if _CLI_JSON_MODE.get() or refusal_code in _ALWAYS_NONZERO_REFUSAL_CODES:
+            reason_msg = error or (receipt.get("evidence") if receipt else "") or "action refused before dispatch"
+            print(f"not applied: {refusal_code}: {reason_msg}", file=sys.stderr)
+            _record_cli_error(
+                refusal_code,
+                reason_msg,
+                data={
+                    "effect": "refused",
+                    "dispatched": False,
+                    "code": refusal_code,
+                    "reason": reason_msg,
+                    "op": op,
+                    "snapshot_id": nm.snapshot_id if nm is not None else state.last_snapshot,
+                },
+            )
+            return 4
     return 0
 
 
@@ -3546,6 +4000,11 @@ async def cmd_s1(args: Any) -> int:
 
     if not load_keys().get("TYPESAFE_API_KEY"):
         print("TYPESAFE_API_KEY missing", file=sys.stderr)
+        _record_cli_error(
+            "missing_api_key",
+            "TYPESAFE_API_KEY missing",
+            hint="export TYPESAFE_API_KEY to use System 1 proposals",
+        )
         return 2
     state = SessionState.load(session_dir(args.session))
     operations = _operations(args, state)
@@ -3774,7 +4233,48 @@ async def cmd_done(args: Any) -> int:
                         file=sys.stderr,
                     )
                     return 5
+        if getattr(args, "no_judge", False) or _CLI_DONE_NO_JUDGE.get():
+            return await _cmd_done_unjudged(args, state)
         return await _cmd_done_verified(args, state)
+
+
+async def _cmd_done_unjudged(args: Any, state: SessionState) -> int:
+    """Close a session offline with explicit --no-judge; never claims judged effect verification."""
+    answer = getattr(args, "answer", "") or ""
+    state.log(
+        {
+            "kind": "done",
+            "answer": answer,
+            "band": "not_judged",
+            "judge_skipped": True,
+            "effect_verification": "not_asserted",
+            "reason": "closed with explicit --no-judge; verifier judgment skipped",
+        }
+    )
+    state.status = "done"
+    state.memory.append(f"step {state.step + 1}: done closed (--no-judge; effect_verification=not_asserted)")
+    state.save()
+    if state.browser_holder:
+        from jevdual import browser_session_holder as bsh
+
+        try:
+            await bsh.retire_settled(
+                bsh.recorded_runtime(state.browser_holder, state.path),
+                expected=state.browser_holder,
+            )
+        except bsh.HolderRetireUnknown as exc:
+            print(f"note: {exc}; it exits after its idle timeout", file=sys.stderr)
+    _record_cli_data(
+        {
+            "status": "done",
+            "session": str(state.path),
+            "answer": answer,
+            "judge_skipped": True,
+            "effect_verification": "not_asserted",
+        }
+    )
+    print("closed with --no-judge (judge_skipped=true, effect_verification=not_asserted). session closed.")
+    return 0
 
 
 async def _cmd_done_verified(args: Any, state: SessionState) -> int:
@@ -3785,6 +4285,11 @@ async def _cmd_done_verified(args: Any, state: SessionState) -> int:
 
     if not load_keys().get("TYPESAFE_API_KEY"):
         print("TYPESAFE_API_KEY missing", file=sys.stderr)
+        _record_cli_error(
+            "missing_api_key",
+            "TYPESAFE_API_KEY missing",
+            hint="export TYPESAFE_API_KEY or pass `footwork done --no-judge` to close offline without verification",
+        )
         return 2
     driver, bridge = await bind(state)
     try:
@@ -3856,6 +4361,7 @@ async def _cmd_done_verified(args: Any, state: SessionState) -> int:
         return 0
     state.memory.append(f"step {state.step + 1}: done refused ({v.reason[:80]})")
     state.save()
+    _record_cli_error("verification_refused", v.reason)
     return 5
 
 
@@ -3988,6 +4494,23 @@ def _keep_carry(state: SessionState, c: carry.Carry) -> int:
     state.memory.append(f"step {state.step}: read [{c.element_id}] {c.element_label!r} as @{c.name}")
     state.log({"kind": "read", "carry": dataclasses.asdict(c)})
     state.save()
+    if _CLI_JSON_MODE.get():
+        _record_cli_data(
+            {
+                "alias": c.name,
+                "value": c.text,
+                "part": c.part,
+                "surface": c.surface,
+                "app": c.app,
+                "location": c.location,
+                "title": c.title,
+                "element_id": c.element_id,
+                "element_role": c.element_role,
+                "element_label": c.element_label,
+                "step": c.step,
+                "session": c.session,
+            }
+        )
     print(f"carried {c.provenance()}")
     return 0
 
@@ -4154,7 +4677,7 @@ async def cmd_grant(args: Any) -> int:
                 file_target, rid = _file_target(state, nm, cid)
                 why = ""
             else:
-                rid, why = resolve_label(nm, cid)
+                rid, why = resolve_label(nm, cid, op=op)
             if rid is None:
                 print(why, file=sys.stderr)
                 return 4

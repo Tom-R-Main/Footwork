@@ -24,7 +24,8 @@ def test_only_a_launch_asked_to_force_page_accessibility_carries_the_switch():
     assert switch == "--force-renderer-accessibility"
     before = [browser_driver.chrome_executable(), f"--user-data-dir={browser_driver.PROFILE_DIR}",
               f"--remote-debugging-port={browser_driver.PORT}", "--remote-debugging-address=127.0.0.1",
-              "--no-first-run", "--no-default-browser-check", "--window-size=1200,900"]
+              "--no-first-run", "--no-default-browser-check", "--window-size=1200,900",
+              *browser_driver._platform_keychain_flags(), *browser_driver.BACKGROUND_FLAGS]
     assert browser_driver._chrome_args(url) == [*before, url]
     assert browser_driver._chrome_args(url, new_window=True) == [*before, "--new-window", url]
     assert browser_driver._chrome_args() == before

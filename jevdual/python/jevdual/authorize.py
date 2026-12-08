@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -88,6 +89,89 @@ class NativeAction:
         )
 
 
+_DIALOG_SECTION_TOKENS = ("dialog", "sheet", "modal", "alert", "confirm", "prompt", "popover")
+_NON_FORM_SECTION_TOKENS = (
+    "footer",
+    "legal",
+    "help",
+    "feedback",
+    "navigation",
+    "banner",
+    "toolbar",
+    "header",
+    "tab",
+    "sidebar",
+    "menu bar",
+)
+_FEEDBACK_FOOTER_LABEL = re.compile(
+    r"\b(?:send\s+(?:product\s+|us\s+)?feedback|give\s+feedback|report\s+(?:a\s+)?(?:problem|issue|bug))\b",
+    re.IGNORECASE,
+)
+
+
+def _is_dialog_section(section: str | None) -> bool:
+    low = (section or "").casefold()
+    return any(tok in low for tok in _DIALOG_SECTION_TOKENS)
+
+
+def _is_non_form_section(section: str | None) -> bool:
+    low = (section or "").casefold()
+    return any(tok in low for tok in _NON_FORM_SECTION_TOKENS)
+
+
+def _reachable_buttons(route: Route, nm: NativeMenu, target: Candidate | None) -> tuple[str, ...]:
+    """Buttons reachable by ``route``.
+
+    Pressing Enter inside a targeted form/search field activates its own form/dialog
+    default button, never unrelated page footer links (e.g. 'Send Product Feedback')
+    or menu-bar chrome.
+    """
+    candidates = nm.menu.candidates
+    if route != "enter":
+        return tuple(c.label for c in candidates if c.role in ("button", "menuitem", "menubar"))
+
+    target_section = (target.section or "").strip() if target is not None else ""
+    target_section_cf = target_section.casefold()
+    has_same_section_buttons = bool(
+        target_section_cf
+        and any(
+            c.role == "button" and not c.offscreen and (c.section or "").strip().casefold() == target_section_cf
+            for c in candidates
+        )
+    )
+    out: list[str] = []
+    for c in candidates:
+        if target is not None and c.role != "button":
+            continue
+        if target is None and c.role not in ("button", "menuitem", "menubar"):
+            continue
+        if c.offscreen:
+            continue
+        btn_section = (c.section or "").strip()
+        btn_section_cf = btn_section.casefold()
+        if (
+            _FEEDBACK_FOOTER_LABEL.search(c.label)
+            and not _is_dialog_section(btn_section)
+            and "feedback" not in target_section_cf
+        ):
+            continue
+        if target is not None:
+            if btn_section_cf and _is_non_form_section(btn_section) and btn_section_cf != target_section_cf:
+                continue
+            if target_section_cf:
+                if btn_section_cf:
+                    if btn_section_cf != target_section_cf and not _is_dialog_section(btn_section):
+                        continue
+                elif has_same_section_buttons:
+                    continue
+            elif btn_section_cf and not _is_dialog_section(btn_section) and _is_non_form_section(btn_section):
+                # Target has no section (e.g. a sheet/window control); ignore buttons scoped
+                # to unrelated named page regions like footers/headers/sidebars/nav.
+                continue
+        out.append(c.label)
+    return tuple(out)
+
+
 def action_for(
     route: Route,
     nm: NativeMenu,
@@ -99,7 +183,7 @@ def action_for(
     path: tuple[str, ...] = (),
 ) -> NativeAction:
     """Build the action record every route hands to the authorizer, with the same context rules."""
-    buttons = tuple(c.label for c in nm.menu.candidates if c.role in ("button", "menuitem", "menubar"))
+    buttons = _reachable_buttons(route, nm, target)
     parts = [nm.menu.title]
     if target is not None and target.section:
         parts.append(target.section)

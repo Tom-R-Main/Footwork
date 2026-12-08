@@ -9,6 +9,7 @@ and the backend DOM node; any change refuses. A lost target is never recovered b
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
@@ -23,6 +24,64 @@ from .snapshot import STYLES, compose
 from .transport import CdpClosed, CdpConnection, CdpError, CdpUnknownOutcome
 
 log = logging.getLogger("jevdual.browser")
+
+#: Non-web page targets (extension side panels, DevTools, chrome-untrusted) excluded from target binding (#4133).
+_NON_WEB_URL_PREFIXES = ("chrome-extension://", "devtools://", "chrome-untrusted://")
+
+
+def _is_web_page_target(info: dict[str, Any]) -> bool:
+    if info.get("type") != "page":
+        return False
+    url = str(info.get("url") or "").strip().lower()
+    return not url.startswith(_NON_WEB_URL_PREFIXES)
+
+
+class _SessionFault(Exception):
+    """Internal signal raised when a crash, detach, or blocking JS dialog interrupts a CDP session."""
+
+    def __init__(self, reply: BrowserReply):
+        self.reply = reply
+        super().__init__(reply.text)
+
+
+_SCROLL_ELEMENT_JS = r"""function(dx, dy) {
+    if (!this || !this.isConnected || this.ownerDocument !== document) {
+        return {status: 'stale_ref'};
+    }
+    const scrollable = el => {
+        if (!el || el === document.documentElement || el === document.body) return false;
+        const cs = getComputedStyle(el);
+        const canY = dy !== 0 && el.scrollHeight > el.clientHeight + 1
+            && ['auto', 'scroll', 'overlay'].includes(cs.overflowY);
+        const canX = dx !== 0 && el.scrollWidth > el.clientWidth + 1
+            && ['auto', 'scroll', 'overlay'].includes(cs.overflowX);
+        return canY || canX;
+    };
+    let container = this;
+    while (container && !scrollable(container)) {
+        container = container.parentElement;
+    }
+    if (container && scrollable(container)) {
+        const bx = container.scrollLeft, by = container.scrollTop;
+        container.scrollBy({left: dx, top: dy, behavior: 'instant'});
+        const ax = container.scrollLeft, ay = container.scrollTop;
+        return {status: 'ok', scope: 'container', before_x: bx, before_y: by, after_x: ax, after_y: ay,
+                moved: ax !== bx || ay !== by};
+    }
+    const bx = window.scrollX, by = window.scrollY;
+    window.scrollBy({left: dx, top: dy, behavior: 'instant'});
+    const ax = window.scrollX, ay = window.scrollY;
+    return {status: 'ok', scope: 'viewport', before_x: bx, before_y: by, after_x: ax, after_y: ay,
+            moved: ax !== bx || ay !== by};
+}"""
+
+_SCROLL_VIEWPORT_JS = r"""function(dx, dy) {
+    const bx = window.scrollX, by = window.scrollY;
+    window.scrollBy({left: dx, top: dy, behavior: 'instant'});
+    const ax = window.scrollX, ay = window.scrollY;
+    return {status: 'ok', scope: 'viewport', before_x: bx, before_y: by, after_x: ax, after_y: ay,
+            moved: ax !== bx || ay !== by};
+}"""
 
 
 @dataclass(frozen=True)
@@ -67,6 +126,16 @@ class CdpBrowserOperations:
         self._world_name = f"footwork-{secrets.token_hex(12)}"
         self._document_key = f"__footwork_document_{secrets.token_hex(16)}"
         self._click_unknown = False
+        self._crashed_sessions: set[str] = set()
+        self._detached_sessions: set[str] = set()
+        self._detached_targets: set[str] = set()
+        self._dialog_sessions: dict[str, dict[str, Any]] = {}
+        self._event_queues: list[asyncio.Queue] = []
+        self._session_event_queues: dict[str, tuple[asyncio.Queue, asyncio.Queue, asyncio.Queue]] = {}
+        self._detach_q: asyncio.Queue | None = None
+        if callable(getattr(conn, "listen", None)):
+            self._detach_q = conn.listen("Target.detachedFromTarget")
+            self._event_queues.append(self._detach_q)
 
     @classmethod
     async def connect(cls, chrome: OwnedChrome) -> CdpBrowserOperations:
@@ -80,7 +149,159 @@ class CdpBrowserOperations:
 
     async def close(self) -> None:
         self._refs.clear()
+        if callable(getattr(self.conn, "unlisten", None)):
+            for queue in self._event_queues:
+                with contextlib.suppress(Exception):
+                    self.conn.unlisten(queue)
+        self._event_queues.clear()
+        self._session_event_queues.clear()
         await self.conn.close()
+
+    # ---- crash, detach & blocking JS dialog fast-fail (#5067, #6357)
+
+    def _ensure_session_listeners(self, session_id: str) -> None:
+        if session_id in self._session_event_queues or not callable(getattr(self.conn, "listen", None)):
+            return
+        crash_q = self.conn.listen("Inspector.targetCrashed", session_id=session_id)
+        dialog_open_q = self.conn.listen("Page.javascriptDialogOpening", session_id=session_id)
+        dialog_close_q = self.conn.listen("Page.javascriptDialogClosed", session_id=session_id)
+        self._session_event_queues[session_id] = (crash_q, dialog_open_q, dialog_close_q)
+        self._event_queues.extend((crash_q, dialog_open_q, dialog_close_q))
+
+    def _record_detach(self, params: dict[str, Any]) -> None:
+        sid = params.get("sessionId")
+        tid = params.get("targetId")
+        if isinstance(sid, str) and sid:
+            self._detached_sessions.add(sid)
+            for tab, mapped in list(self._sessions.items()):
+                if mapped == sid:
+                    del self._sessions[tab]
+        if isinstance(tid, str) and tid:
+            self._detached_targets.add(tid)
+            self._sessions.pop(tid, None)
+
+    def _drain_events(self) -> None:
+        if self._detach_q is not None:
+            while True:
+                try:
+                    self._record_detach(self._detach_q.get_nowait())
+                except asyncio.QueueEmpty:
+                    break
+        for sid, (crash_q, open_q, close_q) in self._session_event_queues.items():
+            while True:
+                try:
+                    crash_q.get_nowait()
+                    self._crashed_sessions.add(sid)
+                except asyncio.QueueEmpty:
+                    break
+            while True:
+                try:
+                    self._dialog_sessions[sid] = open_q.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+            while True:
+                try:
+                    close_q.get_nowait()
+                    self._dialog_sessions.pop(sid, None)
+                except asyncio.QueueEmpty:
+                    break
+
+    def _session_fault(self, session_id: str, tab_id: str | None) -> BrowserReply | None:
+        self._drain_events()
+        if session_id in self._crashed_sessions:
+            return _refused("target_crashed", "the bound page renderer crashed (Inspector.targetCrashed)")
+        if session_id in self._detached_sessions or (tab_id and tab_id in self._detached_targets):
+            return _refused("target_detached", "the bound page session detached (Target.detachedFromTarget)")
+        if session_id in self._dialog_sessions:
+            dtype = str(self._dialog_sessions[session_id].get("type") or "javascript")
+            return _refused(
+                "javascript_dialog_blocking",
+                f"a blocking {dtype} dialog is open on the page (Page.javascriptDialogOpening)",
+            )
+        return None
+
+    async def _send_guarded(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        session_id: str | None = None,
+        tab_id: str | None = None,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        """Send a CDP command while failing fast on renderer crash, session detach, or blocking JS dialog."""
+        if session_id is not None:
+            self._ensure_session_listeners(session_id)
+            fault = self._session_fault(session_id, tab_id)
+            if fault is not None:
+                raise _SessionFault(fault)
+        if session_id is None or session_id not in self._session_event_queues:
+            return await self.conn.send(method, params, session_id=session_id, timeout=timeout)
+
+        crash_q, open_q, _ = self._session_event_queues[session_id]
+
+        async def _watch_fault() -> BrowserReply:
+            async def _wait_crash() -> str:
+                await crash_q.get()
+                self._crashed_sessions.add(session_id)
+                return "crash"
+
+            async def _wait_dialog() -> str:
+                info = await open_q.get()
+                self._dialog_sessions[session_id] = info
+                return "dialog"
+
+            async def _wait_detach() -> str:
+                assert self._detach_q is not None
+                while True:
+                    info = await self._detach_q.get()
+                    self._record_detach(info)
+                    if (
+                        session_id in self._detached_sessions
+                        or (tab_id and tab_id in self._detached_targets)
+                    ):
+                        return "detach"
+
+            watchers = [
+                asyncio.create_task(_wait_crash()),
+                asyncio.create_task(_wait_dialog()),
+            ]
+            if self._detach_q is not None:
+                watchers.append(asyncio.create_task(_wait_detach()))
+            try:
+                await asyncio.wait(watchers, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for w in watchers:
+                    if not w.done():
+                        w.cancel()
+                for w in watchers:
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await w
+            reply = self._session_fault(session_id, tab_id)
+            return reply or _refused("target_detached", "the bound page session was interrupted")
+
+        send_task = asyncio.create_task(self.conn.send(method, params, session_id=session_id, timeout=timeout))
+        watch_task = asyncio.create_task(_watch_fault())
+        try:
+            done, _ = await asyncio.wait((send_task, watch_task), return_when=asyncio.FIRST_COMPLETED)
+            if send_task in done:
+                watch_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await watch_task
+                return send_task.result()
+            fault_reply = watch_task.result()
+            send_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await send_task
+            raise _SessionFault(fault_reply)
+        except BaseException:
+            for t in (send_task, watch_task):
+                if not t.done():
+                    t.cancel()
+            for t in (send_task, watch_task):
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await t
+            raise
 
     # ---- binding
 
@@ -91,7 +312,7 @@ class CdpBrowserOperations:
 
     async def _pages(self) -> list[dict[str, Any]]:
         infos = (await self.conn.send("Target.getTargets")).get("targetInfos") or []
-        return [t for t in infos if t.get("type") == "page"]
+        return [t for t in infos if _is_web_page_target(t)]
 
     async def bind(self, *, pid: int, window_id: int) -> BrowserReply:
         """Bind the owned browser's one page. Several pages are ambiguous in this slice and refuse."""
@@ -111,8 +332,16 @@ class CdpBrowserOperations:
         })
 
     async def _session(self, target_id: str, tab_id: str | None) -> tuple[str, str] | BrowserReply:
+        self._drain_events()
         if target_id != self.browser_id or not self.chrome.alive():
             return _refused("target_changed", "the bound browser is not the one this session launched")
+        if tab_id and tab_id in self._detached_targets:
+            return _refused("target_detached", "the bound page session detached (Target.detachedFromTarget)")
+        existing = self._sessions.get(tab_id or "")
+        if existing is not None:
+            fault = self._session_fault(existing, tab_id)
+            if fault is not None:
+                return fault
         page = next((p for p in await self._pages() if p.get("targetId") == tab_id), None)
         if page is None:
             return _refused("target_changed", "the bound page no longer exists; it is not rebound by URL")
@@ -121,11 +350,22 @@ class CdpBrowserOperations:
             return _refused("target_changed", "the bound page changed browser context")
         if tab_id not in self._sessions:
             attached = await self.conn.send("Target.attachToTarget", {"targetId": tab_id, "flatten": True})
-            self._sessions[tab_id] = attached["sessionId"]
-        return self._sessions[tab_id], context
+            session_id = attached["sessionId"]
+            self._sessions[tab_id] = session_id
+            if callable(getattr(self.conn, "listen", None)):
+                self._ensure_session_listeners(session_id)
+                for enable_method in ("Page.enable", "Inspector.enable"):
+                    with contextlib.suppress(CdpError):
+                        await self.conn.send(enable_method, session_id=session_id, timeout=2.0)
+        session_id = self._sessions[tab_id]
+        self._ensure_session_listeners(session_id)
+        fault = self._session_fault(session_id, tab_id)
+        if fault is not None:
+            return fault
+        return session_id, context
 
-    async def _main_frame(self, session: str) -> tuple[dict[str, Any], int]:
-        tree = (await self.conn.send("Page.getFrameTree", session_id=session)).get("frameTree") or {}
+    async def _main_frame(self, session: str, *, tab_id: str | None = None) -> tuple[dict[str, Any], int]:
+        tree = (await self._send_guarded("Page.getFrameTree", session_id=session, tab_id=tab_id)).get("frameTree") or {}
 
         def count(node: dict[str, Any]) -> int:
             return sum(1 + count(child) for child in node.get("childFrames") or [])
@@ -137,21 +377,24 @@ class CdpBrowserOperations:
     async def snapshot(self, *, target_id: str, tab_id: str | None) -> BrowserReply:
         async with self._ownership:
             self._refs.clear()
-            return await self._snapshot(target_id=target_id, tab_id=tab_id)
+            try:
+                return await self._snapshot(target_id=target_id, tab_id=tab_id)
+            except _SessionFault as fault:
+                return fault.reply
 
     async def _snapshot(self, *, target_id: str, tab_id: str | None) -> BrowserReply:
         bound = await self._session(target_id, tab_id)
         if isinstance(bound, BrowserReply):
             return bound
         session, context = bound
-        frame, child_frames = await self._main_frame(session)
+        frame, child_frames = await self._main_frame(session, tab_id=tab_id)
         loader = frame.get("loaderId")
         if not loader:
             return _refused("document_unavailable", "the page reports no document generation")
         try:
-            world = await self.conn.send("Page.createIsolatedWorld", {
+            world = await self._send_guarded("Page.createIsolatedWorld", {
                 "frameId": frame.get("id"), "worldName": self._world_name,
-            }, session_id=session)
+            }, session_id=session, tab_id=tab_id)
         except CdpError:
             return _refused("document_unavailable", "the observation's isolated context is unavailable")
         execution_context = world.get("executionContextId")
@@ -159,24 +402,24 @@ class CdpBrowserOperations:
             return _refused("document_unavailable", "the observation reports no isolated context")
         document_token = secrets.token_hex(16)
         try:
-            marked = await self.conn.send("Runtime.callFunctionOn", {
+            marked = await self._send_guarded("Runtime.callFunctionOn", {
                 "executionContextId": execution_context, "functionDeclaration": MARK_DOCUMENT,
                 "arguments": [{"value": self._document_key}, {"value": document_token}],
                 "returnByValue": True, "awaitPromise": False,
-            }, session_id=session)
+            }, session_id=session, tab_id=tab_id)
         except (CdpError, CdpClosed, CdpUnknownOutcome):
             return _refused("document_unavailable", "the observation's private document marker is unavailable")
         remote = marked.get("result") if isinstance(marked, dict) else None
         if (not isinstance(remote, dict) or marked.get("exceptionDetails")
                 or remote.get("value") != {"status": "document_marked", "token": document_token}):
             return _refused("document_unavailable", "the observation's private document marker was not established")
-        ax = await self.conn.send("Accessibility.getFullAXTree", session_id=session, timeout=20)
-        document = await self.conn.send("DOM.getDocument", {"depth": -1, "pierce": True}, session_id=session,
-                                        timeout=20)
-        layout = await self.conn.send("DOMSnapshot.captureSnapshot", {"computedStyles": list(STYLES)},
-                                      session_id=session, timeout=20)
-        metrics = await self.conn.send("Page.getLayoutMetrics", session_id=session)
-        after, _ = await self._main_frame(session)
+        ax = await self._send_guarded("Accessibility.getFullAXTree", session_id=session, tab_id=tab_id, timeout=20)
+        document = await self._send_guarded("DOM.getDocument", {"depth": -1, "pierce": True}, session_id=session,
+                                            tab_id=tab_id, timeout=20)
+        layout = await self._send_guarded("DOMSnapshot.captureSnapshot", {"computedStyles": list(STYLES)},
+                                          session_id=session, tab_id=tab_id, timeout=20)
+        metrics = await self._send_guarded("Page.getLayoutMetrics", session_id=session, tab_id=tab_id)
+        after, _ = await self._main_frame(session, tab_id=tab_id)
         if after.get("loaderId") != loader or after.get("id") != frame.get("id"):
             return _refused("document_changed", "the page loaded a new document while it was being observed")
         snapshot_id = secrets.token_hex(6)
@@ -204,12 +447,17 @@ class CdpBrowserOperations:
         session, context = bound
         if (binding.target_id, binding.session_id, binding.context_id) != (tab_id, session, context):
             return _refused("target_changed", "the ref belongs to another page or session")
-        frame, _ = await self._main_frame(session)
+        try:
+            frame, _ = await self._main_frame(session, tab_id=tab_id)
+        except _SessionFault as fault:
+            return fault.reply
         if (frame.get("id"), frame.get("loaderId")) != (binding.frame_id, binding.loader_id):
             return _refused("document_changed", "the page loaded a new document since it was observed")
         try:
-            await self.conn.send("DOM.describeNode", {"backendNodeId": binding.backend_node_id},
-                                 session_id=session)
+            await self._send_guarded("DOM.describeNode", {"backendNodeId": binding.backend_node_id},
+                                     session_id=session, tab_id=tab_id)
+        except _SessionFault as fault:
+            return fault.reply
         except CdpError:
             return _refused("stale_ref", "the observed element no longer exists")
         return binding
@@ -241,13 +489,15 @@ class CdpBrowserOperations:
                     return _refused("browser_mutation_unqualified", "this control is outside the qualified native-button subset")
                 if not binding.document_token:
                     return _refused("document_unavailable", "the observed document has no private marker; no activation was sent")
-                resolved = await self.conn.send("DOM.resolveNode", {
+                resolved = await self._send_guarded("DOM.resolveNode", {
                     "backendNodeId": binding.backend_node_id,
                     "executionContextId": binding.execution_context_id,
-                }, session_id=binding.session_id)
+                }, session_id=binding.session_id, tab_id=tab_id)
                 obj = (resolved.get("object") or {}).get("objectId")
                 if not isinstance(obj, str) or not obj:
                     return _refused("stale_ref", "the exact observed node could not be resolved")
+            except _SessionFault as fault:
+                return fault.reply
             except (CdpError, CdpClosed, CdpUnknownOutcome):
                 return _refused("browser_validation_unavailable", "read-only target validation failed; no activation was sent")
 
@@ -271,17 +521,20 @@ class CdpBrowserOperations:
             self._click_unknown = True
             try:
                 try:
-                    result = await self.conn.send("Runtime.callFunctionOn", {
+                    result = await self._send_guarded("Runtime.callFunctionOn", {
                         "objectId": obj, "functionDeclaration": ACTIVATE,
                         "arguments": [{"value": binding.button.argument()}, {"value": self._document_key},
                                       {"value": binding.document_token}],
                         "returnByValue": True, "awaitPromise": False,
-                    }, session_id=binding.session_id)
+                    }, session_id=binding.session_id, tab_id=tab_id)
                 except CdpClosed:
                     self._click_unknown = False
                     return _refused("browser_connection_closed", "the connection closed before activation was sent")
                 except asyncio.CancelledError:
                     raise  # the unknown latch survives cancellation
+                except _SessionFault:
+                    # A crash, detach, or JS dialog during ACTIVATE means the click may have fired.
+                    return self._unknown_click()
                 except Exception:  # noqa: BLE001 - admission makes every unclassified loss unknown
                     return self._unknown_click()
                 if not isinstance(result, dict):
@@ -319,6 +572,97 @@ class CdpBrowserOperations:
         return BrowserReply("refused", refusal.message, False, MappingProxyType({
             "status": "refused", "refusal": {"code": refusal.code, "message": refusal.message, "detail": detail},
         }), refusal, dispatched=None, route=ROUTE)
+
+    async def scroll(
+        self,
+        *,
+        target_id: str,
+        tab_id: str | None,
+        ref: str | None = None,
+        direction: str = "down",
+        amount: int = 600,
+    ) -> BrowserReply:
+        """Scroll a validated element's nearest scrollable container or the viewport in an isolated world."""
+        deltas = {
+            "down": (0, abs(amount)),
+            "up": (0, -abs(amount)),
+            "right": (abs(amount), 0),
+            "left": (-abs(amount), 0),
+        }
+        if direction not in deltas:
+            return _refused("invalid_scroll_direction", f"unsupported scroll direction {direction!r}; nothing was sent")
+        dx, dy = deltas[direction]
+        async with self._ownership:
+            obj: str | None = None
+            session_id: str | None = None
+            try:
+                if ref is not None:
+                    binding = await self.validate(target_id=target_id, tab_id=tab_id, ref=ref)
+                    if isinstance(binding, BrowserReply):
+                        return binding
+                    if binding.execution_context_id is None:
+                        return _refused("document_unavailable", "the observed isolated context is unavailable")
+                    session_id = binding.session_id
+                    resolved = await self._send_guarded("DOM.resolveNode", {
+                        "backendNodeId": binding.backend_node_id,
+                        "executionContextId": binding.execution_context_id,
+                    }, session_id=session_id, tab_id=tab_id)
+                    obj = (resolved.get("object") or {}).get("objectId")
+                    if not isinstance(obj, str) or not obj:
+                        return _refused("stale_ref", "the observed element could not be resolved for scroll")
+                    result = await self._send_guarded("Runtime.callFunctionOn", {
+                        "objectId": obj, "functionDeclaration": _SCROLL_ELEMENT_JS,
+                        "arguments": [{"value": dx}, {"value": dy}],
+                        "returnByValue": True, "awaitPromise": False,
+                    }, session_id=session_id, tab_id=tab_id)
+                else:
+                    bound = await self._session(target_id, tab_id)
+                    if isinstance(bound, BrowserReply):
+                        return bound
+                    session_id, _ = bound
+                    frame, _ = await self._main_frame(session_id, tab_id=tab_id)
+                    world = await self._send_guarded("Page.createIsolatedWorld", {
+                        "frameId": frame.get("id"), "worldName": self._world_name,
+                    }, session_id=session_id, tab_id=tab_id)
+                    ctx = world.get("executionContextId")
+                    if type(ctx) is not int or ctx <= 0:
+                        return _refused("document_unavailable", "the isolated context is unavailable for scroll")
+                    result = await self._send_guarded("Runtime.callFunctionOn", {
+                        "executionContextId": ctx, "functionDeclaration": _SCROLL_VIEWPORT_JS,
+                        "arguments": [{"value": dx}, {"value": dy}],
+                        "returnByValue": True, "awaitPromise": False,
+                    }, session_id=session_id, tab_id=tab_id)
+            except _SessionFault as fault:
+                return fault.reply
+            except (CdpError, CdpClosed, CdpUnknownOutcome):
+                return _refused("browser_scroll_unavailable", "CDP scroll failed before confirmation")
+            finally:
+                if obj is not None and session_id is not None:
+                    with contextlib.suppress(Exception):
+                        await self.conn.send("Runtime.releaseObject", {"objectId": obj},
+                                             session_id=session_id, timeout=0.2)
+            remote = result.get("result") if isinstance(result, dict) else None
+            value = remote.get("value") if isinstance(remote, dict) else None
+            if not isinstance(value, dict) or result.get("exceptionDetails"):
+                return _refused("browser_scroll_unavailable", "scroll returned no readable result")
+            if value.get("status") == "stale_ref":
+                return _refused("stale_ref", "the observed element left its document before scroll")
+            moved = bool(value.get("moved"))
+            scope = str(value.get("scope") or "viewport")
+            summary = (
+                f"scrolled {scope} {direction} ({value.get('before_x')},{value.get('before_y')} -> "
+                f"{value.get('after_x')},{value.get('after_y')})"
+            )
+            return BrowserReply(
+                "ok",
+                summary,
+                False,
+                MappingProxyType({"status": "ok", **value}),
+                dispatched=True,
+                route="cdp",
+                effect="confirmed" if moved else "suspected_noop",
+                evidence=(summary,),
+            )
 
     async def type_text(
         self, *, target_id: str, tab_id: str | None, ref: str, text: str, replace: bool

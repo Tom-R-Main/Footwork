@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import socket
 import struct
 import tempfile
@@ -92,8 +93,82 @@ class WaylandProtocolError(RuntimeError):
     """Raised when the Wayland compositor returns a ``wl_display.error`` event or disconnects."""
 
 
+class WaylandDisplayUnavailable(LinuxPointerUnavailable):
+    """Raised when ``WAYLAND_DISPLAY`` is unset or its Wayland Unix socket cannot be resolved."""
+
+    code = "wayland_display_missing"
+
+
 class WlrVirtualPointerUnavailable(LinuxPointerUnavailable):
     """Raised when ``zwlr_virtual_pointer_manager_v1`` is not advertised by the Wayland compositor."""
+
+    code = "wlr_virtual_pointer_unavailable"
+
+
+class HyprlandFallbackUnsupported(LinuxPointerUnavailable):
+    """Raised when Hyprland IPC ``dispatch movecursor`` is unsupported (e.g. Hyprland >= 0.56 Lua breakage)."""
+
+    code = "hyprland_movecursor_unsupported"
+
+
+_HYPR_VERSION_RE = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
+_HYPR_LUA_ERROR_RE = re.compile(
+    r"(?:lua|parse\s+error|syntax\s+error|unexpected\s+symbol|invalid\s+dispatcher|unknown\s+request)",
+    re.IGNORECASE,
+)
+
+
+def parse_hyprland_version(payload: Any) -> tuple[int, int, int] | None:
+    """Parse ``j/version`` JSON or a version string into ``(major, minor, patch)``, or ``None``."""
+    data = payload
+    if isinstance(payload, (str, bytes, bytearray)):
+        text = payload.decode("utf-8", errors="replace") if isinstance(payload, (bytes, bytearray)) else payload
+        stripped = text.strip()
+        if not stripped:
+            return None
+        if stripped.startswith("{"):
+            try:
+                data = json.loads(stripped)
+            except ValueError:
+                return None
+        else:
+            match = _HYPR_VERSION_RE.search(stripped)
+            if not match:
+                return None
+            return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
+    if isinstance(data, dict):
+        for field in ("version", "tag"):
+            val = data.get(field)
+            if isinstance(val, str):
+                match = _HYPR_VERSION_RE.search(val)
+                if match:
+                    return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
+    return None
+
+
+def hyprland_version(*, socket_path: Path | None = None) -> tuple[int, int, int] | None:
+    """Query Hyprland IPC ``j/version`` and return ``(major, minor, patch)`` or ``None``."""
+    try:
+        raw = hyprland_ipc_query("j/version", socket_path=socket_path)
+    except (OSError, ValueError, LinuxPointerUnavailable):
+        return None
+    return parse_hyprland_version(raw)
+
+
+def require_wayland_socket_path(env: dict[str, str] | None = None) -> Path:
+    """Resolve the active Wayland display Unix socket path or fail closed with ``WaylandDisplayUnavailable``."""
+    source = os.environ if env is None else env
+    display = source.get("WAYLAND_DISPLAY", "").strip()
+    if not display:
+        raise WaylandDisplayUnavailable(
+            "wayland_display_missing: WAYLAND_DISPLAY is not set; cannot connect to Wayland compositor"
+        )
+    sock = wayland_socket_path(source)
+    if sock is None:
+        raise WaylandDisplayUnavailable(
+            f"wayland_display_missing: WAYLAND_DISPLAY={display!r} socket not found"
+        )
+    return sock
 
 
 def wayland_socket_path(env: dict[str, str] | None = None) -> Path | None:
@@ -272,9 +347,7 @@ class WlrVirtualPointerPoster:
         extent: DesktopExtent | None = None,
         timeout_s: float = 2.0,
     ) -> None:
-        wl_path = wayland_socket if wayland_socket is not None else wayland_socket_path()
-        if wl_path is None:
-            raise WlrVirtualPointerUnavailable("WAYLAND_DISPLAY socket not found")
+        wl_path = wayland_socket if wayland_socket is not None else require_wayland_socket_path()
         self._hypr_socket = hypr_socket if hypr_socket is not None else hyprland_socket_path()
         if extent is not None:
             self._extent = extent
@@ -465,12 +538,25 @@ class HyprctlFallbackPoster:
     def __init__(
         self,
         *,
+        wayland_socket: Path | None = None,
         hypr_socket: Path | None = None,
         extent: DesktopExtent | None = None,
+        hypr_version: tuple[int, int, int] | None = None,
     ) -> None:
+        if wayland_socket is None:
+            require_wayland_socket_path()
         self._hypr_socket = hypr_socket if hypr_socket is not None else hyprland_socket_path()
         if self._hypr_socket is None:
             raise LinuxPointerUnavailable("Hyprland IPC socket not found for movecursor fallback")
+        detected_version = (
+            hypr_version if hypr_version is not None else hyprland_version(socket_path=self._hypr_socket)
+        )
+        if detected_version is not None and detected_version >= (0, 56, 0):
+            ver_str = ".".join(str(part) for part in detected_version)
+            raise HyprlandFallbackUnsupported(
+                f"hyprland_movecursor_unsupported: Hyprland {ver_str} breaks legacy "
+                "'dispatch movecursor' with Lua parse errors; enable zwlr_virtual_pointer_manager_v1"
+            )
         self._extent = (
             extent if extent is not None else desktop_extent(hyprland_monitors(socket_path=self._hypr_socket))
         )
@@ -488,6 +574,11 @@ class HyprctlFallbackPoster:
         def send() -> None:
             reply = hyprland_ipc_query(cmd, socket_path=self._hypr_socket).strip()
             if reply and reply.lower() != "ok":
+                if _HYPR_LUA_ERROR_RE.search(reply):
+                    raise HyprlandFallbackUnsupported(
+                        f"hyprland_movecursor_unsupported: Hyprland rejected 'dispatch movecursor' "
+                        f"({reply[:120]}); enable zwlr_virtual_pointer_manager_v1"
+                    )
                 raise LinuxPointerUnavailable(f"Hyprland movecursor failed: {reply[:120]}")
 
         if self._pointer_trace is None:

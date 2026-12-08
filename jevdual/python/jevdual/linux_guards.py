@@ -12,9 +12,11 @@ import functools
 import json
 import os
 import re
+import socket
 import stat
+import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -49,6 +51,7 @@ class HyprClient:
     pid: int
     stable_id: str
     xwayland: bool | None = None
+    initial_class: str = ""
 
     @property
     def bounds(self) -> tuple[float, float, float, float]:
@@ -99,9 +102,224 @@ def normalize_linux_app_name(raw_class: str) -> str:
     """Normalize Linux app class names for ``point_drag.same_app`` without conflating distinct browsers."""
     cleaned = raw_class.strip()
     lowered = cleaned.casefold()
-    if lowered in ("google-chrome", "google-chrome-stable"):
+    if lowered in ("google-chrome", "google-chrome-stable", "chrome"):
         return "Google Chrome"
     return cleaned
+
+
+_UNSET_DISPLAY: Any = object()
+_LOCAL_X11_DISPLAY_RE = re.compile(r"^(?:unix)?:(\d+)(?:\.\d+)?$")
+
+
+def _probe_unix_socket(address: str | bytes, timeout_s: float) -> tuple[bool, str | None]:
+    """Attempt a short-timeout ``AF_UNIX`` connect and close immediately without writing bytes."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(timeout_s)
+        sock.connect(address)
+        return True, None
+    except OSError as exc:
+        return False, exc.strerror or type(exc).__name__
+    finally:
+        sock.close()
+
+
+def x11_display_socket_status(
+    display: str | None = _UNSET_DISPLAY,
+    *,
+    socket_dir: Path | None = None,
+    timeout_s: float = 0.2,
+    probe_abstract: bool | None = None,
+) -> dict[str, Any]:
+    """Check whether the local X11 Unix socket for ``display`` exists and accepts connections.
+
+    On Arch/omarchy, ``systemd-tmpfiles`` can unlink ``/tmp/.X11-unix/X0`` while ``Xwayland :0``
+    continues listening only on Linux abstract socket ``@/tmp/.X11-unix/X0``. Because CUA/Rust X11
+    clients require the filesystem Unix socket, ``reachable`` is ``True`` only when the filesystem
+    socket accepts connections; when only the abstract socket responds, ``abstract_only`` is
+    ``True`` and ``status`` is ``"x11_display_unreachable"`` with actionable recovery guidance.
+    """
+    raw = os.environ.get("DISPLAY") if display is _UNSET_DISPLAY else display
+    cleaned = raw.strip() if isinstance(raw, str) else ""
+    if not cleaned:
+        return {
+            "configured": False,
+            "local": False,
+            "display": None,
+            "display_num": None,
+            "socket_path": None,
+            "filesystem_socket_exists": False,
+            "filesystem_socket_reachable": False,
+            "abstract_socket_reachable": False,
+            "abstract_only": False,
+            "reachable": False,
+            "status": "x11_display_not_configured",
+            "code": "x11_display_not_configured",
+            "error": None,
+            "hint": "DISPLAY is unset; start X11/XWayland or Xvfb and set DISPLAY=:N.",
+        }
+    match = _LOCAL_X11_DISPLAY_RE.fullmatch(cleaned)
+    if not match:
+        return {
+            "configured": True,
+            "local": False,
+            "display": cleaned,
+            "display_num": None,
+            "socket_path": None,
+            "filesystem_socket_exists": False,
+            "filesystem_socket_reachable": False,
+            "abstract_socket_reachable": False,
+            "abstract_only": False,
+            "reachable": False,
+            "status": "x11_display_unreachable",
+            "code": "x11_display_unreachable",
+            "error": "non_local_display",
+            "hint": (
+                f"x11_display_unreachable: DISPLAY={cleaned!r} is not a local Unix X11 socket (:N); "
+                "set DISPLAY=:N for a reachable local X11/XWayland or Xvfb display."
+            ),
+        }
+    num = int(match.group(1))
+    base_dir = socket_dir if socket_dir is not None else Path("/tmp/.X11-unix")
+    sock_path = base_dir / f"X{num}"
+    try:
+        st = os.lstat(sock_path)
+        fs_exists = stat.S_ISSOCK(st.st_mode)
+    except OSError:
+        fs_exists = False
+    fs_ok, fs_err = _probe_unix_socket(str(sock_path), timeout_s)
+    do_abstract = (
+        probe_abstract
+        if probe_abstract is not None
+        else (sys.platform == "linux" and socket_dir is None)
+    )
+    abstract_ok = False
+    if do_abstract:
+        abstract_ok, _ = _probe_unix_socket(f"\x00/tmp/.X11-unix/X{num}".encode("ascii"), timeout_s)
+    if fs_ok:
+        return {
+            "configured": True,
+            "local": True,
+            "display": cleaned,
+            "display_num": num,
+            "socket_path": str(sock_path),
+            "filesystem_socket_exists": True,
+            "filesystem_socket_reachable": True,
+            "abstract_socket_reachable": abstract_ok,
+            "abstract_only": False,
+            "reachable": True,
+            "status": "x11_display_reachable",
+            "code": "x11_display_reachable",
+            "error": None,
+            "hint": None,
+        }
+    abstract_only = abstract_ok and not fs_ok
+    if abstract_only:
+        hint = (
+            f"x11_display_unreachable: DISPLAY={cleaned} is set, but {sock_path} is missing/unreachable "
+            f"while abstract socket @/tmp/.X11-unix/X{num} is listening "
+            "(often after systemd-tmpfiles cleanup on Arch/omarchy); "
+            "restart Xwayland or use a dedicated Xvfb display."
+        )
+    else:
+        hint = (
+            f"x11_display_unreachable: DISPLAY={cleaned} is set, but {sock_path} is missing or not "
+            "accepting connections; restart Xwayland, fix DISPLAY, or use a dedicated Xvfb display."
+        )
+    return {
+        "configured": True,
+        "local": True,
+        "display": cleaned,
+        "display_num": num,
+        "socket_path": str(sock_path),
+        "filesystem_socket_exists": fs_exists,
+        "filesystem_socket_reachable": False,
+        "abstract_socket_reachable": abstract_ok,
+        "abstract_only": abstract_only,
+        "reachable": False,
+        "status": "x11_display_unreachable",
+        "code": "x11_display_unreachable",
+        "error": fs_err,
+        "hint": hint,
+    }
+
+
+_CHROMIUM_ELECTRON_EXACT = frozenset({
+    "chrome",
+    "google-chrome",
+    "google-chrome-stable",
+    "google chrome",
+    "chromium",
+    "chromium-browser",
+    "electron",
+    "brave",
+    "brave-browser",
+    "microsoft-edge",
+    "msedge",
+    "vivaldi",
+    "vivaldi-stable",
+    "opera",
+    "code",
+    "code-oss",
+    "visual studio code",
+    "cursor",
+    "slack",
+    "discord",
+    "obsidian",
+    "spotify",
+    "signal",
+    "element",
+})
+
+
+def is_chromium_or_electron_app(
+    app_name: str = "",
+    *,
+    app_class: str = "",
+    dirs: Sequence[Path] | None = None,
+) -> bool:
+    """Return True when ``app_name`` or ``app_class`` identifies a Chromium/Electron/Chrome-PWA app."""
+    tokens: set[str] = set()
+    for raw in (app_name, app_class):
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        tokens.add(cleaned.casefold())
+        for alias in linux_desktop_aliases(cleaned, dirs=dirs):
+            tokens.add(alias.strip().casefold())
+    for tok in tokens:
+        if tok in _CHROMIUM_ELECTRON_EXACT:
+            return True
+        if tok.startswith(("chrome-", "chromium-", "google-chrome", "brave-", "msedge-", "electron")):
+            return True
+    return False
+
+
+def native_wayland_relaunch_hint(
+    app_name: str = "",
+    *,
+    app_class: str = "",
+    x11_status: dict[str, Any] | None = None,
+    dirs: Sequence[Path] | None = None,
+) -> str:
+    """Return an accurate Linux XWayland relaunch hint for native Wayland refusals."""
+    if is_chromium_or_electron_app(app_name, app_class=app_class, dirs=dirs):
+        hint = "relaunch with --ozone-platform=x11 (and NO_AT_BRIDGE=0 for AT-SPI)"
+    else:
+        hint = "relaunch with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb (and NO_AT_BRIDGE=0 for AT-SPI)"
+    if x11_status and x11_status.get("status") == "x11_display_unreachable":
+        hint += "; x11_display_unreachable (verify /tmp/.X11-unix/XN or use Xvfb)"
+    return hint
+
+
+@dataclass(frozen=True)
+class DesktopEntryInfo:
+    """Resolved collision-safe metadata for one XDG ``.desktop`` application entry."""
+
+    stem: str
+    name: str
+    wm_class: str
+    aliases: frozenset[str]
 
 
 _DESKTOP_MAX_FILES = 4096
@@ -183,8 +401,10 @@ def _parse_desktop_entry(path: Path) -> tuple[str, str] | None:
 
 
 @functools.lru_cache(maxsize=16)
-def _scan_desktop_index(dir_strs: tuple[str, ...]) -> dict[str, frozenset[str]]:
-    """Build symmetric, fail-closed alias equivalence groups from XDG ``.desktop`` files.
+def _scan_desktop_catalog(
+    dir_strs: tuple[str, ...],
+) -> tuple[dict[str, frozenset[str]], dict[str, DesktopEntryInfo]]:
+    """Build symmetric, fail-closed alias groups and entry metadata from XDG ``.desktop`` files.
 
     Higher-precedence XDG directories shadow the same desktop-id stem. Any token (``Name``,
     desktop-id stem, or ``StartupWMClass``) claimed by more than one distinct desktop-id stem is
@@ -242,32 +462,229 @@ def _scan_desktop_index(dir_strs: tuple[str, ...]) -> dict[str, frozenset[str]]:
     # Strip any token owned by >1 distinct stem (catches duplicate Name=, colliding StartupWMClass, or cross-collisions).
     colliding = {tok_cf for tok_cf, owners in token_owners.items() if len(owners) > 1}
     index: dict[str, frozenset[str]] = {}
+    info_index: dict[str, DesktopEntryInfo] = {}
     for stem_cf, tokens in stem_tokens.items():
         # If the entry's own Name= collided across multiple stems, fail closed for the whole entry.
         entry = stems_seen[stem_cf]
         assert entry is not None
-        if entry[1].casefold() in colliding:
+        stem, name, wm_class = entry
+        if name.casefold() in colliding:
             continue
         safe_tokens = [t for t in tokens if t.casefold() not in colliding]
         group = frozenset(safe_tokens)
+        info = DesktopEntryInfo(
+            stem=stem,
+            name=name,
+            wm_class=wm_class if wm_class.casefold() not in colliding else "",
+            aliases=group,
+        )
+        for tok in safe_tokens:
+            info_index[tok.casefold()] = info
         if len(group) < 2:
             continue
         for tok in safe_tokens:
             index[tok.casefold()] = group
-    return index
+    return index, info_index
 
 
-def linux_desktop_aliases(named: str, *, dirs: Sequence[Path] | None = None) -> frozenset[str]:
+def _scan_desktop_index(dir_strs: tuple[str, ...]) -> dict[str, frozenset[str]]:
+    return _scan_desktop_catalog(dir_strs)[0]
+
+
+_scan_desktop_index.cache_clear = _scan_desktop_catalog.cache_clear  # type: ignore[attr-defined]
+_scan_desktop_index.cache_info = _scan_desktop_catalog.cache_info  # type: ignore[attr-defined]
+
+
+def _read_proc_comm(pid: int) -> str | None:
+    """Read ``/proc/<pid>/comm`` on Linux without blocking."""
+    if sys.platform != "linux" or pid <= 0:
+        return None
+    try:
+        raw = Path(f"/proc/{pid}/comm").read_bytes()[:256]
+    except OSError:
+        return None
+    text = raw.decode("utf-8", errors="replace").strip()
+    return text or None
+
+
+def hyprland_clients(*, socket_path: Path | None = None) -> list[HyprClient]:
+    """Query live Hyprland IPC ``j/clients``; return an empty list when unavailable."""
+    sock = socket_path if socket_path is not None else hyprland_socket_path()
+    if sock is None:
+        return []
+    try:
+        return parse_hyprland_clients(hyprland_ipc_query("j/clients", socket_path=sock))
+    except (OSError, ValueError, TypeError, LinuxPointerUnavailable):
+        return []
+
+
+def linux_desktop_info(named: str, *, dirs: Sequence[Path] | None = None) -> DesktopEntryInfo | None:
+    """Resolve collision-safe XDG ``.desktop`` entry metadata for ``named``, or ``None``."""
+    key = named.strip().casefold()
+    if not key:
+        return None
+    dir_strs = _default_desktop_dirs() if dirs is None else tuple(str(Path(d)) for d in dirs)
+    info_index = _scan_desktop_catalog(dir_strs)[1]
+    hit = info_index.get(key)
+    if hit is not None:
+        return hit
+    norm = normalize_linux_app_name(named).casefold()
+    return info_index.get(norm) if norm != key else None
+
+
+def resolve_hyprland_app_identity(
+    app_class: str,
+    *,
+    initial_class: str = "",
+    fallback_name: str = "",
+    fallback_bundle_id: str = "",
+    dirs: Sequence[Path] | None = None,
+) -> dict[str, Any]:
+    """Map Hyprland ``(class, initialClass)`` to canonical friendly ``.desktop`` identity + aliases."""
+    cls = app_class.strip()
+    init_cls = initial_class.strip()
+    info = linux_desktop_info(cls, dirs=dirs) if cls else None
+    if info is None and not cls and init_cls:
+        info = linux_desktop_info(init_cls, dirs=dirs)
+    if info is not None:
+        alias_pool = {a.strip() for a in (*info.aliases, cls, init_cls, fallback_name) if a and a.strip()}
+        alias_pool.discard(info.name)
+        return {
+            "name": info.name,
+            "bundle_id": info.stem,
+            "window_class": cls or init_cls or None,
+            "initial_class": init_cls or None,
+            "aliases": sorted(alias_pool, key=str.casefold),
+        }
+    if cls:
+        norm = normalize_linux_app_name(cls)
+        use_name = norm if (not fallback_name or not fallback_bundle_id) else fallback_name
+        use_bundle = fallback_bundle_id or cls
+        alias_pool = {a.strip() for a in (cls, init_cls, fallback_name) if a and a.strip()}
+        alias_pool.discard(use_name)
+        return {
+            "name": use_name,
+            "bundle_id": use_bundle,
+            "window_class": cls,
+            "initial_class": init_cls or None,
+            "aliases": sorted(alias_pool, key=str.casefold),
+        }
+    return {
+        "name": fallback_name,
+        "bundle_id": fallback_bundle_id or None,
+        "window_class": None,
+        "initial_class": init_cls or None,
+        "aliases": [],
+    }
+
+
+def merge_hyprland_client_aliases(
+    base_index: Mapping[str, frozenset[str]],
+    clients: Sequence[HyprClient],
+    *,
+    proc_comm: Callable[[int], str | None] | None = None,
+) -> dict[str, frozenset[str]]:
+    """Merge live Hyprland ``(class, initialClass, /proc/<pid>/comm)`` into ``base_index`` fail-closed.
+
+    Any runtime token claimed by more than one distinct app identity, or already claimed by a
+    different ``.desktop`` entry in ``base_index``, is stripped globally so spoofed or shared
+    binaries (e.g. ``soffice.bin`` with both Writer and Calc open, or ``chrome`` with both Chrome
+    and a Google Photos PWA) never cause false cross-app matches.
+    """
+    merged: dict[str, frozenset[str]] = dict(base_index)
+    if not clients:
+        return merged
+    read_comm = _read_proc_comm if proc_comm is None else proc_comm
+
+    ident_base: dict[str, frozenset[str]] = {}
+    ident_runtime: dict[str, set[str]] = {}
+    runtime_owners: dict[str, set[str]] = {}
+
+    for client in clients:
+        if not client.mapped or client.hidden:
+            continue
+        cls = client.app_class.strip()
+        init_cls = client.initial_class.strip()
+        if not cls and not init_cls:
+            continue
+        base_group: frozenset[str] = frozenset()
+        primary_probes = (cls, normalize_linux_app_name(cls)) if cls else (init_cls, normalize_linux_app_name(init_cls))
+        for probe in primary_probes:
+            if probe and probe.casefold() in base_index:
+                base_group = base_index[probe.casefold()]
+                break
+        if base_group:
+            ident = "|".join(sorted(t.casefold() for t in base_group))
+        else:
+            ident = normalize_linux_app_name(cls or init_cls).casefold()
+        ident_base.setdefault(ident, base_group)
+        bucket = ident_runtime.setdefault(ident, set())
+        candidates: list[str] = []
+        for raw in (cls, init_cls, read_comm(client.pid)):
+            if not raw:
+                continue
+            tok = raw.strip()
+            if not tok:
+                continue
+            candidates.append(tok)
+            norm_tok = normalize_linux_app_name(tok)
+            if norm_tok.casefold() != tok.casefold():
+                candidates.append(norm_tok)
+        for tok in candidates:
+            tok_cf = tok.casefold()
+            # Never let a runtime token hijack a different .desktop entry.
+            if tok_cf in base_index and base_index[tok_cf] != base_group:
+                runtime_owners.setdefault(tok_cf, set()).update({ident, "__desktop_conflict__"})
+                continue
+            norm_cf = normalize_linux_app_name(tok).casefold()
+            if norm_cf in base_index and base_index[norm_cf] != base_group:
+                runtime_owners.setdefault(tok_cf, set()).update({ident, "__desktop_conflict__"})
+                continue
+            bucket.add(tok)
+            runtime_owners.setdefault(tok_cf, set()).add(ident)
+
+    colliding_runtime = {tok_cf for tok_cf, owners in runtime_owners.items() if len(owners) > 1}
+    for ident, runtime_tokens in ident_runtime.items():
+        base_group = ident_base.get(ident, frozenset())
+        safe_runtime = {t for t in runtime_tokens if t.casefold() not in colliding_runtime}
+        combined = frozenset(base_group | safe_runtime)
+        if len(combined) < 2:
+            continue
+        for tok in combined:
+            merged[tok.casefold()] = combined
+    return merged
+
+
+def linux_desktop_aliases(
+    named: str,
+    *,
+    dirs: Sequence[Path] | None = None,
+    clients: Sequence[HyprClient] | None = None,
+    proc_comm: Callable[[int], str | None] | None = None,
+) -> frozenset[str]:
     """Resolve symmetric XDG ``.desktop`` aliases (``Name``, desktop-id stem, ``StartupWMClass``) for ``named``.
 
-    Fails closed (empty set) when multiple distinct desktop IDs declare the same ``Name=`` or
-    collide on ``StartupWMClass``/stem.
+    When ``dirs is None`` on Linux with live Hyprland IPC (or when ``clients`` is explicitly
+    supplied), also merges unambiguous runtime ``(class, initialClass, /proc/<pid>/comm)`` aliases
+    symmetrically while failing closed on any collision.
     """
     key = named.strip().casefold()
     if not key:
         return frozenset()
     dir_strs = _default_desktop_dirs() if dirs is None else tuple(str(Path(d)) for d in dirs)
-    return _scan_desktop_index(dir_strs).get(key, frozenset())
+    index: Mapping[str, frozenset[str]] = _scan_desktop_index(dir_strs)
+    live_clients: Sequence[HyprClient] | None = clients
+    if live_clients is None and dirs is None and sys.platform == "linux":
+        live_clients = hyprland_clients()
+    if live_clients:
+        index = merge_hyprland_client_aliases(index, live_clients, proc_comm=proc_comm)
+    found = index.get(key)
+    if found:
+        return found
+    norm = normalize_linux_app_name(named).casefold()
+    if norm != key:
+        return index.get(norm, frozenset())
+    return frozenset()
 
 
 def parse_hyprland_clients(payload: Any) -> list[HyprClient]:
@@ -304,6 +721,7 @@ def parse_hyprland_clients(payload: Any) -> list[HyprClient]:
         monitor = item.get("monitor", 0)
         mon_id = int(monitor) if isinstance(monitor, int) and not isinstance(monitor, bool) else 0
         app_class = str(item.get("class") or item.get("initialClass") or "").strip()
+        initial_class = str(item.get("initialClass") or "").strip()
         raw_xwayland = item.get("xwayland")
         xwayland = raw_xwayland if isinstance(raw_xwayland, bool) else None
         clients.append(
@@ -324,6 +742,7 @@ def parse_hyprland_clients(payload: Any) -> list[HyprClient]:
                 pid=pid,
                 stable_id=str(item.get("stableId") or ""),
                 xwayland=xwayland,
+                initial_class=initial_class,
             )
         )
     return clients
@@ -347,11 +766,74 @@ def active_workspace_ids_by_monitor(monitors_payload: Any) -> dict[int, int]:
     return out
 
 
-def parse_hyprland_overlay_layers(layers_payload: Any) -> list[HyprLayerSurface]:
+DEFAULT_IGNORED_OVERLAY_NAMESPACES: frozenset[str] = frozenset({"omarchy-notifications"})
+
+# Security/modal/launcher/bar overlays that must NEVER be ignored even if listed in env.
+_PROTECTED_OVERLAY_TOKENS: tuple[str, ...] = (
+    "wofi",
+    "rofi",
+    "walker",
+    "fuzzel",
+    "tofi",
+    "bemenu",
+    "anyrun",
+    "swaylock",
+    "hyprlock",
+    "gtklock",
+    "logout",
+    "wlogout",
+    "waybar",
+    "polkit",
+    "lock",
+)
+
+
+def _is_protected_overlay_namespace(namespace: str) -> bool:
+    ns = namespace.strip().casefold()
+    if not ns:
+        return True
+    return any(tok in ns for tok in _PROTECTED_OVERLAY_TOKENS)
+
+
+def ignored_overlay_namespaces(*, env: Mapping[str, str] | None = None) -> frozenset[str]:
+    """Return casefolded click-through overlay namespaces exempt from ``point_covered`` refusals.
+
+    Defaults to ``DEFAULT_IGNORED_OVERLAY_NAMESPACES`` (``{"omarchy-notifications"}``) and can be
+    configured via comma-separated ``FOOTWORK_IGNORE_OVERLAY_NAMESPACES`` (``""`` or ``"none"``
+    disables all exemptions). Modal/lockscreen/launcher/bar namespaces are always protected.
+    """
+    source = os.environ if env is None else env
+    raw = source.get("FOOTWORK_IGNORE_OVERLAY_NAMESPACES")
+    if raw is None:
+        candidates: Collection[str] = DEFAULT_IGNORED_OVERLAY_NAMESPACES
+    else:
+        cleaned = raw.strip()
+        if not cleaned or cleaned.casefold() == "none":
+            return frozenset()
+        candidates = [part.strip() for part in cleaned.split(",") if part.strip()]
+    return frozenset(
+        ns.casefold() for ns in candidates if ns.strip() and not _is_protected_overlay_namespace(ns)
+    )
+
+
+def parse_hyprland_overlay_layers(
+    layers_payload: Any,
+    *,
+    ignore_namespaces: Collection[str] | None = None,
+) -> list[HyprLayerSurface]:
     """Parse ``hyprctl -j layers`` and return blocking ``overlay`` (level 3) layer surfaces."""
     data = json.loads(layers_payload) if isinstance(layers_payload, (str, bytes, bytearray)) else layers_payload
     if not isinstance(data, dict):
         return []
+    ignored = (
+        ignored_overlay_namespaces()
+        if ignore_namespaces is None
+        else frozenset(
+            ns.strip().casefold()
+            for ns in ignore_namespaces
+            if ns.strip() and not _is_protected_overlay_namespace(ns)
+        )
+    )
     overlays: list[HyprLayerSurface] = []
     for mon_info in data.values():
         if not isinstance(mon_info, dict):
@@ -373,9 +855,12 @@ def parse_hyprland_overlay_layers(layers_payload: Any) -> list[HyprLayerSurface]
                 h = float(surf.get("h", 0))
                 if w <= 0 or h <= 0:
                     continue
+                namespace = str(surf.get("namespace") or "overlay")
+                if namespace.strip().casefold() in ignored:
+                    continue
                 overlays.append(
                     HyprLayerSurface(
-                        namespace=str(surf.get("namespace") or "overlay"),
+                        namespace=namespace,
                         level=level,
                         x=float(surf.get("x", 0)),
                         y=float(surf.get("y", 0)),
@@ -396,7 +881,10 @@ def resolve_hyprland_app_at(
     """Resolve the topmost application or blocking overlay covering logical ``point``."""
     x, y = point
     if overlay_layers:
+        ignored = ignored_overlay_namespaces()
         for layer in overlay_layers:
+            if layer.namespace.strip().casefold() in ignored:
+                continue
             if layer.contains(x, y):
                 return f"overlay:{layer.namespace}"
     candidates: list[HyprClient] = []

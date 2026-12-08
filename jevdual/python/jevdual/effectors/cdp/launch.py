@@ -12,9 +12,116 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+#: Background-tab non-throttling flags (browser-use local.py:334-341).
+BACKGROUND_FLAGS: tuple[str, ...] = (
+    "--allow-pre-commit-input",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
+)
+
+#: Direct Linux Chrome/Chromium binaries preferred over distro wrapper scripts such as
+#: /usr/bin/google-chrome-stable that source user ~/.config/chrome-flags.conf.
+_LINUX_DIRECT_BINARIES: tuple[str, ...] = (
+    "/opt/google/chrome/google-chrome",
+    "/opt/google/chrome/chrome",
+    "/opt/chromium/chromium",
+    "/opt/chromium/chrome",
+    "/usr/lib/chromium/chromium",
+    "/usr/lib/chromium-browser/chromium-browser",
+)
+
+_SNAP_MARKERS: tuple[str, ...] = (
+    "/snap/",
+    "snap run ",
+    "requires the chromium snap",
+    "snap/bin/chromium",
+)
+
+_WRAPPER_FLAG_MARKERS: tuple[str, ...] = (
+    "chrome-flags.conf",
+    "chromium-flags.conf",
+    "xdg_config_home",
+)
+
+
+def is_snap_browser(path: Path) -> bool:
+    """True when ``path`` is a Linux Snap Chromium binary or distro Snap wrapper script."""
+    raw = str(path)
+    if "/snap/" in raw or raw == "/usr/bin/snap":
+        return True
+    try:
+        resolved = str(path.resolve())
+    except OSError:
+        resolved = raw
+    if "/snap/" in resolved or resolved == "/usr/bin/snap":
+        return True
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return False
+    if not head.startswith(b"#!"):
+        return False
+    text = head.decode("latin-1", errors="ignore").lower()
+    return any(marker in text for marker in _SNAP_MARKERS)
+
+
+def _is_linux_flag_wrapper(path: Path) -> bool:
+    """True when ``path`` is a shell wrapper script that injects user chrome-flags.conf flags."""
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return False
+    if not head.startswith(b"#!"):
+        return False
+    text = head.decode("latin-1", errors="ignore").lower()
+    return any(marker in text for marker in _WRAPPER_FLAG_MARKERS)
+
+
+def resolve_executable(executable: str) -> str:
+    """Reject Snap Chromium wrappers and bypass Linux chrome-flags.conf wrappers when a real binary exists."""
+    path = Path(executable).expanduser()
+    if sys.platform == "linux" and is_snap_browser(path):
+        raise LaunchRefused(
+            "browser_snap_unsupported",
+            f"Snap Chromium wrapper {executable!r} is unsupported for owned CDP Chrome",
+        )
+    if sys.platform == "linux" and (
+        str(path) in ("/usr/bin/google-chrome-stable", "/usr/bin/google-chrome")
+        or _is_linux_flag_wrapper(path)
+    ):
+        for candidate in _LINUX_DIRECT_BINARIES:
+            direct = Path(candidate)
+            if direct.is_file() and os.access(direct, os.X_OK) and not is_snap_browser(direct):
+                return str(direct)
+    return executable
+
+
+def _platform_keychain_flags() -> list[str]:
+    """Prevent macOS Keychain / Linux Safe Storage prompts from stalling owned Chrome (cua #7383)."""
+    if sys.platform == "darwin":
+        return ["--use-mock-keychain"]
+    if sys.platform == "linux":
+        return ["--password-store=basic"]
+    return []
+
+
+def _chrome_env(profile_dir: Path) -> dict[str, str]:
+    """Isolate XDG_CONFIG_HOME to the owned profile dir so ~/.config/chrome-flags.conf cannot leak in."""
+    env = os.environ.copy()
+    env["XDG_CONFIG_HOME"] = str(profile_dir / ".xdg-config")
+    return env
 
 
 class LaunchRefused(RuntimeError):
@@ -58,7 +165,7 @@ def chrome_args(executable: str, profile_dir: Path, *, headless: bool) -> list[s
     args = [
         executable, f"--user-data-dir={profile_dir}", "--remote-debugging-port=0",
         "--remote-debugging-address=127.0.0.1", "--no-first-run", "--no-default-browser-check",
-        "--window-size=1200,900",
+        "--window-size=1200,900", *_platform_keychain_flags(), *BACKGROUND_FLAGS,
     ]
     if headless:
         args.append("--headless=new")
@@ -78,8 +185,7 @@ def _read_port_file(path: Path, *, not_before: float) -> tuple[int, str] | None:
 
 
 def launch(executable: str, profile_dir: Path, *, headless: bool = True, timeout: float = 15.0) -> OwnedChrome:
-    import psutil
-
+    executable = resolve_executable(executable)
     try:
         profile_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
     except OSError as exc:
@@ -90,9 +196,12 @@ def launch(executable: str, profile_dir: Path, *, headless: bool = True, timeout
     started = time.time() - 1.0  # filesystem timestamps can be coarser than time.time()
     process = subprocess.Popen(
         chrome_args(executable, profile_dir, headless=headless),
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True, env=_chrome_env(profile_dir),
     )
     try:
+        import psutil
+
         incarnation = psutil.Process(process.pid).create_time()
         deadline = time.monotonic() + timeout
         while True:

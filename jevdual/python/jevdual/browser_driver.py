@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import Any
 
 from jevdual.effectors.base import BrowserBinding, BrowserOperations, BrowserReply
-from jevdual.menu import Candidate, Menu, _tri, control_state
+from jevdual.effectors.cdp.launch import BACKGROUND_FLAGS, is_snap_browser
+from jevdual.menu import Candidate, Menu, _tri, control_state, peer_position
 
 log = logging.getLogger("jevdual.browser")
 
@@ -46,29 +47,47 @@ SESSION_LABEL = "footwork"
 #: seconds a new launch gets to put its own window on screen before a recovery window is opened
 RECOVERY_GRACE_S = 5.0
 _CHROME_LAUNCHES: dict[int, subprocess.Popen] = {}
+_TRUNCATION_MARKER = "\n... [truncated] ...\n"
+_PAGE_TEXT_LIMIT = 6000
 
 
 def _browser_candidates() -> list[str]:
     if sys.platform == "darwin":
         return [CHROME]
     if sys.platform == "linux":
-        # Prefer real binaries: shell launchers do not share the browser's executable identity.
+        # Prefer real Chrome/Chromium binaries ahead of distro wrapper scripts (such as
+        # /usr/bin/google-chrome-stable that source user ~/.config/chrome-flags.conf).
         return [
             "/opt/google/chrome/chrome",
+            "/opt/google/chrome/google-chrome",
+            "/opt/chromium/chrome",
+            "/opt/chromium/chromium",
             "/usr/lib/chromium/chromium",
             "/usr/lib/chromium-browser/chromium-browser",
-            *filter(None, (shutil.which(name) for name in ("google-chrome", "chromium", "chromium-browser"))),
+            *filter(
+                None,
+                (
+                    shutil.which(name)
+                    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
+                ),
+            ),
         ]
     return []
 
 
 def chrome_executable() -> str:
-    """Resolve an existing browser; never download one or ignore a broken explicit override."""
+    """Resolve an existing non-Snap browser; never download one or ignore a broken explicit override."""
     override = os.environ.get("FOOTWORK_CHROME_EXECUTABLE")
     candidates = [override] if override is not None else _browser_candidates()
     for candidate in candidates:
         path = Path(candidate).expanduser()
         if path.is_file() and os.access(path, os.X_OK):
+            if sys.platform == "linux" and is_snap_browser(path):
+                if override is not None:
+                    raise RuntimeError(
+                        "Snap Chromium wrapper is unsupported; set FOOTWORK_CHROME_EXECUTABLE to a non-Snap browser binary"
+                    )
+                continue
             return str(path.resolve())
     raise RuntimeError(
         "Chrome executable unavailable; set FOOTWORK_CHROME_EXECUTABLE to the installed browser binary"
@@ -188,12 +207,29 @@ def _hyprland_native_wayland_chrome(pid: int) -> bool:
     return False
 
 
+def _platform_keychain_flags() -> list[str]:
+    """Prevent macOS Keychain / Linux Safe Storage prompts from stalling owned Chrome (cua #7383)."""
+    if sys.platform == "darwin":
+        return ["--use-mock-keychain"]
+    if sys.platform == "linux":
+        return ["--password-store=basic"]
+    return []
+
+
+def _chrome_env(profile_dir: Path | None = None) -> dict[str, str]:
+    """Isolate XDG_CONFIG_HOME so ~/.config/chrome-flags.conf cannot pollute owned Chrome."""
+    env = os.environ.copy()
+    base = profile_dir if profile_dir is not None else PROFILE_DIR
+    env["XDG_CONFIG_HOME"] = str(base / ".xdg-config")
+    return env
+
+
 def _chrome_args(url: str | None = None, *, new_window: bool = False,
                  page_accessibility: bool = False, ozone_x11: bool = False) -> list[str]:
     """The launch's arguments. ``page_accessibility`` and ``ozone_x11`` add only their switch."""
     args = [chrome_executable(), f"--user-data-dir={PROFILE_DIR}", f"--remote-debugging-port={PORT}",
             "--remote-debugging-address=127.0.0.1", "--no-first-run", "--no-default-browser-check",
-            "--window-size=1200,900"]
+            "--window-size=1200,900", *_platform_keychain_flags(), *BACKGROUND_FLAGS]
     if ozone_x11:
         args.append("--ozone-platform=x11")
     if page_accessibility:
@@ -235,7 +271,7 @@ def _begin_chrome(url: str | None, *, page_accessibility: bool = False) -> tuple
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     process = subprocess.Popen(_chrome_args(url, page_accessibility=page_accessibility, ozone_x11=_ozone_x11_enabled()),
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               start_new_session=True)
+                               start_new_session=True, env=_chrome_env())
     _CHROME_LAUNCHES[process.pid] = process
     return process.pid, process
 
@@ -314,9 +350,238 @@ class WebMenu:
     text_original_length: int | None = None
     text_truncated: bool = False
     value_truncated: tuple[int, ...] = ()
+    #: Per-candidate identity fingerprint captured at observation time to guard against stale numeric IDs.
+    fingerprints: dict[int, dict[str, Any]] = field(default_factory=dict)
 
     def token(self, id: int) -> str | None:
         return self.refs.get(id)
+
+
+def _truncate_head_tail(text: str, limit: int = _PAGE_TEXT_LIMIT) -> str:
+    """Keep 80% head and 20% tail with a clear marker so bottom dialog controls survive truncation."""
+    if len(text) <= limit:
+        return text
+    marker = _TRUNCATION_MARKER
+    if limit <= len(marker) + 2:
+        return text[:limit]
+    budget = limit - len(marker)
+    head = int(budget * 0.8)
+    tail = budget - head
+    return f"{text[:head]}{marker}{text[-tail:]}"
+
+
+def target_fingerprint(
+    c: Candidate, *, ref: str | None = None, backend_node_id: int | None = None
+) -> dict[str, Any]:
+    """Stable identity fingerprint for a candidate on a browser snapshot."""
+    fp: dict[str, Any] = {
+        "id": c.id,
+        "role": c.role,
+        "label": c.label,
+        "operations": tuple(c.operations),
+        "section": c.section,
+        "placeholder": c.placeholder,
+    }
+    if ref is not None:
+        fp["ref"] = ref
+    if backend_node_id is not None:
+        fp["backend_node_id"] = backend_node_id
+    return fp
+
+
+def check_target_identity(
+    prior: WebMenu | Candidate | dict[str, Any], current: WebMenu, id: int
+) -> tuple[bool, str]:
+    """Verify that numeric ``id`` in ``current`` still names the same target as ``prior``.
+
+    Refuses before dispatch when DOM mutations shifted numeric IDs to a different control (e.g.,
+    ``Directions`` -> ``Search`` on Google Maps).
+    """
+    now = current.menu.candidate(id)
+    if now is None or id not in current.refs:
+        return False, f"id {id} is no longer on snapshot {current.snapshot_id}"
+
+    if isinstance(prior, WebMenu):
+        was = prior.menu.candidate(id)
+        if was is None:
+            return False, f"id {id} was not present on prior snapshot {prior.snapshot_id}"
+        was_fp = prior.fingerprints.get(id) or target_fingerprint(was)
+        now_fp = current.fingerprints.get(id) or target_fingerprint(now)
+        for key in ("role", "label", "section", "placeholder"):
+            if was_fp.get(key) != now_fp.get(key):
+                return (
+                    False,
+                    f"id {id} changed from {was.label!r} ({was.role}) to {now.label!r} ({now.role}); nothing dispatched",
+                )
+        if tuple(was_fp.get("operations") or ()) != tuple(now_fp.get("operations") or ()):
+            return (
+                False,
+                f"id {id} ({now.label!r}) changed operations since prior observation; nothing dispatched",
+            )
+        if (
+            was_fp.get("backend_node_id") is not None
+            and now_fp.get("backend_node_id") is not None
+            and was_fp["backend_node_id"] != now_fp["backend_node_id"]
+        ):
+            return (
+                False,
+                f"id {id} ({now.label!r}) now points to a different DOM node; nothing dispatched",
+            )
+        was_peer = peer_position(prior.menu.candidates, id)
+        now_peer = peer_position(current.menu.candidates, id)
+        if was_peer is not None and was_peer[1] > 1 and was_peer != now_peer:
+            return (
+                False,
+                f"id {id} ({now.label!r}) shifted peer position from {was_peer} to {now_peer}; nothing dispatched",
+            )
+        return True, ""
+
+    if isinstance(prior, Candidate):
+        expected = target_fingerprint(prior)
+    elif isinstance(prior, dict):
+        expected = prior
+    else:
+        return False, "invalid expected target identity"
+
+    now_fp = current.fingerprints.get(id) or target_fingerprint(now)
+    for key in ("role", "label", "section", "placeholder"):
+        if key in expected and expected.get(key) != now_fp.get(key):
+            return (
+                False,
+                (
+                    f"id {id} changed from {expected.get('label')!r} ({expected.get('role')}) "
+                    f"to {now.label!r} ({now.role}); nothing dispatched"
+                ),
+            )
+    if "operations" in expected and tuple(expected.get("operations") or ()) != tuple(now_fp.get("operations") or ()):
+        return False, f"id {id} ({now.label!r}) changed operations; nothing dispatched"
+    if (
+        expected.get("backend_node_id") is not None
+        and now_fp.get("backend_node_id") is not None
+        and expected["backend_node_id"] != now_fp["backend_node_id"]
+    ):
+        return False, f"id {id} ({now.label!r}) now points to a different DOM node; nothing dispatched"
+    return True, ""
+
+
+def _is_password_candidate(c: Candidate) -> bool:
+    return c.role == "password" or c.input_type == "password"
+
+
+def rematch_typed_field(
+    before: WebMenu,
+    after: WebMenu,
+    target_id: int,
+    intended_text: str,
+    *,
+    operation: str = "type",
+) -> Candidate | None:
+    """Locate a typed field in ``after`` even when typing replaced a placeholder label.
+
+    On SPAs like Google Maps, typing into ``combobox 'Search Google Maps'`` replaces the placeholder
+    accessible name with the typed value or an empty generic role (``'combobox'``). Rematching by
+    stable identity or unique role + new value avoids false ``V3x`` ``unverifiable`` verdicts while
+    never guessing among ambiguous peers or matching password fields.
+    """
+    prior = before.menu.candidate(target_id)
+    if prior is None or _is_password_candidate(prior):
+        return None
+    typeable = [c for c in after.menu.candidates if "type" in c.operations and not _is_password_candidate(c)]
+    if not typeable:
+        return None
+
+    # 1. Exact identity match (role, label, section, placeholder).
+    exact = [
+        c for c in typeable
+        if (c.role, c.label, c.section, c.placeholder)
+        == (prior.role, prior.label, prior.section, prior.placeholder)
+    ]
+    if len(exact) == 1:
+        return exact[0]
+    if len(exact) > 1:
+        return next((c for c in exact if c.id == target_id), None)
+
+    # 2. Stable backend DOM node identity match when both snapshots supply it.
+    prior_fp = before.fingerprints.get(target_id) or {}
+    prior_backend = prior_fp.get("backend_node_id")
+    if isinstance(prior_backend, int):
+        by_node = [
+            c for c in typeable
+            if (after.fingerprints.get(c.id) or {}).get("backend_node_id") == prior_backend
+        ]
+        if len(by_node) == 1:
+            return by_node[0]
+
+    # 3. Placeholder-to-value / generic-role rematch: match by compatible text role + exact new value.
+    expected_val = (
+        intended_text.rstrip()
+        if operation == "type"
+        else ((prior.value or "") + intended_text).rstrip()
+    )
+    if not expected_val:
+        return None
+
+    def _label_shifted_from_placeholder(cand: Candidate) -> bool:
+        low_label = cand.label.casefold()
+        low_role = cand.role.casefold()
+        low_expected = expected_val.casefold()
+        if low_label == low_role or low_label in ("textbox", "searchbox", "combobox", "text area"):
+            return True
+        if low_label == low_expected or low_expected.startswith(low_label):
+            return True
+        if cand.placeholder and cand.placeholder.casefold() == prior.label.casefold():
+            return True
+        return bool(prior.placeholder and cand.label.casefold() == prior.placeholder.casefold())
+
+    def _role_compatible(cand: Candidate) -> bool:
+        if cand.role == prior.role:
+            return True
+        return cand.role in _TEXT_ROLES and prior.role in _TEXT_ROLES
+
+    value_matches = [
+        c for c in typeable
+        if _role_compatible(c)
+        and (c.value or "").rstrip() == expected_val
+        and _label_shifted_from_placeholder(c)
+    ]
+    if len(value_matches) == 1:
+        return value_matches[0]
+    if len(value_matches) > 1:
+        same_role = [c for c in value_matches if c.role == prior.role]
+        if len(same_role) == 1:
+            return same_role[0]
+        same_id = [c for c in value_matches if c.id == target_id]
+        if len(same_id) == 1:
+            return same_id[0]
+    return None
+
+
+def verify_typed_field(
+    before: WebMenu,
+    after: WebMenu,
+    target_id: int,
+    intended_text: str,
+    *,
+    operation: str = "type",
+) -> tuple[str, str, Candidate | None]:
+    """Verify a browser ``type``/``append`` postcondition with placeholder-to-value rematching."""
+    prior = before.menu.candidate(target_id)
+    if prior is None:
+        return "unverifiable", f"id {target_id} was not on the prior observation", None
+    if _is_password_candidate(prior):
+        return "unverifiable", f"{prior.label!r} is a password field; its content cannot be read back", None
+    matched = rematch_typed_field(before, after, target_id, intended_text, operation=operation)
+    if matched is None:
+        return "unverifiable", f"{prior.label!r} is not on the fresh observation as one field", None
+    if matched.id in after.value_truncated:
+        return "unverifiable", f"{prior.label!r} value preview is truncated; full comparison unavailable", matched
+    expected = intended_text if operation == "type" else (prior.value or "") + intended_text
+    holds = matched.value or ""
+    if holds.rstrip() == expected.rstrip():
+        return "confirmed", f"{prior.label!r} now holds {holds[:80]!r}", matched
+    if prior.value is not None and holds == prior.value:
+        return "suspected_noop", f"{prior.label!r} still holds {holds[:80]!r}", matched
+    return "partial", f"{prior.label!r} changed and holds {holds[:80]!r}", matched
 
 
 #: how far (CSS px) the centre ``DOM.getBoxModel`` reports may sit from the centre page script reports
@@ -448,6 +713,7 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
     snap = s.get("snapshot") or {}
     cands: list[Candidate] = []
     refs: dict[int, str] = {}
+    fingerprints: dict[int, dict[str, Any]] = {}
     for x in s.get("refs") or []:
         ref = x.get("ref") or ""
         try:
@@ -462,24 +728,33 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
         else:
             ops = ("click",)
         label = str(x.get("name") or "").strip() or role
-        cands.append(
-            Candidate(
-                id=rid,
-                label=label[:120],
-                role=role,
-                operations=ops,  # type: ignore[arg-type]
-                value=(str(x["value"])[:200] if x.get("value") not in (None, "") else None),
-                input_type=("textarea" if states.get("editable") == "richtext" else None),
-                # the Driver keeps CDP's AX states: checked/pressed are "true", "false" or "mixed";
-                # selected/expanded are booleans. Unreported states stay None (not observed).
-                checked=control_state(states.get("checked")),
-                selected=_tri(states.get("selected")),
-                expanded=_tri(states.get("expanded")),
-                pressed=control_state(states.get("pressed")),
-                offscreen=x.get("visibility") not in (None, "in_viewport", "near_viewport"),
-            )
+        raw_placeholder = x.get("placeholder") or states.get("placeholder")
+        placeholder = str(raw_placeholder).strip()[:120] if isinstance(raw_placeholder, str) and raw_placeholder.strip() else None
+        raw_section = x.get("section")
+        section = str(raw_section).strip()[:120] if isinstance(raw_section, str) and raw_section.strip() else None
+        cand = Candidate(
+            id=rid,
+            label=label[:120],
+            role=role,
+            operations=ops,  # type: ignore[arg-type]
+            value=(str(x["value"])[:200] if x.get("value") not in (None, "") else None),
+            input_type=("textarea" if states.get("editable") == "richtext" else None),
+            # the Driver keeps CDP's AX states: checked/pressed are "true", "false" or "mixed";
+            # selected/expanded are booleans. Unreported states stay None (not observed).
+            checked=control_state(states.get("checked")),
+            selected=_tri(states.get("selected")),
+            expanded=_tri(states.get("expanded")),
+            pressed=control_state(states.get("pressed")),
+            section=section,
+            placeholder=placeholder,
+            offscreen=x.get("visibility") not in (None, "in_viewport", "near_viewport"),
         )
+        cands.append(cand)
         refs[rid] = ref
+        backend_id = x.get("backend_node_id")
+        fingerprints[rid] = target_fingerprint(
+            cand, ref=ref, backend_node_id=backend_id if isinstance(backend_id, int) else None
+        )
     lines: list[str] = []
     for c in s.get("content_refs") or []:
         name = c.get("name")
@@ -503,14 +778,14 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
         for x in s.get("refs") or []
         if x.get("ref") in refs.values() and len(str(x.get("value") or "")) > 200
     )
-    if len(projected_text) > 6000:
+    if len(projected_text) > _PAGE_TEXT_LIMIT:
         omitted["text_truncated"] = 1
     if clipped_values:
         omitted["value_previews_truncated"] = len(clipped_values)
     menu = Menu(
         url=str(page.get("url") or ""),
         title=str(page.get("title") or ""),
-        page_text=projected_text[:6000],
+        page_text=_truncate_head_tail(projected_text, _PAGE_TEXT_LIMIT),
         candidates=tuple(cands),
         by_operation=by_op,  # type: ignore[arg-type]
         omitted=omitted,
@@ -524,8 +799,9 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
         page_title=menu.title,
         elements_complete=bool(snap.get("complete", True)),
         text_original_length=len(projected_text),
-        text_truncated=len(projected_text) > 6000,
+        text_truncated=len(projected_text) > _PAGE_TEXT_LIMIT,
         value_truncated=clipped_values,
+        fingerprints=fingerprints,
     )
 
 
@@ -602,6 +878,9 @@ class BrowserBridge:
         self.binding: BrowserBinding | None = None
         self.target_pin: dict[str, Any] = {}
         self.last: WebMenu | None = None
+        #: last dispatched type/append action on this bridge, used on the immediate next observe()
+        #: to rematch fields whose placeholder accessible name shifted after typing (V3x fix)
+        self._last_typed: tuple[WebMenu, int, str, str] | None = None
         #: filmed pointer mode (``jevdual.filmed``, B7): the real pointer travels onto each page target
         #: before the page action; set by the session from its filmed record
         self.filmed: Any = None
@@ -661,6 +940,48 @@ class BrowserBridge:
 
             await resolve(self.pid, url=url, expected=self.target_pin)
 
+    @staticmethod
+    def _apply_placeholder_rematch(fresh: WebMenu, typed: tuple[WebMenu, int, str, str]) -> WebMenu:
+        """Preserve the pre-type placeholder label when typing shifts an input's AX name to its value
+        or empty generic role, so receipt verification confirms instead of returning false V3x."""
+        before_nm, typed_id, intended, op = typed
+        prior = before_nm.menu.candidate(typed_id)
+        if prior is None or _is_password_candidate(prior):
+            return fresh
+        # Already matches by exact identity: leave unchanged.
+        exact = [
+            c for c in fresh.menu.candidates
+            if "type" in c.operations
+            and (c.role, c.label, c.section, c.placeholder)
+            == (prior.role, prior.label, prior.section, prior.placeholder)
+        ]
+        if exact:
+            return fresh
+        matched = rematch_typed_field(before_nm, fresh, typed_id, intended, operation=op)
+        if matched is None or matched.label == prior.label:
+            return fresh
+        updated_cand = dataclasses.replace(
+            matched,
+            label=prior.label,
+            role=prior.role if matched.role in _TEXT_ROLES and prior.role in _TEXT_ROLES else matched.role,
+            section=prior.section if matched.section is None else matched.section,
+            placeholder=prior.placeholder if matched.placeholder is None else matched.placeholder,
+        )
+        new_cands = tuple(updated_cand if c.id == matched.id else c for c in fresh.menu.candidates)
+        by_op: dict[str, tuple[Candidate, ...]] = {}
+        for c in new_cands:
+            for cand_op in c.operations:
+                by_op[cand_op] = by_op.get(cand_op, ()) + (c,)
+        new_menu = dataclasses.replace(fresh.menu, candidates=new_cands, by_operation=by_op)  # type: ignore[arg-type]
+        new_fps = dict(fresh.fingerprints)
+        existing_fp = new_fps.get(matched.id) or {}
+        new_fps[matched.id] = target_fingerprint(
+            updated_cand,
+            ref=fresh.refs.get(matched.id),
+            backend_node_id=existing_fp.get("backend_node_id"),
+        )
+        return dataclasses.replace(fresh, menu=new_menu, fingerprints=new_fps)
+
     async def observe(self, *, screenshot_path: str | None = None, **_: Any) -> WebMenu:
         if self.target_id is None:
             await self.attach()
@@ -668,7 +989,11 @@ class BrowserBridge:
         reply = await self.operations.snapshot(target_id=self.target_id, tab_id=self.tab_id)
         if reply.status == "refused":
             raise RuntimeError(f"snapshot refused: {_refusal_message(reply)[:200]}")
-        self.last = menu_from_semantic(dict(reply.payload))
+        fresh = menu_from_semantic(dict(reply.payload))
+        if self._last_typed is not None:
+            fresh = self._apply_placeholder_rematch(fresh, self._last_typed)
+            self._last_typed = None
+        self.last = fresh
         await self._validate_pin(self.last.menu.url)
         return self.last
 
@@ -680,6 +1005,204 @@ class BrowserBridge:
         if c is None or ref is None:
             raise RuntimeError(f"id {id} is not on snapshot {nm.snapshot_id}")
         return c, ref
+
+    def _validate_target(
+        self,
+        nm: WebMenu,
+        operation: str,
+        id: int,
+        *,
+        expected_target: WebMenu | Candidate | dict[str, Any] | None = None,
+        expected_snapshot_id: str | None = None,
+    ) -> tuple[Candidate | None, str | None, BrowserEffect | None]:
+        """Verify snapshot freshness and target identity before dispatching any numeric ID (V1 guard)."""
+        prior_cand = nm.menu.candidate(id)
+        fallback_label = prior_cand.label if prior_cand is not None else str(id)
+        if expected_snapshot_id is not None and nm.snapshot_id != expected_snapshot_id:
+            return None, None, BrowserEffect(
+                operation, id, fallback_label, "refused", route="cdp", dispatched=False,
+                error_code="stale_ref",
+                summary=(
+                    f"stale snapshot: expected {expected_snapshot_id!r}, got {nm.snapshot_id!r}; "
+                    "reobserve before acting"
+                ),
+            )
+        if self.last is None or nm.snapshot_id != self.last.snapshot_id:
+            current_snap = self.last.snapshot_id if self.last is not None else "none"
+            return None, None, BrowserEffect(
+                operation, id, fallback_label, "refused", route="cdp", dispatched=False,
+                error_code="stale_ref",
+                summary=f"stale snapshot {nm.snapshot_id!r} (current {current_snap!r}); reobserve before acting",
+            )
+        if operation == "scroll" and id == -1:
+            return None, None, None
+        c = nm.menu.candidate(id)
+        ref = nm.refs.get(id)
+        if c is None or ref is None:
+            return None, None, BrowserEffect(
+                operation, id, fallback_label, "refused", route="cdp", dispatched=False,
+                error_code="stale_ref",
+                summary=f"id {id} is not on snapshot {nm.snapshot_id}; reobserve before acting",
+            )
+        ok, why = check_target_identity(nm, self.last, id)
+        if not ok or self.last.refs.get(id) != ref:
+            return None, None, BrowserEffect(
+                operation, id, c.label, "refused", route="cdp", dispatched=False,
+                error_code="stale_ref",
+                summary=why or f"id {id} ref changed since observation; nothing dispatched",
+            )
+        if expected_target is not None:
+            ok_exp, why_exp = check_target_identity(expected_target, self.last, id)
+            if not ok_exp:
+                return None, None, BrowserEffect(
+                    operation, id, c.label, "refused", route="cdp", dispatched=False,
+                    error_code="stale_ref",
+                    summary=why_exp,
+                )
+        return c, ref, None
+
+    @staticmethod
+    def _parse_scroll(text: str | None) -> tuple[str, int] | None:
+        raw = (text or "").strip().lower()
+        if not raw:
+            return "down", 600
+        parts = raw.split()
+        if parts[0] in ("down", "up", "left", "right"):
+            if len(parts) == 1:
+                return parts[0], 600
+            if len(parts) == 2:
+                try:
+                    return parts[0], max(1, abs(int(parts[1])))
+                except ValueError:
+                    return None
+            return None
+        if len(parts) == 1:
+            try:
+                val = int(parts[0])
+            except ValueError:
+                return None
+            return ("up" if val < 0 else "down"), max(1, abs(val))
+        return None
+
+    async def _cdp_scroll(self, *, direction: str, amount: int) -> BrowserReply:
+        """Scroll the pinned owned Chrome page over loopback CDP when the effector lacks ``scroll``."""
+        import json
+        from types import MappingProxyType
+        from urllib.parse import urlsplit
+        from urllib.request import ProxyHandler, build_opener
+
+        from jevdual.effectors.base import BrowserRefusal
+
+        pin = self.target_pin
+        if not pin or pin.get("pid") != self.pid or not pin.get("port") or not pin.get("target"):
+            msg = "scroll requires a CDP-capable effector or pinned owned Chrome endpoint; nothing was sent"
+            return BrowserReply(
+                "refused", msg, False, MappingProxyType({"status": "refused"}),
+                BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
+                dispatched=False, route="cdp",
+            )
+        if chrome_pid() != self.pid or (
+            pin.get("incarnation") is not None and _incarnation(self.pid) != pin["incarnation"]
+        ):
+            msg = "owned browser identity changed before scroll; nothing was sent"
+            return BrowserReply(
+                "refused", msg, False, MappingProxyType({"status": "refused"}),
+                BrowserRefusal("target_changed", msg, MappingProxyType({"delivery": "not_sent"})),
+                dispatched=False, route="cdp",
+            )
+        deltas = {"down": (0, abs(amount)), "up": (0, -abs(amount)),
+                  "right": (abs(amount), 0), "left": (-abs(amount), 0)}
+        dx, dy = deltas[direction]
+
+        def _find_ws() -> str | None:
+            opener = build_opener(ProxyHandler({}))
+            with opener.open(f"http://127.0.0.1:{pin['port']}/json/list", timeout=2) as resp:
+                rows = json.loads(resp.read(1_048_576))
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict) and row.get("id") == pin["target"]:
+                    ws_url = row.get("webSocketDebuggerUrl")
+                    return str(ws_url) if isinstance(ws_url, str) else None
+            return None
+
+        try:
+            ws_url = await asyncio.to_thread(_find_ws)
+        except Exception as exc:  # noqa: BLE001
+            msg = f"owned browser target catalogue unavailable for scroll ({type(exc).__name__}); nothing was sent"
+            return BrowserReply(
+                "refused", msg, False, MappingProxyType({"status": "refused"}),
+                BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
+                dispatched=False, route="cdp",
+            )
+        if not ws_url:
+            msg = "pinned page WebSocket endpoint unavailable for scroll; nothing was sent"
+            return BrowserReply(
+                "refused", msg, False, MappingProxyType({"status": "refused"}),
+                BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
+                dispatched=False, route="cdp",
+            )
+        parsed = urlsplit(ws_url)
+        if parsed.scheme != "ws" or parsed.hostname != "127.0.0.1":
+            msg = "refusing non-loopback CDP scroll endpoint; nothing was sent"
+            return BrowserReply(
+                "refused", msg, False, MappingProxyType({"status": "refused"}),
+                BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
+                dispatched=False, route="cdp",
+            )
+        from websockets.asyncio.client import connect
+
+        from jevdual.effectors.cdp.operations import _SCROLL_VIEWPORT_JS
+        from jevdual.effectors.cdp.transport import CdpConnection
+
+        ws = await connect(ws_url, open_timeout=3.0, proxy=None, compression=None, ping_interval=None)
+        conn = CdpConnection(ws)
+        try:
+            frame = ((await conn.send("Page.getFrameTree", timeout=3.0)).get("frameTree") or {}).get("frame") or {}
+            world = await conn.send(
+                "Page.createIsolatedWorld",
+                {"frameId": frame.get("id"), "worldName": "footwork-scroll"},
+                timeout=3.0,
+            )
+            ctx = world.get("executionContextId")
+            if type(ctx) is not int or ctx <= 0:
+                msg = "isolated context unavailable for scroll; nothing was sent"
+                return BrowserReply(
+                    "refused", msg, False, MappingProxyType({"status": "refused"}),
+                    BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
+                    dispatched=False, route="cdp",
+                )
+            res = await conn.send(
+                "Runtime.callFunctionOn",
+                {
+                    "executionContextId": ctx,
+                    "functionDeclaration": _SCROLL_VIEWPORT_JS,
+                    "arguments": [{"value": dx}, {"value": dy}],
+                    "returnByValue": True,
+                    "awaitPromise": False,
+                },
+                timeout=5.0,
+            )
+        finally:
+            await conn.close()
+        remote = res.get("result") if isinstance(res, dict) else None
+        val = remote.get("value") if isinstance(remote, dict) else None
+        if not isinstance(val, dict) or res.get("exceptionDetails"):
+            msg = "scroll returned no readable result"
+            return BrowserReply("ok", msg, False, MappingProxyType({"status": "ok"}), dispatched=True, route="cdp")
+        moved = bool(val.get("moved"))
+        summary = (
+            f"scrolled viewport {direction} ({val.get('before_x')},{val.get('before_y')} -> "
+            f"{val.get('after_x')},{val.get('after_y')})"
+        )
+        return BrowserReply(
+            "ok",
+            summary,
+            False,
+            MappingProxyType({"status": "ok", **val}),
+            dispatched=True,
+            route="cdp",
+            effect="confirmed" if moved else "suspected_noop",
+            evidence=(summary,),
+        )
 
     def _effect(self, reply: BrowserReply, op: str, id: int, label: str) -> BrowserEffect:
         advice = {
@@ -713,10 +1236,47 @@ class BrowserBridge:
     DOM_EVENT_ROLES = frozenset({"radio", "checkbox", "switch"})
 
     async def act(
-        self, nm: WebMenu, operation: str, id: int, text: str | None = None, *, route: str | None = None
+        self,
+        nm: WebMenu,
+        operation: str,
+        id: int,
+        text: str | None = None,
+        *,
+        route: str | None = None,
+        expected_target: WebMenu | Candidate | dict[str, Any] | None = None,
+        expected_snapshot_id: str | None = None,
     ) -> BrowserEffect:
-        c, ref = self._fresh(nm, id)
+        c, ref, refused_target = self._validate_target(
+            nm,
+            operation,
+            id,
+            expected_target=expected_target,
+            expected_snapshot_id=expected_snapshot_id,
+        )
+        if refused_target is not None:
+            return refused_target
         await self._validate_pin(nm.menu.url)
+        if operation == "scroll":
+            parsed = self._parse_scroll(text)
+            label = c.label if c is not None else "viewport"
+            if parsed is None:
+                return BrowserEffect(
+                    "scroll", id, label, "refused", route="cdp", dispatched=False,
+                    error_code="invalid_scroll_direction",
+                    summary=f"unsupported scroll argument {text!r} (expected up|down|left|right or px); nothing was sent",
+                )
+            direction, amount = parsed
+            scroll_fn = getattr(self.operations, "scroll", None)
+            if callable(scroll_fn):
+                out = await scroll_fn(
+                    target_id=self.target_id, tab_id=self.tab_id, ref=ref, direction=direction, amount=amount
+                )
+            else:
+                out = await self._cdp_scroll(direction=direction, amount=amount)
+            self._last_typed = None
+            self.last = None
+            return self._effect(out, "scroll", id, label)
+        assert c is not None and ref is not None
         base = {"target_id": self.target_id, "tab_id": self.tab_id, "ref": ref}
         if operation == "click":
             # 2026-09-25: in this background posture the trusted route toggled no radio or checkbox,
@@ -730,6 +1290,7 @@ class BrowserBridge:
             out = await self.operations.click(**base, input_route=input_route, **self._filmed_point(at))
             eff = self._after_approach(self._incomplete_click(self._effect(out, operation, id, c.label), out), moved)
             eff = await self._after_delivery(eff, at, nm.menu.url)
+            self._last_typed = None
             self.last = None
             return dataclasses.replace(eff, route=out.route or input_route)
         elif operation in ("type", "append"):
@@ -744,6 +1305,7 @@ class BrowserBridge:
                 # leaves, which was the start of the field (BH7/BH8), so this route cannot append
                 # onto held text. Rebuilding the value from the observation is not safe either: the
                 # observation trims it. Nothing is sent; the caller can type the whole value.
+                self._last_typed = None
                 self.last = None
                 return BrowserEffect(
                     operation, id, c.label, "refused", route="cdp", dispatched=False,
@@ -763,6 +1325,7 @@ class BrowserBridge:
                     why=f"replacing the text {c.label!r} holds selects its tab for ~100 ms",
                 )
                 if refusal is not None:
+                    self._last_typed = None
                     self.last = None
                     return BrowserEffect(
                         operation,
@@ -781,18 +1344,36 @@ class BrowserBridge:
             out = await self.operations.type_text(**base, text=text or "", replace=needs_replace,
                                                   **self._filmed_point(at))
         else:
-            hint = (
-                "; content beyond this observation cannot be scrolled into view here, so an answer from "
-                "it covers only what the observation shows"
-                if operation == "scroll"
-                else ""
-            )
-            raise RuntimeError(
-                f"browser mode has no {operation!r} operation (click, type, append, navigate){hint}"
+            self._last_typed = None
+            self.last = None
+            return BrowserEffect(
+                operation,
+                id,
+                c.label,
+                "refused",
+                route="cdp",
+                dispatched=False,
+                error_code="unsupported_operation",
+                summary=(
+                    f"browser mode has no {operation!r} operation "
+                    "(supported: click, type, append, scroll, navigate); nothing was sent"
+                ),
             )
         self.last = None
         eff = self._after_approach(self._effect(out, operation, id, c.label), moved)
-        return await self._after_delivery(eff, at, nm.menu.url)
+        eff = await self._after_delivery(eff, at, nm.menu.url)
+        if operation in ("type", "append") and eff.effect != "refused":
+            self._last_typed = (nm, id, text or "", operation)
+        else:
+            self._last_typed = None
+        return eff
+
+    async def scroll(
+        self, nm: WebMenu, direction: str = "down", *, amount: int = 600, id: int | None = None
+    ) -> BrowserEffect:
+        """Convenience wrapper to scroll a browser element or the viewport."""
+        target_id = -1 if id is None else id
+        return await self.act(nm, "scroll", target_id, f"{direction} {abs(amount)}")
 
     def _filmed_point(self, at: tuple[float, float] | None) -> dict[str, Any]:
         """The driver's ``filmed_point`` for a pointer verified at screen point ``at``: the same point in
@@ -1057,20 +1638,26 @@ class BrowserBridge:
                                      error_code=refusal.code, summary=refusal.reason[:300])
         await self._validate_pin(self.last.menu.url if self.last else None)
         out = await self.operations.navigate(target_id=self.target_id, tab_id=self.tab_id, url=url)
+        self._last_typed = None
         self.last = None
         return self._effect(out, "navigate", -1, url)
 
     async def key(self, nm: WebMenu, key: str, modifiers: list[str] | None = None) -> BrowserEffect:
         return BrowserEffect(
-            "key", -1, key, "refused", summary="browser mode has no key route; use a control"
+            "key", -1, key, "refused", dispatched=False, error_code="unsupported_operation",
+            summary="browser mode has no key route; use a control",
         )
 
     async def hotkey(self, nm: WebMenu, keys: list[str]) -> BrowserEffect:
-        return BrowserEffect("hotkey", -1, "+".join(keys), "refused", summary="browser mode has no key route")
+        return BrowserEffect(
+            "hotkey", -1, "+".join(keys), "refused", dispatched=False, error_code="unsupported_operation",
+            summary="browser mode has no key route",
+        )
 
     async def menu(self, nm: WebMenu, path: list[str]) -> BrowserEffect:
         return BrowserEffect(
-            "menu", -1, " > ".join(path), "refused", summary="browser mode has no menu route"
+            "menu", -1, " > ".join(path), "refused", dispatched=False, error_code="unsupported_operation",
+            summary="browser mode has no menu route",
         )
 
 
@@ -1143,7 +1730,7 @@ async def bind_footwork_chrome(
                 else:
                     raise RuntimeError('browser window recovery is unavailable on this platform')
                 helper = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,  # noqa: ASYNC220 - retain ownership before yielding
-                                          start_new_session=True)
+                                          start_new_session=True, env=_chrome_env())
             # An invocation-owned singleton helper temporarily satisfies the
             # same root predicate. Complete/reap it before rediscovering roots;
             # never exclude an arbitrary matching PID from that predicate.

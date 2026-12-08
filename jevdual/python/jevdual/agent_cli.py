@@ -386,10 +386,12 @@ def _surface_args(surface: str, args: list[str]) -> list[str]:
         if (
             "--app" not in args
             and not any(a.startswith("--app=") for a in args)
+            and "--pid" not in args
+            and not any(a.startswith("--pid=") for a in args)
             and not any(a in ("--help", "-h") for a in args)
         ):
             raise RoutingError(
-                "desktop start requires --app to select the intended app",
+                "desktop start requires --app (or --pid) to select the intended app",
                 code="desktop_app_required",
                 hint="footwork apps",
             )
@@ -491,7 +493,7 @@ def _schema(args: list[str]) -> dict:
                 "output": "captured non-JSON stdout; empty when decoded into data",
                 "diagnostics": "captured stderr",
                 "data": "decoded JSON output when available",
-                "error": "null on success or {code, hint?} on router/argument refusal",
+                "error": "null on success or {code, message, hint?} on any non-zero exit",
             },
         }
     cdp_schema = len(args) >= 2 and args[:2] == ["browser", "cdp"]
@@ -558,6 +560,27 @@ def _schema(args: list[str]) -> dict:
     options = _arguments(parser)
     if is_doctor:
         options = [*_arguments(_detail_parser("footwork doctor")), *options]
+    if not cdp_schema and not lightpanda_schema and selected:
+        existing_names = {opt["name"] for opt in options}
+        if selected[-1] == "do" and "snapshot_id" not in existing_names:
+            options.append(
+                {
+                    "name": "snapshot_id",
+                    "flags": ["--snapshot-id"],
+                    "required": False,
+                    "help": "require this snapshot_id from the latest look; refuse with stale_ref before dispatch if mismatched",
+                }
+            )
+        elif selected[-1] == "done" and "no_judge" not in existing_names:
+            options.append(
+                {
+                    "name": "no_judge",
+                    "flags": ["--no-judge"],
+                    "required": False,
+                    "default": False,
+                    "help": "close session offline without TYPESAFE_API_KEY; records judge_skipped=true and effect_verification=not_asserted",
+                }
+            )
     children = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
     result: dict[str, Any] = {
         "command": ["browser", *args] if cdp_schema or lightpanda_schema else args,
@@ -699,7 +722,109 @@ def _maybe_inject_json_format(routed: list[str], json_mode: bool) -> list[str]:
     return [routed[0], "--format", "json", *rest]
 
 
-def _dispatch(args: list[str], legacy: Callable[[list[str]], int], json_mode: bool) -> int:
+def _extract_cli_extensions(routed: list[str]) -> tuple[list[str], dict[str, Any]]:
+    """Extract Track D router-supported flags without modifying cli.py's parser.
+
+    Only inspects tokens before ``--`` so literal payloads are never altered.
+    """
+    ext: dict[str, Any] = {"snapshot_id": None, "done_no_judge": False, "app_explicit": True}
+    if not routed:
+        return routed, ext
+    cmd = routed[0]
+    rest = routed[1:]
+    if any(tok in ("-h", "--help") for tok in rest):
+        return routed, ext
+    if cmd == "start":
+        has_app = False
+        for tok in rest:
+            if tok == "--":
+                break
+            if tok == "--app" or tok.startswith("--app="):
+                has_app = True
+                break
+        ext["app_explicit"] = has_app
+        return routed, ext
+    if cmd == "do":
+        cleaned: list[str] = [cmd]
+        idx = 0
+        while idx < len(rest):
+            tok = rest[idx]
+            if tok == "--":
+                cleaned.extend(rest[idx:])
+                break
+            if tok == "--snapshot-id":
+                if idx + 1 >= len(rest):
+                    raise RoutingError(
+                        "--snapshot-id requires a snapshot identifier",
+                        code="arguments_invalid",
+                        hint="footwork --json schema do",
+                    )
+                ext["snapshot_id"] = rest[idx + 1]
+                idx += 2
+                continue
+            if tok.startswith("--snapshot-id="):
+                val = tok.split("=", 1)[1]
+                if not val:
+                    raise RoutingError(
+                        "--snapshot-id requires a non-empty snapshot identifier",
+                        code="arguments_invalid",
+                        hint="footwork --json schema do",
+                    )
+                ext["snapshot_id"] = val
+                idx += 1
+                continue
+            cleaned.append(tok)
+            idx += 1
+        return cleaned, ext
+    if cmd == "done":
+        cleaned = [cmd]
+        idx = 0
+        while idx < len(rest):
+            tok = rest[idx]
+            if tok == "--":
+                cleaned.extend(rest[idx:])
+                break
+            if tok == "--no-judge":
+                ext["done_no_judge"] = True
+                idx += 1
+                continue
+            cleaned.append(tok)
+            idx += 1
+        return cleaned, ext
+    return routed, ext
+
+
+def _call_legacy(
+    routed: list[str],
+    legacy: Callable[[list[str]], int],
+    json_mode: bool,
+    result_hook: dict[str, Any] | None,
+) -> int:
+    from . import session as _session
+
+    forwarded = _maybe_inject_json_format(routed, json_mode)
+    forwarded, ext = _extract_cli_extensions(forwarded)
+    t_json = _session._CLI_JSON_MODE.set(json_mode)
+    t_snap = _session._CLI_SNAPSHOT_ID.set(ext["snapshot_id"])
+    t_done = _session._CLI_DONE_NO_JUDGE.set(ext["done_no_judge"])
+    t_app = _session._CLI_APP_EXPLICIT.set(ext["app_explicit"])
+    t_hook = _session._CLI_RESULT_HOOK.set(result_hook)
+    try:
+        return legacy(forwarded)
+    finally:
+        _session._CLI_RESULT_HOOK.reset(t_hook)
+        _session._CLI_APP_EXPLICIT.reset(t_app)
+        _session._CLI_DONE_NO_JUDGE.reset(t_done)
+        _session._CLI_SNAPSHOT_ID.reset(t_snap)
+        _session._CLI_JSON_MODE.reset(t_json)
+
+
+def _dispatch(
+    args: list[str],
+    legacy: Callable[[list[str]], int],
+    json_mode: bool,
+    result_hook: dict[str, Any] | None = None,
+) -> int:
     if not args or args in (["--help"], ["-h"]):
         _help()
         return 0
@@ -736,7 +861,7 @@ def _dispatch(args: list[str], legacy: Callable[[list[str]], int], json_mode: bo
         return cdp(rest[1:])
     if command in ("browser", "desktop"):
         routed = _surface_args(command, rest)
-        return legacy(_maybe_inject_json_format(routed, json_mode)) if routed else 0
+        return _call_legacy(routed, legacy, json_mode, result_hook) if routed else 0
     from .tool_catalog import catalog as auxiliary
     from .tool_catalog import run_tool
 
@@ -750,7 +875,7 @@ def _dispatch(args: list[str], legacy: Callable[[list[str]], int], json_mode: bo
         return run_tool(rest[0], rest[1:])
     if command in {f["name"] for f in auxiliary()}:
         return run_tool(command, rest)
-    return legacy(_maybe_inject_json_format(args, json_mode))
+    return _call_legacy(args, legacy, json_mode, result_hook)
 
 
 def _redact_arguments(text: str, args: list[str]) -> str:
@@ -790,10 +915,43 @@ def _known_cmd_hint(args: list[str]) -> str:
 
 
 _UNKNOWN_SUBCMD_RE = re.compile(r": error: argument (?:cmd|command|llm_cmd|\{[^}]*\}): invalid choice:", re.DOTALL)
-_STOPPED_LINE_RE = re.compile(r"^stopped:\s+([A-Za-z0-9_-]+):")
-_NOT_STARTING_CODE_RE = re.compile(r"^not starting:\s+([a-z][a-z0-9_]+):")
+_STOPPED_LINE_RE = re.compile(r"^stopped:\s+([A-Za-z0-9_-]+):\s*(.*)$")
+_NOT_STARTING_CODE_RE = re.compile(r"^not starting:\s+([a-z][a-z0-9_]+):\s*(.*)$")
+_PREFIXED_CODE_RE = re.compile(
+    r"^(?:not inspected|not admitted|not applied|not glided|not dragged|point refused|park refused|not completed):\s+"
+    r"([a-z][a-z0-9_:-]{1,63}):\s*(.*)$"
+)
+_LEADING_CODE_RE = re.compile(r"^([a-z][a-z0-9]*_[a-z0-9_]{1,60}):\s+(.+)$")
 _STRUCTURED_CODE_RE = re.compile(r"^[a-z][a-z0-9_:-]{1,63}$")
 _CONFIG_MISSING_RE = re.compile(r"(?:is not set|names no secret)")
+_API_KEY_MISSING_RE = re.compile(r"(?:TYPESAFE_API_KEY|MODEL_API_KEY)\s+missing")
+_DEFAULT_EXIT_CODES: dict[int, str] = {
+    1: "command_failed",
+    2: "arguments_invalid",
+    3: "authorization_required",
+    4: "action_refused",
+    5: "verification_refused",
+    6: "check_failed",
+    7: "command_stopped",
+    8: "desktop_custody_retained",
+}
+
+
+def _last_message(stderr: str, stdout: str, caught: BaseException | None, data: Any) -> str:
+    if isinstance(data, dict):
+        for key in ("reason", "message"):
+            val = data.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()[:300]
+    for stream in (stderr, stdout):
+        lines = [line.strip() for line in stream.splitlines() if line.strip()]
+        if lines:
+            return lines[-1][:300]
+    if caught is not None:
+        text = str(caught).strip()
+        if text:
+            return text[:300]
+    return ""
 
 
 def _classify_error(
@@ -801,35 +959,72 @@ def _classify_error(
     stderr: str,
     caught: BaseException | None,
     args: list[str],
+    *,
+    stdout: str = "",
+    data: Any = None,
 ) -> dict[str, str] | None:
     if code == 0:
         return None
+    message = _last_message(stderr, stdout, caught, data) or f"command exited with status {code}"
+
+    def make(err_code: str, msg: str | None = None, hint: str | None = None) -> dict[str, str]:
+        out: dict[str, str] = {"code": err_code, "message": (msg or message)[:300]}
+        if hint:
+            out["hint"] = hint
+        return out
+
     if isinstance(caught, RoutingError):
-        err: dict[str, str] = {"code": caught.code}
-        if caught.hint:
-            err["hint"] = caught.hint
-        return err
+        return make(caught.code, str(caught), caught.hint)
     if isinstance(caught, SystemExit):
         if caught.code is not None and not isinstance(caught.code, int):
             msg = str(caught.code)
             if _CONFIG_MISSING_RE.search(msg):
-                return {"code": "configuration_missing", "hint": "export the required environment variable or check `footwork doctor`"}
+                return make(
+                    "configuration_missing",
+                    msg,
+                    "export the required environment variable or check `footwork doctor`",
+                )
             cmd = args[1] if len(args) >= 2 and args[0] in ("browser", "desktop") else (args[0] if args else "")
             hint = "footwork --json schema do" if cmd in ("do", "grant") else _known_cmd_hint(args)
-            return {"code": "arguments_invalid", "hint": hint}
+            return make("arguments_invalid", msg, hint)
         if code == 2 and ": error:" in stderr:
             if _UNKNOWN_SUBCMD_RE.search(stderr):
-                return {"code": "unknown_command", "hint": "footwork tools"}
-            return {"code": "arguments_invalid", "hint": _known_cmd_hint(args)}
+                return make("unknown_command", message, "footwork tools")
+            return make("arguments_invalid", message, _known_cmd_hint(args))
     if isinstance(caught, (OSError, ValueError, ImportError)):
-        return {"code": "routing_refused", "hint": _known_cmd_hint(args)}
+        return make("routing_refused", str(caught), _known_cmd_hint(args))
+
+    if isinstance(data, dict):
+        code_val = data.get("code") if isinstance(data.get("code"), str) else data.get("error")
+        if isinstance(code_val, str) and _STRUCTURED_CODE_RE.fullmatch(code_val):
+            hint_val = (
+                data.get("hint")
+                if isinstance(data.get("hint"), str) and data.get("hint")
+                else _known_cmd_hint(args)
+            )
+            return make(code_val, message, hint_val)
+
+    combined = "\n".join(part for part in (stderr, stdout) if part)
+    combined_low = combined.casefold()
+
     if code == 7:
         for line in reversed(stderr.splitlines()):
             match = _STOPPED_LINE_RE.match(line.strip())
             if match:
                 reason = match.group(1)
+                detail = match.group(2).strip() or message
+                if reason == "CoordinationError":
+                    reason = "coordination_refused"
+                elif reason == "LookupError":
+                    detail_low = detail.casefold()
+                    if "not running" in detail_low:
+                        reason = "app_not_running"
+                    elif "no on-screen window" in detail_low:
+                        reason = "no_windows_for_pid" if "--pid" in args else "no_on_screen_window"
                 if reason == "session_not_found":
                     hint = "start a session first with `footwork start TASK ... --session DIR`"
+                elif reason == "coordination_refused":
+                    hint = "inspect `footwork control status` and yield stale tokens with `footwork control yield <token>`"
                 elif reason == "window_native_wayland":
                     hint = "relaunch the app with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb"
                 elif reason == "browser_window_native_wayland":
@@ -839,23 +1034,90 @@ def _classify_error(
                     )
                 else:
                     hint = _known_cmd_hint(args)
-                return {"code": reason, "hint": hint}
+                return make(reason, detail, hint)
+
+    if _API_KEY_MISSING_RE.search(combined):
+        return make("missing_api_key", message, "export TYPESAFE_API_KEY (or pass --no-judge where supported)")
+
     if code == 2:
         for line in reversed(stderr.splitlines()):
-            match = _NOT_STARTING_CODE_RE.match(line.strip())
+            stripped = line.strip()
+            match = _NOT_STARTING_CODE_RE.match(stripped)
             if match:
                 reason = match.group(1)
+                detail = match.group(2).strip() or stripped
                 if reason == "window_native_wayland":
-                    return {"code": reason, "hint": "relaunch the app with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb"}
+                    return make(reason, detail, "relaunch the app with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb")
                 if reason == "browser_window_native_wayland":
-                    return {
-                        "code": reason,
-                        "hint": (
-                            "stop any running Footwork Chrome, ensure an X11/XWayland socket is reachable, "
-                            "and re-run with FOOTWORK_CHROME_OZONE=x11"
-                        ),
-                    }
-    return None
+                    return make(
+                        reason,
+                        detail,
+                        "stop any running Footwork Chrome, ensure an X11/XWayland socket is reachable, "
+                        "and re-run with FOOTWORK_CHROME_OZONE=x11",
+                    )
+                return make(reason, detail, _known_cmd_hint(args))
+            pref = _PREFIXED_CODE_RE.match(stripped)
+            if pref:
+                return make(pref.group(1), pref.group(2).strip() or stripped, _known_cmd_hint(args))
+        if "not running" in combined_low:
+            return make("app_not_running", message, "launch the target app or inspect `footwork apps`")
+        if "has no on-screen window" in combined_low:
+            err_code = "no_windows_for_pid" if "--pid" in args else "no_on_screen_window"
+            return make(err_code, message, "inspect `footwork apps` or `footwork windows --pid <PID>`")
+
+    if code == 3:
+        if "judgment_unavailable" in combined_low:
+            return make(
+                "judgment_unavailable",
+                message,
+                "export TYPESAFE_API_KEY or pass --no-judge for keyword/replacement-only checks",
+            )
+        return make("authorization_required", message, "issue an exact grant with `footwork grant ...` or pass `--authorize`")
+
+    for line in reversed(stderr.splitlines()):
+        stripped = line.strip()
+        pref = _PREFIXED_CODE_RE.match(stripped)
+        if pref:
+            return make(pref.group(1), pref.group(2).strip() or stripped, _known_cmd_hint(args))
+        lead = _LEADING_CODE_RE.match(stripped)
+        if lead and lead.group(1) not in ("usage", "error", "warning", "note", "footwork"):
+            return make(lead.group(1), lead.group(2).strip() or stripped, _known_cmd_hint(args))
+
+    if "stale_ref" in combined_low:
+        return make("stale_ref", message, "run `footwork look` to obtain the current snapshot_id")
+    if "navigate_unsupported_on_native" in combined_low:
+        return make("navigate_unsupported_on_native", message, "use `footwork start --browser --url <URL>` for browser navigation")
+    if "target_ambiguous" in combined_low or ("matches " in combined_low and " elements:" in combined_low):
+        return make("target_ambiguous", message, "pass a numeric element id or disambiguated role:label selector")
+    if "target_changed" in combined_low or "when you looked" in combined_low:
+        return make("target_changed", message, "run `footwork look` and choose from the fresh observation")
+    if "requires_foreground" in combined_low:
+        return make("requires_foreground", message, "start with `--mode foreground_permitted` or `--mode exclusive_desktop`")
+    if "background_unavailable" in combined_low or "background delivery is not available" in combined_low:
+        return make("background_unavailable", message, "use foreground delivery under `--mode foreground_permitted`")
+    if "select_menu_would_raise_window" in combined_low or "not opened:" in combined_low:
+        return make("select_menu_would_raise_window", message, "use `--click-delivery foreground` under `--mode foreground_permitted`")
+    if "unsupported_operation" in combined_low:
+        return make("unsupported_operation", message, _known_cmd_hint(args))
+    if "no_windows_for_pid" in combined_low:
+        return make("no_windows_for_pid", message, "inspect `footwork apps` for a windowed process")
+    if "coordination_refused" in combined_low:
+        return make(
+            "coordination_refused",
+            message,
+            "inspect `footwork control status` and release stale tokens with `footwork control yield <token>`",
+        )
+    if code == 4 and ("is not on the current observation" in combined_low or "no element labelled" in combined_low):
+        return make("selector_not_found", message, "run `footwork look` to inspect current elements")
+    if code == 5 and "unresolved custody" in combined_low:
+        return make("unresolved_custody", message, "inspect `footwork status` before closing the session")
+    if code == 6 and "timed out" in combined_low:
+        return make("observation_timeout", message, "increase `--timeout` or run `footwork look` to inspect current UI")
+    if code == 6 and "post-action observation unavailable" in combined_low:
+        return make("post_action_observation_unavailable", message, "inspect `footwork status` before retrying")
+
+    default_code = _DEFAULT_EXIT_CODES.get(code, f"command_failed_{code}")
+    return make(default_code, message, _known_cmd_hint(args))
 
 
 def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
@@ -866,6 +1128,7 @@ def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
     json_mode = json_mode or bool(args and args[0] == "invoke")
     output, diagnostics = io.StringIO(), io.StringIO()
     caught: BaseException | None = None
+    result_hook: dict[str, Any] | None = {} if json_mode else None
     with contextlib.ExitStack() as stack:
         if json_mode:
             stack.enter_context(contextlib.redirect_stdout(output))
@@ -873,7 +1136,7 @@ def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
         try:
             if args and args[0] == "invoke":
                 args = _invocation(args[1:])
-            code = _dispatch(args, legacy, json_mode)
+            code = _dispatch(args, legacy, json_mode, result_hook)
             code = int(code or 0)
         except SystemExit as exc:
             caught = exc
@@ -894,14 +1157,20 @@ def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
             data = None
         else:
             stdout = ""
-        error_obj = _classify_error(code, stderr, caught, args)
-        if error_obj is None and code != 0 and isinstance(data, dict):
-            code_val = data.get("code") if isinstance(data.get("code"), str) else data.get("error")
-            if isinstance(code_val, str) and _STRUCTURED_CODE_RE.fullmatch(code_val):
-                hint_val = data.get("hint") if isinstance(data.get("hint"), str) and data.get("hint") else _known_cmd_hint(args)
-                error_obj = {"code": _redact_arguments(code_val, args), "hint": hint_val}
-        if error_obj is not None and "hint" in error_obj:
-            error_obj = {**error_obj, "hint": _redact_arguments(error_obj["hint"], args)}
+        if data is None and result_hook and "data" in result_hook:
+            data = json.loads(_redact_arguments(json.dumps(result_hook["data"], ensure_ascii=False), args))
+        error_obj: dict[str, str] | None = None
+        if code != 0 and result_hook and isinstance(result_hook.get("error"), dict):
+            raw_err = result_hook["error"]
+            err_code = str(raw_err.get("code") or _DEFAULT_EXIT_CODES.get(code, "command_failed"))
+            err_msg = str(raw_err.get("message") or _last_message(stderr, stdout, caught, data) or f"command exited with status {code}")
+            error_obj = {"code": err_code, "message": err_msg[:300]}
+            if raw_err.get("hint"):
+                error_obj["hint"] = str(raw_err["hint"])
+        if error_obj is None:
+            error_obj = _classify_error(code, stderr, caught, args, stdout=stdout, data=data)
+        if error_obj is not None:
+            error_obj = {k: _redact_arguments(str(v), args) for k, v in error_obj.items()}
         _emit(
             {
                 "schema_version": "1",

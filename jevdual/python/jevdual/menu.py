@@ -259,6 +259,8 @@ _CLICK_ROLES = frozenset(
     }
 )
 _TEXT_ROLES = frozenset({"textbox", "searchbox", "combobox"})
+NON_ACTIONABLE_STATIC_ROLES = frozenset({"statictext", "static text"})
+_INTERACTIVE_HTML_TAGS = frozenset({"A", "BUTTON", "INPUT", "SELECT", "TEXTAREA", "OPTION", "SUMMARY"})
 _HEADING_TAGS = frozenset({"H1", "H2", "H3", "H4", "H5", "H6"})
 _SKIP_TEXT_TAGS = frozenset({"SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "HEAD"})
 _LABEL_CAP = 80
@@ -655,6 +657,50 @@ def build_menu(state: BrowserStateSummary, budget: MenuBudget | None = None) -> 
         tabs=tabs,
         estimated_tokens=tokens,
     )
+
+
+def is_non_actionable_statictext(candidate: Candidate) -> bool:
+    """True when ``candidate`` is a display-only statictext control (e.g. AccessKit label)
+    rather than a selectable option or interactive control."""
+    return (
+        candidate.role.casefold() in NON_ACTIONABLE_STATIC_ROLES
+        and candidate.selected is None
+        and candidate.checked is None
+        and candidate.pressed is None
+        and candidate.expanded is None
+        and "type" not in candidate.operations
+        and "select" not in candidate.operations
+    )
+
+
+def filter_actionable_candidates(
+    candidates: tuple[Candidate, ...] | list[Candidate],
+    *,
+    operation: str | None = None,
+) -> list[Candidate]:
+    """Exclude non-actionable statictext collisions, and optionally scope to ``operation``."""
+    pool = [c for c in candidates if not is_non_actionable_statictext(c)]
+    if operation is not None:
+        by_op = [c for c in pool if operation in c.operations]
+        if by_op:
+            return by_op
+    return pool
+
+
+def read_candidate_text(candidate: Candidate, *, part: str = "auto") -> tuple[str | None, str]:
+    """Read ``candidate``'s text for ``read --part auto|value|label``.
+
+    For text fields (textbox/searchbox/combobox), ``part='auto'`` reads the field's value
+    only and never silently falls back to the field's label when the value is empty.
+    """
+    if part == "auto":
+        if candidate.role in _TEXT_ROLES:
+            return (candidate.value if candidate.value else None), "value"
+        chosen = "value" if candidate.value else "label"
+    else:
+        chosen = part
+    text = candidate.value if chosen == "value" else candidate.label
+    return (text if text else None), chosen
 
 
 def group_candidates(candidates: tuple[Candidate, ...], size: int = 40) -> tuple[tuple[Candidate, ...], ...]:

@@ -163,8 +163,10 @@ def add_parser(sub: Any) -> None:
                     help="must be exclusive_desktop: the command moves the real pointer and holds its button")
     dp.add_argument("--owner", help="who the desktop is claimed for in the coordination registry "
                     "(default: this process)")
-    dp.add_argument("--app", metavar="NAME", help="required: the application both points are in. It is "
-                    "claimed with the desktop, and the drag is refused unless a hit test at each end finds it")
+    dp.add_argument("--session", metavar="DIR",
+                    help="reuse an active session's coordination owner and reservation token instead of self-blocking")
+    dp.add_argument("--app", metavar="NAME", help="required (unless inferred from --session): the application both "
+                    "points are in. It is claimed with the desktop, and the drag is refused unless a hit test at each end finds it")
     dp.add_argument("--duration", type=float, metavar="SECONDS",
                     help="how long the drag's motion takes, press hold and settle apart (default: the "
                     f"planner's, about 0.6 s for a short drag); not shorter than that, at most {MAX_DURATION_S:g}")
@@ -203,6 +205,47 @@ def _button_up(poster: Any, since_ns: int | None) -> tuple[bool, float | None]:
         if waited >= BUTTON_UP_WAIT_S:
             return False, None
         time.sleep(0.002)
+
+
+def resolve_session_custody(
+    args: Any, *, default_owner: str
+) -> tuple[str | None, str, str, str | None, tuple[str, str] | None]:
+    """Resolve optional ``--session DIR`` custody reuse for standalone pointer commands.
+
+    Returns ``(session_app, owner, reservation_token, resolved_session_dir, error)``.
+    """
+    raw_session = getattr(args, "session", None)
+    if not raw_session:
+        return None, getattr(args, "owner", None) or default_owner, "", None, None
+    from jevdual.native import NativeBridgeError
+    from jevdual.session import SessionState, session_dir
+
+    directory = session_dir(raw_session).resolve()
+    try:
+        state = SessionState.load(directory)
+    except (NativeBridgeError, OSError, ValueError) as exc:
+        return None, "", "", str(directory), ("session_not_found", str(exc))
+    if state.path.resolve() != directory:
+        return (
+            None,
+            "",
+            "",
+            str(directory),
+            ("session_path_mismatch", f"session directory binding changed for {directory}"),
+        )
+    session_owner = str(directory)
+    explicit_owner = getattr(args, "owner", None)
+    reservation = state.coordination_token or ""
+    if explicit_owner and explicit_owner != session_owner and reservation:
+        return (
+            None,
+            "",
+            "",
+            session_owner,
+            ("owner_session_mismatch", "--owner does not match the --session reservation owner"),
+        )
+    session_app = (state.app or "").removesuffix(" (footwork)").strip() or None
+    return session_app, explicit_owner or session_owner, reservation, session_owner, None
 
 
 def _say(report: dict[str, Any], code: int, note: str = "") -> int:
@@ -418,8 +461,15 @@ async def cmd_drag_points(args: Any) -> int:
     if warnings:
         report["plan_warnings"] = warnings
 
+    session_app, owner, reservation, resolved_session, custody_error = resolve_session_custody(
+        args, default_owner=f"drag-points:{os.getpid()}"
+    )
+    if resolved_session is not None:
+        report["session"] = resolved_session
+    if custody_error is not None:
+        return refused(*custody_error)
     # one name for both uses: the hit test strips surrounding space, and so must the registry's key
-    app = (getattr(args, "app", None) or "").strip()
+    app = (getattr(args, "app", None) or session_app or "").strip()
     if not app:
         return refused("app_required", "name the application both points are in with --app; the command "
                        "presses only where a hit test finds it")
@@ -428,7 +478,8 @@ async def cmd_drag_points(args: Any) -> int:
         return refused(*found_elsewhere)
     resources = app_claim_resources(app)
     report.update(app=app, requested=sorted(resources), claimed=[])
-    owner = getattr(args, "owner", None) or f"drag-points:{os.getpid()}"
+    if reservation:
+        report["reservation"] = reservation
     registry = Coordinator()
     # the signals are taken before the desktop is, and given back after it: a process ended by one while
     # it held the claim would leave the registry holding the desktop for a button that was never pressed
@@ -450,11 +501,17 @@ async def cmd_drag_points(args: Any) -> int:
     try:
         try:
             # does not wait: a caller mid-film wants the refusal, not a drag that begins half a minute late
-            claim = registry.claim(owner, resources, timeout=0.0)
+            claim = registry.claim(owner, resources, reservation=reservation, timeout=0.0)
             await claim.__aenter__()
             report["claimed"] = sorted(resources)
         except CoordinationError as exc:
             claim = None
+            if reservation and "reservation unavailable" in str(exc):
+                return refused(
+                    "reservation_unavailable",
+                    f"session reservation {reservation} is unavailable ({exc})",
+                    hint="inspect `footwork control status` or start a fresh reserved session",
+                )
             held = registry.status()
             others = [row["resources"] for row in held["requests"] if row["state"] != "waiting"]
             others += [row["resources"] for row in held["reservations"] if row["state"] == "active"]

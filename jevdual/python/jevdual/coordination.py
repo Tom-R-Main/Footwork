@@ -64,6 +64,21 @@ def conflicts(left: list[str], right: list[str]) -> bool:
     return any(a == b or a.startswith(b + "/") or b.startswith(a + "/") for a in left for b in right)
 
 
+def pid_alive(pid: int | None) -> bool:
+    """Return whether ``pid`` currently names a live OS process (fail-closed False when unknown)."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 class Coordinator:
     def __init__(self, path: Path | None = None):
         # Production entrypoints always use this one location, regardless of --authority.
@@ -78,7 +93,10 @@ class Coordinator:
                 state TEXT NOT NULL, reservation TEXT NOT NULL, pid INTEGER NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS reservations (
                 token TEXT PRIMARY KEY, owner TEXT NOT NULL, desktop TEXT NOT NULL,
-                resources TEXT NOT NULL, state TEXT NOT NULL)""")
+                resources TEXT NOT NULL, state TEXT NOT NULL, owner_pid INTEGER)""")
+            cols = {row["name"] for row in db.execute("PRAGMA table_info(reservations)")}
+            if "owner_pid" not in cols:
+                db.execute("ALTER TABLE reservations ADD COLUMN owner_pid INTEGER")
 
     @contextlib.contextmanager
     def db(self):
@@ -125,9 +143,16 @@ class Coordinator:
     def status(self) -> dict:
         with self.db() as db:
             self._prune(db)
-            return {name: [dict(row) | {"resources": json.loads(row["resources"])}
-                           for row in db.execute(f"SELECT * FROM {name}")]
-                    for name in ("requests", "reservations")}
+            requests = [
+                dict(row) | {"resources": json.loads(row["resources"])}
+                for row in db.execute("SELECT * FROM requests")
+            ]
+            reservations = []
+            for row in db.execute("SELECT * FROM reservations"):
+                item = dict(row) | {"resources": json.loads(row["resources"])}
+                item["owner_alive"] = pid_alive(item.get("owner_pid"))
+                reservations.append(item)
+            return {"requests": requests, "reservations": reservations}
 
     def recover(self, token: str) -> None:
         with self.db() as db:
@@ -145,14 +170,17 @@ class Coordinator:
                 raise CoordinationError("unknown ownership token")
             db.execute("UPDATE requests SET state='revoked' WHERE reservation=? AND state != 'orphaned'", (token,))
 
-    def reserve(self, claim: Claim, resources: list[str]) -> str:
+    def reserve(self, claim: Claim, resources: list[str], *, owner_pid: int | None = None) -> str:
         with self.db() as db:
             claim._check(db)
             if not set(resources).issubset(claim.resources):
                 raise CoordinationError("reservation requires ownership of every requested resource")
             token = uuid.uuid4().hex
-            db.execute("INSERT INTO reservations VALUES (?,?,?,?,?)",
-                       (token, claim.owner, claim.desktop, json.dumps(resources), "active"))
+            pid = os.getpid() if owner_pid is None else int(owner_pid)
+            db.execute(
+                "INSERT INTO reservations (token, owner, desktop, resources, state, owner_pid) VALUES (?,?,?,?,?,?)",
+                (token, claim.owner, claim.desktop, json.dumps(resources), "active", pid),
+            )
             return token
 
     def claim(self, owner: str, resources: list[str], *, reservation: str = "", timeout: float = 30):
@@ -214,11 +242,13 @@ class Claim:
                                 or saved["desktop"] != self.desktop):
                             raise CoordinationError("reservation unavailable; explicit handoff required")
                     blocked = False
+                    blocking_reservations: list[dict[str, Any]] = []
                     for row in db.execute("SELECT * FROM reservations WHERE state='active'"):
                         if row["token"] == self.reservation:
                             continue
                         if self.registry.overlap(self.desktop, self.resources, row):
                             blocked = True
+                            blocking_reservations.append(dict(row))
                     for row in db.execute("SELECT * FROM requests WHERE token != ?", (self.token,)):
                         # Active revoked commands retain ownership through cleanup.
                         # A waiter blocked by our reservation cannot go first:
@@ -238,6 +268,30 @@ class Claim:
                         db.execute("UPDATE requests SET state='active' WHERE token=?", (self.token,))
                         return self
                 if asyncio.get_running_loop().time() >= deadline:
+                    stale = next(
+                        (r for r in blocking_reservations if not pid_alive(r.get("owner_pid"))),
+                        None,
+                    )
+                    if stale is not None:
+                        pid_desc = (
+                            f"owner_pid={stale['owner_pid']} is no longer running"
+                            if stale.get("owner_pid") is not None
+                            else "owner_pid unknown"
+                        )
+                        raise CoordinationError(
+                            f"resources busy; held by active reservation {stale['token']} "
+                            f"(owner={stale['owner']!r}, {pid_desc}); "
+                            f"inspect `footwork control status` and release if stale with "
+                            f"`footwork control yield {stale['token']}`"
+                        )
+                    if blocking_reservations:
+                        held = blocking_reservations[0]
+                        raise CoordinationError(
+                            f"resources busy; held by active reservation {held['token']} "
+                            f"(owner={held['owner']!r}, owner_pid={held.get('owner_pid')}); "
+                            f"inspect `footwork control status` for owners and waiters or release with "
+                            f"`footwork control yield {held['token']}`"
+                        )
                     raise CoordinationError("resources busy; inspect footwork control status for owners and waiters")
                 await asyncio.sleep(0.025)
         except BaseException:

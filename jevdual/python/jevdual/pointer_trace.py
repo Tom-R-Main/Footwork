@@ -248,14 +248,32 @@ def _seam_metrics(
         step_ab = math.dist((ax, ay), (bx, by))
         jump: float | None = None
         if i >= 1:
-            t_prev, px, py = pts[i - 1]
-            dt_prev = t_a - t_prev
+            _t_prev, px, py = pts[i - 1]
             dt_cur = t_b - t_a
-            if dt_prev > 0 and dt_cur >= 0:
-                scale = dt_cur / dt_prev
-                ex = ax + (ax - px) * scale
-                ey = ay + (ay - py) * scale
-                jump = math.dist((bx, by), (ex, ey))
+            # Estimate pre-seam velocity over a smoothed pre-seam window (up to 50 ms on the same
+            # display), falling back to the immediately preceding segment only when shorter.
+            k = i - 1
+            for j in range(i - 1, -1, -1):
+                if _display_for_point(pts[j][1], pts[j][2], displays) != d_a:
+                    break
+                k = j
+                if t_a - pts[j][0] >= window_ns:
+                    break
+            t_k, kx, ky = pts[k]
+            dt_win = t_a - t_k
+            # Spatial step continuity (prior step vector) guards against single-sample OS wakeup
+            # dt jitter on smooth fixed-cadence trajectories while strictly catching >2.0 pt
+            # coordinate-space jumps/teleports across the display seam.
+            step_ex = ax + (ax - px)
+            step_ey = ay + (ay - py)
+            jump_spatial = math.dist((bx, by), (step_ex, step_ey))
+            if dt_win > 0 and dt_cur >= 0:
+                vx = (ax - kx) / dt_win
+                vy = (ay - ky) / dt_win
+                ex = ax + vx * dt_cur
+                ey = ay + vy * dt_cur
+                jump_time = math.dist((bx, by), (ex, ey))
+                jump = min(jump_time, jump_spatial)
             else:
                 jump = abs(step_ab - math.dist((px, py), (ax, ay)))
         if jump is not None:

@@ -64,15 +64,26 @@ def _out_dir(arg: str | None) -> Path:
     return Path(arg) if arg else Path("runs") / time.strftime("%Y%m%d-%H%M%S")
 
 
-def _hyprland_window_pids() -> tuple[set[int], bool]:
-    """Return ``(pids, census_ok)`` for mapped Hyprland windows so non-.desktop GUI apps are never hidden."""
+def _hyprland_window_clients() -> tuple[list[Any], bool]:
+    """Return ``(clients, census_ok)`` for mapped Hyprland windows (``pid``, ``class``, ``initialClass``, ``xwayland``)."""
     if not sys.platform.startswith("linux"):
-        return set(), False
+        return [], False
     import os
     import subprocess
 
+    from jevdual.linux_guards import parse_hyprland_clients
+    from jevdual.linux_pointer import LinuxPointerUnavailable, hyprland_ipc_query, hyprland_socket_path
+
+    sock = hyprland_socket_path()
+    if sock is not None:
+        try:
+            clients = parse_hyprland_clients(hyprland_ipc_query("j/clients", socket_path=sock, timeout_s=1.5))
+            return [c for c in clients if c.mapped], True
+        except (OSError, ValueError, TypeError, LinuxPointerUnavailable):
+            pass
+
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        return set(), False
+        return [], False
     try:
         proc = subprocess.run(
             ["hyprctl", "-j", "clients"],
@@ -82,18 +93,22 @@ def _hyprland_window_pids() -> tuple[set[int], bool]:
             check=False,
         )
         if proc.returncode != 0:
-            return set(), False
-        clients = json.loads(proc.stdout)
-        if not isinstance(clients, list):
-            return set(), False
-        pids = {
-            int(c["pid"])
-            for c in clients
-            if isinstance(c, dict) and isinstance(c.get("pid"), int) and c["pid"] > 0 and c.get("mapped", True)
-        }
-        return pids, True
+            return [], False
+        clients = parse_hyprland_clients(proc.stdout)
+        return [c for c in clients if c.mapped], True
     except Exception:  # noqa: BLE001 - fail open when compositor IPC is unavailable
+        return [], False
+
+
+def _hyprland_window_pids() -> tuple[set[int], bool]:
+    """Return ``(pids, census_ok)`` for mapped Hyprland windows so non-.desktop GUI apps are never hidden."""
+    clients, ok = _hyprland_window_clients()
+    if not ok:
         return set(), False
+    return {c.pid for c in clients if c.mapped}, True
+
+
+_DEFAULT_HYPRLAND_WINDOW_PIDS = _hyprland_window_pids
 
 
 async def _driver_window_pids(driver: Any) -> tuple[set[int], bool]:
@@ -136,15 +151,31 @@ async def cmd_apps(args: argparse.Namespace) -> int:
     finally:
         await driver.shutdown()
 
+    hypr_clients: list[Any] = []
     if not show_all and sys.platform.startswith("linux"):
-        hypr_pids, hypr_ok = _hyprland_window_pids()
+        if _hyprland_window_pids is _DEFAULT_HYPRLAND_WINDOW_PIDS:
+            hypr_clients, hypr_ok = _hyprland_window_clients()
+            hypr_pids = {c.pid for c in hypr_clients if c.mapped}
+        else:
+            hypr_pids, hypr_ok = _hyprland_window_pids()
         window_pids |= hypr_pids
         census_ok = census_ok or hypr_ok
+
+    x11_status: dict[str, Any] | None = None
+    if sys.platform.startswith("linux"):
+        from jevdual.linux_guards import x11_display_socket_status
+
+        x11_status = x11_display_socket_status()
 
     if show_all and fmt != "json":
         for a in sorted(apps.apps, key=lambda x: (x.name.casefold(), int(getattr(x, "pid", 0) or 0))):
             print(f"{int(getattr(a, 'pid', 0) or 0):>7}  {a.name}")
         return 0
+
+    clients_by_pid: dict[int, list[Any]] = {}
+    for client in hypr_clients:
+        if client.mapped:
+            clients_by_pid.setdefault(client.pid, []).append(client)
 
     hidden_not_running = 0
     hidden_background = 0
@@ -171,21 +202,75 @@ async def cmd_apps(args: argparse.Namespace) -> int:
             ):
                 hidden_background += 1
                 continue
-        key = (a.name, bundle_id)
-        entry = groups.get(key)
-        if entry is None:
-            entry = {
-                "name": a.name,
-                "pids": [pid] if pid > 0 else [],
-                "running": driver_running,
-                "bundle_id": bundle_id or None,
-                "kind": kind,
-            }
-            groups[key] = entry
-        else:
-            if pid > 0 and pid not in entry["pids"]:
-                entry["pids"].append(pid)
-            entry["running"] = entry["running"] or driver_running
+
+        resolved_records: list[dict[str, Any]] = []
+        pid_clients = clients_by_pid.get(pid, [])
+        if sys.platform.startswith("linux") and pid_clients:
+            from jevdual.linux_guards import resolve_hyprland_app_identity
+
+            visible_clients = [c for c in pid_clients if not c.hidden] or pid_clients
+            seen_ident: set[tuple[str, str]] = set()
+            for c in visible_clients:
+                ident = resolve_hyprland_app_identity(
+                    c.app_class,
+                    initial_class=getattr(c, "initial_class", ""),
+                    fallback_name=a.name,
+                    fallback_bundle_id=bundle_id,
+                )
+                r_name = ident["name"] or a.name
+                r_bundle = ident["bundle_id"] or ""
+                key_pair = (r_name, r_bundle)
+                if key_pair in seen_ident:
+                    continue
+                seen_ident.add(key_pair)
+                resolved_records.append(
+                    {
+                        "name": r_name,
+                        "bundle_id": r_bundle,
+                        "window_class": ident.get("window_class"),
+                        "aliases": ident.get("aliases") or [],
+                        "xwayland": getattr(c, "xwayland", None),
+                    }
+                )
+        if not resolved_records:
+            resolved_records.append(
+                {
+                    "name": a.name,
+                    "bundle_id": bundle_id,
+                    "window_class": None,
+                    "aliases": [],
+                    "xwayland": None,
+                }
+            )
+
+        for rec in resolved_records:
+            r_name = rec["name"]
+            r_bundle = rec["bundle_id"]
+            key = (r_name, r_bundle)
+            entry = groups.get(key)
+            if entry is None:
+                entry = {
+                    "name": r_name,
+                    "pids": [pid] if pid > 0 else [],
+                    "running": driver_running,
+                    "bundle_id": r_bundle or None,
+                    "kind": kind,
+                    "window_class": rec["window_class"],
+                    "aliases": list(rec["aliases"]),
+                    "xwayland": rec["xwayland"],
+                }
+                groups[key] = entry
+            else:
+                if pid > 0 and pid not in entry["pids"]:
+                    entry["pids"].append(pid)
+                entry["running"] = entry["running"] or driver_running
+                if rec["window_class"] and not entry.get("window_class"):
+                    entry["window_class"] = rec["window_class"]
+                for alias in rec["aliases"]:
+                    if alias not in entry["aliases"] and alias != entry["name"]:
+                        entry["aliases"].append(alias)
+                if entry.get("xwayland") is None and rec["xwayland"] is not None:
+                    entry["xwayland"] = rec["xwayland"]
 
     rows = sorted(groups.values(), key=lambda r: (r["name"].casefold(), r["bundle_id"] or ""))
     for row in rows:
@@ -204,17 +289,26 @@ async def cmd_apps(args: argparse.Namespace) -> int:
                 item["bundle_id"] = row["bundle_id"]
             if row["kind"] is not None:
                 item["kind"] = row["kind"]
+            if row.get("window_class"):
+                item["window_class"] = row["window_class"]
+            if row.get("aliases"):
+                item["aliases"] = sorted(set(row["aliases"]), key=str.casefold)
+            if row.get("xwayland") is not None:
+                item["xwayland"] = row["xwayland"]
             payload_rows.append(item)
+        apps_payload: dict[str, Any] = {
+            "schema": "footwork.apps",
+            "version": 1,
+            "all": show_all,
+            "window_census": "available" if census_ok else "unavailable",
+            "apps": payload_rows,
+            "hidden": {"not_running": hidden_not_running, "background": hidden_background},
+        }
+        if x11_status is not None and x11_status.get("configured"):
+            apps_payload["x11_display"] = x11_status
         print(
             json.dumps(
-                {
-                    "schema": "footwork.apps",
-                    "version": 1,
-                    "all": show_all,
-                    "window_census": "available" if census_ok else "unavailable",
-                    "apps": payload_rows,
-                    "hidden": {"not_running": hidden_not_running, "background": hidden_background},
-                },
+                apps_payload,
                 ensure_ascii=False,
                 allow_nan=False,
             )
@@ -231,6 +325,8 @@ async def cmd_apps(args: argparse.Namespace) -> int:
         hidden_parts.append(f"{hidden_background} background")
     if hidden_parts:
         print(f"# {', '.join(hidden_parts)} hidden (desktop/window heuristic); footwork apps --all lists all")
+    if x11_status is not None and x11_status.get("status") == "x11_display_unreachable":
+        print(f"# warning: {x11_status['hint']}")
     return 0
 
 
@@ -282,16 +378,21 @@ def _hyprland_window_rows(pid: int) -> list[dict[str, Any]] | None:
             and float(size[1]) > 0
         ):
             bounds = [float(at[0]), float(at[1]), float(size[0]), float(size[1])]
-        out.append(
-            {
-                "pid": item_pid,
-                "window_id": wid,
-                "title": item.get("title"),
-                "xwayland": xwayland,
-                "bounds": bounds,
-                "bindable": False,
-            }
-        )
+        app_class = str(item.get("class") or item.get("initialClass") or "").strip()
+        initial_class = str(item.get("initialClass") or "").strip()
+        row: dict[str, Any] = {
+            "pid": item_pid,
+            "window_id": wid,
+            "title": item.get("title"),
+            "xwayland": xwayland,
+            "bounds": bounds,
+            "bindable": False,
+        }
+        if app_class:
+            row["class"] = app_class
+        if initial_class and initial_class != app_class:
+            row["initial_class"] = initial_class
+        out.append(row)
     return out
 
 
@@ -380,6 +481,18 @@ async def cmd_windows(args: argparse.Namespace) -> int:
         payload["error"] = "no_windows_for_pid"
     else:
         payload["windows"] = sorted(rows, key=lambda row: row["window_id"])
+    if sys.platform.startswith("linux") and not failure and payload.get("source") != "cua.list_windows" or (
+        sys.platform.startswith("linux") and payload.get("error") == "no_windows_for_pid"
+    ):
+        from jevdual.linux_guards import x11_display_socket_status
+
+        x11_status = x11_display_socket_status()
+        if x11_status.get("status") == "x11_display_unreachable":
+            payload["x11_display"] = x11_status
+            existing_hint = payload.get("hint")
+            payload["hint"] = (
+                f"{existing_hint}; {x11_status['hint']}" if existing_hint else x11_status["hint"]
+            )
     print(json.dumps(payload, sort_keys=True))
     return 4 if "error" in payload else 0
 
@@ -394,25 +507,9 @@ async def cmd_check_artifact(args: argparse.Namespace) -> int:
 
 
 async def cmd_menu(args: argparse.Namespace) -> int:
-    from jevdual.effectors import desktop_effector
-    from jevdual.native import NativeBridge, find_window
+    from jevdual.session import cmd_menu as _session_cmd_menu
 
-    t0 = time.perf_counter()
-    driver = desktop_effector()
-    try:
-        pid, wid, title = await find_window(driver, args.app, title_contains=args.window or "")
-        nm = await NativeBridge(driver, pid, wid).observe(include_menu_bar=args.menu_bar)
-    finally:
-        await driver.shutdown()
-    m = nm.menu
-    print(f"{args.app}: window {wid} {title!r} in {time.perf_counter() - t0:.1f}s")
-    print(f"{len(m.candidates)} candidates, omitted {m.omitted}, page text {len(m.page_text)} chars")
-    for c in m.candidates:
-        extra = f" value={c.value!r}" if c.value else ""
-        sect = f" [{c.section}]" if c.section else ""
-        print(f"  [{c.id:>4}] {c.role:<10} {c.label!r}{extra}{sect}")
-    print("page text:", m.page_text[:600].replace("\n", " / "))
-    return 0
+    return await _session_cmd_menu(args)
 
 
 def _step_line(o: Any) -> str:
@@ -844,6 +941,10 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("trusted", "dom"),
         help="browser mode: the click route (default dom; trusted for controls that ignore synthetic clicks)",
     )
+    do.add_argument(
+        "--snapshot-id",
+        help="require this snapshot_id from the latest look; refuse with stale_ref before dispatch if mismatched",
+    )
     common(do)
     do.set_defaults(fn=S.cmd_do)
     s1 = sub.add_parser("s1", help="System 1's proposal on the current observation")
@@ -858,6 +959,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--context-from",
         action="append",
         help="another surface's session directory: its receipts and carried values go on the verifier's trajectory",
+    )
+    dn.add_argument(
+        "--no-judge",
+        action="store_true",
+        help="close session offline without TYPESAFE_API_KEY; records judge_skipped=true and effect_verification=not_asserted",
     )
     common(dn)
     dn.set_defaults(fn=S.cmd_done)
@@ -917,10 +1023,84 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _augment_doctor_x11_payload(
+    payload: dict[str, Any],
+    *,
+    x11_status: dict[str, Any] | None = None,
+    strict: bool = False,
+) -> bool:
+    """Attach live Linux X11 socket liveness diagnostics to a ``footwork doctor`` payload.
+
+    Returns ``True`` when ``strict`` mode should exit non-zero due to ``x11_display_unreachable``.
+    """
+    from jevdual.linux_guards import x11_display_socket_status
+
+    status = x11_display_socket_status() if x11_status is None else x11_status
+    payload["x11_display"] = status
+    if status.get("status") != "x11_display_unreachable":
+        return False
+    blockers = payload.get("blockers")
+    if isinstance(blockers, list) and "x11_display_unreachable" not in blockers:
+        blockers.append("x11_display_unreachable")
+    warnings = payload.get("warnings")
+    hint = status.get("hint")
+    if isinstance(warnings, list) and isinstance(hint, str) and hint and hint not in warnings:
+        warnings.append(hint)
+    if strict:
+        payload["prerequisite_status"] = "blocked"
+        return True
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     from .agent_cli import route
 
-    return route(argv, _legacy_main)
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    json_mode = bool(raw_args and raw_args[0] == "--json")
+    cmd_args = raw_args[1:] if json_mode else raw_args
+    is_linux_doctor = (
+        sys.platform.startswith("linux")
+        and bool(cmd_args)
+        and cmd_args[0] == "doctor"
+        and not any(flag in cmd_args[1:] for flag in ("-h", "--help"))
+    )
+    if not is_linux_doctor:
+        return route(argv, _legacy_main)
+
+    import contextlib
+    import io
+
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured):
+        rc = route(argv, _legacy_main)
+    text = captured.getvalue()
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        print(text, end="")
+        return rc
+    if not isinstance(parsed, dict):
+        print(text, end="")
+        return rc
+    strict = "--strict" in cmd_args[1:]
+    target = parsed.get("data") if (json_mode and isinstance(parsed.get("data"), dict)) else parsed
+    if isinstance(target, dict) and "platform" in target:
+        blocked_strict = _augment_doctor_x11_payload(target, strict=strict)
+        if blocked_strict and rc == 0:
+            rc = 1
+            if json_mode:
+                parsed["exit_code"] = 1
+                if parsed.get("error") is None:
+                    x11 = target.get("x11_display") if isinstance(target.get("x11_display"), dict) else {}
+                    err: dict[str, Any] = {
+                        "code": "x11_display_unreachable",
+                        "message": str(x11.get("hint") or "X11 display socket is unreachable"),
+                    }
+                    if isinstance(x11.get("hint"), str) and x11["hint"]:
+                        err["hint"] = x11["hint"]
+                    parsed["error"] = err
+    print(json.dumps(parsed, ensure_ascii=False, allow_nan=False))
+    return rc
 
 
 def _legacy_main(argv: list[str] | None = None) -> int:
@@ -950,7 +1130,27 @@ def _stopped(args: argparse.Namespace, exc: BaseException) -> int:
     raw_message = str(exc)
     if getattr(args, "_error_redactor", None) is not None:
         raw_message = args._error_redactor(raw_message)
-    message = " ".join(raw_message.split())[:300]
+    message = " ".join(raw_message.split())
+    duplicate_prefix = f"{reason}: "
+    while message.startswith(duplicate_prefix):
+        message = message[len(duplicate_prefix):]
+    if reason == "window_native_wayland":
+        import re
+
+        from jevdual.linux_guards import native_wayland_relaunch_hint, x11_display_socket_status
+
+        app_name = str(getattr(args, "app", "") or "")
+        quoted = re.match(r"^'([^']+)'", message)
+        if quoted:
+            app_name = quoted.group(1)
+        x11_status = x11_display_socket_status() if sys.platform.startswith("linux") else None
+        better_hint = native_wayland_relaunch_hint(app_name, x11_status=x11_status)
+        old_hint = "relaunch with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb"
+        if old_hint in message:
+            message = message.replace(old_hint, better_hint)
+        elif x11_status and x11_status.get("status") == "x11_display_unreachable" and "x11_display_unreachable" not in message:
+            message = f"{message}; {better_hint}"
+    message = message[:300]
     print(f"stopped: {reason}: {message}", file=sys.stderr)
     session = getattr(args, "session", None)
     if session and getattr(args, "_session_owned", False) and (
