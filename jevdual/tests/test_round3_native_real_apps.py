@@ -360,6 +360,7 @@ def test_ax_applies_bounded_messaging_timeout(monkeypatch):
     app_obj = {"AXRole": "AXApplication", "AXWindows": []}
     sys_obj = {"AXRole": "AXSystemWide"}
 
+    monkeypatch.setitem(sys.modules, "objc", SimpleNamespace(pyobjc_id=id))
     monkeypatch.setitem(
         sys.modules,
         "ApplicationServices",

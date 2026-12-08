@@ -937,7 +937,7 @@ _UNKNOWN_SUBCMD_RE = re.compile(r": error: argument (?:cmd|command|llm_cmd|\{[^}
 _STOPPED_LINE_RE = re.compile(r"^stopped:\s+([A-Za-z0-9_-]+):\s*(.*)$")
 _NOT_STARTING_CODE_RE = re.compile(r"^not starting:\s+([a-z][a-z0-9_]+):\s*(.*)$")
 _PREFIXED_CODE_RE = re.compile(
-    r"^(?:not inspected|not admitted|not applied|not glided|not dragged|point refused|park refused|not completed):\s+"
+    r"^(?:not inspected|not inspecting|not admitted|not applied|not glided|not dragged|point refused|park refused|not completed):\s+"
     r"([a-z][a-z0-9_:-]{1,63}):\s*(.*)$"
 )
 _LEADING_CODE_RE = re.compile(r"^([a-z][a-z0-9]*_[a-z0-9_]{1,60}):\s+(.+)$")
@@ -973,6 +973,26 @@ def _last_message(
         if text:
             return text[:300]
     return ""
+
+
+def _window_native_wayland_hint(detail: str, args: list[str]) -> str:
+    if "--ozone-platform=x11" in detail:
+        return "relaunch with --ozone-platform=x11 (and NO_AT_BRIDGE=0 for AT-SPI)"
+    from jevdual.linux_guards import native_wayland_relaunch_hint
+
+    app_name = ""
+    for i, tok in enumerate(args):
+        if tok == "--app" and i + 1 < len(args):
+            app_name = args[i + 1]
+            break
+        if tok.startswith("--app="):
+            app_name = tok.split("=", 1)[1]
+            break
+    if not app_name:
+        quoted = re.match(r"^'([^']+)'", detail.strip())
+        if quoted:
+            app_name = quoted.group(1)
+    return native_wayland_relaunch_hint(app_name)
 
 
 def _classify_error(
@@ -1048,7 +1068,7 @@ def _classify_error(
                 elif reason == "coordination_refused":
                     hint = "inspect `footwork control status` and yield stale tokens with `footwork control yield <token>`"
                 elif reason == "window_native_wayland":
-                    hint = "relaunch the app with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb"
+                    hint = _window_native_wayland_hint(detail, args)
                 elif reason == "browser_window_native_wayland":
                     hint = (
                         "stop any running Footwork Chrome, ensure an X11/XWayland socket is reachable, "
@@ -1069,7 +1089,7 @@ def _classify_error(
                 reason = match.group(1)
                 detail = match.group(2).strip() or stripped
                 if reason == "window_native_wayland":
-                    return make(reason, detail, "relaunch the app with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb")
+                    return make(reason, detail, _window_native_wayland_hint(detail, args))
                 if reason == "browser_window_native_wayland":
                     return make(
                         reason,
@@ -1080,7 +1100,11 @@ def _classify_error(
                 return make(reason, detail, _known_cmd_hint(args))
             pref = _PREFIXED_CODE_RE.match(stripped)
             if pref:
-                return make(pref.group(1), pref.group(2).strip() or stripped, _known_cmd_hint(args))
+                reason = pref.group(1)
+                detail = pref.group(2).strip() or stripped
+                if reason == "window_native_wayland":
+                    return make(reason, detail, _window_native_wayland_hint(detail, args))
+                return make(reason, detail, _known_cmd_hint(args))
         if "not running" in combined_low:
             return make("app_not_running", message, "launch the target app or inspect `footwork apps`")
         if "has no on-screen window" in combined_low:
@@ -1100,10 +1124,16 @@ def _classify_error(
         stripped = line.strip()
         pref = _PREFIXED_CODE_RE.match(stripped)
         if pref:
-            return make(pref.group(1), pref.group(2).strip() or stripped, _known_cmd_hint(args))
+            reason = pref.group(1)
+            detail = pref.group(2).strip() or stripped
+            hint = _window_native_wayland_hint(detail, args) if reason == "window_native_wayland" else _known_cmd_hint(args)
+            return make(reason, detail, hint)
         lead = _LEADING_CODE_RE.match(stripped)
         if lead and lead.group(1) not in ("usage", "error", "warning", "note", "footwork"):
-            return make(lead.group(1), lead.group(2).strip() or stripped, _known_cmd_hint(args))
+            reason = lead.group(1)
+            detail = lead.group(2).strip() or stripped
+            hint = _window_native_wayland_hint(detail, args) if reason == "window_native_wayland" else _known_cmd_hint(args)
+            return make(reason, detail, hint)
 
     if "stale_ref" in combined_low:
         return make("stale_ref", message, "run `footwork look` to obtain the current snapshot_id")

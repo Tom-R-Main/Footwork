@@ -99,7 +99,13 @@ _DENSE_TABLE_ROLES = frozenset({"AXOutline", "AXTable"})
 _POPUP_LIST_ROLES = frozenset({"AXList", "AXMenu", "AXComboBox", "AXPopUpButton"})
 _SCROLL_ACTIONS = frozenset({"AXScrollDownByPage", "AXScrollUpByPage", "AXScrollLeftByPage", "AXScrollRightByPage", "scroll"})
 _LINUX_DOCUMENT_TEXT_ROLES = frozenset({"paragraph", "document frame", "document_frame", "document text"})
-_INDEXED_PARAGRAPH_LINE = re.compile(r'^\s*- \[\d+\] (?:paragraph|document frame|document_frame|document text) = "([^"]*)"\s*$', re.IGNORECASE)
+_INDEXED_PARAGRAPH_LINE = re.compile(
+    r'^\s*- \[\d+\] (?:paragraph|document frame|document_frame|document text)\s+(?:=\s*)?"([^"]*)"'
+    r'(?:\s+\(description\s+"[^"]*"\))?'
+    r'(?:\s+value="([^"]*)")?'
+    r'(?:\s+\[.*\])?\s*$',
+    re.IGNORECASE,
+)
 _TEXT_ROLES = frozenset({"textbox", "searchbox", "combobox"})
 _CHROME_CONTROL_ID_START = -100
 _LABEL_CAP = 80
@@ -850,9 +856,10 @@ def menu_from_snapshot(
         for raw_ln in (_get(snapshot, "tree_markdown") or "").splitlines():
             m = _INDEXED_PARAGRAPH_LINE.match(raw_ln)
             if m:
-                txt = m.group(1).strip()
-                if txt and txt not in parts:
-                    parts.append(txt)
+                txt = (m.group(1) or m.group(2) or "").strip()
+                if txt:
+                    if txt not in parts:
+                        parts.append(txt)
                     extracted_indexed += 1
         page_text = "\n".join(parts)
         if static.lines or extracted_indexed:
@@ -4516,6 +4523,26 @@ class NativeWaylandWindow(LookupError):
     hint = "relaunch with GDK_BACKEND=x11 / QT_QPA_PLATFORM=xcb"
 
 
+def _native_wayland_hyprland_class(pid: int) -> str:
+    """Return the class of a mapped non-hidden native Wayland Hyprland client for ``pid``, or ``""``."""
+    if not sys.platform.startswith("linux"):
+        return ""
+    from jevdual.linux_guards import parse_hyprland_clients
+    from jevdual.linux_pointer import LinuxPointerUnavailable, hyprland_ipc_query, hyprland_socket_path
+
+    sock = hyprland_socket_path()
+    if sock is None:
+        return ""
+    try:
+        clients = parse_hyprland_clients(hyprland_ipc_query("j/clients", socket_path=sock))
+    except (OSError, ValueError, TypeError, LinuxPointerUnavailable):
+        return ""
+    for c in clients:
+        if c.mapped and not c.hidden and c.pid == pid and c.xwayland is False:
+            return str(c.app_class or c.initial_class or "").strip()
+    return ""
+
+
 def _has_native_wayland_hyprland_window(pid: int) -> bool:
     """True when live Hyprland IPC reports a mapped non-hidden native Wayland client for ``pid``."""
     if sys.platform != "linux":
@@ -4586,6 +4613,7 @@ def _resolve_linux_hyprland_app_clients(
                 "title": str(getattr(client, "title", "") or "").strip(),
                 "address": str(getattr(client, "address", "") or "").strip(),
                 "resolved_name": r_name or r_class or str(getattr(row, "name", "") or pid),
+                "window_class": r_class or str(getattr(client, "app_class", "") or getattr(client, "initial_class", "") or "").strip(),
                 "xwayland": getattr(client, "xwayland", None),
             }
             all_resolved_by_pid.setdefault(pid, []).append(rec)
@@ -4639,7 +4667,7 @@ async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -
             pid = row.pid
             if pid and pid > 0 and getattr(row, "running", True) is not False and pid not in running_pids:
                 running_pids.append(pid)
-    else:
+    if not running_pids and sys.platform.startswith("linux"):
         matched_clients, competing_names_by_pid, competing_titles_by_pid = _resolve_linux_hyprland_app_clients(
             list(apps.apps), app_name
         )
@@ -4648,11 +4676,11 @@ async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -
             matched_clients_by_pid.setdefault(pid, []).append(rec)
             if pid not in running_pids:
                 running_pids.append(pid)
-        if not running_pids:
-            raise LookupError(f"{app_name!r} is not running (Driver list_apps)")
     if not running_pids:
-        # the Driver lists installed apps too, with pid 0: say so instead of a window-discovery error
-        raise LookupError(f"{app_name!r} is installed but not running; open it first")
+        if match:
+            # the Driver lists installed apps too, with pid 0: say so instead of a window-discovery error
+            raise LookupError(f"{app_name!r} is installed but not running; open it first")
+        raise LookupError(f"{app_name!r} is not running (Driver list_apps)")
     saw_any_window = False
     shared_pid_unresolvable: list[tuple[int, set[str]]] = []
     titled_candidates: list[tuple[int, Any]] = []
@@ -4710,9 +4738,20 @@ async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -
     if not saw_any_window:
         for pid in running_pids:
             if _has_native_wayland_hyprland_window(pid):
+                from jevdual.linux_guards import native_wayland_relaunch_hint, x11_display_socket_status
+
+                app_class = ""
+                for rec in matched_clients_by_pid.get(pid, ()):
+                    if rec.get("window_class"):
+                        app_class = str(rec["window_class"])
+                        break
+                if not app_class:
+                    app_class = _native_wayland_hyprland_class(pid)
+                x11_status = x11_display_socket_status() if sys.platform.startswith("linux") else None
+                hint = native_wayland_relaunch_hint(app_name, app_class=app_class, x11_status=x11_status)
                 raise NativeWaylandWindow(
                     f"window_native_wayland: {app_name!r} (pid {pid}) is a native Wayland window that "
-                    f"X11/AT-SPI cannot bind; {NativeWaylandWindow.hint}"
+                    f"X11/AT-SPI cannot bind; {hint}"
                 )
     raise LookupError(
         f"{app_name!r} (pid {running_pids[0]}) has no on-screen window"

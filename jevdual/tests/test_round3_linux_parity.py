@@ -880,3 +880,260 @@ def test_r3_6_wayland_display_missing_and_hyprland_056_fallback_guard(
             stop.set()
             srv.close()
             t.join(timeout=2)
+
+
+# ---------------------------------------------------------------------------
+# 7. R3P6 — Live Omarchy catches (non-running .desktop fallthrough, live CUA
+#    paragraph regex, Chromium/PWA NativeWaylandWindow hint & menu error.code)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_r3_7_non_running_desktop_entry_falls_through_to_hyprland_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fix 1: non-running .desktop row (running=False, pid=0) must check Hyprland clients before 'not running'."""
+    from jevdual import native as fw_native
+
+    app_dir = tmp_path / "apps"
+    app_dir.mkdir()
+    _write_omarchy_desktop_entries(app_dir)
+    linux_guards._scan_desktop_index.cache_clear()
+    monkeypatch.setattr(linux_guards, "_default_desktop_dirs", lambda: (str(app_dir),))
+    monkeypatch.setattr(fw_native, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(
+        linux_guards,
+        "x11_display_socket_status",
+        lambda *_a, **_kw: {"configured": True, "status": "ok", "reachable": True},
+    )
+    monkeypatch.setattr("jevdual.effectors.cua.list_apps_input", lambda: None)
+    monkeypatch.setattr("jevdual.effectors.cua.list_windows_input", lambda **kw: SimpleNamespace(**kw))
+
+    wayland_clients = [
+        linux_guards.HyprClient(
+            address="0x1", mapped=True, hidden=False, x=0, y=0, width=1000, height=800,
+            monitor=0, workspace_id=1, floating=False, fullscreen=False, focus_history_id=0,
+            app_class="libreoffice-writer", initial_class="soffice.bin", pid=1001,
+            title="Report.odt - LibreOffice Writer", stable_id="0x11", xwayland=False,
+        ),
+        linux_guards.HyprClient(
+            address="0x2", mapped=True, hidden=False, x=1920, y=0, width=1000, height=800,
+            monitor=1, workspace_id=2, floating=False, fullscreen=False, focus_history_id=1,
+            app_class="chrome-photos.google.com__-Default", initial_class="chrome-photos.google.com__-Default",
+            pid=2002, title="Google Photos", stable_id="0x22", xwayland=False,
+        ),
+    ]
+    monkeypatch.setattr(fw_cli, "_hyprland_window_clients", lambda: (wayland_clients, True))
+    monkeypatch.setattr(fw_native, "_has_native_wayland_hyprland_window", lambda pid: pid in (1001, 2002))
+
+    class FakeWaylandDriver:
+        async def list_apps(self, _inp: Any) -> Any:
+            return SimpleNamespace(
+                apps=[
+                    # Installed .desktop rows returned with running=False, pid=0 on live Hyprland
+                    SimpleNamespace(name="LibreOffice Writer", running=False, pid=0, bundle_id=""),
+                    SimpleNamespace(name="Google Photos", running=False, pid=0, bundle_id=""),
+                    SimpleNamespace(name="Not Open App", running=False, pid=0, bundle_id=""),
+                    # Live process rows
+                    SimpleNamespace(name="soffice.bin", running=True, pid=1001, bundle_id=""),
+                    SimpleNamespace(name="chrome", running=True, pid=2002, bundle_id=""),
+                ]
+            )
+
+        async def list_windows(self, _inp: Any) -> Any:
+            return SimpleNamespace(windows=[])
+
+    drv = FakeWaylandDriver()
+
+    # LibreOffice Writer resolves past the non-running .desktop row -> NativeWaylandWindow (GTK/Qt hint)
+    with pytest.raises(fw_native.NativeWaylandWindow) as exc_lo:
+        await fw_native.find_window(drv, "LibreOffice Writer")
+    assert "installed but not running" not in str(exc_lo.value)
+    assert "GDK_BACKEND=x11" in str(exc_lo.value)
+
+    # Google Photos resolves past the non-running .desktop row -> NativeWaylandWindow (Chromium --ozone-platform=x11)
+    with pytest.raises(fw_native.NativeWaylandWindow) as exc_gp:
+        await fw_native.find_window(drv, "Google Photos")
+    assert "installed but not running" not in str(exc_gp.value)
+    assert "--ozone-platform=x11" in str(exc_gp.value)
+    assert "GDK_BACKEND=x11" not in str(exc_gp.value)
+
+    # Truly unopened installed app still reports 'installed but not running'
+    with pytest.raises(LookupError, match="installed but not running"):
+        await fw_native.find_window(drv, "Not Open App")
+
+    # Shared-PID title disambiguation and ambiguity LookupError stay intact after non-running .desktop fallthrough
+    (app_dir / "libreoffice-calc.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=LibreOffice Calc\nStartupWMClass=libreoffice-calc\n",
+        encoding="utf-8",
+    )
+    linux_guards._scan_desktop_index.cache_clear()
+    shared_clients = [
+        linux_guards.HyprClient(
+            address="0x11", mapped=True, hidden=False, x=0, y=0, width=1000, height=800,
+            monitor=0, workspace_id=1, floating=False, fullscreen=False, focus_history_id=0,
+            app_class="libreoffice-writer", initial_class="soffice.bin", pid=1001,
+            title="Report.odt - LibreOffice Writer", stable_id="0x11", xwayland=True,
+        ),
+        linux_guards.HyprClient(
+            address="0x12", mapped=True, hidden=False, x=100, y=100, width=1000, height=800,
+            monitor=0, workspace_id=1, floating=False, fullscreen=False, focus_history_id=1,
+            app_class="libreoffice-calc", initial_class="soffice.bin", pid=1001,
+            title="Budget.ods - LibreOffice Calc", stable_id="0x12", xwayland=True,
+        ),
+    ]
+    monkeypatch.setattr(fw_cli, "_hyprland_window_clients", lambda: (shared_clients, True))
+    monkeypatch.setattr(fw_native, "_has_native_wayland_hyprland_window", lambda _pid: False)
+
+    class FakeSharedX11Driver:
+        async def list_apps(self, _inp: Any) -> Any:
+            return SimpleNamespace(
+                apps=[
+                    SimpleNamespace(name="LibreOffice Writer", running=False, pid=0, bundle_id=""),
+                    SimpleNamespace(name="LibreOffice Calc", running=False, pid=0, bundle_id=""),
+                    SimpleNamespace(name="soffice.bin", running=True, pid=1001, bundle_id=""),
+                ]
+            )
+
+        async def list_windows(self, _inp: Any) -> Any:
+            return SimpleNamespace(
+                windows=[
+                    SimpleNamespace(
+                        window_id=701,
+                        title="Report.odt - LibreOffice Writer",
+                        bounds=SimpleNamespace(width=1000, height=800),
+                    ),
+                ]
+            )
+
+    shared_drv = FakeSharedX11Driver()
+    assert await fw_native.find_window(shared_drv, "LibreOffice Writer") == (
+        1001,
+        701,
+        "Report.odt - LibreOffice Writer",
+    )
+    with pytest.raises(LookupError, match="ambiguous on shared pid 1001"):
+        await fw_native.find_window(shared_drv, "LibreOffice Calc")
+
+
+def test_r3_7_live_cua_paragraph_line_projected_cleanly() -> None:
+    """Fix 2: live CUA Linux paragraph lines without '=' and with value/actions project cleanly."""
+    from jevdual import native as fw_native
+
+    tree_md = (
+        '- [26] paragraph "Footwork R3 paragraph body" value="Footwork R3 paragraph body" [actions=[]]\n'
+        '- [27] paragraph "" value="Fallback value-only paragraph" [actions=[]]\n'
+        '  - [28] paragraph = "Legacy equals paragraph"'
+    )
+    snap = SimpleNamespace(
+        app_name="LibreOffice Writer",
+        window_title="Untitled 1 - LibreOffice Writer",
+        elements=[
+            SimpleNamespace(
+                index=26,
+                role="paragraph",
+                name="Footwork R3 paragraph body",
+                value="Footwork R3 paragraph body",
+                description="",
+                help="",
+                identifier="",
+                parent_index=None,
+                bounds=SimpleNamespace(x=10.0, y=20.0, width=400.0, height=30.0),
+                actions=[],
+                enabled=True,
+                focused=False,
+                in_web_content=False,
+            )
+        ],
+        tree_markdown=tree_md,
+        elements_complete=True,
+        truncated=False,
+    )
+
+    nm = fw_native.menu_from_snapshot(snap, linux_text={})
+    assert "Footwork R3 paragraph body" in nm.menu.page_text
+    assert "Fallback value-only paragraph" in nm.menu.page_text
+    assert "Legacy equals paragraph" in nm.menu.page_text
+    assert "value=" not in nm.menu.page_text
+    assert "[actions=" not in nm.menu.page_text
+    assert nm.menu.omitted.get("static_text_ambiguous", 0) == 0
+    assert nm.menu.omitted.get("static_text_preview") == 1
+
+
+def test_r3_7_chromium_wayland_hint_and_menu_error_code(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Fix 3: Chromium/PWA NativeWaylandWindow gets --ozone-platform=x11 and menu emits window_native_wayland."""
+    from jevdual import agent_cli
+    from jevdual import native as fw_native
+
+    app_dir = tmp_path / "apps"
+    app_dir.mkdir()
+    _write_omarchy_desktop_entries(app_dir)
+    linux_guards._scan_desktop_index.cache_clear()
+    monkeypatch.setattr(linux_guards, "_default_desktop_dirs", lambda: (str(app_dir),))
+    monkeypatch.setattr(fw_native, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(
+        linux_guards,
+        "x11_display_socket_status",
+        lambda *_a, **_kw: {"configured": True, "status": "ok", "reachable": True},
+    )
+    monkeypatch.setattr("jevdual.effectors.cua.list_apps_input", lambda: None)
+    monkeypatch.setattr("jevdual.effectors.cua.list_windows_input", lambda **kw: SimpleNamespace(**kw))
+
+    # 1) Direct 'chrome' match in find_window emits --ozone-platform=x11 (not hardcoded GDK_BACKEND=x11)
+    monkeypatch.setattr(fw_native, "_has_native_wayland_hyprland_window", lambda pid: pid == 2002)
+    monkeypatch.setattr(fw_native, "_native_wayland_hyprland_class", lambda _pid: "chrome-photos.google.com__-Default")
+
+    class FakeChromeDriver:
+        async def list_apps(self, _inp: Any) -> Any:
+            return SimpleNamespace(apps=[SimpleNamespace(name="chrome", running=True, pid=2002, bundle_id="")])
+
+        async def list_windows(self, _inp: Any) -> Any:
+            return SimpleNamespace(windows=[])
+
+        async def shutdown(self) -> None:
+            return None
+
+    import asyncio
+
+    with pytest.raises(fw_native.NativeWaylandWindow) as exc:
+        asyncio.run(fw_native.find_window(FakeChromeDriver(), "chrome"))
+    assert "--ozone-platform=x11" in str(exc.value)
+    assert "GDK_BACKEND=x11" not in str(exc.value)
+
+    # 2) Full --json menu --app "Google Photos" route emits error.code="window_native_wayland" (not arguments_invalid)
+    async def fake_find_window(_driver: Any, app_name: str, *, title_contains: str = "") -> tuple[int, int, str]:
+        raise fw_native.NativeWaylandWindow(
+            f"window_native_wayland: {app_name!r} (pid 2002) is a native Wayland window that "
+            "X11/AT-SPI cannot bind; relaunch with --ozone-platform=x11 (and NO_AT_BRIDGE=0 for AT-SPI)"
+        )
+
+    monkeypatch.setattr("jevdual.effectors.desktop_effector", lambda: FakeChromeDriver())
+    monkeypatch.setattr(fw_native, "find_window", fake_find_window)
+
+    rc = agent_cli.route(["--json", "menu", "--app", "Google Photos"], fw_cli._legacy_main)
+    assert rc == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["exit_code"] == 2
+    assert payload["command_completed"] is False
+    assert payload["error"]["code"] == "window_native_wayland"
+    assert "--ozone-platform=x11" in payload["error"]["message"]
+    assert "--ozone-platform=x11" in payload["error"]["hint"]
+    assert "GDK_BACKEND=x11" not in payload["error"]["hint"]
+
+    # 3) _classify_error also emits Chromium hint on start --app "Google Photos"
+    err_start = agent_cli._classify_error(
+        2,
+        "not starting: window_native_wayland: 'Google Photos' (pid 2002) is a native Wayland window; "
+        "relaunch with --ozone-platform=x11 (and NO_AT_BRIDGE=0 for AT-SPI)\n",
+        None,
+        ["start", "check", "--app", "Google Photos"],
+    )
+    assert err_start is not None
+    assert err_start["code"] == "window_native_wayland"
+    assert "--ozone-platform=x11" in err_start["hint"]
+    assert "GDK_BACKEND=x11" not in err_start["hint"]
