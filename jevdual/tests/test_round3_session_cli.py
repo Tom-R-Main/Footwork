@@ -1173,6 +1173,47 @@ def test_r3_remediation_secret_scrubbing_in_done_no_judge_and_json_escaped_newli
     assert "[REDACTED]" in parsed["data"]["nested"][2]
     assert "[REDACTED]" in parsed["error"]["message"]
 
+    # (c) Devin #1: centralized representation-aware scrubbing in _safe_operation_value,
+    #     _scrub_or_withhold, and done --no-judge for escaped \n, \u00e9, and dict keys!
+    pw_nl = "line1\nline2"
+    pw_uni = "café_secret"
+    monkeypatch.setenv("FOOTWORK_SECRET_PW", pw_nl)
+    monkeypatch.setenv("FOOTWORK_SECRET_UNI", pw_uni)
+    sess_rep = _init_session(
+        tmp_path / "secret-repr", [Candidate(id=1, label="OK", role="button", operations=("click",))]
+    )
+    st_rep = fw_session.SessionState.load(sess_rep)
+    st_rep.secret_names = ["PW", "UNI"]
+    st_rep.save()
+
+    escaped_nl = "token line1\\nline2 end"
+    escaped_uni = "tok caf\\u00e9_secret end"
+    assert fw_session._scrub_or_withhold(st_rep, escaped_nl) == "token {secret} end"
+    assert fw_session._scrub_or_withhold(st_rep, escaped_uni) == "tok {secret} end"
+
+    payload = {
+        "k_line1\\nline2": escaped_nl,
+        "k_caf\\u00e9_secret": [escaped_uni, (pw_nl,)],
+    }
+    safe_payload = fw_session._safe_operation_value(st_rep, payload)
+    serialized = json.dumps(safe_payload)
+    assert "line1" not in serialized and "line2" not in serialized
+    assert "caf" not in serialized and "u00e9" not in serialized
+    assert "k_{secret}" in safe_payload
+
+    rc_esc, env_esc = _run_json_cli(
+        capsys, ["done", "--no-judge", f"{escaped_nl} / {escaped_uni}", "--session", str(sess_rep)]
+    )
+    assert rc_esc == 0
+    assert "line1" not in env_esc["data"]["answer"] and "u00e9" not in env_esc["data"]["answer"]
+    rep_journal = (sess_rep / "session.jsonl").read_text()
+    assert "line1" not in rep_journal and "u00e9" not in rep_journal
+
+    # Missing or <3-char secret MUST still withhold whole value in _scrub_or_withhold
+    monkeypatch.setenv("FOOTWORK_SECRET_TINY", "ab")
+    st_rep.secret_names = ["PW", "TINY"]
+    assert fw_session._scrub_or_withhold(st_rep, "hello world") == "{secret_withheld}"
+
 
 def test_r3_remediation_not_opened_exits_4_and_never_prints_dispatched_in_plain_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

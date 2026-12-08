@@ -729,17 +729,71 @@ def _native_scope_guard(scope: dict[str, str]):
     return check
 
 
-def _safe_operation_value(state: SessionState, value: Any, secret: str | None = None) -> Any:
-    """Scrub string values before persistence, including quotes/newlines in secrets."""
-    if isinstance(value, str):
-        for hidden in _secret_values(state, secret):
-            value = value.replace(hidden, "{secret}")
+def _secret_representations(secrets: Any) -> tuple[str, ...]:
+    """Expand each scrubbable secret (``len >= 3``) into raw, JSON-escaped (UTF-8 & ASCII),
+    and Python ``repr()``-escaped (single- and double-quoted body) spellings, longest first."""
+    forms: set[str] = set()
+    for raw in secrets:
+        if not isinstance(raw, str) or len(raw) < 3:
+            continue
+        forms.add(raw)
+        for ensure_ascii in (False, True):
+            encoded = json.dumps(raw, ensure_ascii=ensure_ascii)[1:-1]
+            if len(encoded) >= 3:
+                forms.add(encoded)
+        for body in (
+            repr(raw)[1:-1],
+            repr("'" + raw)[2:-1],
+            repr('"' + raw)[2:-1],
+        ):
+            if len(body) >= 3:
+                forms.add(body)
+        full_repr = repr(raw)
+        if len(full_repr) >= 3:
+            forms.add(full_repr)
+    return tuple(sorted(forms, key=len, reverse=True))
+
+
+def scrub_secret_text(text: str, secrets: Any, *, replacement: str = "{secret}") -> str:
+    """Replace all raw and escaped representations of scrubbable secrets in ``text``."""
+    for form in _secret_representations(secrets):
+        text = text.replace(form, replacement)
+    return text
+
+
+def scrub_secret_value(
+    value: Any,
+    secrets: Any,
+    *,
+    replacement: str = "{secret}",
+    preserve_tuples: bool = True,
+) -> Any:
+    """Recursively scrub strings, lists, tuples, and dict keys/values for all secret representations."""
+    forms = _secret_representations(secrets)
+    if not forms:
         return value
-    if isinstance(value, dict):
-        return {key: _safe_operation_value(state, item, secret) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_safe_operation_value(state, item, secret) for item in value]
-    return value
+
+    def _walk(x: Any) -> Any:
+        if isinstance(x, str):
+            for form in forms:
+                x = x.replace(form, replacement)
+            return x
+        if isinstance(x, dict):
+            return {(_walk(k) if isinstance(k, str) else k): _walk(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [_walk(item) for item in x]
+        if isinstance(x, tuple):
+            items = [_walk(item) for item in x]
+            return tuple(items) if preserve_tuples else items
+        return x
+
+    return _walk(value)
+
+
+def _safe_operation_value(state: SessionState, value: Any, secret: str | None = None) -> Any:
+    """Scrub string/container values (including dict keys and escaped secret spellings) before persistence."""
+    vals = _secret_values(state, secret)
+    return scrub_secret_value(value, vals, replacement="{secret}", preserve_tuples=False)
 
 
 def _safe_field_readback(state: SessionState, readback: dict[str, Any], secret: str | None) -> dict[str, Any]:
@@ -988,9 +1042,10 @@ def receipt_for(
     else:
         text = receipt_text(r)
     out = {"effect": r.effect, "evidence": r.evidence, "text": text}
-    # Scrub text fields before adding non-text metadata below.
-    for v in _secret_values(state, secret_value):
-        out = {k: w.replace(v, "{secret}") for k, w in out.items()}
+    # Scrub text fields (including escaped secret spellings) before adding non-text metadata below.
+    secret_vals = _secret_values(state, secret_value)
+    if secret_vals:
+        out = {k: scrub_secret_text(w, secret_vals) for k, w in out.items()}
     if "dispatched" in state.pending:
         out["dispatched"] = state.pending["dispatched"]
     if state.authority and state.pending.get("operation_id"):
@@ -1129,11 +1184,8 @@ def _unscrubbable_secret_names(state: SessionState) -> list[str]:
 
 
 def _scrub_text(state: SessionState, text: str) -> str:
-    """Replace any scrubbable session secret in ``text`` with ``{secret}``."""
-    vals = _secret_values(state)
-    for v in vals:
-        text = text.replace(v, "{secret}")
-    return text
+    """Replace any scrubbable session secret (raw or escaped) in ``text`` with ``{secret}``."""
+    return scrub_secret_text(text, _secret_values(state))
 
 
 def _scrub_or_withhold(state: SessionState, text: str) -> str:
@@ -1144,17 +1196,19 @@ def _scrub_or_withhold(state: SessionState, text: str) -> str:
 
 
 def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
-    """``nm`` with every secret value replaced by ``{secret}`` in the page text, title, URL and each
-    element's label and value: what is rendered, persisted, diffed and shown to a model."""
+    """``nm`` with every secret value (raw or escaped) replaced by ``{secret}`` in the page text,
+    title, URL, fingerprints, and each element's label/value: what is rendered, persisted, diffed
+    and shown to a model."""
     vals = _secret_values(state, extra)
     if not vals:
         return nm
+    forms = _secret_representations(vals)
 
     def s(x: Any) -> Any:
         if not isinstance(x, str):
             return x
-        for v in vals:
-            x = x.replace(v, "{secret}")
+        for form in forms:
+            x = x.replace(form, "{secret}")
         return x
 
     def s_nested(x: Any) -> Any:
@@ -1170,7 +1224,7 @@ def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
 
     def has_secret(x: Any) -> bool:
         if isinstance(x, str):
-            return any(v in x for v in vals)
+            return any(form in x for form in forms)
         if isinstance(x, (list, tuple)):
             return any(has_secret(item) for item in x)
         if isinstance(x, dict):

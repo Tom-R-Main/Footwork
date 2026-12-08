@@ -849,7 +849,7 @@ def test_the_held_route_carries_a_filmed_point_only_when_there_is_one():
                     ("click", {**click, "filmed_point": [80.0, 115.5]}),
                     ("type_text", {**kind, "filmed_point": [110.0, 212.0]})]
     assert set(sent[0][1]) == OPERATIONS["click"] and set(sent[1][1]) == OPERATIONS["type_text"]
-    assert OPTIONAL == {"click": {"filmed_point"}, "type_text": {"filmed_point"}, "scroll": {"ref"}}
+    assert OPTIONAL == {"click": {"filmed_point"}, "type_text": {"filmed_point"}, "scroll": {"ref", "page_target_id"}}
     for call, what in ((operations.click(**click, filmed_point=(80, 115.5)), "filmed click"),
                        (operations.type_text(**kind, filmed_point=(110, 212)), "filmed type"),
                        (operations.scroll(target_id="t", tab_id="b", ref="r", direction="down", amount=400), "scroll")):

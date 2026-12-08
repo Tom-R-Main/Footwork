@@ -879,6 +879,10 @@ def _dispatch(
 
 
 def _redact_arguments(text: str, args: list[str]) -> str:
+    from .session import scrub_secret_text
+
+    scrubbable: list[str] = []
+    short_tokens: list[str] = []
     for index, arg in enumerate(args):
         value = (
             args[index + 1]
@@ -888,24 +892,21 @@ def _redact_arguments(text: str, args: list[str]) -> str:
             else None
         )
         if value:
-            # Argument errors may format the original token with !r or JSON-escape
-            # newlines/backslashes/quotes/non-ASCII under either ensure_ascii=False or True.
-            tokens = [repr(value)]
-            for ensure_ascii in (False, True):
-                encoded_val = json.dumps(value, ensure_ascii=ensure_ascii)[1:-1]
-                if encoded_val and encoded_val != value:
-                    tokens.append(encoded_val)
+            if len(value) >= 3:
+                scrubbable.append(value)
+            else:
+                short_tokens.extend((repr(value), value))
             secret = value.split("=", 1)[1] if "=" in value else value
             if secret:
-                tokens.append(repr(secret))
-                for ensure_ascii in (False, True):
-                    encoded_sec = json.dumps(secret, ensure_ascii=ensure_ascii)[1:-1]
-                    if encoded_sec and encoded_sec != secret:
-                        tokens.append(encoded_sec)
-                tokens.append(secret)
-            for tok in sorted(set(tokens), key=len, reverse=True):
-                if tok:
-                    text = text.replace(tok, "[REDACTED]")
+                if len(secret) >= 3:
+                    scrubbable.append(secret)
+                else:
+                    short_tokens.extend((repr(secret), secret))
+    if scrubbable:
+        text = scrub_secret_text(text, scrubbable, replacement="[REDACTED]")
+    for tok in sorted(set(short_tokens), key=len, reverse=True):
+        if tok:
+            text = text.replace(tok, "[REDACTED]")
     return text
 
 

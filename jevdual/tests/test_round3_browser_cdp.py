@@ -1025,7 +1025,19 @@ async def test_holder_routes_scroll_with_custody_and_refuses_explicit_element_sc
     assert reply_el.dispatched is False and reply_el.refusal is not None
     assert reply_el.refusal.code == "unsupported_operation"
 
-    # 3) Viewport scroll inside holder delegates to cdp_viewport_scroll after custody checks pass
+    # 3) Viewport scroll inside holder requires pinned /json/list page_target_id (distinct from effector target_id)
+    #    and fails closed with scroll_unavailable when unpinned!
+    resp_unpinned = await holder_clean.handle(
+        {
+            "nonce": "n1",
+            "method": "scroll",
+            "args": {"target_id": "cua-tab-1", "tab_id": None, "direction": "down", "amount": 350},
+        }
+    )
+    reply_unpinned = bsh.reply_from_wire(resp_unpinned["reply"])
+    assert reply_unpinned.dispatched is False and reply_unpinned.refusal is not None
+    assert reply_unpinned.refusal.code == "scroll_unavailable"
+
     seen: list[dict] = []
 
     async def fake_vp_scroll(**kwargs):
@@ -1038,7 +1050,13 @@ async def test_holder_routes_scroll_with_custody_and_refuses_explicit_element_sc
         {
             "nonce": "n1",
             "method": "scroll",
-            "args": {"target_id": "t1", "tab_id": None, "direction": "down", "amount": 350},
+            "args": {
+                "target_id": "cua-tab-1",
+                "tab_id": None,
+                "page_target_id": "CDP-PAGE-PIN-99",
+                "direction": "down",
+                "amount": 350,
+            },
         }
     )
     reply_vp = bsh.reply_from_wire(resp_vp["reply"])
@@ -1046,9 +1064,66 @@ async def test_holder_routes_scroll_with_custody_and_refuses_explicit_element_sc
     assert seen == [
         {
             "chrome_pid_expected": 4242,
-            "target_id": "t1",
+            "target_id": "CDP-PAGE-PIN-99",
             "direction": "down",
             "amount": 350,
+            "port": 9333,
+            "incarnation": "1234.5",
+        }
+    ]
+
+    # 3a) Integration: BrowserBridge -> RemoteBrowserOperations -> Holder passes pinned /json/list id
+    #     ("CDP-PAGE-PIN-99"), NOT effector target_id ("cua-tab-1")!
+    remote_ops = bsh.RemoteBrowserOperations.__new__(bsh.RemoteBrowserOperations)
+
+    async def _direct_op(self, name: str, **kwargs):
+        if name == "bind":
+            return BrowserReply(
+                "ok",
+                "bound",
+                False,
+                {
+                    "status": "ok",
+                    "target_id": "cua-tab-1",
+                    "tabs": [{"tab_id": "tab-1", "active": True, "url": "https://maps.invalid"}],
+                },
+            )
+        if name == "snapshot":
+            return BrowserReply(
+                "ok",
+                "ok",
+                False,
+                {
+                    "status": "ok",
+                    "page": {"url": "https://maps.invalid", "title": "Maps"},
+                    "snapshot": {"id": "snap-pin-1", "complete": True},
+                    "refs": [{"ref": "snap-pin-1:1", "role": "button", "name": "Zoom", "actions": ["click"]}],
+                },
+            )
+        res = await holder_clean.handle({"nonce": "n1", "method": name, "args": kwargs})
+        return bsh.reply_from_wire(res["reply"])
+
+    remote_ops._op = _direct_op.__get__(remote_ops)
+    seen.clear()
+    pinned_bridge = BrowserBridge(
+        None,
+        4242,
+        7,
+        operations=remote_ops,
+        policy=ExecutionPolicy("background_only"),
+    )
+    pinned_bridge.target_pin = {"pid": 4242, "port": 9333, "target": "CDP-PAGE-PIN-99"}
+    monkeypatch.setattr(pinned_bridge, "_validate_pin", lambda *_a, **_kw: asyncio.sleep(0))
+    await pinned_bridge.attach()
+    nm_pin = await pinned_bridge.observe()
+    eff_pin = await pinned_bridge.scroll(nm_pin, "down", amount=420)
+    assert eff_pin.dispatched is True and eff_pin.effect == "confirmed"
+    assert seen == [
+        {
+            "chrome_pid_expected": 4242,
+            "target_id": "CDP-PAGE-PIN-99",
+            "direction": "down",
+            "amount": 420,
             "port": 9333,
             "incarnation": "1234.5",
         }

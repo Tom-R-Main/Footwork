@@ -1164,9 +1164,23 @@ class BrowserBridge:
             direction, amount = parsed
             scroll_fn = getattr(self.operations, "scroll", None)
             if callable(scroll_fn):
-                out = await scroll_fn(
-                    target_id=self.target_id, tab_id=self.tab_id, ref=ref, direction=direction, amount=amount
+                import inspect
+
+                scroll_kwargs: dict[str, Any] = {
+                    "target_id": self.target_id,
+                    "tab_id": self.tab_id,
+                    "ref": ref,
+                    "direction": direction,
+                    "amount": amount,
+                }
+                pin_target = (
+                    str(self.target_pin.get("target") or "").strip()
+                    if isinstance(self.target_pin, dict)
+                    else ""
                 )
+                if pin_target and "page_target_id" in inspect.signature(scroll_fn).parameters:
+                    scroll_kwargs["page_target_id"] = pin_target
+                out = await scroll_fn(**scroll_kwargs)
             elif ref is not None:
                 return BrowserEffect(
                     "scroll", id, label, "refused", route="cdp", dispatched=False,

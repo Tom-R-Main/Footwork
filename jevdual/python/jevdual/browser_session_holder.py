@@ -69,7 +69,7 @@ OPERATIONS: dict[str, frozenset[str]] = {
 OPTIONAL: dict[str, frozenset[str]] = {
     "click": frozenset({"filmed_point"}),
     "type_text": frozenset({"filmed_point"}),
-    "scroll": frozenset({"ref"}),
+    "scroll": frozenset({"ref", "page_target_id"}),
 }
 #: operations that may have reached the page; a lost response to one of these is unknown, not unsent
 SENDING = frozenset({"click", "type_text", "navigate", "scroll"})
@@ -346,15 +346,34 @@ class Holder:
                     else:
                         from jevdual.browser_driver import cdp_viewport_scroll
 
-                        raw_port = self.identity.get("port")
-                        reply = await cdp_viewport_scroll(
-                            chrome_pid_expected=int(self.identity["chrome_pid"]),
-                            target_id=str(args["target_id"]),
-                            direction=str(args["direction"]),
-                            amount=int(args["amount"]),
-                            port=int(raw_port) if isinstance(raw_port, int) and not isinstance(raw_port, bool) else None,
-                            incarnation=self.identity.get("chrome_incarnation"),
-                        )
+                        raw_page_id = args.get("page_target_id")
+                        page_target_id = raw_page_id.strip() if isinstance(raw_page_id, str) else ""
+                        if not page_target_id:
+                            msg = (
+                                "viewport scroll requires a pinned /json/list page_target_id; "
+                                "nothing was sent"
+                            )
+                            reply = BrowserReply(
+                                status="refused",
+                                text=msg,
+                                is_error=True,
+                                dispatched=False,
+                                refusal=BrowserRefusal(
+                                    code="scroll_unavailable",
+                                    message=msg,
+                                    detail={"delivery": "not_sent", "retryable": False},
+                                ),
+                            )
+                        else:
+                            raw_port = self.identity.get("port")
+                            reply = await cdp_viewport_scroll(
+                                chrome_pid_expected=int(self.identity["chrome_pid"]),
+                                target_id=page_target_id,
+                                direction=str(args["direction"]),
+                                amount=int(args["amount"]),
+                                port=int(raw_port) if isinstance(raw_port, int) and not isinstance(raw_port, bool) else None,
+                                incarnation=self.identity.get("chrome_incarnation"),
+                            )
                 else:
                     reply = await getattr(self.operations, method)(**args)
         self.served[method] = self.served.get(method, 0) + 1
@@ -673,8 +692,13 @@ class RemoteBrowserOperations:
         ref: str | None = None,
         direction: str = "down",
         amount: int = 600,
+        page_target_id: str | None = None,
     ) -> BrowserReply:
-        extra = {"ref": ref} if ref is not None else {}
+        extra: dict[str, Any] = {}
+        if ref is not None:
+            extra["ref"] = ref
+        if page_target_id is not None:
+            extra["page_target_id"] = page_target_id
         reply = await self._op(
             "scroll",
             target_id=target_id,
