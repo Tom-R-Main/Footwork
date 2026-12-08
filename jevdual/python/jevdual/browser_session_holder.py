@@ -200,15 +200,108 @@ def unknown_reply(operation: str, why: str) -> BrowserReply:
 # ---------------------------------------------------------------- holder side
 
 
+_LINUX_LOOPBACK_IPV4 = frozenset({"0100007F"})
+_LINUX_LOOPBACK_IPV6 = frozenset(
+    {
+        "0000000000000000FFFF00000100007F",
+        "00000000000000000000000001000000",
+    }
+)
+
+
+def _linux_proc_devtools_clients(
+    port: int, *, proc_root: Path = Path("/proc")
+) -> list[dict[str, Any]] | None:
+    """Scan Linux ``/proc/net/tcp`` (+ ``tcp6``) and ``/proc/<pid>/fd`` in-process for established
+    clients connected to ``127.0.0.1:<port>``. Returns ``None`` if procfs cannot be read completely
+    (signaling caller to fall back to ``lsof`` or fail closed)."""
+    port_hex = f"{port:04X}"
+    target_inodes: set[str] = set()
+    tcp_path = proc_root / "net" / "tcp"
+    try:
+        tcp_lines = tcp_path.read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    sources: list[tuple[list[str], frozenset[str]]] = [(tcp_lines, _LINUX_LOOPBACK_IPV4)]
+    tcp6_path = proc_root / "net" / "tcp6"
+    with contextlib.suppress(OSError):
+        sources.append((tcp6_path.read_text(errors="replace").splitlines(), _LINUX_LOOPBACK_IPV6))
+
+    for lines, loopback_ips in sources:
+        for line in lines[1:]:
+            parts = line.split()
+            if len(parts) < 10:
+                continue
+            rem_addr, state, inode = parts[2], parts[3], parts[9]
+            if state != "01" or inode == "0":
+                continue
+            rem_ip, sep, rem_port = rem_addr.partition(":")
+            if sep and rem_port.upper() == port_hex and rem_ip.upper() in loopback_ips:
+                target_inodes.add(inode)
+
+    if not target_inodes:
+        return []
+
+    clients: dict[int, dict[str, Any]] = {}
+    matched_inodes: set[str] = set()
+    permission_denied = False
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        fd_dir = entry / "fd"
+        try:
+            fds = list(fd_dir.iterdir())
+        except PermissionError:
+            permission_denied = True
+            continue
+        except OSError:
+            continue
+        seen_for_pid: set[str] = set()
+        for fd_link in fds:
+            try:
+                target = os.readlink(fd_link)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target.endswith("]"):
+                inode = target[8:-1]
+                if inode in target_inodes and inode not in seen_for_pid:
+                    seen_for_pid.add(inode)
+                    matched_inodes.add(inode)
+                    if pid not in clients:
+                        try:
+                            comm = (entry / "comm").read_text(errors="replace").strip()
+                        except OSError:
+                            comm = ""
+                        clients[pid] = {"pid": pid, "command": comm, "connections": 0}
+                    clients[pid]["connections"] += 1
+
+    if (target_inodes - matched_inodes) and permission_denied:
+        return None
+    return list(clients.values())
+
+
 def devtools_clients(port: int) -> list[dict[str, Any]] | None:
     """Processes holding an established TCP connection to the browser's DevTools port, or None when
     the check cannot run. A client end reads ``local->127.0.0.1:<port>``; the browser's own ends read
     ``127.0.0.1:<port>->remote`` and are not clients."""
     import subprocess
 
+    if sys.platform.startswith("linux"):
+        proc_clients = _linux_proc_devtools_clients(port)
+        if proc_clients is not None:
+            return proc_clients
+
+    cmd = ["lsof", "-nP"]
+    if sys.platform == "darwin":
+        cmd += ["-a", "-u", str(os.getuid())]
+    cmd += [f"-iTCP@127.0.0.1:{port}", "-sTCP:ESTABLISHED", "-F", "pcn"]
     try:
-        proc = subprocess.run(["lsof", "-nP", f"-iTCP@127.0.0.1:{port}", "-sTCP:ESTABLISHED", "-F", "pcn"],
-                              capture_output=True, text=True, timeout=5, check=False)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
@@ -780,6 +873,7 @@ def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                start_new_session=True, env=os.environ.copy())
     deadline = time.monotonic() + READY_TIMEOUT_S
+    poll_s = 0.02
     try:
         while time.monotonic() < deadline:
             identity = holder_live(runtime)
@@ -787,7 +881,8 @@ def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any
                 return identity
             if process.poll() is not None:
                 break
-            time.sleep(0.1)
+            time.sleep(poll_s)
+            poll_s = min(0.1, poll_s * 1.5)
     finally:
         log.close()
     if process.poll() is None:

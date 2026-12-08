@@ -11,7 +11,7 @@ footwork --json apps                   # running desktop apps grouped by PID (--
 footwork --json glide X0 Y0 X1 Y1 --mode exclusive_desktop --app NAME  # smooth multi-waypoint pointer glide (no button)
 ```
 
-On Linux Hyprland Wayland sessions, `windows --pid PID` falls back to read-only Hyprland IPC (`source: "hyprland.ipc"`, `xwayland`, `bindable`) when X11 window discovery returns empty, `find_window` / `menu` refuse native Wayland windows with typed `window_native_wayland` (`GDK_BACKEND=x11` / `QT_QPA_PLATFORM=xcb`), and `start --browser` fails fast with `browser_window_native_wayland` unless `FOOTWORK_CHROME_OZONE=x11` is opted in for Footwork's owned Chrome.
+On Linux Hyprland Wayland sessions, `windows --pid PID` falls back to read-only Hyprland IPC (`source: "hyprland.ipc"`, `xwayland`, `bindable`) when X11 window discovery returns empty, `find_window` / `menu` refuse native Wayland windows with typed `window_native_wayland` (`GDK_BACKEND=x11` / `QT_QPA_PLATFORM=xcb`), and `start --browser` fails fast with `browser_window_native_wayland` unless `FOOTWORK_CHROME_OZONE=x11` is opted in for Footwork's owned Chrome. On Linux, `doctor` (including `doctor --strict` and `invoke doctor`), `windows`, and `apps` also report live `x11_display` socket liveness (`x11_display_unreachable` blocks `doctor --strict` with `exit_code: 1` and `command_completed: false`); Wayland pointer hit-testing honors `FOOTWORK_IGNORE_OVERLAY_NAMESPACES` for known pass-through HUD/recorder overlays.
 
 The catalog states each family's actual commands and prerequisites. Missing hardware, OS permissions, optional runtimes or an injected browser adapter remain explicit gaps; discovery does not grant access.
 
@@ -168,8 +168,26 @@ The exact ID must appear once in that process's on-screen SDK window list, inclu
 An absent or duplicate ID refuses without falling back to a titled or larger window. `--window-id`
 requires `--pid` and cannot be combined with `--window`, `--browser` or `--url`. Invalid combinations
 refuse before driver creation or session reset. Later observed PID/window checks, posture and target
-guards remain in force. A panel opening a nested modal requires a new explicit observed binding;
+guards remain in force. When `--pid` is passed without `--app`, `start` infers `state.app` from the
+initial observation before creating any filmed reservation (reserving the inferred app and any Linux
+`.desktop` aliases alongside `desktop`) so subsequent `glide --session` / `drag-points --session` calls
+pass reservation scope checks. A panel opening a nested modal requires a new explicit observed binding;
 the caller's parent window never implicitly routes input to its child.
+
+Additional session CLI ergonomics and safety guards:
+
+- `footwork do ... --snapshot-id ID` refuses with `stale_ref` (exit 4, zero dispatch) if the latest
+  observation's `snapshot_id` no longer matches `ID`.
+- `footwork do scroll DIRECTION [TARGET]` also works on `--browser` sessions via the pinned CDP
+  `page_target_id`.
+- `footwork menu --app NAME --menu-bar` inspects native menu-bar paths; `--json menu` and `--json read`
+  populate structured `data` alongside their text summary.
+- `footwork done [ANSWER] --no-judge --session DIR` closes an offline session without `TYPESAFE_API_KEY`
+  after custody checks pass, recording `band: "not_judged"`, `judge_skipped: true`, and
+  `effect_verification: "not_asserted"`. Consumers that require verified completion (such as DemoGeek
+  proof bundles) treat `not_judged` as unverified rather than accepted.
+- Every `session.jsonl` record, including `stopped` (exit 7) and `projection_repair`, carries an integer
+  `step` field.
 
 For a read-only DOM observation, use `footwork browser lightpanda read URL --executable /absolute/lightpanda`.
 This separate profile owns one fresh external prebuilt engine and connection, withholds input/editable
@@ -218,13 +236,13 @@ a reason code, selector and observation coverage. These records do not count as 
 actions or create success receipts. Typed payloads are omitted. Click receipts and field readback
 do not prove server persistence; a saved form needs a separate save-and-reload check.
 
-`--json` wraps command output and the underlying exit code for agents. JSON stdout appears once in `data`, with an empty `output`; ordinary text stays in `output`, stderr stays in `diagnostics`, and router or argument refusals populate `error: {code, hint}`. `--json look` and `--json apps` automatically request `--format json` so structured elements/apps land in `data`. `footwork schema COMMAND` omits the `-h/--help` row and null-valued optional metadata keys (`nargs`, `choices`, `help`, `default`) while always keeping `name`, `flags`, and `required`. On `browser cdp click/status/recover`, `--evidence summary` (default) returns compact operation records with `evidence_sha256` (hash of the full evidence dict), `custody`, `reply_code`, `guard`, and `execution_receipt.basis`; pass `--evidence full` for the uncompacted journal record. Read the underlying action receipt to determine effects: an exit code or successful transport alone does not prove that an action applied or a task completed. For a long-lived capability server, retain its MCP stdio protocol rather than wrapping the stream.
+`--json` wraps command output and the underlying exit code for agents. JSON stdout appears once in `data`, with an empty `output`; ordinary text stays in `output`, stderr stays in `diagnostics`, and any non-zero exit populates `error: {code, message, hint?}` with `command_completed: false`. `--json look`, `--json apps`, `--json park`, and `--json point` automatically request `--format json` so structured payloads land in `data`; `--json start`, `--json status`, `--json keep-out`, and `--json done --no-judge` also populate secret-scrubbed structured `data` with empty `output` (while `--json menu` and `--json read` populate `data` alongside their summary output). `footwork schema` returns the brief catalog plus envelope schema by default, and `footwork schema COMMAND` omits the `-h/--help` row and null-valued optional metadata keys (`nargs`, `choices`, `help`, `default`) while always keeping `name`, `flags`, and `required`. On `browser cdp click/status/recover`, `--evidence summary` (default) returns compact operation records with `evidence_sha256` (hash of the full evidence dict), `custody`, `reply_code`, `guard`, and `execution_receipt.basis`; pass `--evidence full` for the uncompacted journal record. Read the underlying action receipt to determine effects: an exit code or successful transport alone does not prove that an action applied or a task completed. For a long-lived capability server, retain its MCP stdio protocol rather than wrapping the stream.
 
 `doctor` reports optional Jev Rust acceleration separately from the native CUA driver. The portable wheel uses the pure Python backend; that does not prevent desktop control. Native observations require Accessibility permission for the process hosting Footwork and report a permission blocker directly. Permission status describes prerequisites; it does not qualify a live capture or action. If startup fails, the session is not initialized; correct the reported cause and complete `start` before using `look` or `do`.
 
 `doctor` also includes `host_prerequisites`: OS, architecture, Python, available memory, visible Linux cgroup limits, executable presence and session indicators. The same probe runs before installation with `python3 python/jevdual/host_probe.py` from `jevdual/`, or after installation with `python -m jevdual.host_probe`. It does not launch programs, contact providers, or expose environment-variable values. A present executable or display variable does not qualify a working browser or desktop. Linux native workflows remain unqualified; see [Linux qualification](linux-support.md).
 
-The dedicated browser launcher recognizes installed Linux Chrome/Chromium binaries. Set `FOOTWORK_CHROME_EXECUTABLE` to the actual browser executable for a nonstandard installation such as Chrome for Testing. The process must match that executable, the exact owned profile and debugging port, and the current user. A shell wrapper with a different process executable does not qualify. These legacy launch checks do not supply missing desktop permissions or durable browser admission; the explicit CDP route above uses its own holder and authority protocol.
+The dedicated browser launcher recognizes installed Linux Chrome/Chromium binaries, including distro shell wrappers (such as `/usr/bin/chromium` or `/usr/bin/google-chrome-stable`) resolved to their underlying browser executable. Set `FOOTWORK_CHROME_EXECUTABLE` to the actual browser executable for a nonstandard installation such as Chrome for Testing. The running process must match the resolved executable, the exact owned profile and debugging port, and the current user; arbitrary unrelated wrapper targets do not qualify. These legacy launch checks do not supply missing desktop permissions or durable browser admission; the explicit CDP route above uses its own holder and authority protocol.
 
 ## Auxiliary families
 
@@ -255,4 +273,6 @@ The macOS CI artifacts include `ci-agent-bundle/install.py`, its manifest and bo
 Shared-desktop operators should use separate session directories and the
 [coordination and take handoff commands](desktop-coordination.md). Filmed starts
 reserve both the desktop and subject app across command gaps; `control status`
-shows owners and waiters, and exact tokens govern yield/cancellation.
+shows owners, `owner_pid`, `creator_alive`/`owner_alive`, and waiters; exact tokens govern
+yield/cancellation; and `glide --session DIR` / `drag-points --session DIR` reuse an active
+session's reservation and filmed geometry.

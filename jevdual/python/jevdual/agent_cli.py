@@ -307,7 +307,7 @@ def _doctor_brief(full: dict) -> dict:
         },
         "effect_verification": full.get("effect_verification", "not_asserted"),
     }
-    for key in ("permissions", "qualification", "profile_note", "limitation", "error", "message"):
+    for key in ("permissions", "qualification", "profile_note", "limitation", "error", "message", "x11_display"):
         if key in full and full[key] is not None:
             out[key] = full[key]
     for key in ("scope", "journal"):
@@ -484,7 +484,7 @@ def _invocation(args: list[str]) -> list[str]:
 def _schema(args: list[str]) -> dict:
     if not args:
         return {
-            "catalog": catalog(),
+            "catalog": brief_catalog(catalog()),
             "envelope": {
                 "schema_version": "1",
                 "exit_code": "integer",
@@ -560,27 +560,6 @@ def _schema(args: list[str]) -> dict:
     options = _arguments(parser)
     if is_doctor:
         options = [*_arguments(_detail_parser("footwork doctor")), *options]
-    if not cdp_schema and not lightpanda_schema and selected:
-        existing_names = {opt["name"] for opt in options}
-        if selected[-1] == "do" and "snapshot_id" not in existing_names:
-            options.append(
-                {
-                    "name": "snapshot_id",
-                    "flags": ["--snapshot-id"],
-                    "required": False,
-                    "help": "require this snapshot_id from the latest look; refuse with stale_ref before dispatch if mismatched",
-                }
-            )
-        elif selected[-1] == "done" and "no_judge" not in existing_names:
-            options.append(
-                {
-                    "name": "no_judge",
-                    "flags": ["--no-judge"],
-                    "required": False,
-                    "default": False,
-                    "help": "close session offline without TYPESAFE_API_KEY; records judge_skipped=true and effect_verification=not_asserted",
-                }
-            )
     children = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
     result: dict[str, Any] = {
         "command": ["browser", *args] if cdp_schema or lightpanda_schema else args,
@@ -626,7 +605,7 @@ def _parse_tools_detail(rest: list[str]) -> str:
     return detail
 
 
-def _doctor(args: list[str]) -> int:
+def _doctor(args: list[str], result_hook: dict[str, Any] | None = None) -> int:
     from ._native import acceleration_status
     from .capability.cli import main as capability
     from .host_probe import probe
@@ -708,6 +687,23 @@ def _doctor(args: list[str]) -> int:
         result["browser_profiles"]["lightpanda"] = lightpanda_prerequisites()
         result["profile_note"] = "Native desktop blockers do not apply to the explicit headless browser profiles; runtime qualification is checked separately."
         result["effect_verification"] = "not_asserted"
+        if sys.platform.startswith("linux"):
+            from .cli import _augment_doctor_x11_payload
+
+            result.setdefault("blockers", [])
+            result.setdefault("warnings", [])
+            blocked_strict = _augment_doctor_x11_payload(result, strict="--strict" in forwarded)
+            if blocked_strict and code == 0:
+                code = 1
+                if result_hook is not None:
+                    x11 = result.get("x11_display") if isinstance(result.get("x11_display"), dict) else {}
+                    err: dict[str, Any] = {
+                        "code": "x11_display_unreachable",
+                        "message": str(x11.get("hint") or "X11 display socket is unreachable"),
+                    }
+                    if isinstance(x11.get("hint"), str) and x11["hint"]:
+                        err["hint"] = x11["hint"]
+                    result_hook["error"] = err
         _emit(_doctor_brief(result) if detail == "brief" else result)
     return code
 
@@ -842,7 +838,7 @@ def _dispatch(
         from .capability.cli import main as capability
 
         if command == "doctor":
-            return _doctor(rest)
+            return _doctor(rest, result_hook=result_hook)
         routed = ["server", *rest] if command == "mcp" else rest
         if json_mode and routed and routed[0] == "server":
             raise RoutingError(
@@ -1212,6 +1208,8 @@ def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
         stderr = _redact_arguments(raw_stderr, args)
         if data is None and result_hook and "data" in result_hook:
             data = _redact_value(result_hook["data"], args)
+            if result_hook.get("clear_output"):
+                stdout = ""
         error_obj: dict[str, str] | None = None
         if code != 0 and result_hook and isinstance(result_hook.get("error"), dict):
             raw_err = result_hook["error"]

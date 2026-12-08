@@ -1055,52 +1055,7 @@ def _augment_doctor_x11_payload(
 def main(argv: list[str] | None = None) -> int:
     from .agent_cli import route
 
-    raw_args = list(sys.argv[1:] if argv is None else argv)
-    json_mode = bool(raw_args and raw_args[0] == "--json")
-    cmd_args = raw_args[1:] if json_mode else raw_args
-    is_linux_doctor = (
-        sys.platform.startswith("linux")
-        and bool(cmd_args)
-        and cmd_args[0] == "doctor"
-        and not any(flag in cmd_args[1:] for flag in ("-h", "--help"))
-    )
-    if not is_linux_doctor:
-        return route(argv, _legacy_main)
-
-    import contextlib
-    import io
-
-    captured = io.StringIO()
-    with contextlib.redirect_stdout(captured):
-        rc = route(argv, _legacy_main)
-    text = captured.getvalue()
-    try:
-        parsed = json.loads(text)
-    except ValueError:
-        print(text, end="")
-        return rc
-    if not isinstance(parsed, dict):
-        print(text, end="")
-        return rc
-    strict = "--strict" in cmd_args[1:]
-    target = parsed.get("data") if (json_mode and isinstance(parsed.get("data"), dict)) else parsed
-    if isinstance(target, dict) and "platform" in target:
-        blocked_strict = _augment_doctor_x11_payload(target, strict=strict)
-        if blocked_strict and rc == 0:
-            rc = 1
-            if json_mode:
-                parsed["exit_code"] = 1
-                if parsed.get("error") is None:
-                    x11 = target.get("x11_display") if isinstance(target.get("x11_display"), dict) else {}
-                    err: dict[str, Any] = {
-                        "code": "x11_display_unreachable",
-                        "message": str(x11.get("hint") or "X11 display socket is unreachable"),
-                    }
-                    if isinstance(x11.get("hint"), str) and x11["hint"]:
-                        err["hint"] = x11["hint"]
-                    parsed["error"] = err
-    print(json.dumps(parsed, ensure_ascii=False, allow_nan=False))
-    return rc
+    return route(argv, _legacy_main)
 
 
 def _legacy_main(argv: list[str] | None = None) -> int:
@@ -1163,9 +1118,24 @@ def _stopped(args: argparse.Namespace, exc: BaseException) -> int:
             import json
             import time
 
+            step = 0
+            meta = d / "session.json"
+            if meta.exists():
+                try:
+                    raw_meta = json.loads(meta.read_text())
+                    if (
+                        isinstance(raw_meta, dict)
+                        and isinstance(raw_meta.get("step"), int)
+                        and not isinstance(raw_meta.get("step"), bool)
+                    ):
+                        step = raw_meta["step"]
+                except (OSError, ValueError):
+                    pass
             with (d / "session.jsonl").open("a") as fh:
                 fh.write(
-                    json.dumps({"t": time.time(), "kind": "stopped", "reason": reason, "message": message})
+                    json.dumps(
+                        {"t": time.time(), "step": step, "kind": "stopped", "reason": reason, "message": message}
+                    )
                     + "\n"
                 )
     return EXIT_STOPPED

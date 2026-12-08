@@ -31,9 +31,14 @@ not grant permission to interrupt a person. Background-only commands need no
 desktop claim and still obey the existing delivery policy. Headed browser startup
 also claims the desktop because Chrome launch/recovery can activate a native
 window, even when subsequent page actions qualify for background delivery.
-On X11, the server in `DISPLAY` identifies the desktop; numeric screen suffixes
-and local Unix/loopback host aliases share ownership. Distinct local X servers
-can own independent desktops; macOS conservatively uses one console domain per user.
+On Linux, `desktop_id()` prefers `wayland:<WAYLAND_DISPLAY>` whenever `WAYLAND_DISPLAY`
+is set so Wayland/Hyprland processes with different or absent XWayland `DISPLAY` values share
+the same compositor pointer domain. When `WAYLAND_DISPLAY` is unset, the X11 server in `DISPLAY`
+identifies the desktop; numeric screen suffixes and local Unix/loopback host aliases share
+ownership, and distinct local X servers can own independent desktops. macOS conservatively uses
+one console domain per user. On Linux, app claims and reservations (including `start`,
+`control reserve`, `glide`, and `drag-points`) expand the target app with fail-closed XDG
+`.desktop` aliases (`app_claim_resources`) so alias spellings never split custody.
 A viewing stream or session name never creates a new pointer.
 
 ## Film a take and hand it off
@@ -48,7 +53,10 @@ footwork control yield RESERVATION_TOKEN
 ```
 
 A successful filmed start automatically stores a persistent reservation for both
-the desktop and subject app. It survives CLI exit and has no expiry. Other
+the desktop and subject app (inferring `state.app` from the initial observation first when
+`--pid` is passed without `--app`, and including Linux `.desktop` aliases). It survives CLI exit
+and has no expiry. Standalone `glide --session DIR` and `drag-points --session DIR` reuse that
+reservation after verifying desktop, owner, and app scope (`validate_session_reservation`). Other
 operators may continue background-only work on independent apps. Background
 mutations of the filmed app and foreground/pointer work on the desktop wait.
 An ordinary `exclusive_desktop` session acquires a short command claim; it does
@@ -61,11 +69,12 @@ footwork control observe --session runs/film-2
 footwork control cancel REQUEST_OR_RESERVATION_TOKEN
 ```
 
-`control status` lists owners, process IDs, resources, waiting requests and exact
-ownership tokens. `control observe` reads the last saved observation without
-connecting to a driver or sending input; its output explicitly says `live: false`.
-It can inspect a take without becoming a controller. Normal `status` remains
-available after revocation; `status --reconcile` requires resource ownership.
+`control status` lists owners, process IDs (`pid` on requests, `owner_pid` on reservations),
+liveness flags (`creator_alive`, `owner_alive` — `null` on CLI reservations where no persistent
+owner PID is bound), resources, waiting requests and exact ownership tokens. `control observe`
+reads the last saved observation without connecting to a driver or sending input; its output
+explicitly says `live: false`. It can inspect a take without becoming a controller. Normal
+`status` remains available after revocation; `status --reconcile` requires resource ownership.
 
 Yield and cancel revoke only the supplied token. A revoked session cannot resume
 input implicitly; `control reserve --session DIR` is the explicit next handoff.

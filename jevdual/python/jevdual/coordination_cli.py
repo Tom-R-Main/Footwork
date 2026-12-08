@@ -16,7 +16,8 @@ def add_parser(sub):
 
 
 async def command(args):
-    from .coordination import CoordinationError, Coordinator, app_resource
+    from .coordination import CoordinationError, Coordinator
+    from .point_drag import app_claim_resources
     from .session import SessionState, session_dir
 
     registry = Coordinator()
@@ -48,7 +49,7 @@ async def command(args):
                               "snapshot": state.last_snapshot, "title": state.last_title,
                               "text": state.last_page_text, "elements": state.last_candidates}))
             return 0
-        resources = ["desktop", app_resource(state.app)]
+        resources = app_claim_resources(state.app)
         old = state.coordination_token
         # A revoked token can only be replaced by this explicit reserve operation.
         active = any(r["token"] == old and r["state"] == "active"

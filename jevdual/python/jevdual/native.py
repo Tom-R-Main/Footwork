@@ -4239,6 +4239,7 @@ class NativeBridge:
 
             poster = drag.QuartzPoster()
             trace = GestureTrace(self.filmed, "title_bar_click", "key window", poster.location(), point)
+            trace.record["clock_mapping_uncertainty_ns"] = 0
             outcome = "exception"
             try:
                 await owned_thread(self.ax.click_at, *point, trace=trace)

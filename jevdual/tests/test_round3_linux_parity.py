@@ -143,22 +143,19 @@ def test_r3_2_doctor_and_windows_surface_x11_display_status(
     }
     monkeypatch.setattr(linux_guards, "x11_display_socket_status", lambda *_a, **_kw: dict(dead_status))
 
-    # Fake agent_cli.route emitting a doctor JSON payload (plain and --json)
-    def fake_route(argv: list[str] | None, _legacy: Any) -> int:
-        args = list(argv or [])
+    # Fake capability.cli.main emitting a doctor JSON payload so agent_cli._doctor() runs end-to-end
+    def fake_capability(args: list[str]) -> int:
+        assert args[0] == "doctor"
         doc = {
             "platform": "linux",
             "prerequisite_status": "met",
             "blockers": [],
             "warnings": [],
         }
-        if args and args[0] == "--json":
-            print(json.dumps({"exit_code": 0, "data": doc, "output": "", "error": None}))
-        else:
-            print(json.dumps(doc))
+        print(json.dumps(doc))
         return 0
 
-    monkeypatch.setattr("jevdual.agent_cli.route", fake_route)
+    monkeypatch.setattr("jevdual.capability.cli.main", fake_capability)
 
     # 1) Plain `footwork doctor` surfaces x11_display + blocker + warning
     assert fw_cli.main(["doctor"]) == 0
@@ -167,10 +164,12 @@ def test_r3_2_doctor_and_windows_surface_x11_display_status(
     assert "x11_display_unreachable" in out_plain["blockers"]
     assert any("x11_display_unreachable" in w for w in out_plain["warnings"])
 
-    # 2) `--json doctor --strict` sets exit_code 1 and prerequisite_status blocked
+    # 2) `--json doctor --strict` sets exit_code 1, command_completed False, and prerequisite_status blocked
     assert fw_cli.main(["--json", "doctor", "--strict"]) == 1
     out_strict = json.loads(capsys.readouterr().out)
     assert out_strict["exit_code"] == 1
+    assert out_strict["command_completed"] is False
+    assert out_strict["error"]["code"] == "x11_display_unreachable"
     assert out_strict["data"]["prerequisite_status"] == "blocked"
     assert "x11_display_unreachable" in out_strict["data"]["blockers"]
 

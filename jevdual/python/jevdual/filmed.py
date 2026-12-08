@@ -261,7 +261,9 @@ class Filmed:
             if self.trace_path:
                 from jevdual.pointer_trace import GestureTrace, motion_telemetry
 
-                finished_trace = GestureTrace(self, kind, label, here, end).finish(poster, "arrived")
+                zero_trace = GestureTrace(self, kind, label, here, end)
+                zero_trace.record["clock_mapping_uncertainty_ns"] = 0
+                finished_trace = zero_trace.finish(poster, "arrived")
                 try:
                     record["motion_telemetry"] = motion_telemetry(
                         [],
@@ -301,6 +303,8 @@ class Filmed:
         from jevdual.pointer_trace import GestureTrace
 
         trace = GestureTrace(self, "place", "setup", here, target) if self.trace_path else None
+        if trace is not None:
+            trace.record["clock_mapping_uncertainty_ns"] = 0
         outcome = "exception"
         finished_trace = None
         try:

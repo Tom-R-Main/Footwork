@@ -30,6 +30,11 @@ _CURRENT: contextvars.ContextVar[Any] = contextvars.ContextVar("footwork_owner",
 def desktop_id() -> str:
     # A viewing stream, session name or authority database is not another desktop.
     if sys.platform.startswith("linux"):
+        wayland = os.environ.get("WAYLAND_DISPLAY", "").strip()
+        if wayland:
+            # Wayland compositor owns the physical pointer regardless of XWayland DISPLAY differences.
+            name = Path(wayland).name if "/" in wayland else wayland
+            return f"wayland:{name or wayland}"
         display = os.environ.get("DISPLAY", "unavailable")
         host, separator, number = display.rpartition(":")
         number, point, screen = number.partition(".")
@@ -238,6 +243,39 @@ class Claim:
     def check(self):
         with self.registry.db() as db:
             self._check(db)
+
+    async def expand(self, extra_resources: list[str]) -> list[str]:
+        """Add ``extra_resources`` to this active claim once no other owner conflicts."""
+        add = sorted(set(extra_resources) - set(self.resources))
+        if not add:
+            return list(self.resources)
+        combined = sorted(set(self.resources) | set(add))
+        deadline = asyncio.get_running_loop().time() + self.timeout
+        while True:
+            with self.registry.db() as db:
+                self.registry._prune(db)
+                self._check(db)
+                blocked = False
+                for row in db.execute("SELECT * FROM reservations WHERE state='active'"):
+                    if row["token"] == self.reservation:
+                        continue
+                    if self.registry.overlap(self.desktop, add, row):
+                        blocked = True
+                        break
+                if not blocked:
+                    for row in db.execute("SELECT * FROM requests WHERE token != ?", (self.token,)):
+                        if row["state"] in {"active", "revoked", "orphaned"} and self.registry.overlap(
+                            self.desktop, add, row
+                        ):
+                            blocked = True
+                            break
+                if not blocked:
+                    db.execute("UPDATE requests SET resources=? WHERE token=?", (json.dumps(combined), self.token))
+                    self.resources = combined
+                    return list(self.resources)
+            if asyncio.get_running_loop().time() >= deadline:
+                raise CoordinationError("resources busy; inspect footwork control status for owners and waiters")
+            await asyncio.sleep(0.025)
 
     async def __aenter__(self):
         self.lock = (self.registry.locks / self.token).open("a+")

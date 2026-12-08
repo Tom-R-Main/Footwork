@@ -17,7 +17,6 @@ import math
 import os
 import sys
 from dataclasses import replace
-from types import SimpleNamespace
 from typing import Any
 
 from jevdual import point_drag
@@ -278,8 +277,8 @@ async def cmd_glide(args: Any) -> int:
                 hint="keep waypoints more than 8 pt away from display corners",
             )
 
-    session_app, owner, reservation, resolved_session, custody_error = point_drag.resolve_session_custody(
-        args, default_owner=f"glide:{os.getpid()}"
+    session_app, owner, reservation, resolved_session, custody_error, trace_context = (
+        point_drag.resolve_session_custody(args, default_owner=f"glide:{os.getpid()}")
     )
     if resolved_session is not None:
         report["session"] = resolved_session
@@ -469,7 +468,6 @@ async def cmd_glide(args: Any) -> int:
             if warnings:
                 report["plan_warnings"] = warnings
 
-            record_path = getattr(args, "record", None) or None
             for idx, (leg_start, leg_end, plan, arc_used, leg_settings) in enumerate(planned_legs):
                 if stopped():
                     return aborted("cancelled", poster, f"told to stop ({stop['by']})")
@@ -502,7 +500,7 @@ async def cmd_glide(args: Any) -> int:
                     report["legs"].append(leg_entry)
                 else:
                     trace = GestureTrace(
-                        SimpleNamespace(trace_path=record_path, window=(None, None), content=(None, None)),
+                        trace_context,
                         "glide",
                         f"glide:leg:{idx}",
                         leg_start,

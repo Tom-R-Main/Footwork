@@ -81,10 +81,12 @@ _REFUSAL_SLUG_RE = re.compile(r"^[a-z][a-z0-9_:-]{1,63}$")
 _SCROLL_DIRECTIONS = frozenset({"up", "down", "left", "right"})
 
 
-def _record_cli_data(data: dict[str, Any]) -> None:
+def _record_cli_data(data: dict[str, Any], *, clear_output: bool = False) -> None:
     hook = _CLI_RESULT_HOOK.get()
     if hook is not None:
         hook["data"] = data
+        if clear_output:
+            hook["clear_output"] = True
 
 
 def _record_cli_error(
@@ -951,6 +953,7 @@ def _repair_projection_log(state: SessionState) -> None:
         stream.write(original)
     repair = {
         "t": time.time(),
+        "step": state.step,
         "kind": "projection_repair",
         "quarantine": quarantine.name,
         "damaged_lines": damaged,
@@ -1804,6 +1807,63 @@ def _native_bridge(
     )  # type: ignore[arg-type]
 
 
+async def _observe_initial(
+    bridge: Any, state: SessionState, *, capture_screenshot: bool
+) -> tuple[Any, tuple[float, float]]:
+    """Observe once during ``start`` and optionally capture its screenshot without double-observing."""
+    import inspect
+
+    shot: str | None = None
+    if capture_screenshot:
+        if state.secret_names:
+            state.log({"kind": "screenshot withheld", "reason": "the session holds a secret"})
+        else:
+            shots = state.path / "screenshots"
+            shots.mkdir(exist_ok=True)
+            shot = str(shots / f"obs-{state.step:03d}-{int(time.time())}.png")
+    started_at = time.time()
+    fn = bridge.observe
+    try:
+        sig = inspect.signature(fn)
+        accepts_shot = "screenshot_path" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        accepts_shot = True
+    if shot is not None and accepts_shot:
+        nm = await fn(screenshot_path=shot)
+    else:
+        nm = await fn()
+    return nm, (started_at, time.time())
+
+
+def _start_cli_data(state: SessionState, nm: Any) -> dict[str, Any]:
+    withhold = bool(_unscrubbable_secret_names(state))
+    payload: dict[str, Any] = {
+        "session": str(state.path),
+        "mode": state.mode,
+        "app": state.app,
+        "pid": state.pid,
+        "window_id": state.window_id,
+        "posture": state.posture,
+        "step": state.step,
+        "snapshot_id": getattr(nm, "snapshot_id", state.last_snapshot),
+        "title": "{secret_withheld}" if (withhold and nm.menu.title) else nm.menu.title,
+        "url": "{secret_withheld}" if (withhold and nm.menu.url) else nm.menu.url,
+        "elements_count": len(nm.menu.candidates),
+        "elements_complete": bool(getattr(nm, "elements_complete", True)),
+        "coordination_token": state.coordination_token or None,
+        "filmed": state.filmed,
+    }
+    if state.mode == "browser":
+        payload["browser_tab"] = state.browser_tab or None
+        payload["browser_target"] = state.browser_target or None
+    if state.authority:
+        payload["authority"] = state.authority
+        payload["session_id"] = state.session_id
+    return _safe_operation_value(state, payload)
+
+
 async def observe(
     state: SessionState, bridge: NativeBridge, *, secret_value: str | None = None, unique_capture: bool = False
 ) -> tuple[NativeMenu, dict[str, Any] | None]:
@@ -2154,6 +2214,18 @@ async def cmd_keep_out(args: Any) -> int:
     state.filmed = filmed.to_record()
     state.log({"kind": "keep_out", "rect": filmed.keep_out})
     state.save()
+    if _CLI_JSON_MODE.get():
+        _record_cli_data(
+            _safe_operation_value(
+                state,
+                {
+                    "session": str(state.path),
+                    "keep_out": list(filmed.keep_out) if filmed.keep_out is not None else None,
+                    "filmed": state.filmed,
+                },
+            ),
+            clear_output=True,
+        )
     print(f"keep-out {filmed.keep_out}")
     return 0
 
@@ -2510,14 +2582,6 @@ async def _start_new(args: Any) -> int:
             if refusal:
                 print(f"not starting: {refusal}", file=sys.stderr)
                 return 2
-        if state.filmed:
-            from jevdual.coordination import CoordinationError
-
-            claim = getattr(args, "_coordination_claim", None)
-            if claim is None:
-                raise CoordinationError("filming requires the coordinated command entrypoint")
-            state.coordination_token = claim.registry.reserve(claim, claim.resources)
-            args._created_reservation = state.coordination_token
         if durable:
             from jevdual.session_operations import native_identity
 
@@ -2533,8 +2597,12 @@ async def _start_new(args: Any) -> int:
                 driver, pid, wid, state.posture, native_scope=state.native_scope, finder_scope=state.finder_scope
             ),
         )
+        initial = None
+        initial_interval: tuple[float, float] | None = None
         if explicit_pid is not None:
-            initial = await bridge.observe()
+            initial, initial_interval = await _observe_initial(
+                bridge, state, capture_screenshot=not bool(args.url)
+            )
             if (initial.pid, initial.window_id) != (pid, wid):
                 print(
                     "not starting: the observed process/window does not match the requested app and PID",
@@ -2557,6 +2625,21 @@ async def _start_new(args: Any) -> int:
                     file=sys.stderr,
                 )
                 return 2
+        if state.filmed:
+            from jevdual.coordination import CoordinationError
+
+            claim = getattr(args, "_coordination_claim", None)
+            if claim is None:
+                raise CoordinationError("filming requires the coordinated command entrypoint")
+            if explicit_pid is not None and not app_explicit:
+                from jevdual.point_drag import app_claim_resources
+
+                reserve_resources = app_claim_resources(state.app)
+                await claim.expand(reserve_resources)
+                state.coordination_token = claim.registry.reserve(claim, reserve_resources)
+            else:
+                state.coordination_token = claim.registry.reserve(claim, claim.resources)
+            args._created_reservation = state.coordination_token
         print(f"bound {args.app} window {wid} {title[:60]!r} ({state.posture})")
         if args.url:
             from urllib.parse import urlsplit
@@ -2586,7 +2669,12 @@ async def _start_new(args: Any) -> int:
                 return 2
             print(f"opened {args.url} in a new tab")
         state.log({"kind": "start", "task": args.task, "requirements": state.requirements, "app": args.app})
-        nm, _ = await observe(state, bridge)
+        if initial is not None and not args.url:
+            nm, _ = finish_observation(state, initial, observed_interval=initial_interval)
+        else:
+            nm, _ = await observe(state, bridge)
+        if _CLI_JSON_MODE.get():
+            _record_cli_data(_start_cli_data(state, nm), clear_output=True)
         print(render_observation(nm, text_chars=args.text, receipt=None))
         if not getattr(args, "_staged_start", False):
             print(f"\nsession: {d}  (export FOOTWORK_SESSION={d} to omit --session)")
@@ -2703,12 +2791,14 @@ async def _start_browser(args: Any, d: Path) -> int:
             state.coordination_token = claim.registry.reserve(claim, claim.resources)
             args._created_reservation = state.coordination_token
         state.log({"kind": "start", "task": args.task, "requirements": state.requirements, "mode": "browser"})
-        initial = await bridge.observe()
+        initial, initial_interval = await _observe_initial(bridge, state, capture_screenshot=True)
         from jevdual.browser_target import resolve
 
         state.browser_target, _ = await resolve(state.pid, url=initial.menu.url)
         bridge.target_pin = state.browser_target
-        nm, _ = await observe(state, bridge)
+        nm, _ = finish_observation(state, initial, observed_interval=initial_interval)
+        if _CLI_JSON_MODE.get():
+            _record_cli_data(_start_cli_data(state, nm), clear_output=True)
         print(render_observation(nm, text_chars=args.text, receipt=None))
         if not getattr(args, "_staged_start", False):
             print(f"\nsession: {d}  (export FOOTWORK_SESSION={d} to omit --session)")
@@ -4130,7 +4220,8 @@ async def cmd_do(args: Any) -> int:
         if filmed_note:
             # the action went; the film may not show the pointer on it
             print(f"filmed take: {filmed_note}")
-        await asyncio.sleep(args.settle)
+        if dispatched is not False:
+            await asyncio.sleep(args.settle)
         baseline = state.last_snapshot
         try:
             nm, receipt = await observe(state, bridge, secret_value=text if secret_used else None)
@@ -4460,13 +4551,17 @@ async def _cmd_done_unjudged(args: Any, state: SessionState) -> int:
         except bsh.HolderRetireUnknown as exc:
             print(f"note: {exc}; it exits after its idle timeout", file=sys.stderr)
     _record_cli_data(
-        {
-            "status": "done",
-            "session": str(state.path),
-            "answer": answer,
-            "judge_skipped": True,
-            "effect_verification": "not_asserted",
-        }
+        _safe_operation_value(
+            state,
+            {
+                "status": "done",
+                "session": str(state.path),
+                "answer": answer,
+                "judge_skipped": True,
+                "effect_verification": "not_asserted",
+            },
+        ),
+        clear_output=True,
     )
     print("closed with --no-judge (judge_skipped=true, effect_verification=not_asserted). session closed.")
     return 0
@@ -4612,6 +4707,30 @@ async def cmd_status(args: Any) -> int:
     if getattr(args, "reconcile", False) or getattr(args, "operation", None):
         print("reconciliation requires a durable session started with --authority", file=sys.stderr)
         return 2
+    if _CLI_JSON_MODE.get():
+        withhold = bool(_unscrubbable_secret_names(state))
+        status_payload: dict[str, Any] = {
+            "session": str(state.path),
+            "status": state.status,
+            "mode": state.mode,
+            "app": state.app,
+            "pid": state.pid,
+            "window_id": state.window_id,
+            "posture": state.posture,
+            "step": state.step,
+            "task": "{secret_withheld}" if (withhold and state.task) else state.task,
+            "requirements": ["{secret_withheld}"] if (withhold and state.requirements) else list(state.requirements),
+            "snapshot_id": state.last_snapshot or None,
+            "coordination_token": state.coordination_token or None,
+            "filmed": state.filmed,
+            "memory": ["{secret_withheld}"] if (withhold and state.memory) else list(state.memory[-12:]),
+            "pending": (
+                {"redacted": True, "dispatched": state.pending.get("dispatched")}
+                if (withhold and state.pending)
+                else state.pending
+            ),
+        }
+        _record_cli_data(_safe_operation_value(state, status_payload), clear_output=True)
     print(
         f"{state.status}: {state.app} window {state.window_id} ({state.posture}), step {state.step}, "
         f"task {state.task!r}"

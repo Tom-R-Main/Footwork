@@ -489,6 +489,7 @@ def test_the_client_scan_needs_positive_evidence(monkeypatch, returncode, stdout
     from types import SimpleNamespace
 
     out = stdout.replace("SELF", str(os.getpid()))
+    monkeypatch.setattr(bsh, "_linux_proc_devtools_clients", lambda _port: None)
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=returncode, stdout=out,
                                                                            stderr="lsof: an error"))
     refusal = bsh.second_client_refusal(bsh.devtools_clients(9466))

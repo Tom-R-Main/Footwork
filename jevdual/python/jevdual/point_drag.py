@@ -207,16 +207,39 @@ def _button_up(poster: Any, since_ns: int | None) -> tuple[bool, float | None]:
         time.sleep(0.002)
 
 
+def _trace_context_from_state(state: Any | None, explicit_record: str | None) -> SimpleNamespace:
+    """Build ``GestureTrace`` geometry and record path from an active filmed session (or windowless fallback)."""
+    window: tuple[Any, Any] = (None, None)
+    content: tuple[Any, Any] = (None, None)
+    default_trace: str | None = None
+    filmed = getattr(state, "filmed", None) if state is not None else None
+    if isinstance(filmed, dict) and filmed:
+        raw_win = filmed.get("window")
+        raw_content = filmed.get("content")
+        if isinstance(raw_win, (list, tuple)) and len(raw_win) >= 2:
+            window = (raw_win[0], raw_win[1])
+        if isinstance(raw_content, (list, tuple)) and len(raw_content) >= 2:
+            content = (raw_content[0], raw_content[1])
+        default_trace = str(state.path / "pointer-gestures.jsonl")
+    return SimpleNamespace(
+        trace_path=explicit_record or default_trace,
+        window=window,
+        content=content,
+    )
+
+
 def resolve_session_custody(
     args: Any, *, default_owner: str
-) -> tuple[str | None, str, str, str | None, tuple[str, str] | None]:
-    """Resolve optional ``--session DIR`` custody reuse for standalone pointer commands.
+) -> tuple[str | None, str, str, str | None, tuple[str, str] | None, SimpleNamespace]:
+    """Resolve optional ``--session DIR`` custody reuse and filmed geometry for standalone pointer commands.
 
-    Returns ``(session_app, owner, reservation_token, resolved_session_dir, error)``.
+    Returns ``(session_app, owner, reservation_token, resolved_session_dir, error, trace_context)``.
     """
+    explicit_record = getattr(args, "record", None) or None
+    empty_trace = _trace_context_from_state(None, explicit_record)
     raw_session = getattr(args, "session", None)
     if not raw_session:
-        return None, getattr(args, "owner", None) or default_owner, "", None, None
+        return None, getattr(args, "owner", None) or default_owner, "", None, None, empty_trace
     from jevdual.native import NativeBridgeError
     from jevdual.session import SessionState, session_dir
 
@@ -224,7 +247,7 @@ def resolve_session_custody(
     try:
         state = SessionState.load(directory)
     except (NativeBridgeError, OSError, ValueError) as exc:
-        return None, "", "", str(directory), ("session_not_found", str(exc))
+        return None, "", "", str(directory), ("session_not_found", str(exc)), empty_trace
     if state.path.resolve() != directory:
         return (
             None,
@@ -232,6 +255,7 @@ def resolve_session_custody(
             "",
             str(directory),
             ("session_path_mismatch", f"session directory binding changed for {directory}"),
+            empty_trace,
         )
     session_owner = str(directory)
     explicit_owner = getattr(args, "owner", None)
@@ -243,9 +267,11 @@ def resolve_session_custody(
             "",
             session_owner,
             ("owner_session_mismatch", "--owner does not match the --session reservation owner"),
+            empty_trace,
         )
     session_app = (state.app or "").removesuffix(" (footwork)").strip() or None
-    return session_app, explicit_owner or session_owner, reservation, session_owner, None
+    trace_context = _trace_context_from_state(state, explicit_record)
+    return session_app, explicit_owner or session_owner, reservation, session_owner, None, trace_context
 
 
 def validate_session_reservation(
@@ -524,7 +550,7 @@ async def cmd_drag_points(args: Any) -> int:
     if warnings:
         report["plan_warnings"] = warnings
 
-    session_app, owner, reservation, resolved_session, custody_error = resolve_session_custody(
+    session_app, owner, reservation, resolved_session, custody_error, trace_context = resolve_session_custody(
         args, default_owner=f"drag-points:{os.getpid()}"
     )
     if resolved_session is not None:
@@ -642,9 +668,7 @@ async def cmd_drag_points(args: Any) -> int:
             if found_elsewhere is not None:
                 return not_pressed(*found_elsewhere[:1], report["approach_moves"], found_elsewhere[1])
 
-            trace = GestureTrace(SimpleNamespace(trace_path=getattr(args, "record", None) or None,
-                                                 window=(None, None), content=(None, None)),
-                                 "drag", "drag-points", start, end, plan)
+            trace = GestureTrace(trace_context, "drag", "drag-points", start, end, plan)
             recording = trace.poster(poster)
             result, failure = None, None
             kept = True
@@ -775,6 +799,8 @@ async def cmd_drag_points(args: Any) -> int:
                     raise failure  # a cancellation or an interrupt, after the button and the report
                 return code
             finally:
+                trace.record["claim_kept"] = bool(kept)
+                trace.record["extra_release"] = "extra_release" in report
                 trace.finish(poster, report["outcome"] if report["pressed"] else "not_pressed", result)
     finally:
         if claim is not None:
