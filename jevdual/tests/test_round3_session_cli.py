@@ -929,3 +929,269 @@ async def test_glide_and_drag_points_session_reuse_reservation_without_leaking_c
     revoked_report = json.loads(capsys.readouterr().out)
     assert revoked_report["code"] == "reservation_unavailable"
     assert revoked_report["claimed"] == []
+
+
+# ---------------------------------------------------------------------------
+# 6. Round 3 remediation regressions (#1, #9, #11, #12, #13)
+# ---------------------------------------------------------------------------
+
+
+def _run_json_cli(capsys: pytest.CaptureFixture[str], argv: list[str]) -> tuple[int, dict[str, Any]]:
+    rc = fw_cli.main(["--json", *argv])
+    raw = capsys.readouterr().out
+    return rc, json.loads(raw)
+
+
+def test_r3_remediation_browser_snapshot_id_rebind_and_absent_id_refused_before_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1: Browser numeric ID whose backend_node_id shifts (11 -> 22) or is absent from selected
+    snapshot refuses BEFORE dispatch with exit=4, stale_ref, dispatched=False."""
+    from jevdual import browser_driver as bd
+
+    sess = tmp_path / "browser-rebind"
+    sess.mkdir()
+    nm1 = bd.menu_from_semantic({
+        "status": "ok",
+        "page": {"url": "https://app.invalid", "title": "App"},
+        "snapshot": {"id": "snap-1", "complete": True},
+        "refs": [{"ref": "snap-1:1", "role": "button", "name": "Open", "backend_node_id": 11, "actions": ["click"]}],
+    })
+    nm2_rebound = bd.menu_from_semantic({
+        "status": "ok",
+        "page": {"url": "https://app.invalid", "title": "App"},
+        "snapshot": {"id": "snap-2", "complete": True},
+        "refs": [
+            {"ref": "snap-2:1", "role": "button", "name": "Open", "backend_node_id": 22, "actions": ["click"]},
+            {"ref": "snap-2:2", "role": "button", "name": "Extra", "backend_node_id": 33, "actions": ["click"]},
+        ],
+    })
+    st = fw_session.SessionState(
+        dir=str(sess),
+        app="Google Chrome (footwork)",
+        pid=42,
+        window_id=7,
+        task="test browser rebinding",
+        mode="browser",
+        posture="background_only",
+        browser_target={"target": "t1"},
+    )
+    st.remember(nm1)
+    st.save()
+
+    dispatched_calls: list[Any] = []
+
+    class FakeBrowserBridge:
+        async def observe(self, **_kw):
+            return nm2_rebound
+
+        async def act(self, *a, **kw):
+            dispatched_calls.append((a, kw))
+            raise AssertionError("rebound/absent browser numeric ID must never dispatch")
+
+    async def fake_bind(_state):
+        return _FakeDriver(), FakeBrowserBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind)
+
+    # (a) Same numeric ID 1, same label 'Open', DIFFERENT backend_node_id (11 -> 22) -> stale_ref, exit=4
+    rc1, env1 = _run_json_cli(
+        capsys, ["do", "--no-judge", "--snapshot-id", "snap-1", "click", "1", "--session", str(sess)]
+    )
+    assert rc1 == 4
+    assert env1["error"]["code"] == "stale_ref"
+    assert env1["data"]["dispatched"] is False
+    assert dispatched_calls == []
+
+    # (b) Numeric ID 2 absent from selected snapshot snap-1 -> stale_ref, exit=4
+    st.remember(nm1)
+    st.save()
+    rc2, env2 = _run_json_cli(
+        capsys, ["do", "--no-judge", "--snapshot-id", "snap-1", "click", "2", "--session", str(sess)]
+    )
+    assert rc2 == 4
+    assert env2["error"]["code"] == "stale_ref"
+    assert env2["data"]["dispatched"] is False
+    assert dispatched_calls == []
+
+
+@pytest.mark.asyncio
+async def test_r3_remediation_pointer_session_refuses_borrowing_reservation_for_other_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#9: glide / drag-points with --session cannot borrow a reservation belonging to another app."""
+    from jevdual import drag as d
+
+    registry = Coordinator()
+    monkeypatch.setattr(point_drag, "display_bounds", lambda: [(0.0, 0.0, 1512.0, 982.0)])
+    monkeypatch.setattr(point_drag, "app_at", lambda _pt: "TextEdit")
+    monkeypatch.setattr(d, "default_poster", lambda: (_ for _ in ()).throw(AssertionError("must refuse before poster")))
+
+    sess = tmp_path / "app-a-session"
+    sess.mkdir()
+    owner = str(sess.resolve())
+    async with registry.claim(owner, [app_resource("MaterialCraft"), "desktop"]) as initial:
+        token = registry.reserve(initial, [app_resource("MaterialCraft"), "desktop"])
+    st = fw_session.SessionState(
+        dir=owner, app="MaterialCraft", pid=77, window_id=101, task="session A",
+        mode="native", posture="exclusive_desktop", coordination_token=token,
+    )
+    st.save()
+
+    # 1) Mismatched --app B against session for app A -> session_app_mismatch (0 pointer motion)
+    rc_gl = await glide.cmd_glide(
+        glide.arguments("300", "300", "--mode", "exclusive_desktop", "--session", str(sess), "--app", "TextEdit", "--dwell", "0")
+    )
+    assert rc_gl == point_drag.EXIT_REFUSED
+    rep_gl = json.loads(capsys.readouterr().out)
+    assert rep_gl["code"] == "session_app_mismatch" and rep_gl["claimed"] == []
+
+    rc_dp = await point_drag.cmd_drag_points(
+        point_drag.arguments("200", "200", "320", "320", "--mode", "exclusive_desktop", "--session", str(sess), "--app", "TextEdit")
+    )
+    assert rc_dp == point_drag.EXIT_REFUSED
+    rep_dp = json.loads(capsys.readouterr().out)
+    assert rep_dp["code"] == "session_app_mismatch" and rep_dp["claimed"] == []
+    registry.revoke(token)
+
+    # 2) Desktop-only reservation (missing app scope) -> reservation_scope_mismatch
+    sess2 = tmp_path / "desktop-only-session"
+    sess2.mkdir()
+    owner2 = str(sess2.resolve())
+    async with registry.claim(owner2, ["desktop"]) as initial2:
+        token2 = registry.reserve(initial2, ["desktop"])
+    st2 = fw_session.SessionState(
+        dir=owner2, app="TextEdit", pid=88, window_id=202, task="desktop only",
+        mode="native", posture="exclusive_desktop", coordination_token=token2,
+    )
+    st2.save()
+    rc_scope = await glide.cmd_glide(
+        glide.arguments("300", "300", "--mode", "exclusive_desktop", "--session", str(sess2), "--app", "TextEdit", "--dwell", "0")
+    )
+    assert rc_scope == point_drag.EXIT_REFUSED
+    rep_scope = json.loads(capsys.readouterr().out)
+    assert rep_scope["code"] == "reservation_scope_mismatch" and rep_scope["claimed"] == []
+    registry.revoke(token2)
+
+
+def test_r3_remediation_secret_scrubbing_in_done_no_judge_and_json_escaped_newlines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#11: done --no-judge scrubs secrets before persisting/outputting, and JSON-escaped newline
+    secrets in --secret are redacted before truncation and JSON serialization."""
+    secret_val = "s3cr3t_line1\ns3cr3t_line2"
+    monkeypatch.setenv("FOOTWORK_SECRET_TOK", secret_val)
+
+    # (a) done --no-judge scrubs session secret from journal AND JSON data
+    sess = _init_session(tmp_path / "secret-done", [Candidate(id=1, label="OK", role="button", operations=("click",))])
+    st = fw_session.SessionState.load(sess)
+    st.secret_names = ["TOK"]
+    st.save()
+
+    rc, env = _run_json_cli(capsys, ["done", "--no-judge", f"answer={secret_val}", "--session", str(sess)])
+    assert rc == 0
+    raw_env = json.dumps(env)
+    assert "s3cr3t_line1" not in raw_env and "s3cr3t_line2" not in raw_env
+    assert "{secret}" in env["data"]["answer"]
+    journal_text = (sess / "session.jsonl").read_text()
+    assert "s3cr3t_line1" not in journal_text and "s3cr3t_line2" not in journal_text
+
+    # (b) --secret containing \n is scrubbed from JSON output (data + error) even when JSON-escaped
+    def fake_legacy(argv: list[str]) -> int:
+        print(json.dumps({"reason": "x" * 290 + secret_val, "nested": [secret_val]}))
+        return 4
+
+    rc2 = agent_cli.route(["--json", "run", "--secret", f"TOK={secret_val}"], fake_legacy)
+    assert rc2 == 4
+    raw_out = capsys.readouterr().out
+    assert "s3cr3t_line1" not in raw_out and "s3cr3t_line2" not in raw_out
+    parsed = json.loads(raw_out)
+    assert "[REDACTED]" in parsed["data"]["nested"][0]
+    assert "[REDACTED]" in parsed["error"]["message"]
+
+
+def test_r3_remediation_not_opened_exits_4_and_never_prints_dispatched_in_plain_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#12: Not opened: / select_menu_would_raise_window exits 4 in plain CLI mode and prints 'not dispatched'."""
+    from jevdual.native import NativeEffect
+
+    cands = [Candidate(id=14, label="New page", role="button", operations=("click",))]
+    sess = _init_session(tmp_path / "plain-not-opened", cands, snapshot_id="snap-notion")
+    nm = _make_nm(cands, snapshot_id="snap-notion")
+
+    class RefusingBridge:
+        async def observe(self, **_kw):
+            return nm
+
+        async def act(self, *_a, **_kw):
+            return NativeEffect(
+                operation="click",
+                target=14,
+                label="New page",
+                effect="refused",
+                route="background",
+                dispatched=False,
+                error_code="select_menu_would_raise_window",
+                summary="Not opened: [14] AXPopUpButton 'New page' is a web dropdown (<select>)",
+            )
+
+    async def fake_bind(_state):
+        return _FakeDriver(), RefusingBridge()
+
+    monkeypatch.setattr(fw_session, "bind", fake_bind)
+    rc = fw_cli.main(["do", "--no-judge", "click", "14", "--session", str(sess)])
+    out = capsys.readouterr()
+    assert rc == 4
+    assert "not dispatched click(New page)" in out.out
+    assert "\ndispatched click(New page)" not in ("\n" + out.out)
+
+
+def test_r3_remediation_creator_alive_and_menu_sibling_app_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#13: coordination.status() exposes creator_alive alongside owner_alive; menu --app surfaces
+    0-window sibling windowed app hint."""
+    import asyncio
+
+    from jevdual import effectors, native
+
+    store = Coordinator(tmp_path / "coord-polish.sqlite")
+
+    async def _check_creator_alive() -> None:
+        async with store.claim("owner-a", ["desktop"]) as claim:
+            tok = store.reserve(claim, ["desktop"])
+        row = next(r for r in store.status()["reservations"] if r["token"] == tok)
+        assert row["creator_alive"] is True and row["owner_alive"] is True
+        store.revoke(tok)
+
+    asyncio.run(_check_creator_alive())
+
+    class FakeDockerDriver:
+        async def list_apps(self, _inp):
+            return SimpleNamespace(
+                apps=[
+                    SimpleNamespace(name="Docker", pid=1001, running=True),
+                    SimpleNamespace(name="Docker Desktop", pid=1002, running=True),
+                ]
+            )
+
+        async def list_windows(self, inp):
+            pid = inp.pid if hasattr(inp, "pid") else inp["pid"]
+            if pid in (None, 1002):
+                return SimpleNamespace(windows=[SimpleNamespace(pid=1002, window_id=55, title="Docker Desktop")])
+            return SimpleNamespace(windows=[])
+
+        async def shutdown(self):
+            return None
+
+    async def fake_find_window(_driver, app_name, title_contains=""):
+        raise LookupError(f"{app_name!r} (pid 1001) has no on-screen window")
+
+    monkeypatch.setattr(effectors, "desktop_effector", lambda: FakeDockerDriver())
+    monkeypatch.setattr(native, "find_window", fake_find_window)
+
+    rc, env = _run_json_cli(capsys, ["menu", "--app", "Docker"])
+    assert rc == 2
+    assert env["error"]["code"] == "no_on_screen_window"
+    assert "Docker Desktop" in env["error"]["message"]

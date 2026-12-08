@@ -261,19 +261,26 @@ def _seam_metrics(
                     break
             t_k, kx, ky = pts[k]
             dt_win = t_a - t_k
-            # Spatial step continuity (prior step vector) guards against single-sample OS wakeup
-            # dt jitter on smooth fixed-cadence trajectories while strictly catching >2.0 pt
-            # coordinate-space jumps/teleports across the display seam.
-            step_ex = ax + (ax - px)
-            step_ey = ay + (ay - py)
-            jump_spatial = math.dist((bx, by), (step_ex, step_ey))
+            n_steps = i - k
             if dt_win > 0 and dt_cur >= 0:
                 vx = (ax - kx) / dt_win
                 vy = (ay - ky) / dt_win
                 ex = ax + vx * dt_cur
                 ey = ay + vy * dt_cur
                 jump_time = math.dist((bx, by), (ex, ey))
-                jump = min(jump_time, jump_spatial)
+                # Only allow spatial step continuity against the smoothed pre-seam window
+                # when the seam interval itself exhibits timing jitter (e.g. OS wakeup
+                # compression/stretch). On steady cadences, jump_time applies strictly so
+                # multi-step coordinate discontinuities cannot mask themselves.
+                dt_avg = dt_win / n_steps if n_steps > 0 else 0.0
+                dt_jittered = dt_avg > 0 and (dt_cur < 0.75 * dt_avg or dt_cur > 1.35 * dt_avg)
+                if dt_jittered and n_steps > 0:
+                    avg_step_x = (ax - kx) / n_steps
+                    avg_step_y = (ay - ky) / n_steps
+                    jump_spatial = math.dist((bx, by), (ax + avg_step_x, ay + avg_step_y))
+                    jump = min(jump_time, jump_spatial)
+                else:
+                    jump = jump_time
             else:
                 jump = abs(step_ab - math.dist((px, py), (ax, ay)))
         if jump is not None:

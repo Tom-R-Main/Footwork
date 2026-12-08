@@ -122,9 +122,11 @@ def _is_non_form_section(section: str | None) -> bool:
 def _reachable_buttons(route: Route, nm: NativeMenu, target: Candidate | None) -> tuple[str, ...]:
     """Buttons reachable by ``route``.
 
-    Pressing Enter inside a targeted form/search field activates its own form/dialog
-    default button, never unrelated page footer links (e.g. 'Send Product Feedback')
-    or menu-bar chrome.
+    Pressing Enter inside a targeted form/search field may activate an unsectioned default
+    submit button or a dialog/form submit button, so section labels alone never exclude
+    plausible submit controls. Only clear non-form chrome (offscreen elements, unrelated
+    footer/feedback links, or buttons explicitly inside a different non-form chrome section)
+    is excluded.
     """
     candidates = nm.menu.candidates
     if route != "enter":
@@ -132,13 +134,6 @@ def _reachable_buttons(route: Route, nm: NativeMenu, target: Candidate | None) -
 
     target_section = (target.section or "").strip() if target is not None else ""
     target_section_cf = target_section.casefold()
-    has_same_section_buttons = bool(
-        target_section_cf
-        and any(
-            c.role == "button" and not c.offscreen and (c.section or "").strip().casefold() == target_section_cf
-            for c in candidates
-        )
-    )
     out: list[str] = []
     for c in candidates:
         if target is not None and c.role != "button":
@@ -155,19 +150,14 @@ def _reachable_buttons(route: Route, nm: NativeMenu, target: Candidate | None) -
             and "feedback" not in target_section_cf
         ):
             continue
-        if target is not None:
-            if btn_section_cf and _is_non_form_section(btn_section) and btn_section_cf != target_section_cf:
-                continue
-            if target_section_cf:
-                if btn_section_cf:
-                    if btn_section_cf != target_section_cf and not _is_dialog_section(btn_section):
-                        continue
-                elif has_same_section_buttons:
-                    continue
-            elif btn_section_cf and not _is_dialog_section(btn_section) and _is_non_form_section(btn_section):
-                # Target has no section (e.g. a sheet/window control); ignore buttons scoped
-                # to unrelated named page regions like footers/headers/sidebars/nav.
-                continue
+        if (
+            target is not None
+            and btn_section_cf
+            and not _is_dialog_section(btn_section)
+            and _is_non_form_section(btn_section)
+            and btn_section_cf != target_section_cf
+        ):
+            continue
         out.append(c.label)
     return tuple(out)
 

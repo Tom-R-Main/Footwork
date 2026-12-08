@@ -62,15 +62,17 @@ OPERATIONS: dict[str, frozenset[str]] = {
     "locate": frozenset({"target_id", "tab_id", "ref", "point"}),
     "type_text": frozenset({"target_id", "tab_id", "ref", "text", "replace"}),
     "navigate": frozenset({"target_id", "tab_id", "url"}),
+    "scroll": frozenset({"target_id", "tab_id", "direction", "amount"}),
 }
 #: fields a request may carry beyond its operation's own. A request without them is the request an
 #: older holder already serves; one with them is rejected by a holder started before they existed.
 OPTIONAL: dict[str, frozenset[str]] = {
     "click": frozenset({"filmed_point"}),
     "type_text": frozenset({"filmed_point"}),
+    "scroll": frozenset({"ref"}),
 }
 #: operations that may have reached the page; a lost response to one of these is unknown, not unsent
-SENDING = frozenset({"click", "type_text", "navigate"})
+SENDING = frozenset({"click", "type_text", "navigate", "scroll"})
 CONTROL = frozenset({"status", "stop"})
 #: the coordination claim fields a sending request carries (coordination.Claim)
 CLAIM_FIELDS = frozenset({"token", "owner", "reservation", "desktop"})
@@ -324,7 +326,34 @@ class Holder:
                     self.refused_second_client += 1
                 reply = refusal
             else:
-                reply = await getattr(self.operations, method)(**args)
+                if method == "scroll" and not callable(getattr(self.operations, "scroll", None)):
+                    if args.get("ref") is not None:
+                        msg = (
+                            "explicit element scroll is not supported on this browser adapter; "
+                            "omit the element id to scroll the viewport (nothing was sent)"
+                        )
+                        reply = BrowserReply(
+                            status="refused",
+                            text=msg,
+                            is_error=True,
+                            dispatched=False,
+                            refusal=BrowserRefusal(
+                                code="unsupported_operation",
+                                message=msg,
+                                detail={"delivery": "not_sent", "retryable": False},
+                            ),
+                        )
+                    else:
+                        from jevdual.browser_driver import cdp_viewport_scroll
+
+                        reply = await cdp_viewport_scroll(
+                            chrome_pid_expected=int(self.identity["chrome_pid"]),
+                            target_id=str(args["target_id"]),
+                            direction=str(args["direction"]),
+                            amount=int(args["amount"]),
+                        )
+                else:
+                    reply = await getattr(self.operations, method)(**args)
         self.served[method] = self.served.get(method, 0) + 1
         self.last_request = time.monotonic()
         return {"ok": True, "reply": reply_to_wire(reply)}
@@ -632,6 +661,26 @@ class RemoteBrowserOperations:
 
     async def navigate(self, *, target_id: str, tab_id: str | None, url: str) -> BrowserReply:
         return await self._op("navigate", target_id=target_id, tab_id=tab_id, url=url)
+
+    async def scroll(
+        self,
+        *,
+        target_id: str,
+        tab_id: str | None,
+        ref: str | None = None,
+        direction: str = "down",
+        amount: int = 600,
+    ) -> BrowserReply:
+        extra = {"ref": ref} if ref is not None else {}
+        reply = await self._op(
+            "scroll",
+            target_id=target_id,
+            tab_id=tab_id,
+            direction=direction,
+            amount=int(amount),
+            **extra,
+        )
+        return self._older_holder(reply, "scroll")
 
 
 class HeldDriver:

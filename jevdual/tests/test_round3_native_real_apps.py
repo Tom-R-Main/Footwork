@@ -870,3 +870,122 @@ def test_v3x_fixes_placeholder_shift_clear_menu_diff_and_empty_textbox_read(monk
     assert read_candidate_text(filled_prompt, part="auto") == ("hello", "value")
     btn = Candidate(id=6, label="Submit", role="button", operations=("click",))
     assert read_candidate_text(btn, part="auto") == ("Submit", "label")
+
+
+def test_r3_remediation_authorize_enter_keeps_unsectioned_default_submit():
+    """#2: Section labels cannot establish form ownership; unsectioned Send must stay in scope."""
+    cands = (
+        Candidate(id=1, label="Body", role="textbox", operations=("type", "enter"), section="Message"),
+        Candidate(id=2, label="Preview", role="button", operations=("click",), section="Message"),
+        Candidate(id=3, label="Send", role="button", operations=("click",), section=None),
+        Candidate(id=4, label="Send Product Feedback", role="button", operations=("click",), section="Footer"),
+    )
+    nm = native.NativeMenu(
+        menu=Menu(url="app://Mail", title="Compose", page_text="", candidates=cands, by_operation={}),
+        tokens={},
+        snapshot_id="s-auth",
+        pid=1,
+        window_id=1,
+        app_name="Mail",
+        elements_complete=True,
+        truncated=False,
+        degraded=False,
+    )
+    act = action_for("enter", nm, "s2", target=cands[0])
+    assert "Send" in act.buttons
+    assert "Send Product Feedback" not in act.buttons
+    auth = Authorizer(policy=ArbiterPolicy.from_toml())
+    assert asyncio.run(auth.check(nm, act)) is not None  # unsectioned Send blocks unapproved enter
+
+
+def test_r3_remediation_recovered_chrome_controls_are_observation_only_and_refuse_dispatch(monkeypatch):
+    """#3: Direct-AX recovered toolbar controls publish operations=() and no fake ax-chrome: token."""
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="darwin"))
+    snap = _snap(
+        [_el(1, "AXOutline", "Processes", actions=["scroll"])],
+        snap_id="snap-chrome-ro",
+        app="Activity Monitor",
+        title="Activity Monitor",
+        truncated=True,
+    )
+    mac_chrome = [
+        {"role": "AXButton", "label": "Quit", "section": "Toolbar", "enabled": True, "frame": {"x": 10, "y": 10, "w": 40, "h": 24}}
+    ]
+    nm = menu_from_snapshot(snap, mac_chrome=mac_chrome)
+    quit_cand = next(c for c in nm.menu.candidates if c.label == "Quit")
+    assert quit_cand.operations == ()
+    assert quit_cand.id not in nm.tokens
+    assert not any(tok.startswith("ax-chrome:") for tok in nm.tokens.values())
+
+    class _NoCallDriver:
+        def __init__(self):
+            self.called = False
+
+        async def call_tool(self, *args, **kwargs):
+            self.called = True
+            raise AssertionError("observation-only recovered chrome must never dispatch to CUA")
+
+    drv = _NoCallDriver()
+    bridge = NativeBridge(drv, pid=77, window_id=101)
+    bridge._last = nm
+    eff = asyncio.run(bridge.act(nm, "click", quit_cand.id))
+    assert eff.dispatched is False
+    assert eff.effect == "refused"
+    assert eff.error_code == "unsupported_operation"
+    assert drv.called is False
+
+
+def test_r3_remediation_linux_find_window_resolves_hyprland_desktop_display_names(monkeypatch):
+    """#8: find_window resolves Linux Hyprland + .desktop display names emitted by footwork apps."""
+    from jevdual import cli as fw_cli
+    from jevdual import linux_guards
+    from jevdual.native import NativeWaylandWindow, find_window
+
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="linux"))
+
+    clients = [
+        SimpleNamespace(pid=501, app_class="soffice.bin", initial_class="libreoffice-writer", mapped=True, hidden=False, xwayland=True),
+        SimpleNamespace(pid=502, app_class="chrome-photos", initial_class="chrome-photos", mapped=True, hidden=False, xwayland=False),
+    ]
+    monkeypatch.setattr(fw_cli, "_hyprland_window_clients", lambda: (clients, True))
+    monkeypatch.setattr(
+        linux_guards,
+        "resolve_hyprland_app_identity",
+        lambda app_class, initial_class="", fallback_name="", fallback_bundle_id="": (
+            {"name": "LibreOffice Writer", "bundle_id": "libreoffice-writer.desktop", "window_class": "soffice.bin", "aliases": ["Writer"]}
+            if app_class == "soffice.bin"
+            else {"name": "Google Photos", "bundle_id": "google-photos.desktop", "window_class": "chrome-photos", "aliases": []}
+        ),
+    )
+    monkeypatch.setattr(native, "_has_native_wayland_hyprland_window", lambda pid: pid == 502)
+
+    class FakeLinuxDriver:
+        async def list_apps(self, _inp):
+            return SimpleNamespace(
+                apps=[
+                    SimpleNamespace(name="soffice.bin", pid=501, running=True, bundle_id=""),
+                    SimpleNamespace(name="chrome", pid=502, running=True, bundle_id=""),
+                ]
+            )
+
+        async def list_windows(self, inp):
+            pid = inp.pid if hasattr(inp, "pid") else inp["pid"]
+            if pid == 501:
+                return SimpleNamespace(
+                    windows=[
+                        SimpleNamespace(
+                            window_id=9001,
+                            title="Untitled 1 - LibreOffice Writer",
+                            bounds=SimpleNamespace(width=1200, height=800),
+                        )
+                    ]
+                )
+            return SimpleNamespace(windows=[])
+
+    drv = FakeLinuxDriver()
+    pid, wid, title = asyncio.run(find_window(drv, "LibreOffice Writer"))
+    assert (pid, wid, title) == (501, 9001, "Untitled 1 - LibreOffice Writer")
+
+    # Native Wayland app resolved by .desktop display name reaches window_native_wayland instead of "not running"
+    with pytest.raises(NativeWaylandWindow, match="window_native_wayland"):
+        asyncio.run(find_window(drv, "Google Photos"))

@@ -673,7 +673,7 @@ def menu_from_snapshot(
             mapped = ROLE_MAP.get(c_ax_role)
             if mapped is None:
                 continue
-            c_role, c_ops = mapped
+            c_role, _c_ops = mapped
             c_label = _clean(item.get("label"), _LABEL_CAP) or c_role
             if c_label == c_role and c_role not in _TEXT_ROLES:
                 continue
@@ -688,7 +688,10 @@ def menu_from_snapshot(
                     id=chrome_id,
                     label=c_label,
                     role=c_role,
-                    operations=c_ops,
+                    # Recovered direct-AX chrome elements have no CUA-issued element token;
+                    # publish them as observation-only until a qualified native AX dispatch
+                    # route with exact revalidation exists.
+                    operations=(),
                     value=c_val,
                     checked=c_checked,
                     selected=item.get("selected"),
@@ -699,7 +702,6 @@ def menu_from_snapshot(
             )
             by_index[chrome_id] = {"element_index": chrome_id, "role": c_ax_role, "_chrome_supplement": True}
             ax_roles[chrome_id] = c_ax_role
-            tokens[chrome_id] = f"ax-chrome:{chrome_id}"
             if c_role in _TEXT_ROLES and c_val_raw is not None:
                 values[chrome_id] = str(c_val_raw)
             if c_frame is not None:
@@ -3921,6 +3923,24 @@ class NativeBridge:
                     f"to {cur_cand.label!r} ({cur_cand.role}); nothing dispatched",
                     "background",
                 )
+        cur_obs = nm.menu.candidate(id)
+        if (
+            cur_obs is not None
+            and not cur_obs.operations
+            and id not in nm.tokens
+            and cur_obs.native_row_control is None
+            and cur_obs.native_window_control is None
+            and cur_obs.native_infobar_control is None
+        ):
+            return self._not_sent(
+                operation,
+                id,
+                cur_obs.label,
+                "unsupported_operation",
+                f"recovered chrome control [{id}] {cur_obs.label!r} is observation-only "
+                "(no CUA-issued element token); nothing dispatched",
+                "background",
+            )
         cand, token = self._require_fresh(nm, id)
         if cand.native_row_control is not None:
             if (not self.window_controls or not operator_window_control or operation != "click"
@@ -3977,7 +3997,25 @@ class NativeBridge:
             # the text the decision was based on is what the append compares against
             nm = dataclasses.replace(nm, values={**nm.values, fresh_id: decided_values.get(id, "")})
             id = fresh_id
-            cand, token = self._require_fresh(nm, id)
+            cur_obs = nm.menu.candidate(id)
+        if (
+            cur_obs is not None
+            and not cur_obs.operations
+            and id not in nm.tokens
+            and cur_obs.native_row_control is None
+            and cur_obs.native_window_control is None
+            and cur_obs.native_infobar_control is None
+        ):
+            return self._not_sent(
+                operation,
+                id,
+                cur_obs.label,
+                "unsupported_operation",
+                f"recovered chrome control [{id}] {cur_obs.label!r} is observation-only "
+                "(no CUA-issued element token); nothing dispatched",
+                "background",
+            )
+        cand, token = self._require_fresh(nm, id)
         self.last = None
         self.dispatches += 1
         label = cand.label
@@ -4495,6 +4533,70 @@ def _has_native_wayland_hyprland_window(pid: int) -> bool:
     return any(c.mapped and not c.hidden and c.pid == pid and c.xwayland is False for c in clients)
 
 
+def _resolve_linux_hyprland_app_pids(apps_list: list[Any], app_name: str) -> list[int]:
+    """Resolve ``app_name`` through the same live Hyprland + ``.desktop`` census as ``footwork apps``.
+
+    Returns matched running PIDs tied to their Hyprland clients, or raises ``LookupError`` on ambiguity.
+    """
+    if not sys.platform.startswith("linux"):
+        return []
+    from jevdual.cli import _hyprland_window_clients
+    from jevdual.linux_guards import resolve_hyprland_app_identity
+
+    clients, ok = _hyprland_window_clients()
+    if not ok or not clients:
+        return []
+    clients_by_pid: dict[int, list[Any]] = {}
+    for client in clients:
+        if client.mapped and client.pid > 0:
+            clients_by_pid.setdefault(client.pid, []).append(client)
+    if not clients_by_pid:
+        return []
+
+    target_cf = app_name.strip().casefold()
+    exact_name_matches: dict[str, list[int]] = {}
+    alias_matches: dict[str, list[int]] = {}
+    for row in apps_list:
+        pid = int(getattr(row, "pid", 0) or 0)
+        if pid <= 0 or getattr(row, "running", True) is False:
+            continue
+        pid_clients = clients_by_pid.get(pid, [])
+        if not pid_clients:
+            continue
+        visible_clients = [c for c in pid_clients if not c.hidden] or pid_clients
+        bundle_id = getattr(row, "bundle_id", None) or ""
+        for client in visible_clients:
+            ident = resolve_hyprland_app_identity(
+                client.app_class,
+                initial_class=getattr(client, "initial_class", ""),
+                fallback_name=str(getattr(row, "name", "") or ""),
+                fallback_bundle_id=bundle_id,
+            )
+            r_name = str(ident.get("name") or getattr(row, "name", "") or "").strip()
+            r_bundle = str(ident.get("bundle_id") or "").strip()
+            r_class = str(ident.get("window_class") or "").strip()
+            r_aliases = [str(al).strip() for al in (ident.get("aliases") or ()) if str(al).strip()]
+            if r_name and r_name.casefold() == target_cf:
+                exact_name_matches.setdefault(r_name, [])
+                if pid not in exact_name_matches[r_name]:
+                    exact_name_matches[r_name].append(pid)
+                continue
+            secondary = {s.casefold() for s in (r_bundle, r_class, *r_aliases) if s}
+            if target_cf in secondary:
+                key = r_name or r_class or str(getattr(row, "name", "") or pid)
+                alias_matches.setdefault(key, [])
+                if pid not in alias_matches[key]:
+                    alias_matches[key].append(pid)
+
+    chosen = exact_name_matches or alias_matches
+    if len(chosen) > 1:
+        distinct = sorted(chosen.keys(), key=str.casefold)
+        raise LookupError(f"{app_name!r} is ambiguous (matches {', '.join(repr(n) for n in distinct)})")
+    if not chosen:
+        return []
+    return next(iter(chosen.values()))
+
+
 async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -> tuple[int, int, str]:
     """``(pid, window_id, title)`` of the largest on-screen titled window of a running app (whose title
     contains ``title_contains`` when given), or raise ``LookupError``."""
@@ -4508,13 +4610,16 @@ async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -
         distinct = sorted({a.name for a in match})
         if len(distinct) > 1:
             raise LookupError(f"{app_name!r} is ambiguous (matches {', '.join(repr(n) for n in distinct)})")
-    if not match:
-        raise LookupError(f"{app_name!r} is not running (Driver list_apps)")
     running_pids: list[int] = []
-    for row in match:
-        pid = row.pid
-        if pid and pid > 0 and getattr(row, "running", True) is not False and pid not in running_pids:
-            running_pids.append(pid)
+    if match:
+        for row in match:
+            pid = row.pid
+            if pid and pid > 0 and getattr(row, "running", True) is not False and pid not in running_pids:
+                running_pids.append(pid)
+    else:
+        running_pids = _resolve_linux_hyprland_app_pids(list(apps.apps), app_name)
+        if not running_pids:
+            raise LookupError(f"{app_name!r} is not running (Driver list_apps)")
     if not running_pids:
         # the Driver lists installed apps too, with pid 0: say so instead of a window-discovery error
         raise LookupError(f"{app_name!r} is installed but not running; open it first")

@@ -78,7 +78,15 @@ def button_targets(document: dict[str, Any], refs: list[dict[str, Any]], backend
         lower_mapping = {k.lower(): v for k, v in attributes}
         children = node.get("children") or []
         row = offered.get(node.get("backendNodeId"))
-        if row is not None and tag == "button" and mapping.get("type", "").lower() == "button":
+        row_disabled = bool((row.get("states") or {}).get("disabled")) if isinstance(row, dict) else False
+        aria_disabled_here = (
+            lower_mapping.get("aria-disabled", "").strip().lower() == "true"
+            or any(
+                any(str(k).lower() == "aria-disabled" and str(v).strip().lower() == "true" for k, v in a["attrs"])
+                for a in ancestors
+            )
+        )
+        if row is not None and not row_disabled and not aria_disabled_here and tag == "button" and mapping.get("type", "").lower() == "button":
             blocked = {"role", "aria-labelledby", "form", "popovertarget", "command", "commandfor"}
             pieces = [str(c.get("nodeValue") or "") for c in children if c.get("nodeType") == 3]
             if len(children) > MAX_TEXT_NODES or sum(map(len, pieces)) > MAX_FINGERPRINT:
@@ -97,7 +105,8 @@ def button_targets(document: dict[str, Any], refs: list[dict[str, Any]], backend
                 encoded = json.dumps(fingerprint, ensure_ascii=False, separators=(",", ":"))
                 if len(encoded.encode()) <= MAX_FINGERPRINT:
                     out[node["backendNodeId"]] = ButtonTarget(encoded)
-        elif (row is not None and tag not in _DISALLOWED_ARIA_TAGS
+        elif (row is not None and not row_disabled and not aria_disabled_here
+              and tag not in _DISALLOWED_ARIA_TAGS
               and not (tag == "a" and "href" in lower_mapping)):
             aria_role = lower_mapping.get("role", "").strip().lower()
             if aria_role in _ARIA_CLICK_ROLES and row.get("role") == aria_role and "click" in (row.get("actions") or []):
@@ -198,14 +207,8 @@ ACTIVATE = r"""function(expected, key, token) {
                 if (Element.prototype.hasAttribute.call(this, name)) return reject('button_changed');
         }
         if (Element.prototype.matches.call(this, ':disabled')
-            || Element.prototype.closest.call(this, '[inert], [aria-hidden="true"]'))
+            || Element.prototype.closest.call(this, '[inert], [aria-disabled="true"], [aria-hidden="true"]'))
             return reject('button_disabled');
-        if (Element.prototype.closest.call(this, '[aria-disabled="true"]')) {
-            const tabIdx = this.tabIndex;
-            const nativelyFocusable = (this.localName === 'button' && !Element.prototype.matches.call(this, ':disabled'))
-                || (typeof tabIdx === 'number' && tabIdx >= 0);
-            if (!nativelyFocusable) return reject('button_disabled');
-        }
         const isVis = el => Element.prototype.checkVisibility.call(el, {checkOpacity: true, checkVisibilityCSS: true});
         if (!isVis(this)) {
             const cs = getComputedStyle(this);

@@ -759,6 +759,31 @@ def test_r3_6_cinema_g6_seam_jump_tolerates_dt_jitter_and_catches_real_teleports
     assert tel_y["seam_jump_pt"] is not None and tel_y["seam_jump_pt"] > 2.0
     assert tel_y["gates_v1"]["G6"] is False
 
+    # Negative control 3 (#10): steady 10 ms cadence with 1 pt pre-seam steps followed by two 4 pt steps
+    # across the display seam MUST fail G6 (never masked by spatial step self-consistency).
+    steady_jump: list[tuple[int, int, float, float, str]] = []
+    x_pos = 1912.0
+    for idx in range(12):
+        step = 1.0 if idx < 5 else 4.0
+        if idx > 0:
+            x_pos += step
+        ts = t0 + idx * 10_000_000
+        steady_jump.append((ts, ts + 200_000, x_pos, 500.0, "move"))
+    # Confirm seam crossed on the second 4 pt step (1916 -> 1920 -> 1924)
+    assert any(steady_jump[i][2] < 1920.0 <= steady_jump[i + 1][2] for i in range(len(steady_jump) - 1))
+    tel_steady = pointer_trace.motion_telemetry(
+        steady_jump,
+        lateness_s=[0.001] * len(steady_jump),
+        target=(steady_jump[-1][2], steady_jump[-1][3]),
+        final=(steady_jump[-1][2], steady_jump[-1][3]),
+        displays=displays,
+        outcome_ok=True,
+    )
+    assert tel_steady["seam_crossed"] is True
+    assert tel_steady["seam_jump_pt"] is not None and tel_steady["seam_jump_pt"] > 2.0
+    assert tel_steady["gates_v1"]["G6"] is False
+    assert tel_steady["gates_v1_passed"] is False
+
 
 def test_r3_6_wayland_display_missing_and_hyprland_056_fallback_guard(
     monkeypatch: pytest.MonkeyPatch,

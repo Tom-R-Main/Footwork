@@ -888,13 +888,36 @@ def _redact_arguments(text: str, args: list[str]) -> str:
             else None
         )
         if value:
-            # Argument errors may format the original token with !r; escaped
-            # newlines/backslashes must not bypass the ordinary value scrub.
+            # Argument errors may format the original token with !r or JSON-escape
+            # newlines/backslashes/quotes; scrub every serialized form.
             text = text.replace(repr(value), "[REDACTED]")
+            json_val = json.dumps(value, ensure_ascii=False)[1:-1]
+            if json_val and json_val != value:
+                text = text.replace(json_val, "[REDACTED]")
             secret = value.split("=", 1)[1] if "=" in value else value
             if secret:
+                text = text.replace(repr(secret), "[REDACTED]")
+                json_secret = json.dumps(secret, ensure_ascii=False)[1:-1]
+                if json_secret and json_secret != secret:
+                    text = text.replace(json_secret, "[REDACTED]")
                 text = text.replace(secret, "[REDACTED]")
     return text
+
+
+def _redact_value(val: Any, args: list[str]) -> Any:
+    """Recursively redact secret strings inside decoded JSON structures before serialization."""
+    if isinstance(val, str):
+        return _redact_arguments(val, args)
+    if isinstance(val, list):
+        return [_redact_value(item, args) for item in val]
+    if isinstance(val, tuple):
+        return [_redact_value(item, args) for item in val]
+    if isinstance(val, dict):
+        return {
+            (_redact_arguments(k, args) if isinstance(k, str) else k): _redact_value(v, args)
+            for k, v in val.items()
+        }
+    return val
 
 
 def _known_cmd_hint(args: list[str]) -> str:
@@ -937,18 +960,20 @@ _DEFAULT_EXIT_CODES: dict[int, str] = {
 }
 
 
-def _last_message(stderr: str, stdout: str, caught: BaseException | None, data: Any) -> str:
+def _last_message(
+    stderr: str, stdout: str, caught: BaseException | None, data: Any, args: list[str] = ()  # type: ignore[assignment]
+) -> str:
     if isinstance(data, dict):
         for key in ("reason", "message"):
             val = data.get(key)
             if isinstance(val, str) and val.strip():
-                return val.strip()[:300]
+                return _redact_arguments(val.strip(), list(args))[:300]
     for stream in (stderr, stdout):
         lines = [line.strip() for line in stream.splitlines() if line.strip()]
         if lines:
-            return lines[-1][:300]
+            return _redact_arguments(lines[-1], list(args))[:300]
     if caught is not None:
-        text = str(caught).strip()
+        text = _redact_arguments(str(caught).strip(), list(args))
         if text:
             return text[:300]
     return ""
@@ -965,12 +990,13 @@ def _classify_error(
 ) -> dict[str, str] | None:
     if code == 0:
         return None
-    message = _last_message(stderr, stdout, caught, data) or f"command exited with status {code}"
+    message = _last_message(stderr, stdout, caught, data, args) or f"command exited with status {code}"
 
     def make(err_code: str, msg: str | None = None, hint: str | None = None) -> dict[str, str]:
-        out: dict[str, str] = {"code": err_code, "message": (msg or message)[:300]}
+        safe_msg = _redact_arguments(msg or message, args)[:300]
+        out: dict[str, str] = {"code": _redact_arguments(err_code, args), "message": safe_msg}
         if hint:
-            out["hint"] = hint
+            out["hint"] = _redact_arguments(hint, args)
         return out
 
     if isinstance(caught, RoutingError):
@@ -1148,25 +1174,34 @@ def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
             print(f"footwork: {exc}", file=sys.stderr)
             code = 2
     if json_mode:
-        stdout, stderr = output.getvalue(), diagnostics.getvalue()
-        stdout = _redact_arguments(stdout, args)
-        stderr = _redact_arguments(stderr, args)
+        raw_stdout, raw_stderr = output.getvalue(), diagnostics.getvalue()
         try:
-            data = json.loads(stdout)
+            data = json.loads(raw_stdout)
         except (ValueError, RecursionError):
             data = None
+            stdout = _redact_arguments(raw_stdout, args)
         else:
+            data = _redact_value(data, args)
             stdout = ""
+        stderr = _redact_arguments(raw_stderr, args)
         if data is None and result_hook and "data" in result_hook:
-            data = json.loads(_redact_arguments(json.dumps(result_hook["data"], ensure_ascii=False), args))
+            data = _redact_value(result_hook["data"], args)
         error_obj: dict[str, str] | None = None
         if code != 0 and result_hook and isinstance(result_hook.get("error"), dict):
             raw_err = result_hook["error"]
-            err_code = str(raw_err.get("code") or _DEFAULT_EXIT_CODES.get(code, "command_failed"))
-            err_msg = str(raw_err.get("message") or _last_message(stderr, stdout, caught, data) or f"command exited with status {code}")
-            error_obj = {"code": err_code, "message": err_msg[:300]}
+            err_code = _redact_arguments(
+                str(raw_err.get("code") or _DEFAULT_EXIT_CODES.get(code, "command_failed")),
+                args,
+            )
+            err_msg_raw = str(
+                raw_err.get("message")
+                or _last_message(stderr, stdout, caught, data)
+                or f"command exited with status {code}"
+            )
+            err_msg = _redact_arguments(err_msg_raw, args)[:300]
+            error_obj = {"code": err_code, "message": err_msg}
             if raw_err.get("hint"):
-                error_obj["hint"] = str(raw_err["hint"])
+                error_obj["hint"] = _redact_arguments(str(raw_err["hint"]), args)
         if error_obj is None:
             error_obj = _classify_error(code, stderr, caught, args, stdout=stdout, data=data)
         if error_obj is not None:

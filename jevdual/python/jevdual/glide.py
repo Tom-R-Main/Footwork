@@ -292,6 +292,20 @@ async def cmd_glide(args: Any) -> int:
             "app_required",
             "name the application every waypoint is in with --app; glide moves only where a hit test finds it",
         )
+    resources = app_claim_resources(app)
+    report.update(app=app, requested=sorted(resources), claimed=[])
+    if reservation:
+        report["reservation"] = reservation
+    registry = Coordinator()
+    if resolved_session is not None:
+        scope_error = point_drag.validate_session_reservation(
+            registry, reservation=reservation, owner=owner, app=app, session_app=session_app
+        )
+        if scope_error is not None:
+            return refused(
+                *scope_error,
+                hint="pass --app matching the reserved session or start a fresh reservation for the target app",
+            )
 
     def check_waypoint(idx: int, wp: Point) -> tuple[str, str] | None:
         try:
@@ -312,12 +326,6 @@ async def cmd_glide(args: Any) -> int:
         bad = check_waypoint(idx, wp)
         if bad is not None:
             return refused(*bad)
-
-    resources = app_claim_resources(app)
-    report.update(app=app, requested=sorted(resources), claimed=[])
-    if reservation:
-        report["reservation"] = reservation
-    registry = Coordinator()
 
     loop, handled = asyncio.get_running_loop(), []
     for number in STOP_SIGNALS:

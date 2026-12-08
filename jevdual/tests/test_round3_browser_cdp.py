@@ -354,7 +354,8 @@ def test_snapshot_excludes_unreachable_offscreen_chrome_and_preserves_display_co
     assert by_name["Footer Link"]["visibility"] == "offscreen"
     assert by_name["Contents Button"]["visibility"] == "in_viewport"
     assert any(c["name"] == "Visible Inner" for c in composed.semantic["content_refs"])
-    assert "Focusable Aria Disabled" in by_name
+    # Both focusable aria-disabled="true" and natively disabled controls stay non-actionable (#6)
+    assert "Focusable Aria Disabled" not in by_name
     assert "Native Disabled" not in by_name
 
 
@@ -560,12 +561,25 @@ def test_aria_button_menuitem_tab_qualified_and_unsafe_controls_refused():
         (_doc_node("div", {"role": "button"}, [{"nodeType": 1, "nodeName": "SPAN", "attributes": [], "children": []}]), "button", "Go"),
         # Offered AX name mismatch
         (_doc_node("div", {"role": "button", "aria-label": "Delete"}), "button", "Go"),
+        # aria-disabled="true" (even if focusable) MUST stay refused (#6)
+        (_doc_node("div", {"role": "button", "aria-label": "Go", "aria-disabled": "true", "tabindex": "0"}), "button", "Go"),
+        # Control under aria-disabled="true" ancestor MUST stay refused (#6)
+        (
+            _doc_node(
+                "div",
+                {"role": "button", "aria-label": "Go", "tabindex": "0"},
+                ancestors=[("HTML", {}), ("BODY", {}), ("DIV", {"aria-disabled": "true"})],
+            ),
+            "button",
+            "Go",
+        ),
     ]
     for doc, role, name in unsafe_cases:
         assert button_targets(doc, [{"ref": "s:1", "name": name, "role": role, "actions": ["click"]}], {"s:1": 10}) == {}
 
-    # ACTIVATE script checks focusable aria-disabled rather than unconditionally blocking it
-    assert "nativelyFocusable" in ACTIVATE
+    # ACTIVATE script strictly refuses [aria-disabled="true"] on self or ancestor (#6)
+    assert '[inert], [aria-disabled="true"], [aria-hidden="true"]' in ACTIVATE
+    assert "nativelyFocusable" not in ACTIVATE
     assert "['button', 'menuitem', 'tab']" in ACTIVATE
 
 
@@ -687,56 +701,67 @@ async def test_browser_scroll_and_fail_closed_unsupported_operations():
     for other in (await bridge.key(nm, "Enter"), await bridge.hotkey(nm, ["cmd", "k"]), await bridge.menu(nm, ["File"])):
         assert (other.effect, other.dispatched, other.error_code) == ("refused", False, "unsupported_operation")
 
-    # Effector without scroll and without target_pin fails closed
+    # Effector without scroll refuses explicit element scroll cleanly (never silently drops element)
     ops_no_scroll = _ScriptedOps([snap], with_scroll=False)
     bridge2 = BrowserBridge(None, 42, 7, operations=ops_no_scroll, policy=ExecutionPolicy("background_only"))
     await bridge2.attach()
     nm2 = await bridge2.observe()
-    no_scroll = await bridge2.act(nm2, "scroll", 1, "down")
-    assert (no_scroll.effect, no_scroll.dispatched, no_scroll.error_code) == ("refused", False, "scroll_unavailable")
+    no_scroll_el = await bridge2.act(nm2, "scroll", 1, "down")
+    assert (no_scroll_el.effect, no_scroll_el.dispatched, no_scroll_el.error_code) == (
+        "refused",
+        False,
+        "unsupported_operation",
+    )
+    # Viewport scroll on effector without scroll and without target_pin fails closed
+    no_scroll_vp = await bridge2.scroll(nm2, "down")
+    assert (no_scroll_vp.effect, no_scroll_vp.dispatched, no_scroll_vp.error_code) == (
+        "refused",
+        False,
+        "scroll_unavailable",
+    )
 
 
 @pytest.mark.asyncio
-async def test_placeholder_to_value_rematch_prevents_false_v3x_and_never_guesses_ambiguity():
+async def test_placeholder_to_value_rematch_requires_stable_backend_node_and_never_confirms_unrelated_field():
     before = menu_from_semantic({
         "status": "ok",
         "page": {"url": "https://maps.invalid", "title": "Google Maps"},
         "snapshot": {"id": "snap-1", "complete": True},
-        "refs": [{"ref": "snap-1:0", "role": "combobox", "name": "Search Google Maps", "actions": ["type"]}],
+        "refs": [{"ref": "snap-1:0", "role": "combobox", "name": "Search Google Maps", "backend_node_id": 42, "actions": ["type"]}],
     })
-    # Case A: placeholder disappeared -> AX name empty (falls back to generic role 'combobox')
+    # Case A: placeholder disappeared -> AX name empty on the SAME backend_node_id
     after_generic = menu_from_semantic({
         "status": "ok",
         "page": {"url": "https://maps.invalid", "title": "Google Maps"},
         "snapshot": {"id": "snap-2", "complete": True},
-        "refs": [{"ref": "snap-2:1", "role": "combobox", "name": "", "value": "Golden Gate Bridge", "actions": ["type"]}],
+        "refs": [{"ref": "snap-2:1", "role": "combobox", "name": "", "value": "Golden Gate Bridge", "backend_node_id": 42, "actions": ["type"]}],
     })
     effect, ev, matched = verify_typed_field(before, after_generic, 0, "Golden Gate Bridge")
     assert effect == "confirmed" and matched is not None and matched.id == 1 and "Golden Gate Bridge" in ev
 
-    # Case B: placeholder replaced by the typed value itself
+    # Case B: placeholder replaced by the typed value itself on the SAME backend_node_id
     after_value_label = menu_from_semantic({
         "status": "ok",
         "page": {"url": "https://maps.invalid", "title": "Google Maps"},
         "snapshot": {"id": "snap-3", "complete": True},
-        "refs": [{"ref": "snap-3:0", "role": "combobox", "name": "Golden Gate Bridge", "value": "Golden Gate Bridge", "actions": ["type"]}],
+        "refs": [{"ref": "snap-3:0", "role": "combobox", "name": "Golden Gate Bridge", "value": "Golden Gate Bridge", "backend_node_id": 42, "actions": ["type"]}],
     })
     effect_b, _, matched_b = verify_typed_field(before, after_value_label, 0, "Golden Gate Bridge")
     assert effect_b == "confirmed" and matched_b is not None
 
-    # Case C: Bridge observe() immediately after act("type") preserves the pre-type placeholder label
+    # Case C: Bridge observe() immediately after act("type") preserves placeholder label ONLY for same backend_node_id
     ops = _ScriptedOps([
         {
             "status": "ok",
             "page": {"url": "https://maps.invalid", "title": "Google Maps"},
             "snapshot": {"id": "snap-1", "complete": True},
-            "refs": [{"ref": "snap-1:0", "role": "combobox", "name": "Search Google Maps", "actions": ["type"]}],
+            "refs": [{"ref": "snap-1:0", "role": "combobox", "name": "Search Google Maps", "backend_node_id": 42, "actions": ["type"]}],
         },
         {
             "status": "ok",
             "page": {"url": "https://maps.invalid", "title": "Google Maps"},
             "snapshot": {"id": "snap-2", "complete": True},
-            "refs": [{"ref": "snap-2:1", "role": "combobox", "name": "", "value": "Golden Gate Bridge", "actions": ["type"]}],
+            "refs": [{"ref": "snap-2:1", "role": "combobox", "name": "", "value": "Golden Gate Bridge", "backend_node_id": 42, "actions": ["type"]}],
         },
     ])
     bridge = BrowserBridge(None, 42, 7, operations=ops, policy=ExecutionPolicy("background_only"))
@@ -746,6 +771,48 @@ async def test_placeholder_to_value_rematch_prevents_false_v3x_and_never_guesses
     nm2 = await bridge.observe()
     rematched = nm2.menu.candidate(1)
     assert rematched is not None and rematched.label == "Search Google Maps" and rematched.value == "Golden Gate Bridge"
+
+    # Negative control 0 (#7): target disappears and an UNRELATED field already holds the intended text
+    # -> MUST stay unverifiable and NEVER relabel the unrelated field!
+    after_unrelated_diff_node = menu_from_semantic({
+        "status": "ok",
+        "page": {"url": "https://maps.invalid", "title": "Google Maps"},
+        "snapshot": {"id": "snap-u1", "complete": True},
+        "refs": [{"ref": "snap-u1:5", "role": "combobox", "name": "", "value": "Golden Gate Bridge", "backend_node_id": 999, "actions": ["type"]}],
+    })
+    assert rematch_typed_field(before, after_unrelated_diff_node, 0, "Golden Gate Bridge") is None
+    assert verify_typed_field(before, after_unrelated_diff_node, 0, "Golden Gate Bridge")[0] == "unverifiable"
+
+    after_unrelated_no_node = menu_from_semantic({
+        "status": "ok",
+        "page": {"url": "https://maps.invalid", "title": "Google Maps"},
+        "snapshot": {"id": "snap-u2", "complete": True},
+        "refs": [{"ref": "snap-u2:5", "role": "combobox", "name": "", "value": "Golden Gate Bridge", "actions": ["type"]}],
+    })
+    assert rematch_typed_field(before, after_unrelated_no_node, 0, "Golden Gate Bridge") is None
+    assert verify_typed_field(before, after_unrelated_no_node, 0, "Golden Gate Bridge")[0] == "unverifiable"
+
+    ops_unrelated = _ScriptedOps([
+        {
+            "status": "ok",
+            "page": {"url": "https://maps.invalid", "title": "Google Maps"},
+            "snapshot": {"id": "snap-1", "complete": True},
+            "refs": [{"ref": "snap-1:0", "role": "combobox", "name": "Search Google Maps", "backend_node_id": 42, "actions": ["type"]}],
+        },
+        {
+            "status": "ok",
+            "page": {"url": "https://maps.invalid", "title": "Google Maps"},
+            "snapshot": {"id": "snap-2", "complete": True},
+            "refs": [{"ref": "snap-2:5", "role": "combobox", "name": "Destination", "value": "Golden Gate Bridge", "backend_node_id": 999, "actions": ["type"]}],
+        },
+    ])
+    bridge_u = BrowserBridge(None, 42, 7, operations=ops_unrelated, policy=ExecutionPolicy("background_only"))
+    await bridge_u.attach()
+    nm_u1 = await bridge_u.observe()
+    await bridge_u.act(nm_u1, "type", 0, "Golden Gate Bridge")
+    nm_u2 = await bridge_u.observe()
+    unrelated_cand = nm_u2.menu.candidate(5)
+    assert unrelated_cand is not None and unrelated_cand.label == "Destination"
 
     # Negative control 1: ambiguous 2-field match MUST NOT guess -> unverifiable
     after_ambiguous = menu_from_semantic({
@@ -846,10 +913,12 @@ def test_live_headless_cdp_aria_click_focusable_aria_disabled_scroll_and_overlay
             assert "Directions" in top_labels
             assert "Transit" in top_labels
             assert "Reviews" in top_labels
-            assert "Soft Disabled" in top_labels
-            assert "Hard Disabled" not in [c.label for c in nm.menu.candidates]
+            # Both focusable and non-focusable aria-disabled="true" controls stay non-actionable (#6)
+            all_labels = [c.label for c in nm.menu.candidates]
+            assert "Soft Disabled" not in all_labels
+            assert "Hard Disabled" not in all_labels
 
-            for label in ("Directions", "Transit", "Reviews", "Soft Disabled"):
+            for label in ("Directions", "Transit", "Reviews"):
                 nm = await bridge.observe()
                 cand = next(c for c in nm.menu.candidates if c.label == label)
                 eff = await bridge.act(nm, "click", cand.id)
@@ -858,7 +927,26 @@ def test_live_headless_cdp_aria_click_focusable_aria_disabled_scroll_and_overlay
             clicked = (await setup.send(
                 "Runtime.evaluate", {"expression": "window.clicked", "returnByValue": True}, session_id=sess
             ))["result"]["value"]
-            assert clicked == ["directions", "transit", "reviews", "soft"]
+            assert clicked == ["directions", "transit", "reviews"]
+
+            # Even if a control becomes aria-disabled="true" AFTER snapshot, ACTIVATE refuses with button_disabled (#6)
+            nm_before_disable = await bridge.observe()
+            reviews_cand = next(c for c in nm_before_disable.menu.candidates if c.label == "Reviews")
+            await setup.send(
+                "Runtime.evaluate",
+                {
+                    "expression": "document.querySelector('[aria-label=\"Reviews\"]').setAttribute('aria-disabled', 'true')",
+                    "returnByValue": True,
+                },
+                session_id=sess,
+            )
+            refused_disabled = await bridge.act(nm_before_disable, "click", reviews_cand.id)
+            assert refused_disabled.dispatched is False
+            assert refused_disabled.error_code in ("button_disabled", "button_changed")
+            clicked_after = (await setup.send(
+                "Runtime.evaluate", {"expression": "window.clicked", "returnByValue": True}, session_id=sess
+            ))["result"]["value"]
+            assert clicked_after == ["directions", "transit", "reviews"]
 
             # Real CDP scroll
             nm = await bridge.observe()
@@ -879,3 +967,223 @@ def test_live_headless_cdp_aria_click_focusable_aria_disabled_scroll_and_overlay
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+# ---------------------------------------------------------------------------
+# 7. Round 3 remediation regressions (#4 holder scroll, #5 CDP send boundary)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_holder_routes_scroll_with_custody_and_refuses_explicit_element_scroll_on_non_scroll_adapter(
+    monkeypatch,
+):
+    from jevdual import browser_session_holder as bsh
+
+    class NonScrollOps:
+        async def prepare(self, *, pid: int, window_id: int):
+            return BrowserReply("ok", "ok", False, {})
+
+    holder = bsh.Holder(
+        driver=None,
+        operations=bsh.PrepareOnce(NonScrollOps()),
+        identity={"nonce": "n1", "chrome_pid": 4242, "window_id": 7},
+        idle_s=60.0,
+        clients=lambda: [{"pid": 99999, "command": "other-client"}],
+    )
+    # 1) Second DevTools client check fires on scroll (it is in SENDING!)
+    assert "scroll" in bsh.SENDING
+    assert "scroll" in bsh.OPERATIONS
+    resp_client = await holder.handle(
+        {
+            "nonce": "n1",
+            "method": "scroll",
+            "args": {"target_id": "t1", "tab_id": None, "direction": "down", "amount": 400},
+        }
+    )
+    assert resp_client["ok"] is True
+    reply_client = bsh.reply_from_wire(resp_client["reply"])
+    assert reply_client.dispatched is False and reply_client.refusal is not None
+    assert reply_client.refusal.code == "browser_second_client"
+
+    # 2) Explicit element scroll on non-scroll adapter refuses cleanly (never drops element to scroll viewport)
+    holder_clean = bsh.Holder(
+        driver=None,
+        operations=bsh.PrepareOnce(NonScrollOps()),
+        identity={"nonce": "n1", "chrome_pid": 4242, "window_id": 7},
+        idle_s=60.0,
+        clients=None,
+    )
+    resp_el = await holder_clean.handle(
+        {
+            "nonce": "n1",
+            "method": "scroll",
+            "args": {"target_id": "t1", "tab_id": None, "ref": "s:1", "direction": "down", "amount": 400},
+        }
+    )
+    reply_el = bsh.reply_from_wire(resp_el["reply"])
+    assert reply_el.dispatched is False and reply_el.refusal is not None
+    assert reply_el.refusal.code == "unsupported_operation"
+
+    # 3) Viewport scroll inside holder delegates to cdp_viewport_scroll after custody checks pass
+    seen: list[dict] = []
+
+    async def fake_vp_scroll(**kwargs):
+        seen.append(kwargs)
+        return BrowserReply("ok", "scrolled viewport down", False, {"status": "ok"}, dispatched=True, effect="confirmed")
+
+    monkeypatch.setattr(browser_driver, "cdp_viewport_scroll", fake_vp_scroll)
+    resp_vp = await holder_clean.handle(
+        {
+            "nonce": "n1",
+            "method": "scroll",
+            "args": {"target_id": "t1", "tab_id": None, "direction": "down", "amount": 350},
+        }
+    )
+    reply_vp = bsh.reply_from_wire(resp_vp["reply"])
+    assert reply_vp.dispatched is True and reply_vp.effect == "confirmed"
+    assert seen == [{"chrome_pid_expected": 4242, "target_id": "t1", "direction": "down", "amount": 350}]
+
+    # 4) Filmed mode refuses scroll cleanly before dispatch
+    snap = {
+        "status": "ok",
+        "page": {"url": "https://maps.invalid", "title": "Maps"},
+        "snapshot": {"id": "snap-1", "complete": True},
+        "refs": [{"ref": "snap-1:1", "role": "button", "name": "Reviews", "actions": ["click"]}],
+    }
+    ops = _ScriptedOps([snap])
+
+    class FakeFilmed:
+        def check(self):
+            return None
+
+    bridge = BrowserBridge(None, 42, 7, operations=ops, policy=ExecutionPolicy("background_only"))
+    bridge.filmed = FakeFilmed()
+    await bridge.attach()
+    nm = await bridge.observe()
+    filmed_eff = await bridge.scroll(nm, "down", amount=300)
+    assert (filmed_eff.effect, filmed_eff.dispatched, filmed_eff.error_code) == (
+        "refused",
+        False,
+        "filmed_scroll_unsupported",
+    )
+    assert ops.scrolls == []
+
+
+@pytest.mark.asyncio
+async def test_cdp_send_boundary_preserves_preflight_refusal_and_marks_post_send_scroll_unknown():
+    from jevdual.effectors.cdp.click import ButtonTarget
+    from jevdual.effectors.cdp.operations import RefBinding
+
+    # (a) Crash queued during click admission -> typed preflight refusal (dispatched=False), NO _click_unknown latch!
+    ws_click = _FakeWs()
+    conn_click = CdpConnection(ws_click)
+    chrome = SimpleNamespace(pid=99, incarnation=1.0, alive=lambda: True)
+    ops_click = CdpBrowserOperations(chrome, conn_click)
+    ops_click._ensure_session_listeners("sess-1")
+    binding = RefBinding(
+        incarnation=1.0,
+        context_id="ctx-1",
+        target_id="t1",
+        session_id="sess-1",
+        frame_id="f1",
+        loader_id="l1",
+        backend_node_id=10,
+        execution_context_id=5,
+        button=ButtonTarget('{"tag":"button","attrs":[["type","button"]],"text":"Go","ancestors":[]}'),
+        document_token="doc-tok",
+    )
+
+    async def fake_validate(**_kwargs):
+        return binding
+
+    async def drive_click():
+        seen_ids: set[int] = set()
+        while True:
+            for msg in list(ws_click.sent):
+                mid = msg["id"]
+                if mid in seen_ids:
+                    continue
+                seen_ids.add(mid)
+                if msg["method"] == "DOM.resolveNode":
+                    ws_click.push({"id": mid, "result": {"object": {"objectId": "obj-1"}}})
+                elif msg["method"] == "Runtime.releaseObject":
+                    ws_click.push({"id": mid, "result": {}})
+            await asyncio.sleep(0.005)
+
+    async def crash_during_admission(_b):
+        ws_click.push({"method": "Inspector.targetCrashed", "sessionId": "sess-1", "params": {}})
+        await asyncio.sleep(0.02)
+
+    ops_click.validate = fake_validate  # type: ignore[method-assign]
+    drv_click = asyncio.create_task(drive_click())
+    try:
+        reply = await ops_click.click(
+            target_id="t1", tab_id="tab1", ref="s:1", input_route="dom_event", admission=crash_during_admission
+        )
+    finally:
+        drv_click.cancel()
+        await conn_click.close()
+    assert reply.dispatched is False
+    assert reply.refusal is not None and reply.refusal.code == "target_crashed"
+    assert ops_click._click_unknown is False
+    assert not any(m["method"] == "Runtime.callFunctionOn" for m in ws_click.sent)
+
+    # (b) Scroll interrupted AFTER Runtime.callFunctionOn was sent -> uncertain (dispatched=None, delivery="unknown")
+    ws_scroll = _FakeWs()
+    conn_scroll = CdpConnection(ws_scroll)
+    ops_scroll = CdpBrowserOperations(chrome, conn_scroll)
+    ops_scroll._sessions["tab2"] = "sess-2"
+    ops_scroll._contexts["tab2"] = "ctx-2"
+
+    async def drive_scroll():
+        seen_ids: set[int] = set()
+        while True:
+            for msg in list(ws_scroll.sent):
+                mid = msg["id"]
+                if mid in seen_ids:
+                    continue
+                seen_ids.add(mid)
+                m = msg["method"]
+                if m == "Target.getTargets":
+                    ws_scroll.push({
+                        "id": mid,
+                        "result": {
+                            "targetInfos": [
+                                {
+                                    "targetId": "tab2",
+                                    "type": "page",
+                                    "url": "https://a.invalid",
+                                    "browserContextId": "ctx-2",
+                                }
+                            ]
+                        },
+                    })
+                elif m == "Page.getFrameTree":
+                    ws_scroll.push({
+                        "id": mid,
+                        "result": {"frameTree": {"frame": {"id": "f2", "loaderId": "l2", "url": "https://a.invalid"}}},
+                    })
+                elif m == "Page.createIsolatedWorld":
+                    ws_scroll.push({"id": mid, "result": {"executionContextId": 9}})
+                elif m == "Runtime.callFunctionOn":
+                    # Inject blocking dialog while scroll call is already in flight!
+                    ws_scroll.push({
+                        "method": "Page.javascriptDialogOpening",
+                        "sessionId": "sess-2",
+                        "params": {"type": "alert", "message": "wait"},
+                    })
+            await asyncio.sleep(0.005)
+
+    drv_scroll = asyncio.create_task(drive_scroll())
+    try:
+        scroll_reply = await ops_scroll.scroll(
+            target_id="cdp:99:1.0", tab_id="tab2", ref=None, direction="down", amount=400
+        )
+    finally:
+        drv_scroll.cancel()
+        await conn_scroll.close()
+    assert scroll_reply.dispatched is None
+    assert scroll_reply.refusal is not None
+    assert scroll_reply.refusal.code == "browser_delivery_unknown"
+    assert scroll_reply.refusal.delivery == "unknown"

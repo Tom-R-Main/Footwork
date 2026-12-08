@@ -44,6 +44,14 @@ class _SessionFault(Exception):
         super().__init__(reply.text)
 
 
+class _PreflightFault(_SessionFault):
+    """Session fault detected strictly BEFORE sending the CDP command."""
+
+
+class _InFlightFault(_SessionFault):
+    """Session fault detected while a CDP command was already in flight."""
+
+
 _SCROLL_ELEMENT_JS = r"""function(dx, dy) {
     if (!this || !this.isConnected || this.ownerDocument !== document) {
         return {status: 'stale_ref'};
@@ -234,7 +242,7 @@ class CdpBrowserOperations:
             self._ensure_session_listeners(session_id)
             fault = self._session_fault(session_id, tab_id)
             if fault is not None:
-                raise _SessionFault(fault)
+                raise _PreflightFault(fault)
         if session_id is None or session_id not in self._session_event_queues:
             return await self.conn.send(method, params, session_id=session_id, timeout=timeout)
 
@@ -293,7 +301,7 @@ class CdpBrowserOperations:
             send_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await send_task
-            raise _SessionFault(fault_reply)
+            raise _InFlightFault(fault_reply)
         except BaseException:
             for t in (send_task, watch_task):
                 if not t.done():
@@ -515,6 +523,18 @@ class CdpBrowserOperations:
                         log.debug("CDP refused-read handle release unavailable (%s)", type(exc).__name__)
                     raise
 
+            # Re-check session health after admission and BEFORE consuming refs or latching
+            # _click_unknown: a crash/detach/dialog queued during admission proves zero
+            # activation calls were sent.
+            preflight_fault = self._session_fault(binding.session_id, tab_id)
+            if preflight_fault is not None:
+                try:
+                    await self.conn.send("Runtime.releaseObject", {"objectId": obj},
+                                         session_id=binding.session_id, timeout=0.2)
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("CDP preflight-fault handle release unavailable (%s)", type(exc).__name__)
+                return preflight_fault
+
             # Admission is connection-local. No fresh observation can reset ambiguity, and the
             # current observation is consumed before anything that might activate a control.
             self._refs.clear()
@@ -530,9 +550,12 @@ class CdpBrowserOperations:
                 except CdpClosed:
                     self._click_unknown = False
                     return _refused("browser_connection_closed", "the connection closed before activation was sent")
+                except _PreflightFault as fault:
+                    self._click_unknown = False
+                    return fault.reply
                 except asyncio.CancelledError:
                     raise  # the unknown latch survives cancellation
-                except _SessionFault:
+                except _InFlightFault:
                     # A crash, detach, or JS dialog during ACTIVATE means the click may have fired.
                     return self._unknown_click()
                 except Exception:  # noqa: BLE001 - admission makes every unclassified loss unknown
@@ -573,6 +596,13 @@ class CdpBrowserOperations:
             "status": "refused", "refusal": {"code": refusal.code, "message": refusal.message, "detail": detail},
         }), refusal, dispatched=None, route=ROUTE)
 
+    def _unknown_scroll(self, reason: str = "CDP scroll may have reached Chrome; outcome unknown") -> BrowserReply:
+        detail = {"delivery": "unknown", "retryable": False}
+        refusal = BrowserRefusal("browser_delivery_unknown", reason, MappingProxyType(detail))
+        return BrowserReply("refused", refusal.message, False, MappingProxyType({
+            "status": "refused", "refusal": {"code": refusal.code, "message": refusal.message, "detail": detail},
+        }), refusal, dispatched=None, route="cdp")
+
     async def scroll(
         self,
         *,
@@ -595,6 +625,7 @@ class CdpBrowserOperations:
         async with self._ownership:
             obj: str | None = None
             session_id: str | None = None
+            mutating_sent = False
             try:
                 if ref is not None:
                     binding = await self.validate(target_id=target_id, tab_id=tab_id, ref=ref)
@@ -610,6 +641,7 @@ class CdpBrowserOperations:
                     obj = (resolved.get("object") or {}).get("objectId")
                     if not isinstance(obj, str) or not obj:
                         return _refused("stale_ref", "the observed element could not be resolved for scroll")
+                    mutating_sent = True
                     result = await self._send_guarded("Runtime.callFunctionOn", {
                         "objectId": obj, "functionDeclaration": _SCROLL_ELEMENT_JS,
                         "arguments": [{"value": dx}, {"value": dy}],
@@ -627,15 +659,26 @@ class CdpBrowserOperations:
                     ctx = world.get("executionContextId")
                     if type(ctx) is not int or ctx <= 0:
                         return _refused("document_unavailable", "the isolated context is unavailable for scroll")
+                    mutating_sent = True
                     result = await self._send_guarded("Runtime.callFunctionOn", {
                         "executionContextId": ctx, "functionDeclaration": _SCROLL_VIEWPORT_JS,
                         "arguments": [{"value": dx}, {"value": dy}],
                         "returnByValue": True, "awaitPromise": False,
                     }, session_id=session_id, tab_id=tab_id)
-            except _SessionFault as fault:
+            except _PreflightFault as fault:
                 return fault.reply
-            except (CdpError, CdpClosed, CdpUnknownOutcome):
-                return _refused("browser_scroll_unavailable", "CDP scroll failed before confirmation")
+            except _InFlightFault as fault:
+                if mutating_sent:
+                    return self._unknown_scroll(
+                        f"scroll interrupted after send ({fault.reply.text}); outcome unknown"
+                    )
+                return fault.reply
+            except CdpClosed:
+                return _refused("browser_connection_closed", "the connection closed before scroll was sent")
+            except (CdpError, CdpUnknownOutcome):
+                if mutating_sent:
+                    return self._unknown_scroll()
+                return _refused("browser_scroll_unavailable", "CDP scroll failed before send")
             finally:
                 if obj is not None and session_id is not None:
                     with contextlib.suppress(Exception):
@@ -644,7 +687,7 @@ class CdpBrowserOperations:
             remote = result.get("result") if isinstance(result, dict) else None
             value = remote.get("value") if isinstance(remote, dict) else None
             if not isinstance(value, dict) or result.get("exceptionDetails"):
-                return _refused("browser_scroll_unavailable", "scroll returned no readable result")
+                return self._unknown_scroll("scroll returned no readable result after send; outcome unknown")
             if value.get("status") == "stale_ref":
                 return _refused("stale_ref", "the observed element left its document before scroll")
             moved = bool(value.get("moved"))

@@ -70,7 +70,12 @@ _PRE_DISPATCH_REFUSAL_CODES = frozenset(
     }
 )
 _ALWAYS_NONZERO_REFUSAL_CODES = frozenset(
-    {"stale_ref", "unsupported_operation", "navigate_unsupported_on_native"}
+    {
+        "stale_ref",
+        "unsupported_operation",
+        "navigate_unsupported_on_native",
+        "select_menu_would_raise_window",
+    }
 )
 _REFUSAL_SLUG_RE = re.compile(r"^[a-z][a-z0-9_:-]{1,63}$")
 _SCROLL_DIRECTIONS = frozenset({"up", "down", "left", "right"})
@@ -241,7 +246,17 @@ async def cmd_menu(args: Any) -> int:
     driver = desktop_effector()
     menus: list[str] | None = None
     try:
-        pid, wid, title = await find_window(driver, args.app, title_contains=getattr(args, "window", None) or "")
+        try:
+            pid, wid, title = await find_window(driver, args.app, title_contains=getattr(args, "window", None) or "")
+        except LookupError as exc:
+            msg = str(exc)
+            if "has no on-screen window" in msg:
+                hint_suffix = await _sibling_windowed_app_hint(driver, args.app, None)
+                if hint_suffix:
+                    msg += hint_suffix
+                _record_cli_error("no_on_screen_window", msg)
+            print(f"not inspecting: {msg}", file=sys.stderr)
+            return 2
         include_bar = bool(getattr(args, "menu_bar", False))
         nm = await NativeBridge(driver, pid, wid).observe(include_menu_bar=include_bar)
         if include_bar:
@@ -374,6 +389,7 @@ class SessionState:
     #: filmed pointer mode (``jevdual.filmed.Filmed.to_record``); empty when off
     filmed: dict[str, Any] = field(default_factory=dict)
     coordination_token: str = ""
+    last_browser_fingerprints: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def path(self) -> Path:
@@ -430,6 +446,15 @@ class SessionState:
         self.last_candidates = [{k: getattr(c, k) for k in _CAND_FIELDS} for c in nm.menu.candidates]
         self.last_native_ambiguous = sorted(getattr(nm, "ambiguous_targets", ()))
         self.last_native_text_scope_signature = getattr(nm, "text_scope_signature", "")
+        raw_fps = getattr(nm, "fingerprints", None)
+        if isinstance(raw_fps, dict):
+            self.last_browser_fingerprints = {
+                str(k): {fk: (list(fv) if isinstance(fv, tuple) else fv) for fk, fv in fp.items()}
+                for k, fp in raw_fps.items()
+                if isinstance(fp, dict)
+            }
+        else:
+            self.last_browser_fingerprints = {}
         self.last_snapshot = nm.snapshot_id
 
 
@@ -1187,6 +1212,8 @@ def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
         changes: dict[str, Any] = {"menu": menu}
         if isinstance(getattr(nm, "values", None), dict):
             changes["values"] = {k: s(v) for k, v in nm.values.items()}
+        if isinstance(getattr(nm, "fingerprints", None), dict):
+            changes["fingerprints"] = {k: s_nested(v) for k, v in nm.fingerprints.items()}
         if getattr(nm, "scope_address_bars", None) is not None:
             changes["scope_address_bars"] = tuple((key, s(value)) for key, value in nm.scope_address_bars)
         out = dataclasses.replace(nm, **changes)
@@ -3263,7 +3290,10 @@ async def cmd_do(args: Any) -> int:
         chosen_cands = list(state.last_candidates)
         chosen_ambiguity = state.last_native_ambiguous
         chosen_text_scope = state.last_native_text_scope_signature
+        chosen_browser_fps = dict(state.last_browser_fingerprints)
         chosen_snapshot = state.last_snapshot
+        numeric_selector = isinstance(cid, int)
+        selected_browser_fp: dict[str, Any] | None = None
         requested_selector = str(cid) if cid is not None else None
         nm, receipt = await observe(state, bridge)
 
@@ -3396,6 +3426,22 @@ async def cmd_do(args: Any) -> int:
                 )
                 return targeting_refused(code_scroll, why)
         if cid is not None:
+            if numeric_selector and expected_snapshot is not None and cid not in chosen_from:
+                msg = (
+                    f"stale_ref: id {cid} was not present on snapshot {expected_snapshot!r}; "
+                    "nothing dispatched. Run `footwork look` and choose from the fresh observation."
+                )
+                print(msg, file=sys.stderr)
+                print(render_observation(nm, text_chars=args.text, receipt=None))
+                return targeting_refused("stale_ref", msg)
+            if numeric_selector and state.mode == "browser" and chosen_from and cid not in chosen_from:
+                msg = (
+                    f"stale_ref: id {cid} was not present on prior snapshot {chosen_snapshot!r}; "
+                    "nothing dispatched. Run `footwork look` and choose from the fresh observation."
+                )
+                print(msg, file=sys.stderr)
+                print(render_observation(nm, text_chars=args.text, receipt=None))
+                return targeting_refused("stale_ref", msg)
             target = nm.menu.candidate(cid)
             known = chosen_from.get(cid)
             if target is None:
@@ -3405,8 +3451,20 @@ async def cmd_do(args: Any) -> int:
                     f"id {cid} is not on the current observation{hint}; run `footwork look`", file=sys.stderr
                 )
                 return targeting_refused(
-                    _selector_failure_code(nm, "no element"), "numeric target is not in the current observation"
+                    "stale_ref" if (numeric_selector and expected_snapshot is not None) else _selector_failure_code(nm, "no element"),
+                    "numeric target is not in the current observation",
                 )
+            if numeric_selector and state.mode == "browser":
+                prior_fp = chosen_browser_fps.get(str(cid))
+                if isinstance(prior_fp, dict):
+                    from jevdual.browser_driver import check_target_identity
+
+                    ok_id, why_id = check_target_identity(prior_fp, nm, cid)
+                    if not ok_id:
+                        print(f"stale_ref: {why_id}", file=sys.stderr)
+                        print(render_observation(nm, text_chars=args.text, receipt=None))
+                        return targeting_refused("stale_ref", why_id)
+                    selected_browser_fp = prior_fp
             was = peer_position(chosen_cands, cid) if known is not None else None
             now = peer_position(nm.menu.candidates, cid)
             if known is not None and known == target.label and was is not None and was[1] > 1 and was != now:
@@ -3748,11 +3806,25 @@ async def cmd_do(args: Any) -> int:
             else:
                 assert target is not None
                 route_arg = getattr(args, "route", None)
+                browser_exp_kw = (
+                    {"expected_target": selected_browser_fp}
+                    if (
+                        state.mode == "browser"
+                        and selected_browser_fp is not None
+                        and callable(getattr(bridge, "_validate_target", None))
+                    )
+                    else {}
+                )
                 if target.native_window_control is not None or target.native_row_control is not None or target.native_infobar_control is not None:
                     eff = await bridge.act(nm, op, target.id, text, operator_window_control=True)
                 elif route_arg and state.mode == "browser":
                     eff = await bridge.act(
-                        nm, op, target.id, text, route="dom_event" if route_arg == "dom" else "trusted"
+                        nm,
+                        op,
+                        target.id,
+                        text,
+                        route="dom_event" if route_arg == "dom" else "trusted",
+                        **browser_exp_kw,
                     )
                 elif web_text_delivery:
                     eff = await bridge.act(nm, op, target.id, text, web_text_delivery=web_text_delivery,
@@ -3760,7 +3832,7 @@ async def cmd_do(args: Any) -> int:
                 elif click_delivery:
                     eff = await bridge.act(nm, op, target.id, text, click_delivery=click_delivery)
                 else:
-                    eff = await bridge.act(nm, op, target.id, text)
+                    eff = await bridge.act(nm, op, target.id, text, **browser_exp_kw)
             ended_at = time.time()
             bridge_returned = True
             driver_effect = eff.effect
@@ -3930,8 +4002,9 @@ async def cmd_do(args: Any) -> int:
             error = state.pending.get("error")
         state.log({"kind": "do", **state.pending})
         state.save()
+        verb = "not dispatched" if dispatched is False else "dispatched"
         print(
-            f"dispatched {line}: driver says {driver_effect}{(' (' + error + ')') if error else ''} in {exec_ms / 1000:.1f}s"
+            f"{verb} {line}: driver says {driver_effect}{(' (' + error + ')') if error else ''} in {exec_ms / 1000:.1f}s"
         )
         if filmed_note:
             # the action went; the film may not show the pointer on it
@@ -4240,7 +4313,8 @@ async def cmd_done(args: Any) -> int:
 
 async def _cmd_done_unjudged(args: Any, state: SessionState) -> int:
     """Close a session offline with explicit --no-judge; never claims judged effect verification."""
-    answer = getattr(args, "answer", "") or ""
+    raw_answer = getattr(args, "answer", "") or ""
+    answer = _scrub_or_withhold(state, raw_answer) if raw_answer else ""
     state.log(
         {
             "kind": "done",

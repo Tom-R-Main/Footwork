@@ -248,6 +248,66 @@ def resolve_session_custody(
     return session_app, explicit_owner or session_owner, reservation, session_owner, None
 
 
+def validate_session_reservation(
+    registry: Any,
+    *,
+    reservation: str,
+    owner: str,
+    app: str,
+    session_app: str | None,
+) -> tuple[str, str] | None:
+    """Verify that a ``--session`` reservation covers both ``desktop`` and the requested ``--app``.
+
+    Prevents a pointer command aimed at app B from borrowing a session reservation issued for app A
+    (or a desktop-only reservation that never covered app B).
+    """
+    from urllib.parse import unquote
+
+    from jevdual.coordination import app_resource, desktop_id
+
+    if session_app and not same_app(session_app, app):
+        return (
+            "session_app_mismatch",
+            f"--app {app!r} does not match the --session application {session_app!r}; refusing to borrow its custody",
+        )
+    if not reservation:
+        return None
+    record = registry.reservation_record(reservation)
+    if (
+        record is None
+        or record.get("state") != "active"
+        or record.get("owner") != owner
+        or record.get("desktop") != desktop_id()
+    ):
+        return (
+            "reservation_unavailable",
+            f"session reservation {reservation} is unavailable (revoked, missing, or belongs to another desktop/owner)",
+        )
+    reserved = list(record.get("resources") or ())
+    if "desktop" not in reserved:
+        return (
+            "reservation_scope_mismatch",
+            f"session reservation {reservation} does not cover 'desktop' (reserved: {reserved})",
+        )
+    target_res = app_resource(app)
+
+    def _covers_app(res: str) -> bool:
+        if res == target_res or res.startswith(target_res + "/"):
+            return True
+        if not res.startswith("app/"):
+            return False
+        head = res[4:].split("/", 1)[0]
+        decoded = unquote(head)
+        return same_app(decoded, app)
+
+    if not any(_covers_app(res) for res in reserved):
+        return (
+            "reservation_scope_mismatch",
+            f"session reservation {reservation} covers {reserved}, not application {app!r}",
+        )
+    return None
+
+
 def _say(report: dict[str, Any], code: int, note: str = "") -> int:
     if note:
         print(note, file=sys.stderr)
@@ -473,14 +533,23 @@ async def cmd_drag_points(args: Any) -> int:
     if not app:
         return refused("app_required", "name the application both points are in with --app; the command "
                        "presses only where a hit test finds it")
-    found_elsewhere = elsewhere()
-    if found_elsewhere is not None:
-        return refused(*found_elsewhere)
     resources = app_claim_resources(app)
     report.update(app=app, requested=sorted(resources), claimed=[])
     if reservation:
         report["reservation"] = reservation
     registry = Coordinator()
+    if resolved_session is not None:
+        scope_error = validate_session_reservation(
+            registry, reservation=reservation, owner=owner, app=app, session_app=session_app
+        )
+        if scope_error is not None:
+            return refused(
+                *scope_error,
+                hint="pass --app matching the reserved session or start a fresh reservation for the target app",
+            )
+    found_elsewhere = elsewhere()
+    if found_elsewhere is not None:
+        return refused(*found_elsewhere)
     # the signals are taken before the desktop is, and given back after it: a process ended by one while
     # it held the claim would leave the registry holding the desktop for a button that was never pressed
     loop, handled = asyncio.get_running_loop(), []

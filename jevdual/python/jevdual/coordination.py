@@ -150,9 +150,26 @@ class Coordinator:
             reservations = []
             for row in db.execute("SELECT * FROM reservations"):
                 item = dict(row) | {"resources": json.loads(row["resources"])}
-                item["owner_alive"] = pid_alive(item.get("owner_pid"))
+                alive = pid_alive(item.get("owner_pid"))
+                # owner_pid records the PID that created the reservation (a one-shot `control reserve`
+                # exits immediately while the reservation intentionally stays active until yielded).
+                item["creator_alive"] = alive
+                item["owner_alive"] = alive
                 reservations.append(item)
             return {"requests": requests, "reservations": reservations}
+
+    def reservation_record(self, token: str) -> dict[str, Any] | None:
+        """Return one reservation row with decoded ``resources``, or ``None`` if absent."""
+        with self.db() as db:
+            self._prune(db)
+            row = db.execute("SELECT * FROM reservations WHERE token=?", (token,)).fetchone()
+            if row is None:
+                return None
+            item = dict(row) | {"resources": json.loads(row["resources"])}
+            alive = pid_alive(item.get("owner_pid"))
+            item["creator_alive"] = alive
+            item["owner_alive"] = alive
+            return item
 
     def recover(self, token: str) -> None:
         with self.db() as db:
@@ -274,9 +291,9 @@ class Claim:
                     )
                     if stale is not None:
                         pid_desc = (
-                            f"owner_pid={stale['owner_pid']} is no longer running"
+                            f"creator owner_pid={stale['owner_pid']} is no longer running"
                             if stale.get("owner_pid") is not None
-                            else "owner_pid unknown"
+                            else "creator owner_pid unknown"
                         )
                         raise CoordinationError(
                             f"resources busy; held by active reservation {stale['token']} "

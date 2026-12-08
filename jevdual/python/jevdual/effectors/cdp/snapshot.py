@@ -50,6 +50,7 @@ class DomMeta:
     in_overlay: bool = False
     fixed: bool = False
     display_contents: bool = False
+    aria_disabled: bool = False
     parent_backend: int | None = None
     child_backends: tuple[int, ...] = ()
 
@@ -109,6 +110,7 @@ def dom_index(document: dict[str, Any]) -> dict[int, DomMeta]:
         transparent: bool,
         in_overlay: bool,
         fixed: bool,
+        aria_disabled: bool,
         parent_backend: int | None,
     ) -> int | None:
         nonlocal order
@@ -122,6 +124,7 @@ def dom_index(document: dict[str, Any]) -> dict[int, DomMeta]:
                                          for p, v in inline)
         display_contents = _style_value(inline, "display") == "contents"
         node_fixed = fixed or _style_value(inline, "position") == "fixed"
+        node_aria_disabled = aria_disabled or attrs.get("aria-disabled", "").strip().lower() == "true"
         is_overlay = not hidden and (
             attrs.get("role", "").strip().lower() in _OVERLAY_ROLES
             or attrs.get("aria-modal", "").strip().lower() == "true"
@@ -140,18 +143,19 @@ def dom_index(document: dict[str, Any]) -> dict[int, DomMeta]:
                 in_overlay=node_in_overlay,
                 fixed=node_fixed,
                 display_contents=display_contents,
+                aria_disabled=node_aria_disabled,
                 parent_backend=parent_backend,
             )
             order += 1
         next_parent = my_backend if my_backend is not None else parent_backend
         child_ids: list[int] = []
         for child in node.get("children") or []:
-            cid = walk(child, hidden, transparent, node_in_overlay, node_fixed, next_parent)
+            cid = walk(child, hidden, transparent, node_in_overlay, node_fixed, node_aria_disabled, next_parent)
             if cid is not None:
                 child_ids.append(cid)
         for shadow in node.get("shadowRoots") or []:
             if shadow.get("shadowRootType") != "user-agent":
-                cid = walk(shadow, hidden, transparent, node_in_overlay, node_fixed, next_parent)
+                cid = walk(shadow, hidden, transparent, node_in_overlay, node_fixed, node_aria_disabled, next_parent)
                 if cid is not None:
                     child_ids.append(cid)
         # contentDocument belongs to a child frame: not observed here
@@ -159,7 +163,7 @@ def dom_index(document: dict[str, Any]) -> dict[int, DomMeta]:
             index[my_backend].child_backends = tuple(child_ids)
         return my_backend
 
-    walk(document.get("root") or {}, False, False, False, False, None)
+    walk(document.get("root") or {}, False, False, False, False, False, None)
     return index
 
 
@@ -250,9 +254,7 @@ def _visibility(
 
 
 def _actions(role: str, dom: DomMeta | None, states: dict[str, Any]) -> list[str]:
-    natively_disabled = dom is not None and "disabled" in dom.attrs
-    # Chrome marks aria-disabled="true" in AX disabled even on natively focusable ARIA widgets (#6314).
-    if states.get("disabled") is True and (natively_disabled or not states.get("focusable")):
+    if states.get("disabled") is True or (dom is not None and ("disabled" in dom.attrs or dom.aria_disabled)):
         return []
     actions = ["click"] if role in _CLICK_ROLES else []
     tag = dom.tag if dom else ""
@@ -447,7 +449,7 @@ def compose(
         ref = f"{snapshot_id}:{i}"
         backend_of[ref] = n["backend"]
         entry = {"ref": ref, "role": n["role"], "name": n["name"], "actions": n["actions"],
-                 "states": n["states"], "visibility": n["visibility"]}
+                 "states": n["states"], "visibility": n["visibility"], "backend_node_id": n["backend"]}
         if n["value"] is not None:
             entry["value"] = n["value"]
         refs.append(entry)

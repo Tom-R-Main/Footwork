@@ -371,7 +371,11 @@ def _truncate_head_tail(text: str, limit: int = _PAGE_TEXT_LIMIT) -> str:
 
 
 def target_fingerprint(
-    c: Candidate, *, ref: str | None = None, backend_node_id: int | None = None
+    c: Candidate,
+    *,
+    ref: str | None = None,
+    backend_node_id: int | None = None,
+    url: str | None = None,
 ) -> dict[str, Any]:
     """Stable identity fingerprint for a candidate on a browser snapshot."""
     fp: dict[str, Any] = {
@@ -386,6 +390,8 @@ def target_fingerprint(
         fp["ref"] = ref
     if backend_node_id is not None:
         fp["backend_node_id"] = backend_node_id
+    if url is not None:
+        fp["url"] = url
     return fp
 
 
@@ -395,7 +401,7 @@ def check_target_identity(
     """Verify that numeric ``id`` in ``current`` still names the same target as ``prior``.
 
     Refuses before dispatch when DOM mutations shifted numeric IDs to a different control (e.g.,
-    ``Directions`` -> ``Search`` on Google Maps).
+    ``Directions`` -> ``Search`` on Google Maps) or rebound the same label to a different DOM node.
     """
     now = current.menu.candidate(id)
     if now is None or id not in current.refs:
@@ -405,8 +411,10 @@ def check_target_identity(
         was = prior.menu.candidate(id)
         if was is None:
             return False, f"id {id} was not present on prior snapshot {prior.snapshot_id}"
-        was_fp = prior.fingerprints.get(id) or target_fingerprint(was)
-        now_fp = current.fingerprints.get(id) or target_fingerprint(now)
+        was_fp = prior.fingerprints.get(id) or target_fingerprint(was, url=prior.menu.url)
+        now_fp = current.fingerprints.get(id) or target_fingerprint(now, url=current.menu.url)
+        if was_fp.get("url") and now_fp.get("url") and was_fp["url"] != now_fp["url"]:
+            return False, f"document URL changed from {was_fp['url']!r} to {now_fp['url']!r}; nothing dispatched"
         for key in ("role", "label", "section", "placeholder"):
             if was_fp.get(key) != now_fp.get(key):
                 return (
@@ -418,10 +426,8 @@ def check_target_identity(
                 False,
                 f"id {id} ({now.label!r}) changed operations since prior observation; nothing dispatched",
             )
-        if (
-            was_fp.get("backend_node_id") is not None
-            and now_fp.get("backend_node_id") is not None
-            and was_fp["backend_node_id"] != now_fp["backend_node_id"]
+        if isinstance(was_fp.get("backend_node_id"), int) and (
+            now_fp.get("backend_node_id") != was_fp["backend_node_id"]
         ):
             return (
                 False,
@@ -443,7 +449,9 @@ def check_target_identity(
     else:
         return False, "invalid expected target identity"
 
-    now_fp = current.fingerprints.get(id) or target_fingerprint(now)
+    now_fp = current.fingerprints.get(id) or target_fingerprint(now, url=current.menu.url)
+    if expected.get("url") and now_fp.get("url") and expected["url"] != now_fp["url"]:
+        return False, f"document URL changed from {expected['url']!r} to {now_fp['url']!r}; nothing dispatched"
     for key in ("role", "label", "section", "placeholder"):
         if key in expected and expected.get(key) != now_fp.get(key):
             return (
@@ -455,10 +463,8 @@ def check_target_identity(
             )
     if "operations" in expected and tuple(expected.get("operations") or ()) != tuple(now_fp.get("operations") or ()):
         return False, f"id {id} ({now.label!r}) changed operations; nothing dispatched"
-    if (
-        expected.get("backend_node_id") is not None
-        and now_fp.get("backend_node_id") is not None
-        and expected["backend_node_id"] != now_fp["backend_node_id"]
+    if isinstance(expected.get("backend_node_id"), int) and (
+        now_fp.get("backend_node_id") != expected["backend_node_id"]
     ):
         return False, f"id {id} ({now.label!r}) now points to a different DOM node; nothing dispatched"
     return True, ""
@@ -501,58 +507,22 @@ def rematch_typed_field(
     if len(exact) > 1:
         return next((c for c in exact if c.id == target_id), None)
 
-    # 2. Stable backend DOM node identity match when both snapshots supply it.
+    # 2. Stable backend DOM node identity match on the same document (survives placeholder->value
+    #    label shifts without ever matching or confirming against an unrelated field).
     prior_fp = before.fingerprints.get(target_id) or {}
     prior_backend = prior_fp.get("backend_node_id")
     if isinstance(prior_backend, int):
-        by_node = [
-            c for c in typeable
-            if (after.fingerprints.get(c.id) or {}).get("backend_node_id") == prior_backend
-        ]
-        if len(by_node) == 1:
-            return by_node[0]
+        same_doc = not (before.menu.url and after.menu.url and before.menu.url != after.menu.url)
+        if same_doc:
+            by_node = [
+                c for c in typeable
+                if (after.fingerprints.get(c.id) or {}).get("backend_node_id") == prior_backend
+            ]
+            if len(by_node) == 1:
+                return by_node[0]
 
-    # 3. Placeholder-to-value / generic-role rematch: match by compatible text role + exact new value.
-    expected_val = (
-        intended_text.rstrip()
-        if operation == "type"
-        else ((prior.value or "") + intended_text).rstrip()
-    )
-    if not expected_val:
-        return None
-
-    def _label_shifted_from_placeholder(cand: Candidate) -> bool:
-        low_label = cand.label.casefold()
-        low_role = cand.role.casefold()
-        low_expected = expected_val.casefold()
-        if low_label == low_role or low_label in ("textbox", "searchbox", "combobox", "text area"):
-            return True
-        if low_label == low_expected or low_expected.startswith(low_label):
-            return True
-        if cand.placeholder and cand.placeholder.casefold() == prior.label.casefold():
-            return True
-        return bool(prior.placeholder and cand.label.casefold() == prior.placeholder.casefold())
-
-    def _role_compatible(cand: Candidate) -> bool:
-        if cand.role == prior.role:
-            return True
-        return cand.role in _TEXT_ROLES and prior.role in _TEXT_ROLES
-
-    value_matches = [
-        c for c in typeable
-        if _role_compatible(c)
-        and (c.value or "").rstrip() == expected_val
-        and _label_shifted_from_placeholder(c)
-    ]
-    if len(value_matches) == 1:
-        return value_matches[0]
-    if len(value_matches) > 1:
-        same_role = [c for c in value_matches if c.role == prior.role]
-        if len(same_role) == 1:
-            return same_role[0]
-        same_id = [c for c in value_matches if c.id == target_id]
-        if len(same_id) == 1:
-            return same_id[0]
+    # Value-only rematching without stable recipient identity is unsafe (an unrelated field
+    # already holding the intended text would falsely confirm a lost write); stay unverifiable.
     return None
 
 
@@ -753,7 +723,10 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
         refs[rid] = ref
         backend_id = x.get("backend_node_id")
         fingerprints[rid] = target_fingerprint(
-            cand, ref=ref, backend_node_id=backend_id if isinstance(backend_id, int) else None
+            cand,
+            ref=ref,
+            backend_node_id=backend_id if isinstance(backend_id, int) else None,
+            url=page.get("url") or None,
         )
     lines: list[str] = []
     for c in s.get("content_refs") or []:
@@ -960,6 +933,10 @@ class BrowserBridge:
         matched = rematch_typed_field(before_nm, fresh, typed_id, intended, operation=op)
         if matched is None or matched.label == prior.label:
             return fresh
+        prior_backend = (before_nm.fingerprints.get(typed_id) or {}).get("backend_node_id")
+        matched_backend = (fresh.fingerprints.get(matched.id) or {}).get("backend_node_id")
+        if not isinstance(prior_backend, int) or matched_backend != prior_backend:
+            return fresh
         updated_cand = dataclasses.replace(
             matched,
             label=prior.label,
@@ -979,6 +956,7 @@ class BrowserBridge:
             updated_cand,
             ref=fresh.refs.get(matched.id),
             backend_node_id=existing_fp.get("backend_node_id"),
+            url=fresh.menu.url or None,
         )
         return dataclasses.replace(fresh, menu=new_menu, fingerprints=new_fps)
 
@@ -1086,10 +1064,7 @@ class BrowserBridge:
 
     async def _cdp_scroll(self, *, direction: str, amount: int) -> BrowserReply:
         """Scroll the pinned owned Chrome page over loopback CDP when the effector lacks ``scroll``."""
-        import json
         from types import MappingProxyType
-        from urllib.parse import urlsplit
-        from urllib.request import ProxyHandler, build_opener
 
         from jevdual.effectors.base import BrowserRefusal
 
@@ -1101,107 +1076,13 @@ class BrowserBridge:
                 BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
                 dispatched=False, route="cdp",
             )
-        if chrome_pid() != self.pid or (
-            pin.get("incarnation") is not None and _incarnation(self.pid) != pin["incarnation"]
-        ):
-            msg = "owned browser identity changed before scroll; nothing was sent"
-            return BrowserReply(
-                "refused", msg, False, MappingProxyType({"status": "refused"}),
-                BrowserRefusal("target_changed", msg, MappingProxyType({"delivery": "not_sent"})),
-                dispatched=False, route="cdp",
-            )
-        deltas = {"down": (0, abs(amount)), "up": (0, -abs(amount)),
-                  "right": (abs(amount), 0), "left": (-abs(amount), 0)}
-        dx, dy = deltas[direction]
-
-        def _find_ws() -> str | None:
-            opener = build_opener(ProxyHandler({}))
-            with opener.open(f"http://127.0.0.1:{pin['port']}/json/list", timeout=2) as resp:
-                rows = json.loads(resp.read(1_048_576))
-            for row in rows if isinstance(rows, list) else []:
-                if isinstance(row, dict) and row.get("id") == pin["target"]:
-                    ws_url = row.get("webSocketDebuggerUrl")
-                    return str(ws_url) if isinstance(ws_url, str) else None
-            return None
-
-        try:
-            ws_url = await asyncio.to_thread(_find_ws)
-        except Exception as exc:  # noqa: BLE001
-            msg = f"owned browser target catalogue unavailable for scroll ({type(exc).__name__}); nothing was sent"
-            return BrowserReply(
-                "refused", msg, False, MappingProxyType({"status": "refused"}),
-                BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
-                dispatched=False, route="cdp",
-            )
-        if not ws_url:
-            msg = "pinned page WebSocket endpoint unavailable for scroll; nothing was sent"
-            return BrowserReply(
-                "refused", msg, False, MappingProxyType({"status": "refused"}),
-                BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
-                dispatched=False, route="cdp",
-            )
-        parsed = urlsplit(ws_url)
-        if parsed.scheme != "ws" or parsed.hostname != "127.0.0.1":
-            msg = "refusing non-loopback CDP scroll endpoint; nothing was sent"
-            return BrowserReply(
-                "refused", msg, False, MappingProxyType({"status": "refused"}),
-                BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
-                dispatched=False, route="cdp",
-            )
-        from websockets.asyncio.client import connect
-
-        from jevdual.effectors.cdp.operations import _SCROLL_VIEWPORT_JS
-        from jevdual.effectors.cdp.transport import CdpConnection
-
-        ws = await connect(ws_url, open_timeout=3.0, proxy=None, compression=None, ping_interval=None)
-        conn = CdpConnection(ws)
-        try:
-            frame = ((await conn.send("Page.getFrameTree", timeout=3.0)).get("frameTree") or {}).get("frame") or {}
-            world = await conn.send(
-                "Page.createIsolatedWorld",
-                {"frameId": frame.get("id"), "worldName": "footwork-scroll"},
-                timeout=3.0,
-            )
-            ctx = world.get("executionContextId")
-            if type(ctx) is not int or ctx <= 0:
-                msg = "isolated context unavailable for scroll; nothing was sent"
-                return BrowserReply(
-                    "refused", msg, False, MappingProxyType({"status": "refused"}),
-                    BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
-                    dispatched=False, route="cdp",
-                )
-            res = await conn.send(
-                "Runtime.callFunctionOn",
-                {
-                    "executionContextId": ctx,
-                    "functionDeclaration": _SCROLL_VIEWPORT_JS,
-                    "arguments": [{"value": dx}, {"value": dy}],
-                    "returnByValue": True,
-                    "awaitPromise": False,
-                },
-                timeout=5.0,
-            )
-        finally:
-            await conn.close()
-        remote = res.get("result") if isinstance(res, dict) else None
-        val = remote.get("value") if isinstance(remote, dict) else None
-        if not isinstance(val, dict) or res.get("exceptionDetails"):
-            msg = "scroll returned no readable result"
-            return BrowserReply("ok", msg, False, MappingProxyType({"status": "ok"}), dispatched=True, route="cdp")
-        moved = bool(val.get("moved"))
-        summary = (
-            f"scrolled viewport {direction} ({val.get('before_x')},{val.get('before_y')} -> "
-            f"{val.get('after_x')},{val.get('after_y')})"
-        )
-        return BrowserReply(
-            "ok",
-            summary,
-            False,
-            MappingProxyType({"status": "ok", **val}),
-            dispatched=True,
-            route="cdp",
-            effect="confirmed" if moved else "suspected_noop",
-            evidence=(summary,),
+        return await cdp_viewport_scroll(
+            chrome_pid_expected=self.pid,
+            target_id=str(pin["target"]),
+            direction=direction,
+            amount=amount,
+            port=int(pin["port"]),
+            incarnation=pin.get("incarnation"),
         )
 
     def _effect(self, reply: BrowserReply, op: str, id: int, label: str) -> BrowserEffect:
@@ -1259,6 +1140,21 @@ class BrowserBridge:
         if operation == "scroll":
             parsed = self._parse_scroll(text)
             label = c.label if c is not None else "viewport"
+            if self.filmed is not None:
+                from jevdual.filmed import FilmedRefusal
+
+                try:
+                    self.filmed.check()
+                except FilmedRefusal as refusal:
+                    return BrowserEffect(
+                        "scroll", id, label, "refused", route="desktop", dispatched=False,
+                        error_code=refusal.code, summary=refusal.reason[:300],
+                    )
+                return BrowserEffect(
+                    "scroll", id, label, "refused", route="desktop", dispatched=False,
+                    error_code="filmed_scroll_unsupported",
+                    summary="scroll is not qualified for filmed takes; nothing was sent",
+                )
             if parsed is None:
                 return BrowserEffect(
                     "scroll", id, label, "refused", route="cdp", dispatched=False,
@@ -1271,7 +1167,19 @@ class BrowserBridge:
                 out = await scroll_fn(
                     target_id=self.target_id, tab_id=self.tab_id, ref=ref, direction=direction, amount=amount
                 )
+            elif ref is not None:
+                return BrowserEffect(
+                    "scroll", id, label, "refused", route="cdp", dispatched=False,
+                    error_code="unsupported_operation",
+                    summary=(
+                        "this browser adapter cannot scroll a specific element; "
+                        "omit the element id to scroll the viewport (nothing was sent)"
+                    ),
+                )
             else:
+                from jevdual import coordination
+
+                coordination.checkpoint()
                 out = await self._cdp_scroll(direction=direction, amount=amount)
             self._last_typed = None
             self.last = None
@@ -1659,6 +1567,166 @@ class BrowserBridge:
             "menu", -1, " > ".join(path), "refused", dispatched=False, error_code="unsupported_operation",
             summary="browser mode has no menu route",
         )
+
+
+async def cdp_viewport_scroll(
+    *,
+    chrome_pid_expected: int,
+    target_id: str,
+    direction: str,
+    amount: int,
+    port: int | None = None,
+    incarnation: float | None = None,
+) -> BrowserReply:
+    """Scroll a pinned owned Chrome viewport over loopback CDP with post-send uncertainty."""
+    import json
+    from types import MappingProxyType
+    from urllib.parse import urlsplit
+    from urllib.request import ProxyHandler, build_opener
+
+    from jevdual.effectors.base import BrowserRefusal
+
+    deltas = {
+        "down": (0, abs(amount)),
+        "up": (0, -abs(amount)),
+        "right": (abs(amount), 0),
+        "left": (-abs(amount), 0),
+    }
+    if direction not in deltas:
+        msg = f"unsupported scroll direction {direction!r}; nothing was sent"
+        return BrowserReply(
+            "refused", msg, False, MappingProxyType({"status": "refused"}),
+            BrowserRefusal("invalid_scroll_direction", msg, MappingProxyType({"delivery": "not_sent"})),
+            dispatched=False, route="cdp",
+        )
+    if chrome_pid() != chrome_pid_expected or (
+        incarnation is not None and _incarnation(chrome_pid_expected) != incarnation
+    ):
+        msg = "owned browser identity changed before scroll; nothing was sent"
+        return BrowserReply(
+            "refused", msg, False, MappingProxyType({"status": "refused"}),
+            BrowserRefusal("target_changed", msg, MappingProxyType({"delivery": "not_sent"})),
+            dispatched=False, route="cdp",
+        )
+    cdp_port = PORT if port is None else int(port)
+    dx, dy = deltas[direction]
+
+    def _find_ws() -> str | None:
+        opener = build_opener(ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{cdp_port}/json/list", timeout=2) as resp:
+            rows = json.loads(resp.read(1_048_576))
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and row.get("id") == target_id:
+                ws_url = row.get("webSocketDebuggerUrl")
+                return str(ws_url) if isinstance(ws_url, str) else None
+        return None
+
+    try:
+        ws_url = await asyncio.to_thread(_find_ws)
+    except Exception as exc:  # noqa: BLE001
+        msg = f"owned browser target catalogue unavailable for scroll ({type(exc).__name__}); nothing was sent"
+        return BrowserReply(
+            "refused", msg, False, MappingProxyType({"status": "refused"}),
+            BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
+            dispatched=False, route="cdp",
+        )
+    if not ws_url:
+        msg = "pinned page WebSocket endpoint unavailable for scroll; nothing was sent"
+        return BrowserReply(
+            "refused", msg, False, MappingProxyType({"status": "refused"}),
+            BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
+            dispatched=False, route="cdp",
+        )
+    parsed = urlsplit(ws_url)
+    if parsed.scheme != "ws" or parsed.hostname != "127.0.0.1":
+        msg = "refusing non-loopback CDP scroll endpoint; nothing was sent"
+        return BrowserReply(
+            "refused", msg, False, MappingProxyType({"status": "refused"}),
+            BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
+            dispatched=False, route="cdp",
+        )
+    from websockets.asyncio.client import connect
+
+    from jevdual.effectors.cdp.operations import _SCROLL_VIEWPORT_JS
+    from jevdual.effectors.cdp.transport import CdpClosed, CdpConnection, CdpError, CdpUnknownOutcome
+
+    ws = await connect(ws_url, open_timeout=3.0, proxy=None, compression=None, ping_interval=None)
+    conn = CdpConnection(ws)
+    sent = False
+    try:
+        frame = ((await conn.send("Page.getFrameTree", timeout=3.0)).get("frameTree") or {}).get("frame") or {}
+        world = await conn.send(
+            "Page.createIsolatedWorld",
+            {"frameId": frame.get("id"), "worldName": "footwork-scroll"},
+            timeout=3.0,
+        )
+        ctx = world.get("executionContextId")
+        if type(ctx) is not int or ctx <= 0:
+            msg = "isolated context unavailable for scroll; nothing was sent"
+            return BrowserReply(
+                "refused", msg, False, MappingProxyType({"status": "refused"}),
+                BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
+                dispatched=False, route="cdp",
+            )
+        sent = True
+        res = await conn.send(
+            "Runtime.callFunctionOn",
+            {
+                "executionContextId": ctx,
+                "functionDeclaration": _SCROLL_VIEWPORT_JS,
+                "arguments": [{"value": dx}, {"value": dy}],
+                "returnByValue": True,
+                "awaitPromise": False,
+            },
+            timeout=5.0,
+        )
+    except CdpClosed:
+        msg = "browser connection closed before scroll was sent"
+        return BrowserReply(
+            "refused", msg, False, MappingProxyType({"status": "refused"}),
+            BrowserRefusal("browser_connection_closed", msg, MappingProxyType({"delivery": "not_sent"})),
+            dispatched=False, route="cdp",
+        )
+    except (CdpError, CdpUnknownOutcome, OSError, TimeoutError):
+        if sent:
+            msg = "scroll may have reached Chrome; outcome unknown"
+            return BrowserReply(
+                "refused", msg, False, MappingProxyType({"status": "refused"}),
+                BrowserRefusal("browser_delivery_unknown", msg, MappingProxyType({"delivery": "unknown"})),
+                dispatched=None, route="cdp",
+            )
+        msg = "CDP scroll setup failed before send"
+        return BrowserReply(
+            "refused", msg, False, MappingProxyType({"status": "refused"}),
+            BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
+            dispatched=False, route="cdp",
+        )
+    finally:
+        await conn.close()
+    remote = res.get("result") if isinstance(res, dict) else None
+    val = remote.get("value") if isinstance(remote, dict) else None
+    if not isinstance(val, dict) or res.get("exceptionDetails"):
+        msg = "scroll returned no readable result after send; outcome unknown"
+        return BrowserReply(
+            "refused", msg, False, MappingProxyType({"status": "refused"}),
+            BrowserRefusal("browser_delivery_unknown", msg, MappingProxyType({"delivery": "unknown"})),
+            dispatched=None, route="cdp",
+        )
+    moved = bool(val.get("moved"))
+    summary = (
+        f"scrolled viewport {direction} ({val.get('before_x')},{val.get('before_y')} -> "
+        f"{val.get('after_x')},{val.get('after_y')})"
+    )
+    return BrowserReply(
+        "ok",
+        summary,
+        False,
+        MappingProxyType({"status": "ok", **val}),
+        dispatched=True,
+        route="cdp",
+        effect="confirmed" if moved else "suspected_noop",
+        evidence=(summary,),
+    )
 
 
 async def bind_footwork_chrome(
