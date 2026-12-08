@@ -881,8 +881,7 @@ def _dispatch(
 def _redact_arguments(text: str, args: list[str]) -> str:
     from .session import scrub_secret_text
 
-    scrubbable: list[str] = []
-    short_tokens: list[str] = []
+    explicit: list[str] = []
     for index, arg in enumerate(args):
         value = (
             args[index + 1]
@@ -892,21 +891,12 @@ def _redact_arguments(text: str, args: list[str]) -> str:
             else None
         )
         if value:
-            if len(value) >= 3:
-                scrubbable.append(value)
-            else:
-                short_tokens.extend((repr(value), value))
+            explicit.append(value)
             secret = value.split("=", 1)[1] if "=" in value else value
             if secret:
-                if len(secret) >= 3:
-                    scrubbable.append(secret)
-                else:
-                    short_tokens.extend((repr(secret), secret))
-    if scrubbable:
-        text = scrub_secret_text(text, scrubbable, replacement="[REDACTED]")
-    for tok in sorted(set(short_tokens), key=len, reverse=True):
-        if tok:
-            text = text.replace(tok, "[REDACTED]")
+                explicit.append(secret)
+    if explicit:
+        text = scrub_secret_text(text, explicit, replacement="[REDACTED]", min_len=1)
     return text
 
 

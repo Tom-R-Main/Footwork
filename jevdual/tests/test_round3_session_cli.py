@@ -1214,6 +1214,76 @@ def test_r3_remediation_secret_scrubbing_in_done_no_judge_and_json_escaped_newli
     st_rep.secret_names = ["PW", "TINY"]
     assert fw_session._scrub_or_withhold(st_rep, "hello world") == "{secret_withheld}"
 
+    # (d) Devin #57: tuple dict keys are recursively scrubbed
+    tuple_key_payload = {("prefix", "line1\\nline2"): "ok"}
+    scrubbed_tk = fw_session.scrub_secret_value(tuple_key_payload, [pw_nl])
+    assert ("prefix", "{secret}") in scrubbed_tk
+
+    # (e) Devin #57: short <3-char explicit --secret ('A=x\n') JSON-escaped form is redacted in output & error.message
+    def fake_short_secret_legacy(_argv: list[str]) -> int:
+        print("failure text " + json.dumps("x\n", ensure_ascii=False) + " trailing")
+        return 4
+
+    rc_short_cli = agent_cli.route(["--json", "run", "--secret", "A=x\n"], fake_short_secret_legacy)
+    assert rc_short_cli == 4
+    short_env = json.loads(capsys.readouterr().out)
+    assert "x\\n" not in short_env["output"]
+    assert "x\\n" not in short_env["error"]["message"]
+    assert "[REDACTED]" in short_env["output"]
+    assert "[REDACTED]" in short_env["error"]["message"]
+
+
+def test_r3_remediation_short_session_secrets_blocked_in_non_durable_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Devin #57 #1: <3-char session secrets are rejected at admission even in non-durable sessions,
+    bind() fails closed when a tracked secret becomes missing/short, and finish_observation() never
+    persists raw short secrets into session.json."""
+    import asyncio
+
+    from jevdual.native import NativeBridgeError
+
+    monkeypatch.setenv("FOOTWORK_SECRET_API", "xy")
+    cands = [Candidate(id=1, label="Token", role="textbox", operations=("type",))]
+    sess = _init_session(tmp_path / "nondurable-short", cands)
+
+    # 1) Non-durable `do type 1 {API}` rejects <3-char secret at admission before bind()
+    async def fail_if_bound(_state):
+        raise AssertionError("bind must not be called when short secret is rejected at admission")
+
+    monkeypatch.setattr(fw_session, "bind", fail_if_bound)
+    rc_adm, env_adm = _run_json_cli(capsys, ["do", "--no-judge", "type", "1", "{API}", "--session", str(sess)])
+    assert rc_adm == 2
+    assert env_adm["error"]["code"] == "short_secret_unsupported"
+
+    # 2) Real bind() fails closed on non-durable session when tracked secret becomes missing or <3 chars
+    st = fw_session.SessionState.load(sess)
+    assert st.authority == ""  # non-durable
+    st.secret_names = ["API"]
+    st.save()
+    monkeypatch.undo()  # restore real fw_session.bind, then re-set short secret
+    monkeypatch.setenv("FOOTWORK_SECRET_API", "xy")
+    with pytest.raises(NativeBridgeError) as exc_short:
+        asyncio.run(fw_session.bind(st))
+    assert exc_short.value.reason == "secret_unavailable"
+
+    monkeypatch.delenv("FOOTWORK_SECRET_API", raising=False)
+    with pytest.raises(NativeBridgeError) as exc_missing:
+        asyncio.run(fw_session.bind(st))
+    assert exc_missing.value.reason == "secret_unavailable"
+
+    # 3) Defense in depth: finish_observation() never persists raw short secret into session.json
+    monkeypatch.setenv("FOOTWORK_SECRET_API", "xy")
+    raw_nm = _make_nm(
+        [Candidate(id=1, label="Field xy", role="textbox", operations=("type",), value="xy")],
+        title="Doc xy",
+        page_text="Secret body xy",
+    )
+    withheld_nm, _ = fw_session.finish_observation(st, raw_nm)
+    assert withheld_nm.menu.page_text == "{secret_withheld}"
+    persisted = (sess / "session.json").read_text()
+    assert "Field xy" not in persisted and "Doc xy" not in persisted and "Secret body xy" not in persisted
+
 
 def test_r3_remediation_not_opened_exits_4_and_never_prints_dispatched_in_plain_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

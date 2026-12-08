@@ -86,14 +86,15 @@ def test_durable_bind_refuses_unavailable_prior_secret_before_driver_creation(tm
     assert stopped.value.reason == "secret_unavailable"
 
 
-@pytest.mark.parametrize(("authority", "value"), [("authority.sqlite", "fixture-long-value"), ("", None)])
-def test_bind_allows_restored_durable_secret_and_preserves_legacy_mode(
-    tmp_path, monkeypatch, authority, value
+@pytest.mark.parametrize("authority", ["authority.sqlite", ""])
+def test_bind_allows_restored_secret_and_refuses_missing_secret_in_all_modes(
+    tmp_path, monkeypatch, authority
 ):
     import asyncio
 
     import cua_driver
     from jevdual import session
+    from jevdual.native import NativeBridgeError
 
     state = SessionState(
         dir=str(tmp_path),
@@ -104,10 +105,12 @@ def test_bind_allows_restored_durable_secret_and_preserves_legacy_mode(
         authority=authority,
         secret_names=["FIXTURE"],
     )
-    if value is None:
-        monkeypatch.delenv("FOOTWORK_SECRET_FIXTURE", raising=False)
-    else:
-        monkeypatch.setenv("FOOTWORK_SECRET_FIXTURE", value)
+    monkeypatch.delenv("FOOTWORK_SECRET_FIXTURE", raising=False)
+    with pytest.raises(NativeBridgeError) as missing:
+        asyncio.run(session.bind(state))
+    assert missing.value.reason == "secret_unavailable"
+
+    monkeypatch.setenv("FOOTWORK_SECRET_FIXTURE", "fixture-long-value")
     class Driver:
         async def list_windows(self, request):
             return SimpleNamespace(windows=[SimpleNamespace(window_id=2)])

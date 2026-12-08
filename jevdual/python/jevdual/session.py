@@ -729,34 +729,36 @@ def _native_scope_guard(scope: dict[str, str]):
     return check
 
 
-def _secret_representations(secrets: Any) -> tuple[str, ...]:
-    """Expand each scrubbable secret (``len >= 3``) into raw, JSON-escaped (UTF-8 & ASCII),
+def _secret_representations(secrets: Any, *, min_len: int = 3) -> tuple[str, ...]:
+    """Expand each scrubbable secret (``len >= min_len``) into raw, JSON-escaped (UTF-8 & ASCII),
     and Python ``repr()``-escaped (single- and double-quoted body) spellings, longest first."""
     forms: set[str] = set()
     for raw in secrets:
-        if not isinstance(raw, str) or len(raw) < 3:
+        if not isinstance(raw, str) or len(raw) < min_len:
             continue
         forms.add(raw)
         for ensure_ascii in (False, True):
             encoded = json.dumps(raw, ensure_ascii=ensure_ascii)[1:-1]
-            if len(encoded) >= 3:
+            if len(encoded) >= min_len:
                 forms.add(encoded)
         for body in (
             repr(raw)[1:-1],
             repr("'" + raw)[2:-1],
             repr('"' + raw)[2:-1],
         ):
-            if len(body) >= 3:
+            if len(body) >= min_len:
                 forms.add(body)
         full_repr = repr(raw)
-        if len(full_repr) >= 3:
+        if len(full_repr) >= min_len:
             forms.add(full_repr)
     return tuple(sorted(forms, key=len, reverse=True))
 
 
-def scrub_secret_text(text: str, secrets: Any, *, replacement: str = "{secret}") -> str:
+def scrub_secret_text(
+    text: str, secrets: Any, *, replacement: str = "{secret}", min_len: int = 3
+) -> str:
     """Replace all raw and escaped representations of scrubbable secrets in ``text``."""
-    for form in _secret_representations(secrets):
+    for form in _secret_representations(secrets, min_len=min_len):
         text = text.replace(form, replacement)
     return text
 
@@ -767,24 +769,25 @@ def scrub_secret_value(
     *,
     replacement: str = "{secret}",
     preserve_tuples: bool = True,
+    min_len: int = 3,
 ) -> Any:
-    """Recursively scrub strings, lists, tuples, and dict keys/values for all secret representations."""
-    forms = _secret_representations(secrets)
+    """Recursively scrub strings, lists, tuples, and dict keys (including tuple keys)/values."""
+    forms = _secret_representations(secrets, min_len=min_len)
     if not forms:
         return value
 
-    def _walk(x: Any) -> Any:
+    def _walk(x: Any, *, keep_tuple: bool = preserve_tuples) -> Any:
         if isinstance(x, str):
             for form in forms:
                 x = x.replace(form, replacement)
             return x
         if isinstance(x, dict):
-            return {(_walk(k) if isinstance(k, str) else k): _walk(v) for k, v in x.items()}
+            return {_walk(k, keep_tuple=True): _walk(v) for k, v in x.items()}
         if isinstance(x, list):
             return [_walk(item) for item in x]
         if isinstance(x, tuple):
-            items = [_walk(item) for item in x]
-            return tuple(items) if preserve_tuples else items
+            items = [_walk(item, keep_tuple=keep_tuple) for item in x]
+            return tuple(items) if keep_tuple else items
         return x
 
     return _walk(value)
@@ -1049,7 +1052,9 @@ def receipt_for(
     if "dispatched" in state.pending:
         out["dispatched"] = state.pending["dispatched"]
     if state.authority and state.pending.get("operation_id"):
-        out["structured_evidence"] = _structured_receipt(state, state.pending, nm)
+        out["structured_evidence"] = _safe_operation_value(
+            state, _structured_receipt(state, state.pending, nm), secret_value
+        )
     return out
 
 
@@ -1619,20 +1624,67 @@ def _held_operations(state: SessionState) -> Any:
     return bsh.RemoteBrowserOperations(runtime)
 
 
+def _withhold_observation(nm: Any) -> Any:
+    """Replace all text/value/control fields of ``nm`` with ``{secret_withheld}`` when any tracked
+    session secret cannot be scrubbed (missing or <3 chars), so raw secrets never persist."""
+    w = "{secret_withheld}"
+    m = nm.menu
+    candidates = tuple(
+        dataclasses.replace(
+            c,
+            label=w,
+            value=w if c.value is not None else None,
+            section=w if c.section is not None else None,
+            placeholder=w if c.placeholder is not None else None,
+            href=w if c.href is not None else None,
+            native_dom_id=w if c.native_dom_id is not None else None,
+            native_document_url=w if c.native_document_url is not None else None,
+            native_row_control=None,
+            native_window_control=None,
+            native_infobar_control=None,
+            native_control_qualified=False,
+        )
+        for c in m.candidates
+    )
+    by_id = {c.id: c for c in candidates}
+    menu = dataclasses.replace(
+        m,
+        url=w if m.url else "",
+        title=w if m.title else "",
+        page_text=w if m.page_text else "",
+        candidates=candidates,
+        by_operation={op: tuple(by_id[c.id] for c in rows) for op, rows in m.by_operation.items()},
+    )
+    if dataclasses.is_dataclass(nm):
+        changes: dict[str, Any] = {"menu": menu}
+        if isinstance(getattr(nm, "values", None), dict):
+            changes["values"] = {k: w for k in nm.values}
+        if isinstance(getattr(nm, "fingerprints", None), dict):
+            changes["fingerprints"] = {}
+        if getattr(nm, "scope_address_bars", None) is not None:
+            changes["scope_address_bars"] = tuple((key, w) for key, _ in nm.scope_address_bars)
+        return dataclasses.replace(nm, **changes)
+    out = copy.copy(nm)
+    out.menu = menu
+    if isinstance(getattr(out, "values", None), dict):
+        out.values = {k: w for k in out.values}
+    if isinstance(getattr(out, "fingerprints", None), dict):
+        out.fingerprints = {}
+    return out
+
+
 async def bind(state: SessionState):
     if state.authority and state.mode == "browser":
         from jevdual.browser_driver import durable_authority_refusal
 
         refusal = durable_authority_refusal()
         raise NativeBridgeError(refusal["code"], refusal["message"])
-    if state.authority and any(
-        len(os.environ.get(f"FOOTWORK_SECRET_{name}", "")) < 3 for name in state.secret_names
-    ):
+    if _unscrubbable_secret_names(state):
         # The live window may still contain previously typed plaintext. Names
-        # alone cannot redact it after its value disappears from the environment.
+        # alone cannot redact it after its value disappears or becomes <3 chars.
         raise NativeBridgeError(
             "secret_unavailable",
-            "restore this durable session's secret values before a new observation or action; status and replay remain available",
+            "restore this session's secret values (>=3 characters) before a new observation or action; status and replay remain available",
         )
     if state.mode == "browser":
         from jevdual.browser_driver import BrowserBridge, configured_driver
@@ -1770,6 +1822,8 @@ def finish_observation(
     observed_interval: tuple[float, float] | None = None,
 ) -> tuple[NativeMenu, dict[str, Any] | None]:
     """Reconcile the prior action before replacing its observation baseline."""
+    if _unscrubbable_secret_names(state):
+        nm = _withhold_observation(nm)
     receipt = receipt_for(state, nm, secret_value=secret_value)
     nm = scrub(state, nm, secret_value)
     if receipt is not None and state.pending is not None:
@@ -3282,13 +3336,12 @@ async def cmd_do(args: Any) -> int:
         raw_text = carried.text
         print(f"carrying {carried.provenance()}")
     text, secret_used = resolve_secrets(raw_text)
-    if operations is not None and secret_used:
+    if secret_used:
         names = re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", raw_text or "")
         if any(0 < len(os.environ.get(f"FOOTWORK_SECRET_{name}", "")) < 3 for name in names):
-            print(
-                "not admitted: short_secret_unsupported: durable mode requires secret values of at least three characters",
-                file=sys.stderr,
-            )
+            msg = "short_secret_unsupported: secret values must be at least three characters"
+            print(f"not admitted: {msg}", file=sys.stderr)
+            _record_cli_error("short_secret_unsupported", msg)
             return 2
     shown_text = raw_text if not secret_used else re.sub(r"\{[^}]+\}", "{secret}", raw_text or "")
     if secret_used:
