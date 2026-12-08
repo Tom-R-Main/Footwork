@@ -1576,7 +1576,7 @@ async def cdp_viewport_scroll(
     direction: str,
     amount: int,
     port: int | None = None,
-    incarnation: float | None = None,
+    incarnation: float | str | None = None,
 ) -> BrowserReply:
     """Scroll a pinned owned Chrome viewport over loopback CDP with post-send uncertainty."""
     import json
@@ -1599,9 +1599,17 @@ async def cdp_viewport_scroll(
             BrowserRefusal("invalid_scroll_direction", msg, MappingProxyType({"delivery": "not_sent"})),
             dispatched=False, route="cdp",
         )
-    if chrome_pid() != chrome_pid_expected or (
-        incarnation is not None and _incarnation(chrome_pid_expected) != incarnation
-    ):
+    incarnation_mismatch = False
+    if incarnation is not None:
+        try:
+            cur_inc = _incarnation(chrome_pid_expected)
+            if isinstance(incarnation, str):
+                incarnation_mismatch = repr(cur_inc) != incarnation and str(cur_inc) != incarnation
+            else:
+                incarnation_mismatch = cur_inc != incarnation
+        except Exception:  # noqa: BLE001
+            incarnation_mismatch = True
+    if chrome_pid() != chrome_pid_expected or incarnation_mismatch:
         msg = "owned browser identity changed before scroll; nothing was sent"
         return BrowserReply(
             "refused", msg, False, MappingProxyType({"status": "refused"}),
@@ -1648,12 +1656,13 @@ async def cdp_viewport_scroll(
     from websockets.asyncio.client import connect
 
     from jevdual.effectors.cdp.operations import _SCROLL_VIEWPORT_JS
-    from jevdual.effectors.cdp.transport import CdpClosed, CdpConnection, CdpError, CdpUnknownOutcome
+    from jevdual.effectors.cdp.transport import CdpClosed, CdpConnection
 
-    ws = await connect(ws_url, open_timeout=3.0, proxy=None, compression=None, ping_interval=None)
-    conn = CdpConnection(ws)
+    conn: Any = None
     sent = False
     try:
+        ws = await connect(ws_url, open_timeout=3.0, proxy=None, compression=None, ping_interval=None)
+        conn = CdpConnection(ws)
         frame = ((await conn.send("Page.getFrameTree", timeout=3.0)).get("frameTree") or {}).get("frame") or {}
         world = await conn.send(
             "Page.createIsolatedWorld",
@@ -1687,22 +1696,23 @@ async def cdp_viewport_scroll(
             BrowserRefusal("browser_connection_closed", msg, MappingProxyType({"delivery": "not_sent"})),
             dispatched=False, route="cdp",
         )
-    except (CdpError, CdpUnknownOutcome, OSError, TimeoutError):
+    except Exception as exc:  # noqa: BLE001 - connect/setup failures before send are not_sent; post-send is unknown
         if sent:
-            msg = "scroll may have reached Chrome; outcome unknown"
+            msg = f"scroll may have reached Chrome ({type(exc).__name__}); outcome unknown"
             return BrowserReply(
                 "refused", msg, False, MappingProxyType({"status": "refused"}),
                 BrowserRefusal("browser_delivery_unknown", msg, MappingProxyType({"delivery": "unknown"})),
                 dispatched=None, route="cdp",
             )
-        msg = "CDP scroll setup failed before send"
+        msg = f"CDP scroll connection/setup failed before send ({type(exc).__name__}); nothing was sent"
         return BrowserReply(
             "refused", msg, False, MappingProxyType({"status": "refused"}),
             BrowserRefusal("scroll_unavailable", msg, MappingProxyType({"delivery": "not_sent"})),
             dispatched=False, route="cdp",
         )
     finally:
-        await conn.close()
+        if conn is not None:
+            await conn.close()
     remote = res.get("result") if isinstance(res, dict) else None
     val = remote.get("value") if isinstance(remote, dict) else None
     if not isinstance(val, dict) or res.get("exceptionDetails"):

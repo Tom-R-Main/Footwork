@@ -1010,7 +1010,7 @@ async def test_holder_routes_scroll_with_custody_and_refuses_explicit_element_sc
     holder_clean = bsh.Holder(
         driver=None,
         operations=bsh.PrepareOnce(NonScrollOps()),
-        identity={"nonce": "n1", "chrome_pid": 4242, "window_id": 7},
+        identity={"nonce": "n1", "chrome_pid": 4242, "chrome_incarnation": "1234.5", "port": 9333, "window_id": 7},
         idle_s=60.0,
         clients=None,
     )
@@ -1032,6 +1032,7 @@ async def test_holder_routes_scroll_with_custody_and_refuses_explicit_element_sc
         seen.append(kwargs)
         return BrowserReply("ok", "scrolled viewport down", False, {"status": "ok"}, dispatched=True, effect="confirmed")
 
+    real_vp_scroll = browser_driver.cdp_viewport_scroll
     monkeypatch.setattr(browser_driver, "cdp_viewport_scroll", fake_vp_scroll)
     resp_vp = await holder_clean.handle(
         {
@@ -1042,7 +1043,52 @@ async def test_holder_routes_scroll_with_custody_and_refuses_explicit_element_sc
     )
     reply_vp = bsh.reply_from_wire(resp_vp["reply"])
     assert reply_vp.dispatched is True and reply_vp.effect == "confirmed"
-    assert seen == [{"chrome_pid_expected": 4242, "target_id": "t1", "direction": "down", "amount": 350}]
+    assert seen == [
+        {
+            "chrome_pid_expected": 4242,
+            "target_id": "t1",
+            "direction": "down",
+            "amount": 350,
+            "port": 9333,
+            "incarnation": "1234.5",
+        }
+    ]
+
+    # 3b) R3P5 #7: connect() failure inside cdp_viewport_scroll returns dispatched=False (scroll_unavailable)
+    import io
+    import urllib.request
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class _FakeOpener:
+        def open(self, *_a, **_kw):
+            return _Resp(json.dumps([{"id": "t1", "webSocketDebuggerUrl": "ws://127.0.0.1:9333/devtools/page/t1"}]).encode())
+
+    monkeypatch.setattr(browser_driver, "chrome_pid", lambda: 4242)
+    monkeypatch.setattr(browser_driver, "_incarnation", lambda _pid: 1234.5)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_a, **_kw: _FakeOpener())
+
+    async def _fail_connect(*_a, **_kw):
+        raise ConnectionRefusedError("ws refused")
+
+    import websockets.asyncio.client as ws_client
+
+    monkeypatch.setattr(ws_client, "connect", _fail_connect)
+    conn_fail = await real_vp_scroll(
+        chrome_pid_expected=4242,
+        target_id="t1",
+        direction="down",
+        amount=300,
+        port=9333,
+        incarnation="1234.5",
+    )
+    assert conn_fail.dispatched is False and conn_fail.refusal is not None
+    assert conn_fail.refusal.code == "scroll_unavailable"
 
     # 4) Filmed mode refuses scroll cleanly before dispatch
     snap = {

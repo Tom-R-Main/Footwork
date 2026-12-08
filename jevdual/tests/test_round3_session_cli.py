@@ -740,6 +740,19 @@ def test_start_zero_window_helper_includes_sibling_windowed_app_hint(
     async def fake_find_window(_drv: Any, app_name: str, **_kw: Any) -> tuple[int, int, str]:
         raise LookupError(f"{app_name!r} (pid 61924) has no on-screen window")
 
+    import psutil
+
+    def _fake_proc(pid: int) -> Any:
+        exe = (
+            "/Applications/Docker.app/Contents/MacOS/Docker"
+            if pid == 61924
+            else "/Applications/Docker.app/Contents/MacOS/Docker Desktop.app/Contents/MacOS/Docker Desktop"
+            if pid == 61958
+            else "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"
+        )
+        return SimpleNamespace(exe=lambda: exe)
+
+    monkeypatch.setattr(psutil, "Process", _fake_proc)
     monkeypatch.setattr(effectors, "require_available", lambda _kind: None)
     monkeypatch.setattr(effectors, "desktop_effector", lambda: DockerFakeDriver())
     monkeypatch.setattr(native, "require_accessibility", lambda: None)
@@ -778,17 +791,31 @@ async def test_coordination_records_owner_pid_migrates_legacy_db_and_reports_liv
     store = Coordinator(legacy_path)
     legacy_row = next(r for r in store.status()["reservations"] if r["token"] == "legacy-tok")
     assert legacy_row["owner_pid"] is None
-    assert legacy_row["owner_alive"] is False
+    assert legacy_row["owner_alive"] is None
+    assert legacy_row["creator_alive"] is None
 
-    # 2) New reservation records owner_pid and reports owner_alive == True
+    # 2) Default reserve() stores owner_pid=None (owner_alive=None) so short-lived CLI sessions
+    #    are never falsely called dead; explicit durable owner_pid reports live liveness.
     fresh_store = Coordinator(tmp_path / "fresh.sqlite")
+    async with fresh_store.claim("owner-session", ["desktop", "app/demo"]) as claim_sess:
+        sess_token = fresh_store.reserve(claim_sess, claim_sess.resources)
+    sess_row = next(r for r in fresh_store.status()["reservations"] if r["token"] == sess_token)
+    assert sess_row["owner_pid"] is None
+    assert sess_row["owner_alive"] is None
+    with pytest.raises(CoordinationError) as sess_exc:
+        async with fresh_store.claim("other", ["desktop"], timeout=0.0):
+            pytest.fail("active session reservation must block")
+    assert "no longer running" not in str(sess_exc.value)
+    fresh_store.revoke(sess_token)
+
     async with fresh_store.claim("owner-live", ["desktop", "app/demo"]) as claim:
-        token = fresh_store.reserve(claim, claim.resources)
+        token = fresh_store.reserve(claim, claim.resources, owner_pid=os.getpid())
     row = next(r for r in fresh_store.status()["reservations"] if r["token"] == token)
     assert row["owner_pid"] == os.getpid()
     assert row["owner_alive"] is True
+    assert row["creator_alive"] is True
 
-    # 3) Simulate dead holder PID -> owner_alive == False, STILL fail-closed (never auto-revoked!),
+    # 3) Explicit durable holder PID that died -> owner_alive == False, STILL fail-closed (never auto-revoked!),
     #    and refusal message gives actionable control status + control yield <token> hint!
     with fresh_store.db() as db:
         db.execute("UPDATE reservations SET owner_pid=? WHERE token=?", (999_999_999, token))
@@ -1073,6 +1100,26 @@ async def test_r3_remediation_pointer_session_refuses_borrowing_reservation_for_
     assert rep_scope["code"] == "reservation_scope_mismatch" and rep_scope["claimed"] == []
     registry.revoke(token2)
 
+    # 3) R3P5 #5: Window-scoped reservation (app/textedit/window/88/202) does NOT cover whole-app --app TextEdit!
+    sess3 = tmp_path / "window-scoped-session"
+    sess3.mkdir()
+    owner3 = str(sess3.resolve())
+    win_res = [app_resource("TextEdit", window="88/202"), "desktop"]
+    async with registry.claim(owner3, win_res) as initial3:
+        token3 = registry.reserve(initial3, win_res)
+    st3 = fw_session.SessionState(
+        dir=owner3, app="TextEdit", pid=88, window_id=202, task="window only",
+        mode="native", posture="exclusive_desktop", coordination_token=token3,
+    )
+    st3.save()
+    rc_win = await glide.cmd_glide(
+        glide.arguments("300", "300", "--mode", "exclusive_desktop", "--session", str(sess3), "--app", "TextEdit", "--dwell", "0")
+    )
+    assert rc_win == point_drag.EXIT_REFUSED
+    rep_win = json.loads(capsys.readouterr().out)
+    assert rep_win["code"] == "reservation_scope_mismatch" and rep_win["claimed"] == []
+    registry.revoke(token3)
+
 
 def test_r3_remediation_secret_scrubbing_in_done_no_judge_and_json_escaped_newlines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -1096,17 +1143,34 @@ def test_r3_remediation_secret_scrubbing_in_done_no_judge_and_json_escaped_newli
     journal_text = (sess / "session.jsonl").read_text()
     assert "s3cr3t_line1" not in journal_text and "s3cr3t_line2" not in journal_text
 
-    # (b) --secret containing \n is scrubbed from JSON output (data + error) even when JSON-escaped
+    # (b) --secret containing \n and non-ASCII is scrubbed under BOTH ensure_ascii=False and True,
+    #     and redacted BEFORE [:300] truncation
+    unicode_secret = "tök_α\n🚀_end"
+
     def fake_legacy(argv: list[str]) -> int:
-        print(json.dumps({"reason": "x" * 290 + secret_val, "nested": [secret_val]}))
+        print(
+            json.dumps(
+                {
+                    "reason": "x" * 290 + secret_val,
+                    "nested": [secret_val, unicode_secret, json.dumps(unicode_secret, ensure_ascii=True)[1:-1]],
+                },
+                ensure_ascii=False,
+            )
+        )
         return 4
 
-    rc2 = agent_cli.route(["--json", "run", "--secret", f"TOK={secret_val}"], fake_legacy)
+    rc2 = agent_cli.route(
+        ["--json", "run", "--secret", f"TOK={secret_val}", "--secret", f"UNI={unicode_secret}"],
+        fake_legacy,
+    )
     assert rc2 == 4
     raw_out = capsys.readouterr().out
     assert "s3cr3t_line1" not in raw_out and "s3cr3t_line2" not in raw_out
+    assert "tök_α" not in raw_out and "🚀_end" not in raw_out and "\\u03b1" not in raw_out
     parsed = json.loads(raw_out)
     assert "[REDACTED]" in parsed["data"]["nested"][0]
+    assert "[REDACTED]" in parsed["data"]["nested"][1]
+    assert "[REDACTED]" in parsed["data"]["nested"][2]
     assert "[REDACTED]" in parsed["error"]["message"]
 
 
@@ -1160,12 +1224,31 @@ def test_r3_remediation_creator_alive_and_menu_sibling_app_hint(
 
     async def _check_creator_alive() -> None:
         async with store.claim("owner-a", ["desktop"]) as claim:
-            tok = store.reserve(claim, ["desktop"])
-        row = next(r for r in store.status()["reservations"] if r["token"] == tok)
-        assert row["creator_alive"] is True and row["owner_alive"] is True
-        store.revoke(tok)
+            tok_default = store.reserve(claim, ["desktop"])
+        row_default = next(r for r in store.status()["reservations"] if r["token"] == tok_default)
+        assert row_default["creator_alive"] is None and row_default["owner_alive"] is None
+        store.revoke(tok_default)
+        async with store.claim("owner-b", ["desktop"]) as claim2:
+            tok_explicit = store.reserve(claim2, ["desktop"], owner_pid=os.getpid())
+        row_explicit = next(r for r in store.status()["reservations"] if r["token"] == tok_explicit)
+        assert row_explicit["creator_alive"] is True and row_explicit["owner_alive"] is True
+        store.revoke(tok_explicit)
 
     asyncio.run(_check_creator_alive())
+
+    import psutil
+
+    monkeypatch.setattr(
+        psutil,
+        "Process",
+        lambda pid: SimpleNamespace(
+            exe=lambda: (
+                "/Applications/Docker.app/Contents/MacOS/Docker"
+                if pid == 1001
+                else "/Applications/Docker.app/Contents/MacOS/Docker Desktop.app/Contents/MacOS/Docker Desktop"
+            )
+        ),
+    )
 
     class FakeDockerDriver:
         async def list_apps(self, _inp):

@@ -299,14 +299,13 @@ def test_foreground_web_text_capability_accepts_pinned_and_future_versions(monke
     all_deps = [*proj.get("dependencies", ()), *(d for group in proj.get("optional-dependencies", {}).values() for d in group)]
     pinned = next(d.split("==", 1)[1].split(";", 1)[0].strip() for d in all_deps if d.startswith("cua-driver=="))
 
-    # Current pinned build (...locate10.row4.trace2.parent1.edge1) MUST pass!
+    # Current pinned build (...locate10.row4.trace2.parent1.edge1) and earlier qualified pins MUST pass!
     assert has_foreground_web_text_capability(pinned) is True
     assert has_foreground_web_text_capability("0.46.0+footwork.5486b624.cleanup2.focus1") is True
-    assert has_foreground_web_text_capability("0.73.0") is True
-    assert has_foreground_web_text_capability("0.73.4") is True
-    assert has_foreground_web_text_capability("1.0.0") is True
 
-    # Old builds without focus1 and < 0.73 MUST fail!
+    # Arbitrary/unpinned versions (including forged focus1 or untested 0.80.0) MUST fail closed!
+    assert has_foreground_web_text_capability("0.10.0+forged.focus1") is False
+    assert has_foreground_web_text_capability("0.80.0") is False
     assert has_foreground_web_text_capability("0.46.0+footwork.5486b624.cleanup2") is False
     assert has_foreground_web_text_capability("0.46.0") is False
     assert has_foreground_web_text_capability("0.72.9") is False
@@ -859,7 +858,8 @@ def test_v3x_fixes_placeholder_shift_clear_menu_diff_and_empty_textbox_read(monk
     mb = MenuBridge(drv, pid=77, window_id=101, ax=MenuAX())
     nm_before = asyncio.run(mb.observe())
     eff_menu = asyncio.run(mb.menu(nm_before, ["Help", "Keyboard Shortcuts"]))
-    assert eff_menu.effect == "confirmed"
+    assert eff_menu.effect == "unverifiable"
+    assert eff_menu.delivery_basis == "ax_menu_press_ack"
     assert any("window_diff:" in e for e in eff_menu.evidence)
 
     # (c) read --part auto on empty textbox does NOT silently return the field's label
@@ -873,7 +873,9 @@ def test_v3x_fixes_placeholder_shift_clear_menu_diff_and_empty_textbox_read(monk
 
 
 def test_r3_remediation_authorize_enter_keeps_unsectioned_default_submit():
-    """#2: Section labels cannot establish form ownership; unsectioned Send must stay in scope."""
+    """#2 & R3P5 #1: Unsectioned Send, offscreen submits below the fold, and sections containing
+    'table'/'tab' ('Data table', 'Account settings tab') MUST all pause on enter; only unrelated
+    footer/feedback chrome is excluded."""
     cands = (
         Candidate(id=1, label="Body", role="textbox", operations=("type", "enter"), section="Message"),
         Candidate(id=2, label="Preview", role="button", operations=("click",), section="Message"),
@@ -897,6 +899,29 @@ def test_r3_remediation_authorize_enter_keeps_unsectioned_default_submit():
     auth = Authorizer(policy=ArbiterPolicy.from_toml())
     assert asyncio.run(auth.check(nm, act)) is not None  # unsectioned Send blocks unapproved enter
 
+    # Offscreen submit below the fold MUST pause on enter
+    for sec, btn_label, offscreen in (
+        ("Danger Zone", "Delete this repository", True),
+        ("Data table", "Delete row", False),
+        ("Account settings tab", "Delete account", False),
+    ):
+        box = Candidate(id=10, label="Confirm name", role="textbox", operations=("type", "enter"), section="Form")
+        danger = Candidate(id=11, label=btn_label, role="button", operations=("click",), section=sec, offscreen=offscreen)
+        nm_case = native.NativeMenu(
+            menu=Menu(url="app://App", title="Settings", page_text="", candidates=(box, danger), by_operation={}),
+            tokens={},
+            snapshot_id="s-case",
+            pid=1,
+            window_id=1,
+            app_name="App",
+            elements_complete=True,
+            truncated=False,
+            degraded=False,
+        )
+        act_case = action_for("enter", nm_case, "s2", target=box)
+        assert btn_label in act_case.buttons
+        assert asyncio.run(auth.check(nm_case, act_case)) is not None
+
 
 def test_r3_remediation_recovered_chrome_controls_are_observation_only_and_refuse_dispatch(monkeypatch):
     """#3: Direct-AX recovered toolbar controls publish operations=() and no fake ax-chrome: token."""
@@ -909,13 +934,17 @@ def test_r3_remediation_recovered_chrome_controls_are_observation_only_and_refus
         truncated=True,
     )
     mac_chrome = [
-        {"role": "AXButton", "label": "Quit", "section": "Toolbar", "enabled": True, "frame": {"x": 10, "y": 10, "w": 40, "h": 24}}
+        {"role": "AXButton", "label": "Quit", "section": "Toolbar", "enabled": True, "frame": {"x": 10, "y": 10, "w": 40, "h": 24}},
+        {"role": "AXSecureTextField", "label": "Passphrase", "value": "top-secret-pw", "section": "Toolbar", "enabled": True},
     ]
     nm = menu_from_snapshot(snap, mac_chrome=mac_chrome)
     quit_cand = next(c for c in nm.menu.candidates if c.label == "Quit")
     assert quit_cand.operations == ()
     assert quit_cand.id not in nm.tokens
     assert not any(tok.startswith("ax-chrome:") for tok in nm.tokens.values())
+    pw_cand = next(c for c in nm.menu.candidates if c.label == "Passphrase")
+    assert pw_cand.value is None
+    assert pw_cand.id not in nm.values
 
     class _NoCallDriver:
         def __init__(self):
@@ -989,3 +1018,62 @@ def test_r3_remediation_linux_find_window_resolves_hyprland_desktop_display_name
     # Native Wayland app resolved by .desktop display name reaches window_native_wayland instead of "not running"
     with pytest.raises(NativeWaylandWindow, match="window_native_wayland"):
         asyncio.run(find_window(drv, "Google Photos"))
+
+    # R3P5 #2: Shared PID (LibreOffice Writer + Calc on soffice.bin PID 501) disambiguates by title
+    # and raises ambiguity LookupError when Calc's window cannot be distinguished from Writer's!
+    shared_clients = [
+        SimpleNamespace(
+            pid=501,
+            app_class="libreoffice-writer",
+            initial_class="libreoffice-writer",
+            title="Report.odt - LibreOffice Writer",
+            address="0x111",
+            mapped=True,
+            hidden=False,
+            xwayland=True,
+        ),
+        SimpleNamespace(
+            pid=501,
+            app_class="libreoffice-calc",
+            initial_class="libreoffice-calc",
+            title="Budget.ods - LibreOffice Calc",
+            address="0x222",
+            mapped=True,
+            hidden=False,
+            xwayland=True,
+        ),
+    ]
+    monkeypatch.setattr(fw_cli, "_hyprland_window_clients", lambda: (shared_clients, True))
+    monkeypatch.setattr(
+        linux_guards,
+        "resolve_hyprland_app_identity",
+        lambda app_class, initial_class="", fallback_name="", fallback_bundle_id="": (
+            {"name": "LibreOffice Calc", "bundle_id": "libreoffice-calc.desktop", "window_class": "libreoffice-calc", "aliases": []}
+            if "calc" in app_class
+            else {"name": "LibreOffice Writer", "bundle_id": "libreoffice-writer.desktop", "window_class": "libreoffice-writer", "aliases": []}
+        ),
+    )
+
+    class SharedPidDriver:
+        def __init__(self, windows: list):
+            self._windows = windows
+
+        async def list_apps(self, _inp):
+            return SimpleNamespace(apps=[SimpleNamespace(name="soffice.bin", pid=501, running=True, bundle_id="")])
+
+        async def list_windows(self, _inp):
+            return SimpleNamespace(windows=self._windows)
+
+    # Case A: Both windows present -> Calc binds ONLY Budget.ods, NEVER the larger Report.odt Writer window
+    both_drv = SharedPidDriver([
+        SimpleNamespace(window_id=9001, title="Report.odt - LibreOffice Writer", bounds=SimpleNamespace(width=1920, height=1080)),
+        SimpleNamespace(window_id=9002, title="Budget.ods - LibreOffice Calc", bounds=SimpleNamespace(width=800, height=600)),
+    ])
+    assert asyncio.run(find_window(both_drv, "LibreOffice Calc")) == (501, 9002, "Budget.ods - LibreOffice Calc")
+
+    # Case B: Only Writer's window appears in list_windows -> Calc refuses with ambiguity LookupError (never binds Writer!)
+    writer_only_drv = SharedPidDriver([
+        SimpleNamespace(window_id=9001, title="Report.odt - LibreOffice Writer", bounds=SimpleNamespace(width=1920, height=1080)),
+    ])
+    with pytest.raises(LookupError, match="ambiguous on shared pid 501"):
+        asyncio.run(find_window(writer_only_drv, "LibreOffice Calc"))

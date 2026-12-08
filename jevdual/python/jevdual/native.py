@@ -111,9 +111,14 @@ FOREGROUND_CONNECTED_CUA_VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.hel
 #: the pinned release: connected4, plus a read-only locate of one page ref (get_browser_state locate_ref,
 #: with clipping, document visibility and an optional point to hit-test)
 FOREGROUND_LOCATE_CUA_VERSION = FOREGROUND_CONNECTED_CUA_VERSION + ".locate10"
-FOREGROUND_WEB_TEXT_CUA_VERSIONS = frozenset({FOREGROUND_WEB_TEXT_CUA_VERSION, FOREGROUND_HELPTAG_CUA_VERSION,
-                                             FOREGROUND_CONNECTED_CUA_VERSION, FOREGROUND_LOCATE_CUA_VERSION})
-_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?")
+FOREGROUND_EDGE_CUA_VERSION = FOREGROUND_LOCATE_CUA_VERSION + ".row4.trace2.parent1.edge1"
+FOREGROUND_WEB_TEXT_CUA_VERSIONS = frozenset({
+    FOREGROUND_WEB_TEXT_CUA_VERSION,
+    FOREGROUND_HELPTAG_CUA_VERSION,
+    FOREGROUND_CONNECTED_CUA_VERSION,
+    FOREGROUND_LOCATE_CUA_VERSION,
+    FOREGROUND_EDGE_CUA_VERSION,
+})
 _PRE_DISPATCH_REFUSAL_CODES = frozenset({
     "select_menu_would_raise_window",
     "background_unavailable",
@@ -680,7 +685,12 @@ def menu_from_snapshot(
             while chrome_id in by_index:
                 chrome_id -= 1
             c_val_raw = item.get("value")
-            c_val = _clean(c_val_raw, _VALUE_CAP) if c_role in _TEXT_ROLES and c_val_raw not in (None, "") else None
+            c_sensitive = c_ax_role == "AXSecureTextField" or c_ax_role.casefold() == "password text"
+            c_val = (
+                _clean(c_val_raw, _VALUE_CAP)
+                if c_role in _TEXT_ROLES and not c_sensitive and c_val_raw not in (None, "")
+                else None
+            )
             c_checked = _checked(c_val_raw) if c_role in ("checkbox", "radio", "switch") else None
             c_frame = item.get("frame")
             candidates.append(
@@ -702,7 +712,7 @@ def menu_from_snapshot(
             )
             by_index[chrome_id] = {"element_index": chrome_id, "role": c_ax_role, "_chrome_supplement": True}
             ax_roles[chrome_id] = c_ax_role
-            if c_role in _TEXT_ROLES and c_val_raw is not None:
+            if c_role in _TEXT_ROLES and not c_sensitive and c_val_raw is not None:
                 values[chrome_id] = str(c_val_raw)
             if c_frame is not None:
                 fx, fy, fw, fh = (_get(c_frame, k) for k in ("x", "y", "w", "h"))
@@ -993,19 +1003,8 @@ def _foreground_web_text_version() -> str:
 
 
 def has_foreground_web_text_capability(ver: str) -> bool:
-    """True when ``cua-driver`` version carries the ``focus1`` capability or is semver >= 0.73
-    (where confirmed key focus for foreground web text was upstreamed)."""
-    if not isinstance(ver, str) or not ver.strip():
-        return False
-    base, _, local = ver.strip().partition("+")
-    if local and "focus1" in local.split("."):
-        return True
-    m = _SEMVER_RE.match(base)
-    if m:
-        major, minor = int(m.group(1)), int(m.group(2))
-        if (major, minor) >= (0, 73):
-            return True
-    return False
+    """True only when ``cua-driver`` matches an explicitly qualified pinned version."""
+    return isinstance(ver, str) and ver.strip() in FOREGROUND_WEB_TEXT_CUA_VERSIONS
 
 
 def require_foreground_web_text_runtime() -> None:
@@ -1013,7 +1012,7 @@ def require_foreground_web_text_runtime() -> None:
     if sys.platform != "darwin" or not has_foreground_web_text_capability(ver):
         raise NativeBridgeError(
             "foreground_web_text_runtime_unqualified",
-            f"requires macOS and cua-driver with focus1 capability or version >= 0.73 (got {ver!r}); no input sent",
+            f"requires macOS and a qualified cua-driver build in FOREGROUND_WEB_TEXT_CUA_VERSIONS (got {ver!r}); no input sent",
         )
 
 
@@ -4420,9 +4419,10 @@ class NativeBridge:
                 after = await self.observe()
                 delta = diff(nm.menu, after.menu)
                 if delta.visible_change:
+                    # Keep ax_menu_press_ack as unverifiable: an arbitrary window diff is
+                    # diagnostic evidence only, never proof of the menu item's intended effect.
                     eff = dataclasses.replace(
                         eff,
-                        effect="confirmed",
                         evidence=(*eff.evidence, f"window_diff: {delta.summary}"),
                         summary=f"{eff.summary}; {delta.summary}"[:200],
                     )
@@ -4533,29 +4533,34 @@ def _has_native_wayland_hyprland_window(pid: int) -> bool:
     return any(c.mapped and not c.hidden and c.pid == pid and c.xwayland is False for c in clients)
 
 
-def _resolve_linux_hyprland_app_pids(apps_list: list[Any], app_name: str) -> list[int]:
+def _resolve_linux_hyprland_app_clients(
+    apps_list: list[Any], app_name: str
+) -> tuple[list[dict[str, Any]], dict[int, set[str]], dict[int, set[str]]]:
     """Resolve ``app_name`` through the same live Hyprland + ``.desktop`` census as ``footwork apps``.
 
-    Returns matched running PIDs tied to their Hyprland clients, or raises ``LookupError`` on ambiguity.
+    Returns ``(matched_clients, competing_names_by_pid, competing_titles_by_pid)``, where each matched
+    client carries ``(pid, title, address, resolved_name, xwayland)``. Raises ``LookupError`` on
+    ambiguous app-name matches across distinct resolved identities.
     """
     if not sys.platform.startswith("linux"):
-        return []
+        return [], {}, {}
     from jevdual.cli import _hyprland_window_clients
     from jevdual.linux_guards import resolve_hyprland_app_identity
 
     clients, ok = _hyprland_window_clients()
     if not ok or not clients:
-        return []
+        return [], {}, {}
     clients_by_pid: dict[int, list[Any]] = {}
     for client in clients:
         if client.mapped and client.pid > 0:
             clients_by_pid.setdefault(client.pid, []).append(client)
     if not clients_by_pid:
-        return []
+        return [], {}, {}
 
     target_cf = app_name.strip().casefold()
-    exact_name_matches: dict[str, list[int]] = {}
-    alias_matches: dict[str, list[int]] = {}
+    exact_name_matches: dict[str, list[dict[str, Any]]] = {}
+    alias_matches: dict[str, list[dict[str, Any]]] = {}
+    all_resolved_by_pid: dict[int, list[dict[str, Any]]] = {}
     for row in apps_list:
         pid = int(getattr(row, "pid", 0) or 0)
         if pid <= 0 or getattr(row, "running", True) is False:
@@ -4576,25 +4581,40 @@ def _resolve_linux_hyprland_app_pids(apps_list: list[Any], app_name: str) -> lis
             r_bundle = str(ident.get("bundle_id") or "").strip()
             r_class = str(ident.get("window_class") or "").strip()
             r_aliases = [str(al).strip() for al in (ident.get("aliases") or ()) if str(al).strip()]
+            rec = {
+                "pid": pid,
+                "title": str(getattr(client, "title", "") or "").strip(),
+                "address": str(getattr(client, "address", "") or "").strip(),
+                "resolved_name": r_name or r_class or str(getattr(row, "name", "") or pid),
+                "xwayland": getattr(client, "xwayland", None),
+            }
+            all_resolved_by_pid.setdefault(pid, []).append(rec)
             if r_name and r_name.casefold() == target_cf:
-                exact_name_matches.setdefault(r_name, [])
-                if pid not in exact_name_matches[r_name]:
-                    exact_name_matches[r_name].append(pid)
+                exact_name_matches.setdefault(r_name, []).append(rec)
                 continue
             secondary = {s.casefold() for s in (r_bundle, r_class, *r_aliases) if s}
             if target_cf in secondary:
-                key = r_name or r_class or str(getattr(row, "name", "") or pid)
-                alias_matches.setdefault(key, [])
-                if pid not in alias_matches[key]:
-                    alias_matches[key].append(pid)
+                key = rec["resolved_name"]
+                alias_matches.setdefault(key, []).append(rec)
 
     chosen = exact_name_matches or alias_matches
     if len(chosen) > 1:
         distinct = sorted(chosen.keys(), key=str.casefold)
         raise LookupError(f"{app_name!r} is ambiguous (matches {', '.join(repr(n) for n in distinct)})")
     if not chosen:
-        return []
-    return next(iter(chosen.values()))
+        return [], {}, {}
+    chosen_key, matched_recs = next(iter(chosen.items()))
+    chosen_key_cf = chosen_key.casefold()
+    competing_names: dict[int, set[str]] = {}
+    competing_titles: dict[int, set[str]] = {}
+    matched_pids = {rec["pid"] for rec in matched_recs}
+    for pid in matched_pids:
+        for rec in all_resolved_by_pid.get(pid, ()):
+            if rec["resolved_name"].casefold() != chosen_key_cf:
+                competing_names.setdefault(pid, set()).add(rec["resolved_name"])
+                if rec["title"]:
+                    competing_titles.setdefault(pid, set()).add(rec["title"])
+    return matched_recs, competing_names, competing_titles
 
 
 async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -> tuple[int, int, str]:
@@ -4611,26 +4631,61 @@ async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -
         if len(distinct) > 1:
             raise LookupError(f"{app_name!r} is ambiguous (matches {', '.join(repr(n) for n in distinct)})")
     running_pids: list[int] = []
+    matched_clients_by_pid: dict[int, list[dict[str, Any]]] = {}
+    competing_names_by_pid: dict[int, set[str]] = {}
+    competing_titles_by_pid: dict[int, set[str]] = {}
     if match:
         for row in match:
             pid = row.pid
             if pid and pid > 0 and getattr(row, "running", True) is not False and pid not in running_pids:
                 running_pids.append(pid)
     else:
-        running_pids = _resolve_linux_hyprland_app_pids(list(apps.apps), app_name)
+        matched_clients, competing_names_by_pid, competing_titles_by_pid = _resolve_linux_hyprland_app_clients(
+            list(apps.apps), app_name
+        )
+        for rec in matched_clients:
+            pid = rec["pid"]
+            matched_clients_by_pid.setdefault(pid, []).append(rec)
+            if pid not in running_pids:
+                running_pids.append(pid)
         if not running_pids:
             raise LookupError(f"{app_name!r} is not running (Driver list_apps)")
     if not running_pids:
         # the Driver lists installed apps too, with pid 0: say so instead of a window-discovery error
         raise LookupError(f"{app_name!r} is installed but not running; open it first")
     saw_any_window = False
+    shared_pid_unresolvable: list[tuple[int, set[str]]] = []
     titled_candidates: list[tuple[int, Any]] = []
     untitled_candidates: list[tuple[int, Any]] = []
     for pid in running_pids:
         wins = await driver.list_windows(list_windows_input(pid=pid, on_screen_only=True))
         if wins.windows:
             saw_any_window = True
-        for w in wins.windows:
+        pid_windows = list(wins.windows)
+        competing_names = competing_names_by_pid.get(pid)
+        if competing_names:
+            # Shared PID (e.g. LibreOffice Writer/Calc on soffice.bin or Chromium PWAs): never bind
+            # a window belonging to another app on the same PID.
+            matched_titles = {
+                rec["title"] for rec in matched_clients_by_pid.get(pid, ()) if rec.get("title")
+            }
+            other_titles = competing_titles_by_pid.get(pid, set())
+            disambiguated_titles = matched_titles - other_titles
+            if pid_windows:
+                filtered = [w for w in pid_windows if w.title and w.title.strip() in disambiguated_titles]
+                if not filtered:
+                    shared_pid_unresolvable.append((pid, competing_names))
+                    continue
+                pid_windows = filtered
+        elif pid in matched_clients_by_pid and pid_windows:
+            matched_titles = {
+                rec["title"] for rec in matched_clients_by_pid[pid] if rec.get("title")
+            }
+            if matched_titles:
+                titled_hits = [w for w in pid_windows if w.title and w.title.strip() in matched_titles]
+                if titled_hits:
+                    pid_windows = titled_hits
+        for w in pid_windows:
             if title_contains:
                 if w.title and title_contains.casefold() in w.title.casefold():
                     titled_candidates.append((pid, w))
@@ -4645,6 +4700,13 @@ async def find_window(driver: Any, app_name: str, *, title_contains: str = "") -
             key=lambda pw: (pw[1].bounds.width * pw[1].bounds.height, pw[0], pw[1].window_id),
         )
         return pid, w.window_id, w.title
+    if shared_pid_unresolvable:
+        spid, others = shared_pid_unresolvable[0]
+        listed = ", ".join(repr(n) for n in sorted(others, key=str.casefold))
+        raise LookupError(
+            f"{app_name!r} is ambiguous on shared pid {spid} (also hosts {listed}); "
+            "pass `--window` or `--window-id` to disambiguate"
+        )
     if not saw_any_window:
         for pid in running_pids:
             if _has_native_wayland_hyprland_window(pid):

@@ -52,6 +52,7 @@ class HyprClient:
     stable_id: str
     xwayland: bool | None = None
     initial_class: str = ""
+    title: str = ""
 
     @property
     def bounds(self) -> tuple[float, float, float, float]:
@@ -743,6 +744,7 @@ def parse_hyprland_clients(payload: Any) -> list[HyprClient]:
                 stable_id=str(item.get("stableId") or ""),
                 xwayland=xwayland,
                 initial_class=initial_class,
+                title=str(item.get("title") or ""),
             )
         )
     return clients
@@ -766,9 +768,9 @@ def active_workspace_ids_by_monitor(monitors_payload: Any) -> dict[int, int]:
     return out
 
 
-DEFAULT_IGNORED_OVERLAY_NAMESPACES: frozenset[str] = frozenset({"omarchy-notifications"})
+DEFAULT_IGNORED_OVERLAY_NAMESPACES: frozenset[str] = frozenset()
 
-# Security/modal/launcher/bar overlays that must NEVER be ignored even if listed in env.
+# Security/modal/launcher/bar/portal/picker/notification overlays that must NEVER be ignored even if listed in env.
 _PROTECTED_OVERLAY_TOKENS: tuple[str, ...] = (
     "wofi",
     "rofi",
@@ -785,6 +787,11 @@ _PROTECTED_OVERLAY_TOKENS: tuple[str, ...] = (
     "waybar",
     "polkit",
     "lock",
+    "notification-center",
+    "swaync",
+    "xdg-desktop-portal",
+    "hyprpicker",
+    "slurp",
 )
 
 
@@ -798,9 +805,9 @@ def _is_protected_overlay_namespace(namespace: str) -> bool:
 def ignored_overlay_namespaces(*, env: Mapping[str, str] | None = None) -> frozenset[str]:
     """Return casefolded click-through overlay namespaces exempt from ``point_covered`` refusals.
 
-    Defaults to ``DEFAULT_IGNORED_OVERLAY_NAMESPACES`` (``{"omarchy-notifications"}``) and can be
-    configured via comma-separated ``FOOTWORK_IGNORE_OVERLAY_NAMESPACES`` (``""`` or ``"none"``
-    disables all exemptions). Modal/lockscreen/launcher/bar namespaces are always protected.
+    Defaults to an empty set (opt-in only via comma-separated ``FOOTWORK_IGNORE_OVERLAY_NAMESPACES``,
+    with ``""`` or ``"none"`` disabling all exemptions). Modal/lockscreen/launcher/bar/portal/picker
+    and notification-center namespaces are always hard-protected.
     """
     source = os.environ if env is None else env
     raw = source.get("FOOTWORK_IGNORE_OVERLAY_NAMESPACES")

@@ -346,11 +346,14 @@ class Holder:
                     else:
                         from jevdual.browser_driver import cdp_viewport_scroll
 
+                        raw_port = self.identity.get("port")
                         reply = await cdp_viewport_scroll(
                             chrome_pid_expected=int(self.identity["chrome_pid"]),
                             target_id=str(args["target_id"]),
                             direction=str(args["direction"]),
                             amount=int(args["amount"]),
+                            port=int(raw_port) if isinstance(raw_port, int) and not isinstance(raw_port, bool) else None,
+                            incarnation=self.identity.get("chrome_incarnation"),
                         )
                 else:
                     reply = await getattr(self.operations, method)(**args)

@@ -292,12 +292,15 @@ def validate_session_reservation(
     target_res = app_resource(app)
 
     def _covers_app(res: str) -> bool:
-        if res == target_res or res.startswith(target_res + "/"):
+        # A window-scoped reservation (`app/<name>/window/<id>`) does NOT cover the whole app.
+        if res == target_res:
             return True
         if not res.startswith("app/"):
             return False
-        head = res[4:].split("/", 1)[0]
-        decoded = unquote(head)
+        rest = res[4:]
+        if "/" in rest:
+            return False
+        decoded = unquote(rest)
         return same_app(decoded, app)
 
     if not any(_covers_app(res) for res in reserved):

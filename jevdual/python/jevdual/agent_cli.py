@@ -889,18 +889,23 @@ def _redact_arguments(text: str, args: list[str]) -> str:
         )
         if value:
             # Argument errors may format the original token with !r or JSON-escape
-            # newlines/backslashes/quotes; scrub every serialized form.
-            text = text.replace(repr(value), "[REDACTED]")
-            json_val = json.dumps(value, ensure_ascii=False)[1:-1]
-            if json_val and json_val != value:
-                text = text.replace(json_val, "[REDACTED]")
+            # newlines/backslashes/quotes/non-ASCII under either ensure_ascii=False or True.
+            tokens = [repr(value)]
+            for ensure_ascii in (False, True):
+                encoded_val = json.dumps(value, ensure_ascii=ensure_ascii)[1:-1]
+                if encoded_val and encoded_val != value:
+                    tokens.append(encoded_val)
             secret = value.split("=", 1)[1] if "=" in value else value
             if secret:
-                text = text.replace(repr(secret), "[REDACTED]")
-                json_secret = json.dumps(secret, ensure_ascii=False)[1:-1]
-                if json_secret and json_secret != secret:
-                    text = text.replace(json_secret, "[REDACTED]")
-                text = text.replace(secret, "[REDACTED]")
+                tokens.append(repr(secret))
+                for ensure_ascii in (False, True):
+                    encoded_sec = json.dumps(secret, ensure_ascii=ensure_ascii)[1:-1]
+                    if encoded_sec and encoded_sec != secret:
+                        tokens.append(encoded_sec)
+                tokens.append(secret)
+            for tok in sorted(set(tokens), key=len, reverse=True):
+                if tok:
+                    text = text.replace(tok, "[REDACTED]")
     return text
 
 

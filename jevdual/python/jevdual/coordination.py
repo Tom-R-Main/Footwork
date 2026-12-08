@@ -150,9 +150,11 @@ class Coordinator:
             reservations = []
             for row in db.execute("SELECT * FROM reservations"):
                 item = dict(row) | {"resources": json.loads(row["resources"])}
-                alive = pid_alive(item.get("owner_pid"))
-                # owner_pid records the PID that created the reservation (a one-shot `control reserve`
-                # exits immediately while the reservation intentionally stays active until yielded).
+                owner_pid = item.get("owner_pid")
+                # Only a reservation explicitly bound to a durable holder PID has a liveness check;
+                # short-lived CLI commands (`start`, `control reserve`) store owner_pid=None so live
+                # session reservations are never misreported as dead.
+                alive = None if owner_pid is None else pid_alive(owner_pid)
                 item["creator_alive"] = alive
                 item["owner_alive"] = alive
                 reservations.append(item)
@@ -166,7 +168,8 @@ class Coordinator:
             if row is None:
                 return None
             item = dict(row) | {"resources": json.loads(row["resources"])}
-            alive = pid_alive(item.get("owner_pid"))
+            owner_pid = item.get("owner_pid")
+            alive = None if owner_pid is None else pid_alive(owner_pid)
             item["creator_alive"] = alive
             item["owner_alive"] = alive
             return item
@@ -193,7 +196,7 @@ class Coordinator:
             if not set(resources).issubset(claim.resources):
                 raise CoordinationError("reservation requires ownership of every requested resource")
             token = uuid.uuid4().hex
-            pid = os.getpid() if owner_pid is None else int(owner_pid)
+            pid = None if owner_pid is None else int(owner_pid)
             db.execute(
                 "INSERT INTO reservations (token, owner, desktop, resources, state, owner_pid) VALUES (?,?,?,?,?,?)",
                 (token, claim.owner, claim.desktop, json.dumps(resources), "active", pid),
@@ -286,15 +289,15 @@ class Claim:
                         return self
                 if asyncio.get_running_loop().time() >= deadline:
                     stale = next(
-                        (r for r in blocking_reservations if not pid_alive(r.get("owner_pid"))),
+                        (
+                            r
+                            for r in blocking_reservations
+                            if r.get("owner_pid") is not None and not pid_alive(r.get("owner_pid"))
+                        ),
                         None,
                     )
                     if stale is not None:
-                        pid_desc = (
-                            f"creator owner_pid={stale['owner_pid']} is no longer running"
-                            if stale.get("owner_pid") is not None
-                            else "creator owner_pid unknown"
-                        )
+                        pid_desc = f"holder owner_pid={stale['owner_pid']} is no longer running"
                         raise CoordinationError(
                             f"resources busy; held by active reservation {stale['token']} "
                             f"(owner={stale['owner']!r}, {pid_desc}); "

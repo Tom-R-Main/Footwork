@@ -90,18 +90,9 @@ class NativeAction:
 
 
 _DIALOG_SECTION_TOKENS = ("dialog", "sheet", "modal", "alert", "confirm", "prompt", "popover")
-_NON_FORM_SECTION_TOKENS = (
-    "footer",
-    "legal",
-    "help",
-    "feedback",
-    "navigation",
-    "banner",
-    "toolbar",
-    "header",
-    "tab",
-    "sidebar",
-    "menu bar",
+_NON_FORM_SECTION_RE = re.compile(
+    r"\b(?:footer|contentinfo|navigation|nav|banner|toolbar|tablist|sidebar|menu bar|legal|help)\b",
+    re.IGNORECASE,
 )
 _FEEDBACK_FOOTER_LABEL = re.compile(
     r"\b(?:send\s+(?:product\s+|us\s+)?feedback|give\s+feedback|report\s+(?:a\s+)?(?:problem|issue|bug))\b",
@@ -115,18 +106,17 @@ def _is_dialog_section(section: str | None) -> bool:
 
 
 def _is_non_form_section(section: str | None) -> bool:
-    low = (section or "").casefold()
-    return any(tok in low for tok in _NON_FORM_SECTION_TOKENS)
+    return bool(_NON_FORM_SECTION_RE.search(section or ""))
 
 
 def _reachable_buttons(route: Route, nm: NativeMenu, target: Candidate | None) -> tuple[str, ...]:
     """Buttons reachable by ``route``.
 
     Pressing Enter inside a targeted form/search field may activate an unsectioned default
-    submit button or a dialog/form submit button, so section labels alone never exclude
-    plausible submit controls. Only clear non-form chrome (offscreen elements, unrelated
-    footer/feedback links, or buttons explicitly inside a different non-form chrome section)
-    is excluded.
+    submit button, an offscreen submit button below the fold, or a dialog/form submit button,
+    so section labels alone and offscreen visibility never exclude plausible submit controls.
+    Only clear unrelated footer/feedback links or buttons explicitly inside a different
+    whole-word non-form landmark section are excluded.
     """
     candidates = nm.menu.candidates
     if route != "enter":
@@ -139,8 +129,6 @@ def _reachable_buttons(route: Route, nm: NativeMenu, target: Candidate | None) -
         if target is not None and c.role != "button":
             continue
         if target is None and c.role not in ("button", "menuitem", "menubar"):
-            continue
-        if c.offscreen:
             continue
         btn_section = (c.section or "").strip()
         btn_section_cf = btn_section.casefold()

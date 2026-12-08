@@ -631,19 +631,27 @@ def test_r3_5_clickthrough_omarchy_notifications_exempt_while_real_occluders_blo
         },
     }
 
-    # 1) Default: omarchy-notifications is filtered out -> points in x=1521..1920 hit underlying app
+    # 1) Default (R3P5 #6): DEFAULT_IGNORED_OVERLAY_NAMESPACES is empty -> omarchy-notifications blocks by default!
+    assert linux_guards.DEFAULT_IGNORED_OVERLAY_NAMESPACES == frozenset()
+    default_overlays = linux_guards.parse_hyprland_overlay_layers(layers_payload)
+    assert len(default_overlays) == 2
+    assert linux_guards.resolve_hyprland_app_at(
+        (1800.0, 500.0), clients, active_workspaces=active_ws, overlay_layers=default_overlays
+    ) == "overlay:omarchy-notifications"
+
+    # 2) Explicit opt-in via FOOTWORK_IGNORE_OVERLAY_NAMESPACES=omarchy-notifications exempts it
+    monkeypatch.setenv("FOOTWORK_IGNORE_OVERLAY_NAMESPACES", "omarchy-notifications")
     overlays = linux_guards.parse_hyprland_overlay_layers(layers_payload)
     assert overlays == []
     assert linux_guards.resolve_hyprland_app_at(
         (1800.0, 500.0), clients, active_workspaces=active_ws, overlay_layers=overlays
     ) == "libreoffice-writer"
-    # Even if passed directly as HyprLayerSurface, resolve_hyprland_app_at still exempts it
     raw_notif = [linux_guards.HyprLayerSurface("omarchy-notifications", 3, 1521, 0, 399, 1080)]
     assert linux_guards.resolve_hyprland_app_at(
         (1800.0, 500.0), clients, active_workspaces=active_ws, overlay_layers=raw_notif
     ) == "libreoffice-writer"
 
-    # 2) Real occluding floating window (foot) at x=1800, y=500 STILL triggers point_covered!
+    # 3) Real occluding floating window (foot) at x=1800, y=500 STILL triggers point_covered!
     foot = linux_guards.HyprClient(
         address="0x9", mapped=True, hidden=False, x=1600, y=300, width=300, height=400,
         monitor=0, workspace_id=1, floating=True, fullscreen=False, focus_history_id=0,
@@ -653,13 +661,27 @@ def test_r3_5_clickthrough_omarchy_notifications_exempt_while_real_occluders_blo
         (1800.0, 500.0), [*clients, foot], active_workspaces=active_ws, overlay_layers=raw_notif
     ) == "foot"
 
-    # 3) Real modal/lockscreen/launcher/bar overlays ALWAYS block even if listed in env var!
+    # 4) Real modal/lockscreen/launcher/bar/portal/picker/notification-center overlays ALWAYS block even if listed!
+    protected_all = (
+        "wofi",
+        "rofi",
+        "walker",
+        "swaylock",
+        "hyprlock",
+        "logout",
+        "waybar",
+        "notification-center",
+        "swaync",
+        "xdg-desktop-portal",
+        "hyprpicker",
+        "slurp",
+    )
     monkeypatch.setenv(
         "FOOTWORK_IGNORE_OVERLAY_NAMESPACES",
-        "omarchy-notifications,wofi,rofi,walker,swaylock,hyprlock,logout,waybar,custom-toast",
+        ",".join(["omarchy-notifications", *protected_all, "custom-toast"]),
     )
     assert "custom-toast" in linux_guards.ignored_overlay_namespaces()
-    for protected in ("wofi", "rofi", "walker", "swaylock", "hyprlock", "logout", "waybar"):
+    for protected in protected_all:
         prot_layers = linux_guards.parse_hyprland_overlay_layers(
             {"HDMI-A-1": {"levels": {"3": [{"namespace": protected, "x": 1500, "y": 0, "w": 420, "h": 1080}]}}}
         )
@@ -669,7 +691,7 @@ def test_r3_5_clickthrough_omarchy_notifications_exempt_while_real_occluders_blo
         )
         assert found == f"overlay:{protected}"
 
-    # 4) Setting FOOTWORK_IGNORE_OVERLAY_NAMESPACES="" disables exemption
+    # 5) Setting FOOTWORK_IGNORE_OVERLAY_NAMESPACES="" disables all exemptions
     monkeypatch.setenv("FOOTWORK_IGNORE_OVERLAY_NAMESPACES", "")
     strict_overlays = linux_guards.parse_hyprland_overlay_layers(layers_payload)
     assert len(strict_overlays) == 2
