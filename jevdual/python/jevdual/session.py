@@ -1249,6 +1249,7 @@ def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
         dataclasses.replace(
             c, label=s(c.label), value=s(c.value), section=s(c.section),
             placeholder=s(c.placeholder), href=s(c.href),
+            options=(tuple(s(opt) for opt in c.options) if c.options is not None else None),
             native_dom_id=s(c.native_dom_id), native_document_url=s(c.native_document_url),
             native_row_control=s_control(c.native_row_control),
             native_window_control=s_control(c.native_window_control),
@@ -1264,6 +1265,7 @@ def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
         url=s(m.url),
         title=s(m.title),
         page_text=s(m.page_text),
+        full_text=s(m.full_text),
         candidates=candidates,
         by_operation={op: tuple(by_id[c.id] for c in rows) for op, rows in m.by_operation.items()},
     )
@@ -1275,12 +1277,16 @@ def scrub(state: SessionState, nm: Any, extra: str | None = None) -> Any:
             changes["fingerprints"] = {k: s_nested(v) for k, v in nm.fingerprints.items()}
         if getattr(nm, "scope_address_bars", None) is not None:
             changes["scope_address_bars"] = tuple((key, s(value)) for key, value in nm.scope_address_bars)
+        if getattr(nm, "chrome_scope", None) is not None:
+            changes["chrome_scope"] = s_nested(nm.chrome_scope)
         out = dataclasses.replace(nm, **changes)
     else:
         out = copy.copy(nm)
         out.menu = menu
         if isinstance(getattr(out, "values", None), dict):
             out.values = {k: s(v) for k, v in out.values.items()}
+        if getattr(out, "chrome_scope", None) is not None:
+            out.chrome_scope = s_nested(out.chrome_scope)
     return out
 
 
@@ -1637,6 +1643,7 @@ def _withhold_observation(nm: Any) -> Any:
             section=w if c.section is not None else None,
             placeholder=w if c.placeholder is not None else None,
             href=w if c.href is not None else None,
+            options=(tuple(w for _ in c.options) if c.options is not None else None),
             native_dom_id=w if c.native_dom_id is not None else None,
             native_document_url=w if c.native_document_url is not None else None,
             native_row_control=None,
@@ -1652,6 +1659,7 @@ def _withhold_observation(nm: Any) -> Any:
         url=w if m.url else "",
         title=w if m.title else "",
         page_text=w if m.page_text else "",
+        full_text=w if m.full_text else m.full_text,
         candidates=candidates,
         by_operation={op: tuple(by_id[c.id] for c in rows) for op, rows in m.by_operation.items()},
     )
@@ -1663,6 +1671,8 @@ def _withhold_observation(nm: Any) -> Any:
             changes["fingerprints"] = {}
         if getattr(nm, "scope_address_bars", None) is not None:
             changes["scope_address_bars"] = tuple((key, w) for key, _ in nm.scope_address_bars)
+        if getattr(nm, "chrome_scope", None) is not None:
+            changes["chrome_scope"] = None
         return dataclasses.replace(nm, **changes)
     out = copy.copy(nm)
     out.menu = menu
@@ -1670,6 +1680,8 @@ def _withhold_observation(nm: Any) -> Any:
         out.values = {k: w for k in out.values}
     if isinstance(getattr(out, "fingerprints", None), dict):
         out.fingerprints = {}
+    if getattr(out, "chrome_scope", None) is not None:
+        out.chrome_scope = None
     return out
 
 
@@ -3338,7 +3350,7 @@ async def cmd_do(args: Any) -> int:
     text, secret_used = resolve_secrets(raw_text)
     if secret_used:
         names = re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", raw_text or "")
-        if any(0 < len(os.environ.get(f"FOOTWORK_SECRET_{name}", "")) < 3 for name in names):
+        if any(len(os.environ.get(f"FOOTWORK_SECRET_{name}", "")) < 3 for name in names):
             msg = "short_secret_unsupported: secret values must be at least three characters"
             print(f"not admitted: {msg}", file=sys.stderr)
             _record_cli_error("short_secret_unsupported", msg)
@@ -4063,7 +4075,9 @@ async def cmd_do(args: Any) -> int:
             state.pending["binding"] = dict(state.native_binding)
             state.pending["native_scope"] = dict(state.native_scope)
             if getattr(nm, "chrome_scope", None) is not None:
-                state.pending["chrome_scope_evidence"] = nm.chrome_scope
+                state.pending["chrome_scope_evidence"] = _safe_operation_value(
+                    state, nm.chrome_scope, text if secret_used else None
+                )
             state.pending["observation"] = nm.snapshot_id
             state.pending["execution_interval"] = {"start": started_at, "end": ended_at or time.time()}
             phase = (

@@ -1284,6 +1284,62 @@ def test_r3_remediation_short_session_secrets_blocked_in_non_durable_sessions(
     persisted = (sess / "session.json").read_text()
     assert "Field xy" not in persisted and "Doc xy" not in persisted and "Secret body xy" not in persisted
 
+    # 4) Empty {NAME} secret value ("") is ALSO rejected at admission before bind()
+    monkeypatch.setenv("FOOTWORK_SECRET_API", "")
+    sess_empty = _init_session(tmp_path / "nondurable-empty", cands)
+    monkeypatch.setattr(fw_session, "bind", fail_if_bound)
+    rc_empty, env_empty = _run_json_cli(
+        capsys, ["do", "--no-judge", "type", "1", "{API}", "--session", str(sess_empty)]
+    )
+    assert rc_empty == 2
+    assert env_empty["error"]["code"] == "short_secret_unsupported"
+
+
+def test_r3_remediation_full_text_options_and_chrome_scope_scrubbed_and_withheld(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Devin #60: Menu.full_text, Candidate.options, and chrome_scope are scrubbed in scrub(),
+    withheld in _withhold_observation(), and never leak into Verifier.build_state()."""
+    from dataclasses import replace
+
+    from jevdual.verify import Verifier
+
+    secret = "FixtureSecret9876"
+    monkeypatch.setenv("FOOTWORK_SECRET_FIX", secret)
+    cand = Candidate(
+        id=1,
+        label="Role",
+        role="combobox",
+        operations=("click",),
+        options=(f"opt-{secret}", "safe-opt"),
+    )
+    base_nm = _make_nm([cand], title=f"Title {secret}", page_text=f"preview {secret}")
+    full_menu = replace(base_nm.menu, full_text=f"full body contains {secret} verbatim")
+    rich_nm = replace(
+        base_nm,
+        menu=full_menu,
+        chrome_scope={"address_bars": [{"value": f"http://127.0.0.1/?tok={secret}"}]},
+    )
+
+    st = fw_session.SessionState(
+        dir=str(tmp_path), app="DemoApp", pid=10, window_id=20, task="verify", secret_names=["FIX"]
+    )
+    scrubbed = fw_session.scrub(st, rich_nm)
+    assert secret not in (scrubbed.menu.full_text or "")
+    assert "{secret}" in (scrubbed.menu.full_text or "")
+    assert scrubbed.menu.candidates[0].options == ("opt-{secret}", "safe-opt")
+    assert secret not in json.dumps(scrubbed.chrome_scope)
+
+    state_str = json.dumps(Verifier.build_state("verify", (), scrubbed.menu, "answer text"))
+    assert secret not in state_str
+
+    withheld = fw_session._withhold_observation(rich_nm)
+    assert withheld.menu.full_text == "{secret_withheld}"
+    assert withheld.menu.candidates[0].options == ("{secret_withheld}", "{secret_withheld}")
+    assert withheld.chrome_scope is None
+    withheld_state_str = json.dumps(Verifier.build_state("verify", (), withheld.menu, "answer text"))
+    assert secret not in withheld_state_str
+
 
 def test_r3_remediation_not_opened_exits_4_and_never_prints_dispatched_in_plain_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
