@@ -120,3 +120,30 @@ Test: Drive a proposal before a take, then export. Remove the destination betwee
 Predicts: The unmarked proposal blocks export and a removed destination leaks an exception now. Marking only read-only proposals and translating output errors will allow the legitimate export and refuse changed destinations cleanly.
 Against: A dispatched, unknown or mislabeled action omitted, any redirected write, or a successful export to a changed destination.
 Refs: bd67989e, tests/test_take_export.py, tests/test_session_scenarios.py
+
+## FWVU8 · update · 2026-12-15 11:07
+Resolves: FWV8 = held
+Observed: Four release faults activated the prior app. Both incomplete placement proofs confirmed. The normal control also activates the intended app first, which the initial test expectation missed. A trailing click argument was silently accepted. After correction a clear release alone reaches handback, each release fault leaves the recovery token and an orphaned claim, altered proofs do not confirm, and trailing text is refused.
+Inferred: Checking the release even after a failed down post and rethrowing the stuck-button signal through both handlers preserves custody. These faults were simulated.
+Next: Keep the signed focus evidence scoped to normal delivery at its tested revision.
+Refs: 60a3150e, tests/test_session_scenarios.py, python/jevdual/native.py
+
+## FWVU9 · update · 2026-12-15 11:07
+Resolves: FWV9 = held
+Observed: The old pin dispatched a selection and replacement in the simulated editor. The new check initially withheld both but the plain CLI still returned its legacy zero exit. A typed nonzero refusal now accompanies zero dispatch. Focused current-pin and legacy checks passed together.
+Inferred: Whole-field replacement that needs Command-A requires the exact-focus driver. Older supported foreground builds may still address an empty field.
+Next: Keep the exact-focus pin on the installed path.
+Refs: 60a3150e, tests/test_session_scenarios.py, docs/unified-cli.md
+
+## FWVU10 · update · 2026-12-15 11:07
+Resolves: FWV10 = held
+Observed: The explicit-boundary scenario refused a proposal with no action id. Directory removal and link substitution between mkdir and open escaped as filesystem exceptions. With the changes all three cases matched expectations. The 54 focused checks on the final edits passed.
+Inferred: Proposal classification belongs to the operation itself. Directory identity errors can be refused without following the replacement.
+Next: Preserve the private-output and action-link controls in compatibility runs.
+Refs: 50730543, 60a3150e, tests/test_session_scenarios.py, tests/test_take_export.py
+
+## FWVS1 · summary · 2026-12-15 11:07
+Established: The installed checks covered the two original X11 layouts, the previous private recorded-take replay, worker cancellation, export after yield and the simulated web recipient corrections. Desktop input and recording tests remain opt-in.
+Uncertain: Timing on other hosts, live failure recovery, the new driver in a real nested frame, physical phones and human viewing judgments were not established by these checks.
+Decision: Publish the opt-in changes with the qualification matrix. Keep follow-up review and integration checks distinct from the original measured recordings.
+Refs: 8d14cf9c, 83fc8395, 50730543, 60a3150e, docs/portable-workflows.md, results/film-journey-pacing-v1-20261215
