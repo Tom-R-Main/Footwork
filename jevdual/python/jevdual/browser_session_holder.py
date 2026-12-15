@@ -58,6 +58,7 @@ OPERATIONS: dict[str, frozenset[str]] = {
     "prepare": frozenset({"pid", "window_id"}),
     "bind": frozenset({"pid", "window_id"}),
     "snapshot": frozenset({"target_id", "tab_id"}),
+    "inspect_surface": frozenset(),  # the active claim's saved session supplies every binding
     "click": frozenset({"target_id", "tab_id", "ref", "input_route"}),
     "locate": frozenset({"target_id", "tab_id", "ref", "point"}),
     "type_text": frozenset({"target_id", "tab_id", "ref", "text", "replace"}),
@@ -418,6 +419,10 @@ class Holder:
                 if refusal.refusal and refusal.refusal.code != "ownership_revoked":
                     self.refused_second_client += 1
                 reply = refusal
+            elif method == "inspect_surface":
+                from jevdual.surface_inspect_browser import inspect_held
+
+                reply = await inspect_held(self, claim)
             else:
                 if method == "scroll" and not callable(getattr(self.operations, "scroll", None)):
                     if args.get("ref") is not None:
@@ -691,7 +696,7 @@ class RemoteBrowserOperations:
         from jevdual import coordination
 
         claim = None
-        if name in SENDING:
+        if name in SENDING or name == "inspect_surface":
             coordination.checkpoint()  # as GuardedDriver does before a command's own non-read-only call
             claim = current_claim()
         task = asyncio.ensure_future(call(self.runtime, name, args, claim=claim))
