@@ -581,6 +581,27 @@ def run(app, commit):
     Path("receipt.json").write_text(json.dumps(result, indent=2) + "\n")
 
 
+def failure_receipt(app, commit, status, log):
+    sites = re.findall(
+        r'File "/opt/footwork/(?:python/jevdual|scripts/linux)/'
+        r'(linux_x11|linux_filmed|linux_ax|portable_desktop)\.py", line (\d+) in (\w+)',
+        log,
+    )
+    return {
+        "app": app,
+        "commit": commit,
+        "qualified": False,
+        "checks": {},
+        "errors": {"runtime": "desktop_exited"},
+        "exit_status": int(status),
+        "native_abort": "Fatal Python error: Aborted" in log,
+        "invalid_free": "free(): invalid pointer" in log,
+        "fault_sites": [
+            {"module": module, "line": int(line), "function": fn} for module, line, fn in sites[:12]
+        ],
+    }
+
+
 if __name__ == "__main__":
     require(
         Path("/.dockerenv").is_file()
@@ -591,7 +612,14 @@ if __name__ == "__main__":
         and len(Path("/proc/net/route").read_text().splitlines()) == 1,
         "isolated_container_required",
     )
-    if sys.argv[1] == "--observe":
+    if sys.argv[1] == "--failure":
+        require(
+            sys.argv[2] in {"writer", "mousepad"} and re.fullmatch("[0-9a-f]{40}", sys.argv[3]),
+            "invalid_invocation",
+        )
+        with Path("startup.log").open(errors="replace") as log:
+            print(json.dumps(failure_receipt(*sys.argv[2:], log.read(65536)), indent=2))
+    elif sys.argv[1] == "--observe":
         try:
             print(json.dumps(observe_native(int(sys.argv[2]), sys.argv[3])))
         except Exception as error:  # noqa: BLE001 - export a bounded code to the parent

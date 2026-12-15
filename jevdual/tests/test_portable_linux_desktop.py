@@ -134,3 +134,17 @@ def test_diagnostic_projection_reports_asymmetry_without_private_references():
     assert "secret-owner" not in str(result) and "private text" not in str(result)
     assert probe.title_format("Scratch.odt — LibreOffice Writer", "Scratch.odt") == "em_dash"
     assert probe.title_format("User document", "Scratch.odt") == "other"
+
+
+def test_native_crash_is_an_unqualified_missing_result_with_only_allowed_source_sites():
+    log = (
+        "free(): invalid pointer\nFatal Python error: Aborted\n"
+        '  File "/opt/footwork/python/jevdual/linux_x11.py", line 209 in _read_x11_class\n'
+        '  File "/private/other.py", line 3 in confidential_function\n'
+        "  Private title and private contents"
+    )
+    result = probe.failure_receipt("writer", "a" * 40, 134, log)
+    assert not result["qualified"] and not result["checks"]
+    assert result["invalid_free"] and result["native_abort"]
+    assert "private" not in str(result)
+    assert result["fault_sites"] == [{"module": "linux_x11", "line": 209, "function": "_read_x11_class"}]
