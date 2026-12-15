@@ -118,3 +118,24 @@ Test: In fresh isolated guests, use at most one AT-SPI GrabFocus during setup if
 Predicts: A focused startup bypasses setup input. A focus refusal cannot reach mutation. A supported native startup permits a single edit with the exact digest and clean shutdown.
 Against: Any automatic input outside the scratch fixture, missing identity or text checks, action despite uncertain focus, wrong result, or no clean positive guest.
 Refs: FWVM8, scripts/linux/arm_vm/writer.py, docs/experiments/portable-linux-vm-v1.md
+
+## FWVMU9 · update · 2026-12-15 04:29
+Resolves: FWVM9 = held
+Observed: The fresh f270c4ce guest opened the focused field without a setup input. It bound, read, rejected the stale value with no change, dispatched exactly one AT-SPI append and observed matching 28-character text through the production reader and separate libatspi process. Writer and the compositor released and the guest powered down without a kernel or sync error. All 57 focused offline tests passed.
+Inferred: The unit-scale scratch workflow meets the primary metric in this guest. The explicit setup focus path has synthetic coverage only so far. Earlier refusals and the unmount fault still count.
+Next: Exercise scale and workspace checks before publication.
+Refs: f270c4ce, FWVM8, tests/test_portable_arm_vm.py, docs/experiments/portable-linux-vm-v1.md
+
+## FWVM10 · prediction · 2026-12-15 04:29
+Hypothesis: The native Writer binding and filmed scene guards preserve logical geometry at 1.25 scale and independently reject a switch to another workspace.
+Test: Start a new private guest with one 1600 by 1000 scanout at 1.25. Confirm 1280 by 800 logical bounds and an intact native window. Switch just this guest to an empty workspace. Verify a scene refusal, no delivery on the bound text and unchanged content after returning. With a new observation perform the standard single-append workflow. Exercise bad scale, workspace and acknowledgement controls offline.
+Predicts: The intact scene verifies before the switch, the inactive scene and edit refuse after it, and both identity and text survive. The supported focused edit has exact independent readback.
+Against: Device pixels used as logical points, a stale workspace admitted, an attempted second dispatch, changed document content before the approved edit, or unclean release.
+Refs: FWVM9, python/jevdual/linux_filmed.py, scripts/linux/arm_vm/writer.py
+
+## FWVM11 · prediction · 2026-12-15 04:29
+Hypothesis: The native writer command currently uses an ordinary task thread without explicitly acquiring desktop and application custody. Another command's exclusive claim or an interrupted edit may not reliably fence the writer.
+Test: Drive the top-level parser with simulated Writer peers and a conflicting registry owner. Exercise stale custody, cancellation during a blocked operation and the standalone entry point. Verify no early release and no second dispatch. Retain fresh application identity and exact postconditions.
+Predicts: At baseline at least one conflicting case gets through. A correctly coordinated path refuses conflicts and holds the owner until the worker returns, with no change to read-only commands.
+Against: A write admitted while another owner holds the same resources, a stranded thread or release before return, or an inaccurate delivery verdict.
+Refs: python/jevdual/linux_wayland_writer_cli.py, python/jevdual/coordination.py, tests/test_session_scenarios.py
