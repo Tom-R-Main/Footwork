@@ -130,3 +130,17 @@ Test: Attempt a normal export and test malformed or missing records, different m
 Predicts: The binding matches exactly the sanitized bytes it covers. Neither the public artifact nor the report requires field contents, page text, screenshots or credentials.
 Against: A raw string appears in an exported field, contradictory bytes verify, or a purported capture is inferred from the input log alone.
 Refs: python/jevdual/take_events.py, tests/test_take_events.py
+
+## FWPW12 · prediction · 2026-12-14 23:02
+Hypothesis: Exposing the bound export on the real command router and using the same four private files on the Rust side will reveal mismatches which shape-only mocks missed. An empty gesture file has no valid interpretation under the existing consumer.
+Test: Run the actual export using disposable CLI fixtures, including a receipt, drag, no movement, stale and contradictory joins. Test digest, origin, dispatch, coverage and non-unit host ticks on the consumer. Use the pinned decoder with verified media and controlled cursor pixels. Check existing imports with no sidecars.
+Predicts: A real compatible proof is readable. A missing or contradictory join and a take without pointer records cannot silently pass. Only a measured hotspot can independently establish arrival on film. An interrupted release remains unassessed.
+Against: Adding the timeline breaks the old three-member proof, or a changed record or blank video yields a verified take.
+Refs: tests/test_take_export.py, tests/test_take_events.py, docs/take-export.md
+
+## FWPW13 · prediction · 2026-12-14 23:02
+Hypothesis: The integrated CLI can publish the Linux dev qualifier, the measured browser click interval and the actual profile parameters without changing the named profiles' opt-in boundaries.
+Test: Run public command discovery and simulated browser acknowledgments including no press and an interrupted press. Measure the emitted scroll and typing plans against profile metadata. Exercise the qualifier without a real host.
+Predicts: Only a known press is reported with its timing interval. Unsupported environments return structured evidence without posting. The documented pacing matches actual input.
+Against: A missing receipt looks like a press, a tool posts during inspection, or the same profile describes timing it does not use.
+Refs: python/jevdual/browser_driver.py, python/jevdual/linux_dev_qualify.py, python/jevdual/performance.py
