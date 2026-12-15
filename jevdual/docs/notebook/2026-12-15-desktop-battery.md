@@ -216,3 +216,25 @@ Test: At this prediction commit run every route once per layout in fresh isolate
 Predicts: 20 distinct guest boots, 20 application and host passes, no kernel or custody fault and no unverified delivery. Generic silent clicks will be reported separately where proven only by the app. The recordings remain ungraded for cinema.
 Against: Any case fails even one required check, or a silent click proceeds without exact application evidence.
 Refs: docs/experiments/film-desktop-battery-v1.md, 3400fb2d, scripts/linux/arm_vm/run_battery.sh
+
+## FWDBU16 · update · 2026-12-15 05:52
+Resolves: FWDB16 = failed
+Observed: Twelve of the twenty original boots at 12cf43b9 sealed. All twenty guests returned application success and released. The host rejected seven clips at video_format. Their average rates differed from 24/1. The Folio visible-filter guest reported a kernel BUG in mm/filemap.c on shutdown after emitting its terminal record. No attempt was retried.
+Inferred: A single CPU does not eliminate this kernel fault, despite the smaller FWDB9 probe. The average-rate failures are consistent with contention. These results do not identify a cause or qualify an entire batch.
+Next: Retain the rejected attempts, check the app records independently, and test a separate guest configuration under the same acceptance rules.
+Refs: 12cf43b9, FWDBU13, scripts/linux/arm_vm/battery_evidence.py, docs/experiments/film-desktop-battery-v1.md
+
+## FWDB17 · prediction · 2026-12-15 05:52
+Revises: FWDB9
+Hypothesis: A different signed VM kernel with the same private userspace and a dedicated second vCPU can isolate the shutdown problem while meeting the existing frame requirement without manipulating presentation times.
+Test: Launch fresh guests on the available LinuxKit 7.0.14 ARM64 kernel, first on Harbor panel and then on Folio multiline if the first boots. Check the exact driver pin, private mount, non-root account, no networking, independent application and input records, 24/1 H.264 average, full decode and clean kernel exit. Stop if its required boot drivers or service prerequisites are absent.
+Predicts: Both attempts boot, prove one delivery per action and seal at the unchanged rate, with no kernel fault on exit.
+Against: A launch, identity or service failure, missing input evidence, a recording refusal, a kernel error or dirty shutdown.
+Refs: FWDBU16, docs/experiments/film-desktop-battery-v1.md, scripts/linux/arm_vm/Boot.swift
+
+## FWDB18 · prediction · 2026-12-15 05:52
+Hypothesis: The failed batch can be summarized with separately reproducible app and recording diagnoses without accidentally admitting a failed original, edited copy or duplicate boot.
+Test: Independently verify the recorded before/after app state with the existing oracle for each original attempt. Reopen all accepted manifests, retaining the original failures and safe reason codes. Exercise invalid file digests, missing cases, malformed results, failed shutdown, bad movie and duplicated boots. Only a complete set with all original verified records may pass.
+Predicts: The public aggregate reconciles the original outcomes, reports only independently checked results, contains no private app state or raw guest data and never counts a rejected attempt as verified.
+Against: A missing, edited, repeated or refused case enters the verified count, or a private value escapes.
+Refs: 12cf43b9, scripts/linux/arm_vm/battery_evidence.py, tests/test_desktop_battery_evidence.py

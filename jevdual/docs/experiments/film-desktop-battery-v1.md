@@ -56,3 +56,31 @@ browser battery coverage. A partial result qualifies only the named
 combinations. Preserve any disagreement between the CLI receipt, the
 app, the pointer log and the recording. This exercise supplies no
 DemoGeek synchronization grade or naturalness preference.
+
+## Amendment · 2026-12-15 · Resolve guest and recorder faults separately
+
+The first complete freeze at `12cf43b9` encountered an Arch kernel
+shutdown fault and multiple clips whose reported average frame rate
+did not equal the existing 24/1 requirement. Keep its complete results
+as the first attempt. The following second test concerns the same
+development cases on a replacement guest configuration. It cannot
+overwrite the first one or supply a missing case to another batch.
+
+First probe a separate, locally available signed LinuxKit kernel with
+the same Arch userspace and two virtual CPUs, using an ordinary-priority
+recorder. If that kernel lacks the required built-in drivers or system
+services, qualify a compatible packaged kernel in isolation before
+freezing. Keep the native application, driver wheel, video geometry,
+frame rate, encoder, timing tolerances, app verifier and clean-shutdown
+rule unchanged. Do not synthesize frames, edit or re-encode a rejected
+file, change media time or replay actions. Use separate, unused disks
+and shares for every boot. Record diagnostic attempts separately.
+
+After successful development probes register a new immutable revision
+before running all twenty cells in the original order. Require all
+twenty in that single batch, including independent manifest reopening.
+If the new environment does not address these failures, expect further
+frame-rate or shutdown refusals. An accepted batch would demonstrate
+coverage on its named configuration. It would neither attribute a
+causal effect to one guest parameter nor establish a reliability rate.
+Per-case application checks on rejected evidence are diagnostics only.
