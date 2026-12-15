@@ -31,7 +31,7 @@ from scripts.linux.portable_browser import (
     start_accessibility,
 )
 from scripts.linux.portable_desktop import Blocked, command, digest, owned_process, require, until
-from scripts.linux.portable_supervisor import FILTER_MODES, RATED_MODES, capture_profile
+from scripts.linux.portable_supervisor import FILTER_MODES, FLOW_MODES, RATED_MODES, capture_profile
 
 JOURNEYS = {"journey_harbor": "harbor", "journey_folio": "folio"}
 SCENARIOS = ("panel_filter", "multi_field", "panel_row", "caption_check", *JOURNEYS)
@@ -650,6 +650,8 @@ def run(scenario, commit):
     require(scenario in SCENARIOS and re.fullmatch("[0-9a-f]{40}", commit), "invalid_arguments")
     env = {"FOOTWORK_SESSION": str(ROOT.resolve()), "FOOTWORK_BROWSER_HOLDER": "1",
            "TMPDIR": str(Path.home() / "runtime")}
+    if recording in FLOW_MODES:
+        env["FOOTWORK_ATSPI_TRANSPORT"] = "pipelined"
     previous = {name: os.environ.get(name) for name in env}
     try:
         os.environ.update(env)

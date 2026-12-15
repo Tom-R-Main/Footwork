@@ -29,6 +29,7 @@ from scripts.linux.portable_desktop import Blocked
 from scripts.linux.portable_supervisor import (
     DWELL_MODES,
     FILTER_MODES,
+    FLOW_MODES,
     MODES,
     ONCE_MODES,
     PACED_MODES,
@@ -64,6 +65,7 @@ def warm_scratch(state, mode):
     scratch = home / "runtime"
     require(mode in WARM_MODES and state.filmed["profile"] == capture_profile(mode)
             and _rate_matches(state.filmed, mode)
+            and (mode not in FLOW_MODES or os.environ.get("FOOTWORK_ATSPI_TRANSPORT") == "pipelined")
             and state.path == home / "session" and os.environ.get("FOOTWORK_SESSION") == str(state.path)
             and state.browser_target["profile"] == str(home / "chrome") == os.environ.get("FOOTWORK_CHROME_PROFILE")
             and os.environ.get("TMPDIR") == os.environ.get("XDG_RUNTIME_DIR") == str(scratch)
@@ -71,6 +73,15 @@ def warm_scratch(state, mode):
             and os.environ.get("FOOTWORK_CHROME_OZONE") == os.environ.get("XDG_SESSION_TYPE") == "x11"
             and not os.environ.get("FOOTWORK_CUSTODY_GRANT"), "warm_scope")
     return scratch, _display()
+
+
+def geometry_reader(mode):
+    """Each process owns its reader. Only the interpreter and library are reused."""
+    if mode not in FLOW_MODES:
+        return contextlib.nullcontext()
+    from jevdual.linux_x11_helper import x11_window_context
+
+    return x11_window_context()
 
 
 @contextlib.contextmanager
@@ -86,7 +97,7 @@ def commands(result):
     warm = WarmCommands(browser, options, result["evidence"])
     with stage(result, "warm_commands"):
         try:
-            with warm:
+            with geometry_reader(mode), warm:
                 yield warm
         finally:
             if warm.pipe is not None:

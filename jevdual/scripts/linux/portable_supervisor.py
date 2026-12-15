@@ -10,8 +10,10 @@ import time
 from pathlib import Path
 
 PR_SET_CHILD_SUBREAPER = 36
-ONCE_MODES = {"capture_once_harbor": "harbor", "capture_once_folio": "folio"}
-PACED_MODES = {"capture_paced_harbor": "harbor", "capture_paced_folio": "folio"}
+FLOW_MODES = {"capture_flow_harbor": "harbor", "capture_flow_folio": "folio"}
+# The new recordings combine the existing command schedule and the frame-aware profile.
+ONCE_MODES = {"capture_once_harbor": "harbor", "capture_once_folio": "folio", **FLOW_MODES}
+PACED_MODES = {"capture_paced_harbor": "harbor", "capture_paced_folio": "folio", **FLOW_MODES}
 WARM_MODES = {"capture_warm_harbor": "harbor", "capture_warm_folio": "folio", **ONCE_MODES, **PACED_MODES}
 DWELL_MODES = {"capture_dwell_harbor": "harbor", "capture_dwell_folio": "folio"}
 FILTER_MODES = {"capture_filter_harbor": "harbor", "capture_filter_folio": "folio", **DWELL_MODES}

@@ -289,7 +289,14 @@ def main():
     # In this disposable interpreter only. If the holder dies *inside* CLI bind, the normal
     # recovery factories cannot open another connection or a native driver in its place.
     effectors.browser_effector = effectors.desktop_effector = _no_driver
-    serve(Worker())
+    mode = os.environ.get("FOOTWORK_X11_WARM_CAPTURE")
+    if mode:
+        from scripts.linux.portable_capture import geometry_reader
+
+        with geometry_reader(mode):
+            serve(Worker())
+    else:
+        serve(Worker())
 
 
 if __name__ == "__main__":

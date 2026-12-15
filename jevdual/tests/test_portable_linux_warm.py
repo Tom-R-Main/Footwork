@@ -420,12 +420,13 @@ if __name__ == "__main__":
 
 
 @pytest.mark.parametrize("app", ["harbor", "folio"])
-@pytest.mark.parametrize("once", [False, True])
-def test_each_guard_is_in_its_command_window(run, app, once):
+@pytest.mark.parametrize("variant", ["warm", "once", "paced", "flow"])
+def test_each_guard_is_in_its_command_window(run, app, variant):
     from scripts.linux import portable_check_timing as timing
     from scripts.linux import portable_proof as proof
 
-    w = run(("capture_once_" if once else "capture_warm_") + app, measure=True)
+    once = variant in ("once", "flow")
+    w = run(f"capture_{variant}_{app}", measure=True)
     assert w.result["arm_passed"], w.result["errors"]
     assert w.live is w.pid is None and len(w.sent) == 9
     events = rows(w.output / "export" / take_events.NAME)
@@ -451,12 +452,13 @@ def test_each_guard_is_in_its_command_window(run, app, once):
 
 
 @pytest.mark.parametrize("fault", ["before", "cancel", "lost", "revoked"])
-def test_command_guard_fences_dispatch_and_ends_without_a_replay(run, monkeypatch, fault):
+@pytest.mark.parametrize("mode", ["capture_once_harbor", "capture_flow_harbor"])
+def test_command_guard_fences_dispatch_and_ends_without_a_replay(run, monkeypatch, fault, mode):
     if fault == "before":
         def refuse(self):
             raise RecordingRefused("other_client")
         monkeypatch.setattr(capture._Browser, "check_recorder", refuse)
-    w = run("capture_once_harbor", fault=fault, measure=True)
+    w = run(mode, fault=fault, measure=True)
     assert len(w.sent) == (0 if fault == "before" else 1)
     assert not w.result["arm_passed"] and not (w.output / "guard-stamps.json").exists()
     assert not (w.output / "export").exists()
@@ -472,11 +474,12 @@ def test_no_direct_command_without_a_recorder():
 
 
 @pytest.mark.parametrize("app", ["harbor", "folio"])
-def test_registered_paced_journey_retains_the_full_schedule(run, app):
-    w = run("capture_paced_" + app, fault="stationary")
+@pytest.mark.parametrize("mode", ["paced", "flow"])
+def test_rated_journey_retains_its_registered_schedule(run, app, mode):
+    w = run(f"capture_{mode}_{app}", fault="stationary")
     assert w.result["arm_passed"], (w.result["errors"], w.boundaries, w.result["calls"][-2:])
     evidence = w.result["evidence"]
-    assert evidence["guard_schedule"] == "outer_and_command"
+    assert evidence["guard_schedule"] == ("command" if mode == "flow" else "outer_and_command")
     assert evidence["observer"]["completed"] > 0
     assert w.sent[-1] == ("click", "Save") and len(w.sent) == 9
     assert len(read(w.output / warm.STAMPS)["commands"]) == 37

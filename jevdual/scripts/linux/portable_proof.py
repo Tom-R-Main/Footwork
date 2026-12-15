@@ -16,6 +16,7 @@ from evals.film_take.journey_summary import PROOF, _reopened, _time_spans
 from scripts.linux.portable_supervisor import (
     DWELL_MODES,
     FILTER_MODES,
+    MODES,
     ONCE_MODES,
     PACED_MODES,
     RATED_MODES,
@@ -25,9 +26,9 @@ from scripts.linux.portable_supervisor import (
 
 def _guest(receipt):
     layout = receipt["record_mode"]
-    match = re.fullmatch(r"capture_(warm_|once_|filter_|dwell_|paced_)?(harbor|folio)", layout)
+    require(layout in MODES and layout != "capture_probe", "wrong_arm")
     panel = layout in FILTER_MODES
-    require(match and receipt["scenario"] == ("panel_filter" if panel else "journey_" + match[2]) and
+    require(receipt["scenario"] == ("panel_filter" if panel else "journey_" + MODES[layout]) and
             re.fullmatch("[a-f0-9]{40}", receipt["commit"]), "wrong_arm")
     need = {"accessibility", "start", "holder", "geometry", "initial", "filter" if panel else "journey", "result", "operator",
             "export", "done", "released", "cleanup", "capacity", "descendants"}
@@ -69,10 +70,11 @@ def _guest(receipt):
             "application_unconfirmed")
     if layout in PACED_MODES:
         rate = evidence.get("recording", {}).get("fps")
-        require(focus == 2 and "observer" in evidence and evidence.get("guard_schedule") == "outer_and_command"
+        schedule = "command" if layout in ONCE_MODES else "outer_and_command"
+        require(focus == 2 and "observer" in evidence and evidence.get("guard_schedule") == schedule
                 and rate == operator.FPS and all(type(v) is int for v in rate.values()),
                 "paced_recording_incomplete")
-    return {"app": match[2], "commands": "warm" if match[1] else "cold", "commit": receipt["commit"],
+    return {"app": MODES[layout], "commands": "warm" if layout in WARM_MODES else "cold", "commit": receipt["commit"],
             **({"profile": "efficient", "capture_fps": 30} if layout in PACED_MODES else {}),
             "guest_checks": True, "single_save_verified_by_guest": True,
             **({"focus_transitions": focus} if focus else {})}

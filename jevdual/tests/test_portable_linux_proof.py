@@ -333,17 +333,19 @@ def test_recording_observer_receipt_owns_only_bounded_aggregates(change):
 
 @pytest.mark.parametrize("change", [
     lambda e: e.pop("observer"),
-    lambda e: e.update(guard_schedule="command"),
+    lambda e: e.update(guard_schedule="outer_and_command" if e["guard_schedule"] == "command" else "command"),
     lambda e: e["recording"].update(fps=30),
     lambda e: e["recording"].update(fps={"num": 30, "den": True}),
     lambda e: e["recording"].update(fps={"num": 60, "den": 1}),
     lambda e: e["journey"].update(focus_transitions=0, confirmed=7),
 ])
-def test_paced_arm_requires_the_original_guard_schedule_and_the_recorder_rate(change):
+@pytest.mark.parametrize("mode", ["paced", "flow"])
+def test_rated_arm_requires_its_exact_schedule_and_recorder_rate(change, mode):
     report = arm()
-    report["record_mode"] = "capture_paced_harbor"
+    report["record_mode"] = f"capture_{mode}_harbor"
     e = report["evidence"]
-    e.update(observer={"completed": 3, "max_gap_ns": 2, "elapsed_ns": 5}, guard_schedule="outer_and_command",
+    e.update(observer={"completed": 3, "max_gap_ns": 2, "elapsed_ns": 5},
+             guard_schedule="command" if mode == "flow" else "outer_and_command",
              recording={"fps": {"num": 30, "den": 1}})
     e["journey"].update(focus_transitions=2, confirmed=9)
     assert proof._guest(report)["capture_fps"] == 30
