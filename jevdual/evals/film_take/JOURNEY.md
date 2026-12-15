@@ -16,6 +16,15 @@ uv run --no-sync python -m evals.film_take \
   --output "$TAKES/harbor-journey-01" --starting-mark --execute-live
 ```
 
+To preserve the real operator journal, pass `--capture-mcp "$HELPERS/capture-mcp"`
+and set `HELPER` to the same installation's `capture-helper`. For a local DemoGeek bundle
+the directory is `/Applications/DemoGeek.app/Contents/Helpers`. Use the
+[operator checks](../film_recorder/OPERATOR.md) before an operator import. Every member
+keeps its operation basename. The original four recorder files, `operator.json` and the
+four files in `export/` must stay together. A missing marker, changed file or rejected
+operator session stops this route. The helper-only invocation above is for technical
+assessment and produces no operator journal.
+
 For Folio use `--app folio` and a new leaf such as `"$TAKES/folio-journey-01"`. Each invocation requests
 one attempt. Leave the desktop to Footwork from the accepted start notice until the return notice.
 There is no automatic retry. Inspect the retained failure evidence before deciding on a new attempt.

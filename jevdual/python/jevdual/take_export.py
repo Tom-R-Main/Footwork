@@ -696,7 +696,7 @@ def _write_dir(out: Path, files: dict[str, bytes]) -> None:
         raise
 
 
-def export_take(state, args) -> dict:
+def export_take(state, args, *, capture_hashes: dict[str, str] | None = None) -> dict:
     """Write the four-file DemoGeek export of ``state``'s closed take; refuse with ``ExportRefused``."""
     paths = {k: getattr(args, k, None) for k in ("media", "frames", "capture", "output")}
     if not all(paths.values()):
@@ -756,6 +756,10 @@ def export_take(state, args) -> dict:
         "gestures_sha256": _sha(files["pointer-gestures.jsonl"]),
         "events_sha256": _sha(files["take-events.jsonl"]),
     }
+    if capture_hashes is not None and capture_hashes != {
+        "video": binding["media_sha256"], "frames": binding["frames_sha256"], "capture": binding["capture_sha256"],
+    }:
+        _refuse("The recording bytes changed after capture.")
     files["take-binding.json"] = json.dumps(binding, indent=1, allow_nan=False).encode() + b"\n"
     for name, data in files.items():
         if len(data) > MAX_SIDECAR:

@@ -9,7 +9,7 @@ from itertools import pairwise
 
 from evals.film_battery import catalog, oracle
 from evals.film_battery.server import setup_bytes
-from evals.film_recorder import record_scratch, scope
+from evals.film_recorder import scope
 
 from . import Refused, require, save, workflow
 
@@ -449,9 +449,7 @@ def perform(options, browser, server, report, check_cancelled):
         first = workflow._prepare(browser, 1, "click", "Orders")
         check_cancelled()
         report["stage"] = "record"
-        with record_scratch(
-            session=browser.session, url=evidence.url, output=root / "capture", helper=options.helper,
-        ) as recording:
+        with workflow.recorder(options, browser, evidence) as recording:
             def check():
                 check_cancelled()
                 recording.check()

@@ -8,7 +8,8 @@ here registers a take. The caller hands the original files to DemoGeek's trusted
 
 The prerequisites, session setup, fixture rules and cleanup are the same as in the
 [scratch recorder guide](README.md). Read that guide first. This adapter adds a single
-requirement. Build both binaries locally from `capture/` with
+requirement. Use the installed operator binaries together for registration against a local
+bundle. For a development-only build, build both binaries locally from `capture/` with
 `cargo build --offline --locked -p capture-mcp -p capture-helper --features capture-helper/native-macos`.
 Pass the two resulting executables, named exactly `capture-mcp` and `capture-helper`. Each must be
 a regular file, not a symlink, owned by you or root, with no group or world write bit on the file

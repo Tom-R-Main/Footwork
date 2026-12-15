@@ -20,6 +20,7 @@ import stat
 import subprocess
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import Recording, _sanitize
@@ -110,12 +111,17 @@ class _Binary:
         require(self.identity == _identity(meta), "untrusted_recorder")
 
     def _digest(self):
-        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
         try:
             before = os.fstat(fd)
+            require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= MAX_BINARY, "untrusted_recorder")
             digest = hashlib.sha256()
-            while chunk := os.read(fd, 1 << 20):
+            left = before.st_size
+            while chunk := os.read(fd, min(1 << 20, left + 1)):
+                left -= len(chunk)
+                require(left >= 0, "untrusted_recorder")
                 digest.update(chunk)
+            require(left == 0, "untrusted_recorder")
             after = os.fstat(fd)
         finally:
             os.close(fd)
@@ -333,11 +339,12 @@ class OperatorRecording(Recording):
     output = None
     files = None
     marker = None
+    seal = None
 
 
 def _member(root, name, bound):
     path = root / name
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     try:
         meta = os.fstat(fd)
         require(
@@ -346,13 +353,52 @@ def _member(root, name, bound):
         )
         require(meta.st_size <= bound, "over_import_bound")
         chunks = []
-        while chunk := os.read(fd, 1 << 20):
+        left = meta.st_size
+        while chunk := os.read(fd, min(1 << 20, left + 1)):
+            left -= len(chunk)
+            require(left >= 0, "capture_file_changed")
             chunks.append(chunk)
         data = b"".join(chunks)
         require(len(data) == meta.st_size and _identity(os.fstat(fd)) == _identity(meta), "capture_file_changed")
     finally:
         os.close(fd)
     return meta, data
+
+
+def _directory(root):
+    meta = root.lstat()
+    require(root.resolve(strict=True) == root and stat.S_ISDIR(meta.st_mode)
+            and meta.st_uid == os.getuid() and not meta.st_mode & 0o077, "output_unsafe")
+    return meta.st_dev, meta.st_ino
+
+
+@dataclass(frozen=True)
+class OperatorSeal:
+    """In-process witness of the marker accepted at stop, independent of the job directory."""
+
+    directory: tuple[int, int]
+    marker: bytes
+
+    def files(self, root):
+        with _sanitize():
+            require(_directory(root) == self.directory, "output_replaced")
+            meta, marker = _member(root, MARKER, MAX_RECORD)
+            require(not meta.st_mode & 0o077 and marker == self.marker, "marker_changed")
+            accepted = _decode(marker)
+            operation = accepted["operation_id"]
+            require(accepted["schema"] == "footwork.operator-recording/1"
+                    and OPERATION.fullmatch(operation), "marker_changed")
+            names = {role: operation + suffix for role, suffix in SUFFIXES.items()}
+            require(set(os.listdir(root)) == {*names.values(), MARKER}, "unexpected_files")
+            for role, name in names.items():
+                _, data = _member(root, name, MAX_VIDEO if role == "video" else MAX_RECORD)
+                require(accepted["files"][role] == {
+                    "name": name, "length": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                }, "capture_file_changed")
+            require(_directory(root) == self.directory, "output_replaced")
+            return {role: root / name for role, name in names.items()}, {
+                role: accepted["files"][role]["sha256"] for role in ("video", "capture", "frames")
+            }
 
 
 def verify_operator(root, scene, client, binaries):
@@ -480,6 +526,7 @@ def record_operator(*, session, url, output, helper, mcp):
         scene = guard.check(opening=True)
         binaries = (_Binary(mcp, "capture-mcp"), _Binary(helper, "capture-helper"))
         root = _fresh(output)
+        directory = _directory(root)
         client = Mcp(binaries[0], binaries[1], root)
     try:
         with _sanitize():
@@ -510,12 +557,14 @@ def record_operator(*, session, url, output, helper, mcp):
         with _sanitize():
             client.close()
     with _sanitize():
+        require(_directory(root) == directory, "output_replaced")
         accepted = verify_operator(root, scene, client, binaries)
-        # The marker is the only file Footwork writes here, and the only sign of acceptance.
-        with (root / MARKER).open("x") as file:
-            json.dump(accepted, file, sort_keys=True, allow_nan=False)
-            file.write("\n")
-        (root / MARKER).chmod(0o600, follow_symlinks=False)
+        require(_directory(root) == directory, "output_replaced")
+        marker = (json.dumps(accepted, sort_keys=True, allow_nan=False) + "\n").encode()
+        fd = os.open(root / MARKER, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as file:
+            file.write(marker)
+        recording.seal = OperatorSeal(directory, marker)
     recording.operation_id = client.operation
     recording.output = root
     recording.files = {role: root / entry["name"] for role, entry in accepted["files"].items()}

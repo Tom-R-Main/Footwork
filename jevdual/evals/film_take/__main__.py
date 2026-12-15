@@ -39,6 +39,8 @@ def parse(argv):
                         help="motion profile (legacy supports visible_filter only)")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--helper", type=Path, help="trusted native capture-helper")
+    parser.add_argument("--capture-mcp", type=Path,
+                        help="use DemoGeek's native operator recorder alongside --helper")
     mode.add_argument("--preflight-only", action="store_true",
                       help="check the first target and stop before capture, input or export")
     parser.add_argument("--takeover", type=Path, required=True, help="host tools/takeover.sh")
@@ -46,6 +48,8 @@ def parse(argv):
     parser.add_argument("--execute-live", action="store_true", required=True,
                         help="allow one live isolated local take with a real pointer and window recording")
     options = parser.parse_args(argv)
+    if options.preflight_only and options.capture_mcp is not None:
+        parser.error("operator recording requires --helper")
     if options.preflight_only and options.journey:
         parser.error("the geometry probe is limited to standalone scenarios")
     if options.journey and options.scenario != "panel_filter":
@@ -97,6 +101,9 @@ def _run(options, root, report, check):
     require(sys.platform == "darwin", "macos_required")
     if not options.preflight_only:
         options.helper = trusted(options.helper, "capture-helper")
+        if options.capture_mcp is not None:
+            options.capture_mcp = trusted(options.capture_mcp, "capture-mcp")
+            report["capture_route"] = "operator"
     script = trusted(options.takeover, "takeover.sh")
     require(script.parent.name == "tools", "untrusted_tool")
     report["stage"] = "takeover"
@@ -116,7 +123,11 @@ def _run(options, root, report, check):
         report["stage"] = "checked"
         return
     report["stage"] = "export"
-    export(root)
+    if options.capture_mcp is not None:
+        require(getattr(options, "operator_seal", None) is not None, "operator_not_finalized")
+        export(root, operator_seal=options.operator_seal)
+    else:
+        export(root)
     report.update(stage="complete", exported=True)
 
 

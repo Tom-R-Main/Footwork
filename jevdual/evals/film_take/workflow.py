@@ -199,6 +199,25 @@ def _perform(browser, op, prepared, expected, actions):
     return _motion(browser, op, actions)
 
 
+@contextlib.contextmanager
+def recorder(options, browser, evidence):
+    """Choose once, before starting. A failed operator take has no alternate recorder."""
+    args = {"session": browser.session, "url": evidence.url, "output": browser.root / "capture",
+            "helper": options.helper}
+    mcp = getattr(options, "capture_mcp", None)
+    if mcp is None:
+        with record_scratch(**args) as recording:
+            yield recording
+        return
+    from evals.film_recorder.operator import record_operator
+
+    options.operator_seal = None
+    with record_operator(mcp=mcp, **args) as recording:
+        yield recording
+    require(recording.seal is not None, "operator_not_finalized")
+    options.operator_seal = recording.seal
+
+
 def _record(options, browser, evidence, report, check_cancelled):
     root = browser.root
     panel = options.scenario == "panel_filter"
@@ -224,12 +243,10 @@ def _record(options, browser, evidence, report, check_cancelled):
         report["preflight_only"] = True
         return
     report["stage"] = "record"
-    with record_scratch(
-        session=browser.session, url=evidence.url, output=root / "capture", helper=options.helper,
-    ) as recording:
+    with recorder(options, browser, evidence) as recording:
         def check():
             check_cancelled()
-            recording.check()  # includes a positive frames_written read from the helper
+            recording.check()
 
         check()
         report["stage"] = "begin"
@@ -296,7 +313,7 @@ def perform(options, browser, server, report, check_cancelled):
         raise
 
 
-def export(root: Path):
+def export(root: Path, *, operator_seal=None):
     from jevdual.session import SessionState
     from jevdual.take_export import export_take
 
@@ -305,7 +322,12 @@ def export(root: Path):
     gestures = state.path / "pointer-gestures.jsonl"
     require(gestures.is_file() and gestures.stat().st_size > 0, "gestures_missing")
     capture = root / "capture"
+    if operator_seal is not None:
+        files, expected = operator_seal.files(capture)
+    else:
+        files = {"video": capture / "take.mp4", "capture": capture / "take.capture.json",
+                 "frames": capture / "take.frames.json"}
+        expected = None
     export_take(state, SimpleNamespace(
-        media=capture / "take.mp4", capture=capture / "take.capture.json",
-        frames=capture / "take.frames.json", output=root / "export",
-    ))
+        media=files["video"], capture=files["capture"], frames=files["frames"], output=root / "export",
+    ), capture_hashes=expected)
