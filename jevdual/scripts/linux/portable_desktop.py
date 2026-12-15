@@ -221,6 +221,8 @@ def observe_native(pid, role):
                         "defunct_or_stale": stale,
                         "focusable": state.contains(Atspi.StateType.FOCUSABLE),
                         "focused": state.contains(Atspi.StateType.FOCUSED),
+                        "sensitive": state.contains(Atspi.StateType.SENSITIVE),
+                        "editable": state.contains(Atspi.StateType.EDITABLE),
                         "frame": [frame.x, frame.y, frame.width, frame.height],
                     }
                 )
@@ -290,8 +292,9 @@ def inspect_links(bus, pid, chain, title):
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi
 
-    toolkit = (linux_ax._toolkit_name(bus, chain[0]) or "").casefold()
+    toolkit = linux_ax._toolkit_name(bus, chain[0]) or ""
     known = {"gtk", "gtk3", "gtk4", "gail", "gtk+", "vcl", "qt5", "qt6", "libreoffice"}
+    known.update(name.upper() for name in tuple(known))
     result = {
         "toolkit": toolkit if toolkit in known else "other",
         "forward_length": len(chain),
@@ -329,6 +332,10 @@ def inspect_links(bus, pid, chain, title):
                 if flags & (1 << int(getattr(Atspi.StateType, flag)))
             ],
         }
+        if role == "paragraph":
+            interfaces = bus.call(ref, linux_ax._ACCESSIBLE, "GetInterfaces")[0]
+            row["text_interface"] = linux_ax._TEXT in interfaces
+            row["editable_interface"] = linux_ax._EDITABLE in interfaces
         result["nodes"].append(row)
         if not i:
             continue
@@ -343,6 +350,8 @@ def inspect_links(bus, pid, chain, title):
             row["stable_parent"] = all(bus.prop(ref, linux_ax._ACCESSIBLE, "Parent") == raw for _ in range(2))
             if not raw[0] or raw[1].endswith("/null"):
                 row["null_parent"] = True
+                row["empty_bus_name"] = raw[0] == ""
+                row["canonical_null_path"] = raw[1] == "/org/a11y/atspi/null"
                 continue
             parent = bus.unique(raw, pid)
             if parent[0] != chain[0][0]:
@@ -436,9 +445,10 @@ def probe(app, group, filename, result):
             line.split(None, 4)[-1] for line in command("wmctrl", "-lp").splitlines() if filename in line
         )
         evidence["title_convention"] = title_format(title, filename)
-        evidence["title_matches_writer_suffix"] = (
-            title == filename + linux_wayland_writer._WRITER_TITLE_SUFFIX
-        )
+        evidence["matches_legacy_title"] = title == filename + " - LibreOffice Writer"
+        active = command("xprop", "-root", "_NET_ACTIVE_WINDOW").strip()
+        reported = re.search(r"0x[0-9a-fA-F]+$", active)
+        evidence["active_xid_matches"] = bool(reported and int(reported[0], 16) == xid)
 
     def geometry():
         geo = linux_filmed.resolve_linux_filmed_geometry(pid, xid)
