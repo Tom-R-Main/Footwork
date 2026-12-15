@@ -18,6 +18,7 @@ import re
 import select
 import stat
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from pathlib import Path
 
 from . import Recording, _sanitize
 from .protocol import _HELPER_ERRORS, CANVAS, FPS, _classify, _decode, _finite, _fit, _frames, _positive
-from .scope import Guard, RecordingRefused, require
+from .scope import Guard, RecordingRefused, Scene, require
 
 __all__ = ["MARKER", "OperatorRecording", "operator_records_ok", "record_operator"]
 
@@ -147,10 +148,33 @@ def _fresh(output):
     return root
 
 
+@dataclass(frozen=True)
+class _X11Scene(Scene):
+    """Only constructed by the isolated Linux guest observer, never a CLI-selected backend."""
+
+    window_class: str
+
+
+def _environment(x11=False):
+    env = {k: os.environ[k] for k in _ENV if k in os.environ}
+    if x11:
+        display = os.environ.get("DISPLAY", "")
+        authority = Path(os.environ.get("XAUTHORITY", ""))
+        require(sys.platform == "linux" and os.getuid() != 0 and Path("/.dockerenv").is_file()
+                and re.fullmatch(r":\d+", display) and not os.environ.get("WAYLAND_DISPLAY")
+                and re.fullmatch(r"/tmp/xvfb-run\.[a-zA-Z0-9]+/Xauthority", str(authority))
+                and authority.resolve(strict=True) == authority, "isolated_display_required")
+        meta = authority.lstat()
+        require(stat.S_ISREG(meta.st_mode) and meta.st_uid == os.getuid() and not meta.st_mode & 0o077,
+                "untrusted_xauthority")
+        env.update(DISPLAY=display, XAUTHORITY=str(authority), XDG_SESSION_TYPE="x11", PATH="/usr/bin:/bin")
+    return env
+
+
 class Mcp:
     """One capture-mcp process, newline JSON-RPC over pipes, one outstanding request at a time."""
 
-    def __init__(self, mcp, helper, root):
+    def __init__(self, mcp, helper, root, *, x11=False):
         self.root = root
         self.seq = 0
         self.command = "launch"
@@ -170,7 +194,7 @@ class Mcp:
             stderr=subprocess.PIPE,
             bufsize=0,
             cwd=str(root),
-            env={k: os.environ[k] for k in _ENV if k in os.environ},
+            env=_environment(x11),
             close_fds=True,
         )
         os.set_blocking(self.child.stdin.fileno(), False)
@@ -401,6 +425,17 @@ class OperatorSeal:
             }
 
 
+def _native_target(scene, frames):
+    if not isinstance(scene, _X11Scene):
+        return {"bundle_id": "com.google.Chrome", "window_id": scene.window_id}
+    ratio = frames.get("timebase") or {}
+    require(scene.window_class in ("Chromium", "Google-chrome", "Google-chrome-for-testing")
+            and type(scene.window_id) is int and scene.window_id > 0
+            and ratio == {"num": 1, "den": 1} and all(type(v) is int for v in ratio.values())
+            and scene.backing_scale == 1, "x11_capture_identity")
+    return {"bundle_id": scene.window_class, "window_id": scene.window_id}
+
+
 def verify_operator(root, scene, client, binaries):
     """Validate the original files in place. Returns the marker content."""
     op = client.operation
@@ -414,7 +449,8 @@ def verify_operator(root, scene, client, binaries):
     except ValueError:
         raise RecordingRefused("invalid_capture_record") from None
     path = str(root / names["video"])
-    target = {"bundle_id": "com.google.Chrome", "window_id": scene.window_id}
+    x11 = isinstance(scene, _X11Scene)
+    target = _native_target(scene, frames)
     plan = capture.get("prepared") or {}
     identity = capture["media_identity"]
     stop = capture["capture_stop_host_ticks"]
@@ -480,6 +516,13 @@ def verify_operator(root, scene, client, binaries):
     a, b, _, _ = scene.content
     fit = _fit(scene)
     ox, oy = (CANVAS["width"] - w * fit) / 2, (CANVAS["height"] - h * fit) / 2
+    if x11:
+        # The native YUV420p scaler aligns both dimensions and the padding to even pixels.
+        def padding(extent, side):
+            output = min(extent, max(2, int(side * fit + 0.5))) & ~1
+            return ((extent - output) // 2) & ~1
+
+        ox, oy = padding(CANVAS["width"], w), padding(CANVAS["height"], h)
     return {
         "schema": "footwork.operator-recording/1",
         "operation_id": op,
@@ -504,7 +547,7 @@ def verify_operator(root, scene, client, binaries):
             "page_y": b - y,
             "page_scale": 1.0,
         },
-        "clock": "mach_absolute_time",
+        "clock": "CLOCK_MONOTONIC" if x11 else "mach_absolute_time",
         "timebase": frames["timebase"],
         "frames": len(frames["rows"]),
         "cursor_decode": "unassessed",
@@ -523,11 +566,18 @@ def record_operator(*, session, url, output, helper, mcp):
     """
     with _sanitize():
         guard = Guard(session, url)
+    with _record_guarded(guard=guard, output=output, helper=helper, mcp=mcp) as recording:
+        yield recording
+
+
+@contextlib.contextmanager
+def _record_guarded(*, guard, output, helper, mcp):
+    with _sanitize():
         scene = guard.check(opening=True)
         binaries = (_Binary(mcp, "capture-mcp"), _Binary(helper, "capture-helper"))
         root = _fresh(output)
         directory = _directory(root)
-        client = Mcp(binaries[0], binaries[1], root)
+        client = Mcp(binaries[0], binaries[1], root, x11=isinstance(scene, _X11Scene))
     try:
         with _sanitize():
             client.open()

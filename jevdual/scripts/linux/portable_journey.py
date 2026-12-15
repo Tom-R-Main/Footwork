@@ -59,11 +59,13 @@ def complete(data):
 class Guest:
     """The guest already owns the disposable browser, holder and exclusive timeline."""
 
-    def __init__(self, state, result):
+    def __init__(self, state, result, *, before_take=False):
         self.root = Path.cwd()
         self.session = self.root / "session"
         self.owner = state
-        self.take_id = state["take"]["id"]
+        if before_take:
+            require(not state["take"], "unexpected_take")
+        self.take_id = None if before_take else state["take"]["id"]
         self.result = result
 
     def _state(self):

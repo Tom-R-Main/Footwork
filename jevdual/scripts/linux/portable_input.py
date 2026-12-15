@@ -462,6 +462,8 @@ def measure(result, chrome, url, *, server=None):
     scenario = result["scenario"]
     profile = "natural" if scenario in JOURNEYS else "precise"
     evidence = result["evidence"]
+    recording = result.get("record_mode")
+    seal = None
     with stage(result, "start"):
         require(
             cli(
@@ -476,7 +478,7 @@ def measure(result, chrome, url, *, server=None):
                 "filmed",
                 "--performance-profile",
                 profile,
-                "--timeline",
+                *(() if recording else ("--timeline",)),
             )
             == 0,
             "start_failed",
@@ -504,7 +506,8 @@ def measure(result, chrome, url, *, server=None):
             require(active_holder(record), "holder_unavailable")
         with stage(result, "geometry"):
             film = Filmed.from_record(state["filmed"])
-            require(film.profile == profile and state["take"]["clock"] == "CLOCK_MONOTONIC", "profile")
+            require(film.profile == profile and (not state["take"] if recording else
+                    state["take"]["clock"] == "CLOCK_MONOTONIC"), "profile")
             live = linux_filmed.resolve_linux_filmed_geometry(chrome.pid, xid, mode="browser")
             sample = fixture(url)
             width, height, scale = sample["after"]["viewport"]
@@ -519,6 +522,11 @@ def measure(result, chrome, url, *, server=None):
             )
             scene_guard(chrome.pid, xid, film, url, None)
             evidence.update(viewport=[width, height, scale], content=film.content, window=film.window)
+        if recording:
+            from scripts.linux import portable_capture
+
+            seal = portable_capture.rehearse(result, state, server, JOURNEYS[scenario])
+            return
         if scenario in JOURNEYS:
             from scripts.linux.portable_journey import rehearse
 
@@ -564,6 +572,8 @@ def measure(result, chrome, url, *, server=None):
                             and len(evidence["motion"]) == 9
                             and all(r["status"] in {"arrived", "stationary"} for r in evidence["motion"]),
                             "incomplete_ledger")
+                if seal and recording != "capture_probe":
+                    portable_capture.export(result, ROOT, seal)
         finally:
             with stage(result, "released"):
                 # Only the token read from this new private session.
@@ -574,6 +584,12 @@ def measure(result, chrome, url, *, server=None):
 
 def run(scenario, commit):
     isolated()
+    recording = None
+    if scenario.startswith("capture_"):
+        from scripts.linux.portable_capture import MODES
+
+        require(scenario in MODES, "unknown_capture")
+        recording, scenario = scenario, "journey_" + MODES[scenario]
     require(scenario in SCENARIOS and re.fullmatch("[0-9a-f]{40}", commit), "invalid_arguments")
     os.environ.update(
         FOOTWORK_SESSION=str(ROOT.resolve()), FOOTWORK_BROWSER_HOLDER="1", TMPDIR=str(Path.home() / "runtime")
@@ -591,6 +607,8 @@ def run(scenario, commit):
         "calls": [],
         "evidence": {},
     }
+    if recording:
+        result["record_mode"] = recording
     try:
         with owned_process("openbox"):
             until(
@@ -623,7 +641,13 @@ def run(scenario, commit):
             tb = tb.tb_next
         result["evidence"]["sites"] = lines
     result["arm_passed"] = qualifies(scenario, result["checks"])
-    result["qualified"] = result["arm_passed"] and scenario not in {"panel_row", "caption_check"}
+    if recording == "capture_probe":
+        result["arm_passed"] = all(result["checks"].get(k) is True for k in
+                                   ("operator", "done", "released", "cleanup")) and all(result["checks"].values())
+    elif recording:
+        result["arm_passed"] &= all(result["checks"].get(k) is True for k in ("operator", "export"))
+    # A consumer has yet to verify a recorded operation.
+    result["qualified"] = result["arm_passed"] and not recording and scenario not in {"panel_row", "caption_check"}
     Path("receipt.json").write_text(json.dumps(result, indent=2) + "\n")
 
 

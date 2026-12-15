@@ -1,0 +1,240 @@
+"""Opt-in capture of one local Chromium journey in the detached Xvfb guest only."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import psutil
+from jevdual import browser_session_holder, linux_x11, take_export
+from jevdual.filmed import Filmed
+from jevdual.session import SessionState
+from jevdual.surface_inspect import load_session
+
+from evals.film_recorder import operator, scope
+from evals.film_recorder.scope import RecordingRefused, require
+from evals.film_take import Refused, journey, workflow
+from scripts.linux import portable_journey as local
+from scripts.linux.portable_browser import active_window, isolated, scene_guard, stage
+from scripts.linux.portable_desktop import Blocked
+
+BIN = Path("/opt/record")
+MODES = {"capture_probe": "harbor", "capture_harbor": "harbor", "capture_folio": "folio"}
+
+
+def _display():
+    isolated()
+    env = operator._environment(True)
+    display, auth = env["DISPLAY"], env["XAUTHORITY"]
+    require(sys.platform == "linux" and not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+            and not Path("/dev/dri").exists(), "display_scope")
+    found = []
+    for p in psutil.process_iter(["name", "uids", "cmdline", "create_time"]):
+        if p.info["name"] == "Xvfb" and p.info["uids"].real == os.getuid():
+            argv = p.info["cmdline"]
+            if (argv and argv[1:2] == [display] and "-auth" in argv
+                    and argv[argv.index("-auth") + 1] == auth and "-nolisten" in argv
+                    and argv[argv.index("-nolisten") + 1] == "tcp" and "-ac" not in argv):
+                found.append((p.pid, p.info["create_time"]))
+    require(len(found) == 1, "xvfb_required")
+    return display, auth, found[0]
+
+
+def _client_window(pid, xid, film):
+    require(active_window(pid) == xid, "not_active")
+    x, y, w, h = film.content
+    hit = linux_x11.window_at((x + w / 2, y + h / 2))
+    require(hit and hit.get("window_id") == xid and hit.get("pid") == pid
+            and hit.get("override_redirect") is False
+            and hit.get("app_class") in ("Google-chrome", "Chromium", "Google-chrome-for-testing"), "x11_owner")
+    return hit["app_class"]
+
+
+class _Window:
+    """Watch the XID, AT-SPI document, holder and exact fixture during recorder activity."""
+
+    def __init__(self, browser, app):
+        self.browser = browser
+        self.app = app
+        self.display = _display()
+        self.url = browser.owner["last_url"]
+        match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/([0-9a-f]{32})/", self.url)
+        require(app in ("harbor", "folio") and match and int(match[1]) <= 65535, "wrong_page")
+        self.port, self.token = int(match[1]), match[2]
+        self.assets = scope._revision()
+        self.pin, self.seen = None, 0
+
+    def check(self, *, opening=False):
+        try:
+            return self._snapshot(opening)
+        except RecordingRefused:
+            raise
+        except Exception:  # noqa: BLE001 - do not forward desktop, path or D-Bus details
+            raise RecordingRefused("x11_check_unavailable") from None
+
+    def _snapshot(self, opening):
+        require(_display() == self.display, "xvfb_changed")
+        browser = self.browser
+        state = load_session(browser.session)
+        require(state.dir == str(browser.session) and state.mode == "browser" and state.status == "open"
+                and state.posture == "exclusive_desktop" and state.filmed["profile"] == "natural"
+                and not (state.pending or {}).get("secret") and not state.secret_names
+                and not state.filmed.get("take_ended") and not state.browser_target.get("private_grant")
+                and all(getattr(state, k) == browser.owner[k] for k in (
+                    "pid", "window_id", "last_url", "browser_target", "browser_holder", "coordination_token")),
+                "recording_scope")
+        scope._reservation(state)
+        record, pin = state.browser_holder, state.browser_target
+        live = browser_session_holder.holder_live(Path(record["runtime"]))
+        require(live and all(live[k] == record[k] for k in ("pid", "boot", "start"))
+                and live["chrome_pid"] == state.pid == pin["pid"] and live["window_id"] == state.window_id
+                and live["chrome_incarnation"] == repr(pin["incarnation"]) and not live.get("private_pin"),
+                "holder_not_live")
+        # The attached holder already enforces the recipient during each command.
+        # An observer CDP request must never look like a second controller to that holder.
+        if browser.channel.acquire(blocking=False):
+            try:
+                local._guest_page(state, self.url)
+            finally:
+                browser.channel.release()
+        else:
+            clients = browser_session_holder.devtools_clients(pin["port"])
+            require(clients and all(c["pid"] == record["pid"] for c in clients), "other_client")
+        data = scope._get(self.port, f"/{self.token}/evidence")
+        setup, viewport, seen = scope._fixture(data, self.token, self.assets, opening)
+        require(data["setup"]["app"] == self.app and data["setup"]["journey"] is True and seen >= self.seen,
+                "wrong_fixture")
+        film = Filmed.from_record(state.filmed)
+        scene_guard(state.pid, state.window_id, film, self.url, None)
+        name = _client_window(state.pid, state.window_id, film)
+        window, content = tuple(film.window), tuple(film.content)
+        require(viewport == (*content[2:], 1) and scope._contains(window, content), "bad_geometry")
+        scene = operator._X11Scene(state.pid, state.window_id, window, content, 1, viewport, name)
+        require(self.pin is None or self.pin == (scene, setup), "target_changed")
+        self.pin, self.seen = (scene, setup), seen
+        return scene
+
+
+class _Browser(local.Guest):
+    def __init__(self, state, result):
+        require(not state["take"], "take_already_started")
+        super().__init__(state, result, before_take=True)
+        self.channel = threading.Lock()
+        self.recorder = None
+
+    def command(self, name, *args):
+        require(self.take_id or name in ("look", "preflight"), "outside_take")
+        if self.recorder:
+            self.recorder.check()
+        with self.channel:
+            return super().command(name, *args)
+
+    def boundary(self, verb):
+        from scripts.linux.portable_input import cli
+
+        self.recorder.check()
+        with self.channel:
+            require(verb in ("begin", "end") and (self.take_id is None) is (verb == "begin"), "bad_boundary")
+            require(cli(self.result, "take", verb) == 0, "boundary_failed")
+            take = load_session(self.session).take
+            require(take.get("clock") == "CLOCK_MONOTONIC" and take.get("id")
+                    and bool(take.get("end_ns")) is (verb == "end"), "boundary_unconfirmed")
+            if verb == "begin":
+                self.take_id = take["id"]
+            else:
+                require(take["id"] == self.take_id, "different_take")
+        self.recorder.check()
+
+
+def destination(result):
+    mode, revision = result["record_mode"], result["commit"]
+    require(mode in MODES and re.fullmatch("[0-9a-f]{40}", revision), "unknown_case")
+    return Path("/tmp") / f"fw-operator-{mode}-{revision}"
+
+
+def _record(browser, observer, first, report, guard, root, probe):
+    with operator._record_guarded(guard=guard, output=root / "capture", helper=BIN / "capture-helper",
+                                  mcp=BIN / "capture-mcp") as recording:
+        browser.recorder = recording
+        recording.check()
+        observer.settled("before")
+        if probe:
+            for _ in range(6):
+                time.sleep(0.25)
+                recording.check()
+            observer.settled("before")
+            require(not browser._state().take, "probe_has_take")
+        else:
+            browser.boundary("begin")
+
+            def check():
+                browser.check()
+                recording.check()
+
+            with stage(browser.result, "journey"):
+                journey._run(browser, observer, report, check, first)
+                local.complete(local.summarize(report))
+            with stage(browser.result, "result"):
+                final = observer.settled("same")
+                require(final["verified"] is True and all(final["checks"].values()), "save_unconfirmed")
+                require(sum(e["kind"] == "save-project" for e in final["events"]) == 1, "duplicate_save")
+            browser.boundary("end")
+    require(recording.seal is not None, "capture_not_sealed")
+    return recording.seal
+
+
+def rehearse(result, state, server, app):
+    mode, report = result["record_mode"], {}
+    probe = mode == "capture_probe"
+    require(app == MODES[mode], "layout_mismatch")
+    options = SimpleNamespace(journey=True, app=app, scenario="panel_filter", profile="natural")
+    browser = _Browser(state, result)
+    with stage(result, "initial"):
+        isolated()
+        journey._registered(options, server)
+        observer = journey.Evidence(server, options)
+        require(observer.url == state["last_url"], "url_mismatch")
+        observer.settled("before")
+        if not probe:
+            local.prepare_document(browser, observer)
+        first = workflow._prepare(browser, 1, "click", "Orders")
+        guard = _Window(browser, app)
+        root = destination(result)
+        root.mkdir(mode=0o700)
+    try:
+        with stage(result, "operator"):
+            seal = _record(browser, observer, first, report, guard, root, probe)
+            marker = json.loads(seal.marker)
+            _, hashes = seal.files(root / "capture")
+            result["evidence"]["recording"] = {
+                "sha256": hashes, "take_sha256": marker["files"]["take"]["sha256"],
+                "recorder": marker["recorder"], "clock": marker["clock"], "frames": marker["frames"],
+                "canvas": marker["canvas"], "fps": marker["fps"], "probe": probe,
+            }
+            return seal
+    except (RecordingRefused, Refused) as exc:
+        if getattr(exc, "recorder", None):
+            result["evidence"]["recorder_step"] = exc.recorder.get("command")
+            result["evidence"]["diagnostics"] = exc.recorder.get("issues", [])
+        code = str(exc)
+        raise Blocked(code if re.fullmatch("[a-z][a-z0-9_]{1,63}", code) else "capture_refused") from None
+    finally:
+        result["evidence"]["journey"] = local.summarize(report)
+
+
+def export(result, session, seal):
+    root = destination(result)
+    with stage(result, "export"):
+        paths, hashes = seal.files(root / "capture")
+        state = SessionState.load(session)
+        require(state.take.get("clock") == "CLOCK_MONOTONIC" and state.take.get("end_ns"), "take_not_closed")
+        args = SimpleNamespace(media=paths["video"], capture=paths["capture"], frames=paths["frames"],
+                               output=root / "export")
+        out = take_export.export_take(state, args, capture_hashes=hashes)
+        result["evidence"]["proof"] = {key: v for key, v in out["binding"].items() if key.endswith("_sha256")}

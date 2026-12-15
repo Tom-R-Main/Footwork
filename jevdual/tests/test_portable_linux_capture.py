@@ -1,0 +1,112 @@
+"""Offline scope, custody and interruption checks for native X11 operator captures."""
+
+import contextlib
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from evals.film_recorder import RecordingRefused, operator, scope
+from scripts.linux import portable_capture as capture
+
+SCENE = operator._X11Scene(41, 122, (10, 20, 1200, 800), (10, 95, 1200, 725), 1, (1200, 725, 1), "Chromium")
+RATIO = {"num": 1, "den": 1}
+
+
+@pytest.mark.parametrize("change", [
+    {"pid": 42}, {"window_id": 124}, {"override_redirect": True}, {"app_class": ""},
+    {"app_class": "TextEdit"}, {"app_class": "Chromium Beta"},
+])
+def test_same_app_wrong_owner_overlay_or_wrong_class(monkeypatch, change):
+    hit = {"window_id": 122, "pid": 41, "app_class": "Chromium", "override_redirect": False}
+    monkeypatch.setattr(capture, "active_window", lambda _: 122)
+    monkeypatch.setattr(capture.linux_x11, "window_at", lambda _: hit)
+    assert capture._client_window(41, 122, SCENE) == "Chromium"
+    hit.update(change)
+    with pytest.raises(RecordingRefused, match="x11_owner"):
+        capture._client_window(41, 122, SCENE)
+
+
+@pytest.mark.parametrize(("changed", "ratio"), [
+    ({"window_class": "com.google.Chrome"}, RATIO), ({"window_id": 0}, RATIO),
+    ({"backing_scale": 2}, RATIO), ({}, {"num": 125, "den": 3}),
+    ({}, {"num": True, "den": 1}), ({}, None),
+])
+def test_native_clock_and_exact_application(changed, ratio):
+    mac = scope.Scene(41, 122, SCENE.window, SCENE.content, 1, SCENE.viewport)
+    assert operator._native_target(mac, {}) == {"window_id": 122, "bundle_id": "com.google.Chrome"}
+    assert operator._native_target(SCENE, {"timebase": RATIO}) == {"window_id": 122, "bundle_id": "Chromium"}
+    with pytest.raises(RecordingRefused, match="x11_capture_identity"):
+        operator._native_target(replace(SCENE, **changed), {"timebase": ratio})
+
+
+@pytest.mark.parametrize("display", ["host:0", "localhost:12", "", ":1", "unix:/tmp/socket"])
+def test_only_a_new_local_xvfb_session(monkeypatch, display):
+    monkeypatch.setenv("DISPLAY", display)
+    monkeypatch.setenv("XAUTHORITY", "/tmp/private/MyAuthority")
+    monkeypatch.setenv("FOOTWORK_SESSION", "sensitive")
+    with pytest.raises(RecordingRefused, match="isolated_display_required"):
+        operator._environment(True)
+    assert not {"DISPLAY", "XAUTHORITY", "FOOTWORK_SESSION"} & operator._environment().keys()
+
+
+def test_display_binding_change_revokes_before_reading_anything(monkeypatch):
+    observer = object.__new__(capture._Window)
+    observer.display = (":33", "auth", (40, 11))
+    monkeypatch.setattr(capture, "_display", lambda: (":33", "auth", (40, 12)))
+    with pytest.raises(RecordingRefused, match="xvfb_changed"):
+        observer.check()
+
+
+@pytest.mark.parametrize("mode", ["capture_probe", "capture_harbor", "capture_folio"])
+def test_separate_fixed_private_output_names(mode):
+    digest = "c" * 40
+    item = {"record_mode": mode, "commit": digest}
+    assert capture.destination(item).name == f"fw-operator-{mode}-{digest}"
+    with pytest.raises(RecordingRefused):
+        capture.destination(item | {"record_mode": "../outside"})
+    with pytest.raises(RecordingRefused):
+        capture.destination(item | {"commit": "../escape"})
+
+
+def test_no_input_before_opening_or_on_old_timeline():
+    state = {"take": {}}
+    browser = capture._Browser(state, {})
+    with pytest.raises(RecordingRefused, match="outside_take"):
+        browser.command("do", "click", "1")
+    with pytest.raises(RecordingRefused, match="take_already_started"):
+        capture._Browser({"take": {"id": "old"}}, {})
+
+
+@pytest.mark.parametrize("probe", [False, True])
+def test_recorder_failure_cannot_reach_actions_or_publish(monkeypatch, tmp_path, probe):
+    calls = []
+
+    @contextlib.contextmanager
+    def refused(**_kw):
+        calls.append("record")
+        raise RecordingRefused("window_mismatch")
+        yield
+
+    monkeypatch.setattr(operator, "_record_guarded", refused)
+    browser = SimpleNamespace(boundary=calls.append)
+    with pytest.raises(RecordingRefused, match="window_mismatch"):
+        capture._record(browser, None, None, {}, None, tmp_path, probe)
+    assert calls == ["record"] and not list(tmp_path.iterdir())
+
+
+def test_setup_probe_has_no_take_or_command(monkeypatch, tmp_path):
+    calls = []
+
+    @contextlib.contextmanager
+    def recording(**kw):
+        calls.append("open")
+        yield SimpleNamespace(seal="sealed", check=lambda: calls.append("check"))
+        calls.append("closed")
+
+    monkeypatch.setattr(operator, "_record_guarded", recording)
+    monkeypatch.setattr(capture, "time", SimpleNamespace(sleep=lambda _: None))
+    browser = SimpleNamespace(_state=lambda: SimpleNamespace(take={}))
+    observer = SimpleNamespace(settled=calls.append)
+    assert capture._record(browser, observer, None, {}, None, tmp_path, True) == "sealed"
+    assert calls[0] == "open" and calls[-1] == "closed" and calls.count("before") == 2
