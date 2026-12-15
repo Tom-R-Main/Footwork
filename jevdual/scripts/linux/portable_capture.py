@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import re
@@ -12,20 +14,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import psutil
-from jevdual import browser_session_holder, linux_x11, take_export
+from jevdual import browser_session_holder, linux_x11, take_events, take_export
 from jevdual.filmed import Filmed
 from jevdual.session import SessionState
 from jevdual.surface_inspect import load_session
 
+from evals.film_battery.server import setup_bytes
 from evals.film_recorder import operator, scope
 from evals.film_recorder.scope import RecordingRefused, require
 from evals.film_take import Refused, journey, workflow
 from scripts.linux import portable_journey as local
 from scripts.linux.portable_browser import active_window, isolated, scene_guard, stage
 from scripts.linux.portable_desktop import Blocked
+from scripts.linux.portable_supervisor import MODES, WARM_MODES
 
 BIN = Path("/opt/record")
-MODES = {"capture_probe": "harbor", "capture_harbor": "harbor", "capture_folio": "folio"}
 
 
 def _display():
@@ -44,6 +47,41 @@ def _display():
                 found.append((p.pid, p.info["create_time"]))
     require(len(found) == 1, "xvfb_required")
     return display, auth, found[0]
+
+
+def warm_scratch(state, mode):
+    """Recheck the isolated attachment in the parent and on each child request."""
+    home = Path.home()
+    scratch = home / "runtime"
+    require(mode in WARM_MODES and state.filmed["profile"] == "natural"
+            and state.path == home / "session" and os.environ.get("FOOTWORK_SESSION") == str(state.path)
+            and state.browser_target["profile"] == str(home / "chrome") == os.environ.get("FOOTWORK_CHROME_PROFILE")
+            and os.environ.get("TMPDIR") == os.environ.get("XDG_RUNTIME_DIR") == str(scratch)
+            and os.environ.get("FOOTWORK_BROWSER_HOLDER") == "1"
+            and os.environ.get("FOOTWORK_CHROME_OZONE") == os.environ.get("XDG_SESSION_TYPE") == "x11"
+            and not os.environ.get("FOOTWORK_CUSTODY_GRANT"), "warm_scope")
+    return scratch, _display()
+
+
+@contextlib.contextmanager
+def commands(result):
+    """The CLI boundaries outlive a failed pipe. Only a clean exit can publish stamps."""
+    from evals.film_take.warm_commands import WarmCommands
+
+    mode = result["record_mode"]
+    require(mode in WARM_MODES, "unknown_capture")
+    browser = _Browser(None, result)
+    browser.env = {**os.environ, "FOOTWORK_X11_WARM_CAPTURE": mode}
+    options = SimpleNamespace(journey=True, profile="natural")
+    warm = WarmCommands(browser, options, result["evidence"])
+    with stage(result, "warm_commands"):
+        try:
+            with warm:
+                yield warm
+        finally:
+            if warm.pipe is not None:
+                warm.status["exit"] = warm.pipe.process.poll()
+        require(type(warm.status.get("exit")) is int and warm.status["exit"] == 0, "warm_shutdown_failed")
 
 
 def _client_window(pid, xid, film):
@@ -124,11 +162,22 @@ class _Window:
 
 
 class _Browser(local.Guest):
+    preflight_only = False
+
     def __init__(self, state, result):
-        require(not state["take"], "take_already_started")
+        require(state is None or not state["take"], "take_already_started")
         super().__init__(state, result, before_take=True)
         self.channel = threading.Lock()
         self.recorder = None
+
+    def bind(self, state, warm, root):
+        require(self.owner is None and not state["take"] and warm.browser is self, "warm_binding_invalid")
+        self.owner, self.warm = state, warm
+        self.directories = {p: p.lstat() for p in (self.root, self.session, self.root / "chrome", root)}
+        warm.bind(self._state())
+
+    def _intact(self):
+        return all(os.path.samestat(meta, p.lstat()) for p, meta in self.directories.items())
 
     def command(self, name, *args):
         require(self.take_id or name in ("look", "preflight"), "outside_take")
@@ -137,13 +186,17 @@ class _Browser(local.Guest):
         with self.channel:
             return super().command(name, *args)
 
-    def boundary(self, verb):
+    def boundary(self, verb, *, offline=False):
         from scripts.linux.portable_input import cli
 
-        self.recorder.check()
+        require(not offline or (self.warm is not None and verb == "end"), "bad_boundary")
+        if not offline:
+            self.recorder.check()
         with self.channel:
             require(verb in ("begin", "end") and (self.take_id is None) is (verb == "begin"), "bad_boundary")
-            require(cli(self.result, "take", verb) == 0, "boundary_failed")
+            if self.warm:
+                self._state()
+            require(cli(self.result, "take", verb, warm=self.warm) == 0, "boundary_failed")
             take = load_session(self.session).take
             require(take.get("clock") == "CLOCK_MONOTONIC" and take.get("id")
                     and bool(take.get("end_ns")) is (verb == "end"), "boundary_unconfirmed")
@@ -151,6 +204,33 @@ class _Browser(local.Guest):
                 self.take_id = take["id"]
             else:
                 require(take["id"] == self.take_id, "different_take")
+        if not offline:
+            self.recorder.check()
+
+    @contextlib.contextmanager
+    def ledger(self):
+        if self.warm is None:
+            self.boundary("begin")
+            yield
+            self.boundary("end")
+            return
+        path = self.session / take_events.NAME
+        require(not os.path.lexists(path), "take_already_started")
+        earliest = take_events.uptime_raw_ns()
+        try:
+            self.boundary("begin")
+            yield
+            self.recorder.check()
+        finally:
+            # An interrupted begin may already have committed. Never retry a boundary or
+            # depend on a functioning recorder, command pipe or holder to close this ledger.
+            if self.take_id is None and path.is_file():
+                take = load_session(self.session).take
+                require(take.get("id") and earliest <= take["start_ns"] <= take_events.uptime_raw_ns(),
+                        "boundary_unconfirmed")
+                self.take_id = take["id"]
+            if self.take_id:
+                self.boundary("end", offline=True)
         self.recorder.check()
 
 
@@ -173,42 +253,48 @@ def _record(browser, observer, first, report, guard, root, probe):
             observer.settled("before")
             require(not browser._state().take, "probe_has_take")
         else:
-            browser.boundary("begin")
-
             def check():
                 browser.check()
                 recording.check()
 
-            with stage(browser.result, "journey"):
-                journey._run(browser, observer, report, check, first)
-                local.complete(local.summarize(report))
-            with stage(browser.result, "result"):
-                final = observer.settled("same")
-                require(final["verified"] is True and all(final["checks"].values()), "save_unconfirmed")
-                require(sum(e["kind"] == "save-project" for e in final["events"]) == 1, "duplicate_save")
-            browser.boundary("end")
+            with browser.ledger():
+                with stage(browser.result, "journey"):
+                    journey._run(browser, observer, report, check, first)
+                    local.complete(local.summarize(report))
+                with stage(browser.result, "result"):
+                    final = observer.settled("same")
+                    require(final["verified"] is True and all(final["checks"].values()), "save_unconfirmed")
+                    require(sum(e["kind"] == "save-project" for e in final["events"]) == 1, "duplicate_save")
     require(recording.seal is not None, "capture_not_sealed")
     return recording.seal
 
 
-def rehearse(result, state, server, app):
+def rehearse(result, state, server, app, *, warm=None):
     mode, report = result["record_mode"], {}
     probe = mode == "capture_probe"
     require(app == MODES[mode], "layout_mismatch")
     options = SimpleNamespace(journey=True, app=app, scenario="panel_filter", profile="natural")
-    browser = _Browser(state, result)
+    require((mode in WARM_MODES) == (warm is not None), "warm_mode_mismatch")
+    browser = warm.browser if warm else _Browser(state, result)
     with stage(result, "initial"):
         isolated()
+        root = destination(result)
+        if warm:
+            root.mkdir(mode=0o700)
+            browser.bind(state, warm, root)
         journey._registered(options, server)
         observer = journey.Evidence(server, options)
         require(observer.url == state["last_url"], "url_mismatch")
-        observer.settled("before")
+        before = observer.settled("before")
+        if warm:
+            with (browser.root / "setup.json").open("xb") as stream:
+                stream.write(setup_bytes(before["setup"]))
         if not probe:
             local.prepare_document(browser, observer)
         first = workflow._prepare(browser, 1, "click", "Orders")
         guard = _Window(browser, app)
-        root = destination(result)
-        root.mkdir(mode=0o700)
+        if not warm:
+            root.mkdir(mode=0o700)
     try:
         with stage(result, "operator"):
             seal = _record(browser, observer, first, report, guard, root, probe)
@@ -238,5 +324,18 @@ def export(result, session, seal):
         require(state.take.get("clock") == "CLOCK_MONOTONIC" and state.take.get("end_ns"), "take_not_closed")
         args = SimpleNamespace(media=paths["video"], capture=paths["capture"], frames=paths["frames"],
                                output=root / "export")
+        if result["record_mode"] in WARM_MODES:
+            from evals.film_take.warm_commands import STAMPS, verify_stamps
+
+            # Verify against the original session and every preflight before the guest home
+            # disappears. Retain only the verified timing file beside the private export.
+            home = session.resolve().parent
+            checksum = verify_stamps(home, report=result["evidence"])
+            raw = take_export._read(home / STAMPS, take_export.MAX_SIDECAR, private=True)
+            require(hashlib.sha256(raw).hexdigest() == checksum, "warm_stamps_invalid")
+            with (root / STAMPS).open("xb") as stream:
+                stream.write(raw)
+            require(take_export._read(root / STAMPS, take_export.MAX_SIDECAR, private=True) == raw,
+                    "warm_stamps_invalid")
         out = take_export.export_take(state, args, capture_hashes=hashes)
         result["evidence"]["proof"] = {key: v for key, v in out["binding"].items() if key.endswith("_sha256")}

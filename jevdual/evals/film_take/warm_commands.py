@@ -35,7 +35,7 @@ class WarmCommands:
 
     def bind(self, state):
         require(self.pipe is None and not state.take, "warm_already_started")
-        self.pin = binding(state)
+        self.pin = binding(state, x11_mode=self.browser.env.get("FOOTWORK_X11_WARM_CAPTURE"))
         self.pipe = CommandPipe(self.browser.env)
         self.status["started"] = True
 
