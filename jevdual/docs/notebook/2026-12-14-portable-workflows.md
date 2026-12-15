@@ -559,3 +559,16 @@ Observed: The prior aggregate accepted the simulated unmeasured save when a typi
 Inferred: The path can complete on both layouts on a common revision and diagnose later missing evidence. The original two-layout and six-run acceptance decisions are unchanged. The missing movement on the older run remains unexplained.
 Next: Preserve the independent scope of the desktop and operator evidence.
 Refs: 99db226f, 8e3452cb, results/film-journey-linux-v1-20261215/report.md, docs/experiments/film-journey-linux-v1.md
+
+## FWPWU41 · update · 2026-12-15 01:06
+Observed: The scheduled Folio operator attempt used the same frozen producer, a fresh authorized notice and an idle, unreserved host. Preflight passed. Before the first click, the pointer was no longer at the verified starting mark. The continuity latch stopped the action with no dispatch or fixture event. The recorder confirmed client_eof and no accepted operation marker was written. The browser, scratch profile and reservation were independently absent after release.
+Inferred: This is a legitimate interrupted attempt. Searching for the cause on the desktop would be inappropriate. A quiet check before the notice cannot guarantee continuing custody. There is a window between preflight and the first dispatch during which a marked take can be stopped earlier.
+Next: FWPW43. Retain this failure and do not use a new live window while the desktop is occupied.
+Refs: FWPW41, FWPW31, evals/film_take/journey.py, evals/film_recorder/mark.py
+
+## FWPW43 · prediction · 2026-12-15 01:06
+Hypothesis: Checking the original measured starting mark again after preflight and immediately before the ledger opens can detect displaced input without issuing another move or starting an avoidable recording.
+Test: First reproduce displacement after preflight and during recorder initialization in simulated Mac sessions. Require exact current coordinates, the original mark on disk, unchanged session status and no held buttons. Test stale, unavailable and unchanged positions on both harness routes. Keep the ordinary action-time checks. Use the authorized second layout only after an extended quiet interval with no claim, a fresh cancellable notice and intact production checks.
+Predicts: Earlier displacement prevents capture. Displacement during preparation prevents the first ledger action and cannot publish a clean marker. Normal preparation still performs exactly one move. A real recovery if possible is accounted for separately.
+Against: A second move, ignoring interference or a refusal, a fabricated success, an action after an unreadable check, or recording anything outside the isolated window.
+Refs: FWPWU41, evals/film_take/workflow.py, tests/test_session_scenarios.py, docs/experiments/film-journey-local-v1.md
