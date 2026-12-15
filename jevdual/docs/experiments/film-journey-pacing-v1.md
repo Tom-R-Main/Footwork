@@ -52,3 +52,29 @@ steps, zero lost frames, G1 through G5 and G7 through G9 passing. G6 does
 not apply on one display. Keep the partial capture status and local-only proof
 verdict. Any failed arm fails adoption. Preserve each failure and investigate
 separately. Viewer preference, arbitrary apps and other hosts remain unqualified.
+
+## Amendment before the first measured arm, 15 December 2026
+
+The baseline is `b1618d5bc2dd6dfd2b006a5e21e2533ac018d037` in
+`capture_paced_harbor` / `capture_paced_folio`. The candidate code is
+`b67dd8dda80e3e714b62f3abdd4955f36436be0e` in
+`capture_flow_harbor` / `capture_flow_folio`. Run it at the commit that
+adds this amendment, with identical source and a fresh output name. Neither
+of the two Harbor setup diagnostics at `e6225957` and `b67dd8dd` enters the
+comparison. The candidate combines the existing command guard schedule
+with the rated profile, a persistent isolated X11 reader and pipelined AT-SPI.
+There should be 45 full foreground checks between actions compared with 63.
+Keep all 37 commands, every readback and the 300 ms independent observer.
+
+The guest uses Ubuntu 24.04.5 ARM64, Python 3.12.3, Jeepney 0.9.0, AT-SPI
+2.52.0, Xvfb 21.1.12, the pinned local CUA wheel, and Chrome for Testing
+160.0.8195.19. Pin the recorder and browser for the entire series.
+
+| Component | SHA-256 |
+| --- | --- |
+| Ubuntu image | `562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b` |
+| Chrome | `efca349dce367922c6f7c5542ceac52f0af9325f1531988e4c26706a954d37b6` |
+| CUA wheel | `5f4b6b5f86fa1c06c842e7e0b8ff27a305dd4f33524edfbc03ae682fe565a27c` |
+| capture-helper | `75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83` |
+| capture-mcp | `119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f` |
+
