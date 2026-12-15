@@ -25,7 +25,7 @@ ENUMS = {
     "case": CASES,
     "outcome": ("confirmed", "mismatch", "refused", "proof_expired", "proof_scope_unsupported", "proof_record_invalid",
                 "proof_document_changed", "proof_delivery_unverified", "proof_target_changed", "proof_target_unavailable",
-                "target_missing", "scope_changed", "browser_target_changed", "proof_unavailable"),
+                "target_missing", "scope_changed", "browser_target_changed", "proof_unavailable", "secret_withheld"),
     "session_effect": (*EFFECT_WORDS, "none"),
     "replay": ("proof_expired",),
 }
