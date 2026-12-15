@@ -946,3 +946,10 @@ Observed: The early legacy return in the outer wheel driver refuses before compu
 Inferred: Preserve the existing legacy refusal with no approach. Only an admitted viewport request retains the one-point marker.
 Next: Check all three paths against the corrected contract before the live registration.
 Refs: FWPW67, python/jevdual/filmed_scroll.py
+
+## FWPW68 · prediction · 2026-12-15 02:56
+Hypothesis: Verified command stamps plus exported action intervals permit exact, private accounting of all eight gaps without conflating them with pointer movement or requested holds.
+Test: Verify a controlled example including blocked focus probes. Inject timing overlap, reordered, missing and contradictory action rows. Add an opt-in summary to the Linux proof reader. Compare fresh projections of all four eligible exports with their earlier published reports before applying the registered gap analysis.
+Predicts: All totals agree to the nanosecond and no identifier or time origin appears. Missing evidence or a malformed sequence is refused. The default output remains byte-equivalent.
+Against: A negative, overlapping or unassigned duration, any unknown action, stale evidence accepted, changed existing verdict or leaked source information.
+Refs: docs/experiments/film-gap-accounting-v1.md, evals/film_take/warm_commands.py, scripts/linux/portable_proof.py
