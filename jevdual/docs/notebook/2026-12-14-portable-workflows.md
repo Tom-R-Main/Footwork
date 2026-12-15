@@ -572,3 +572,16 @@ Test: First reproduce displacement after preflight and during recorder initializ
 Predicts: Earlier displacement prevents capture. Displacement during preparation prevents the first ledger action and cannot publish a clean marker. Normal preparation still performs exactly one move. A real recovery if possible is accounted for separately.
 Against: A second move, ignoring interference or a refusal, a fabricated success, an action after an unreadable check, or recording anything outside the isolated window.
 Refs: FWPWU41, evals/film_take/workflow.py, tests/test_session_scenarios.py, docs/experiments/film-journey-local-v1.md
+
+## FWPWU42 · update · 2026-12-15 01:12
+Observed: All five simulated mark faults used to reach a false completion with a fake effector. They now stop before action or ledger entry with one setup move. Both harnesses check the fresh saved mark and current pointer before opening the recorder and again after its first complete custody check. All 362 selected harness and scenario checks passed, including the unchanged-position, withdrawn and unreadable cases.
+Inferred: A displaced or unreadable mark is a reason to stop, never permission to move the pointer a second time. The ordinary guards remain necessary for the entire take.
+Next: Use a frozen 30b5df03 source and a fresh scratch profile for a single recovery on Folio when host availability permits.
+Refs: FWPW43, 30b5df03, tests/test_film_journey.py, tests/test_session_scenarios.py
+
+## FWPW44 · prediction · 2026-12-15 01:12
+Hypothesis: A bounded, read-only diagram of actual action and wait intervals can distinguish the time consumed by physical movement and intentional reading holds from time between commands, without attributing all quiet video to a specific cause.
+Test: Reconcile the exact closed source ledger and the recorded media timebase on the authorized local operator journeys. Derive nonoverlapping durations from action boundaries and retain explicit reading holds and independent playback uncertainty. Test inverted or overlapping times, absent ends and inconsistent joins. Compare any proposed trimmed intervals to the existing DemoGeek timing constraints before offering them.
+Predicts: The action intervals and intervening quiet periods sum to the ledger duration. A preview of available time never expands into a movement, a requested hold, an unresolved action or media outside the registered take. No turn or unregistered interval becomes automatic permission to edit.
+Against: Inferring app readiness from a gap alone, moving a cut into a required hold, rewriting a source, negative durations or presenting a viewer score from engineering evidence.
+Refs: FWPW41, evals/film_take/journey.py, docs/experiments/film-journey-local-v1.md, DemoGeek app/src/director/timing.rs
