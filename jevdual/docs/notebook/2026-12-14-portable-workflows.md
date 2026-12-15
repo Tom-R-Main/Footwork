@@ -212,3 +212,17 @@ Test: Inspect only the approved window recording and system cursor templates. Ch
 Predicts: A detector with evidence at the actual fit and shape can recover a visible cursor, or report a specific unassessed condition. Blank, ambiguous, mismatched or shifted frames cannot become proof by matching a hint alone. Mutating either stored timeline member fails verification.
 Against: An undocumented scale assumption, a false acceptance of a negative control, an error larger than the claimed bound, any new threshold selected from the live take or the lost integrity of a stored member.
 Refs: docs/experiments/film-filter-local-v1.md, tests/contract/test_recorded_take.py, DemoGeek verify-media and project tests
+
+## FWPW19 · prediction · 2026-12-14 23:41
+Hypothesis: The legacy center of a padded button can cover its caption for the whole result. Reading visible text bounds in the held tab's isolated world can identify a clear interior point on a simple button without reducing the existing targeting guarantees.
+Test: Reproduce a hand over a centered label through the simulated session. Check label bounds and selected points with an isolated headless Chromium fixture including a moved target, nested glyphs, a covered alternative, a small button and a private session. Compare preflight and dispatch, and inspect the independently decoded natural filter takes. Keep the center reference for controls without a qualified alternative.
+Predicts: Legacy is unchanged. An admitted natural button with generous padding has an under-pointer exact hit and a clear caption. No element ID, label, text, grant or arbitrary target comes back from the additional geometry read. A post-movement mismatch blocks input.
+Against: A click is sent to a neighbor, a label is still covered on the padded fixture, a stale alternate point is used, a secret enters telemetry or preflight predicts a different destination.
+Refs: python/jevdual/browser_driver.py, python/jevdual/preflight.py, evals/film_battery/style.css
+
+## FWPW20 · prediction · 2026-12-14 23:41
+Hypothesis: A short, fixed sequence of independent rehearsals can use one operator notice without sharing a session, overriding consent or inadvertently driving a surviving window.
+Test: Simulate cancellation, interruption, a failed starting mark, orphaned cleanup, a failed export and four clean first attempts. Only enter the next child after the preceding child exited and verified cleanup. Use the fixed natural order from the registered study with a fresh interpreter, output, Chrome and reservation for each.
+Predicts: Exactly one notice before any input and one handback afterwards. No subsequent window after any refusal or unknown cleanup. The individual case reports remain separate.
+Against: A switch allows a public caller to suppress the notice, an unclean child is followed by another take, or unrequested input/recording occurs.
+Refs: evals/film_take/__main__.py, docs/experiments/film-filter-local-v1.md
