@@ -73,6 +73,31 @@ document text. An earlier native crash has a bounded failure receipt.
 The package [notebook](notebook/2026-12-14-portable-linux.md) records
 why the Writer fixture and application route changed between revisions.
 
+## Checking the X11 pointer recipient
+
+The document pair above predates the fix to the separate pointer lookup
+in `53f8d66d`. For a glide, `app_at` walks viewable windows from the top of
+the stack. If Openbox wraps the client in a frame without a class, lookup
+continues in the frame's coordinate system. It normalizes the client's
+`WM_CLASS`, falling back to the instance name when the class is absent
+or empty. This identifies a candidate app. The [worker check](experiments/portable-linux-worker-v1.md)
+separately measures custody, movement and the final pointer location.
+
+Both scene and recipient checks use the same `XGetClassHint` reader. Keep
+the original addresses as `c_void_p` fields and copy the text with
+`ctypes.string_at`. Reading a `c_char_p` field produces Python bytes whose
+address is invalid for `XFree`. Release each distinct non-null allocation
+once, including storage for an empty string. The caller also releases
+the child arrays from `XQueryTree` on early return.
+
+From `jevdual/`, compare the original and released addresses without an
+X server or input events using the simulated Xlib scenarios.
+
+```bash
+uv run pytest -q tests/test_session_scenarios.py \
+  -k 'linux_app_at_releases_class_and_tree_allocations or linux_x11_scene_frees_the_original_class_hint_buffers'
+```
+
 ## Optional compositor readiness
 
 The native Hyprland arm requires a real compositor. The separate
