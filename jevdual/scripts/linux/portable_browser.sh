@@ -4,7 +4,11 @@ set -eu
 test -f /.dockerenv && test "$(id -u)" != 0 || exit 2
 test -z "${DISPLAY-}${WAYLAND_DISPLAY-}${DBUS_SESSION_BUS_ADDRESS-}" || exit 2
 test "$(wc -l </proc/net/route)" = 1 || exit 2
-case "$1" in cdp-filmed|cdp-control|motion|cua-filmed) ;; *) exit 2 ;; esac
+case "$1" in
+  cdp-filmed|cdp-control|motion|cua-filmed) runner=portable_browser.py ;;
+  panel_filter|multi_field|panel_row) runner=portable_input.py ;;
+  *) exit 2 ;;
+esac
 test -x "$3" || exit 2
 umask 077
 ulimit -c 0
@@ -18,7 +22,7 @@ env -i HOME="$home" XDG_RUNTIME_DIR="$home/runtime" XDG_SESSION_TYPE=x11 \
   PYTHONFAULTHANDLER=1 PYTHONDONTWRITEBYTECODE=1 \
   PYTHONPATH=/opt/footwork/python:/opt/footwork JEVDUAL_PURE_PY=1 \
   timeout 150s xvfb-run --auto-servernum --server-args="-screen 0 1440x960x24 -nolisten tcp -noreset" \
-  dbus-run-session -- python /opt/footwork/scripts/linux/portable_browser.py "$1" "$2" \
+  dbus-run-session -- python "/opt/footwork/scripts/linux/$runner" "$1" "$2" \
   >"$home/startup.log" 2>&1 || {
     code=$?
     # Export no Chromium, AT-SPI, D-Bus, URL, user or Python diagnostic payload.

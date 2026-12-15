@@ -1,0 +1,495 @@
+"""Isolated Linux CLI and persistent holder checks. See portable-linux-input-v1.md."""
+
+import json
+import math
+import os
+import platform
+import re
+import subprocess
+import sys
+import time
+from importlib.metadata import version
+from pathlib import Path
+
+from jevdual import browser_driver, browser_session_holder, coordination, linux_filmed
+from jevdual.filmed import Filmed
+from jevdual.performance_receipt import exact_bursts
+from jevdual.take_events import NAME
+
+from evals.film_battery.server import serving
+from scripts.linux.portable_browser import (
+    active_window,
+    chrome_process,
+    failure_code,
+    fixture,
+    independent_pointer,
+    isolated,
+    near,
+    scene_guard,
+    stage,
+    start_accessibility,
+)
+from scripts.linux.portable_desktop import Blocked, command, digest, owned_process, require, until
+
+SCENARIOS = ("panel_filter", "multi_field", "panel_row")
+FIELD = "Atlas"
+ROOT = Path("session")
+COMMON = ("accessibility", "start", "holder", "geometry", "initial", "result", "done", "released", "cleanup")
+SPECIAL = {"panel_filter": ("wheel", "settled", "selection"), "multi_field": ("focus", "typing")}
+
+
+SPECIAL["panel_row"] = SPECIAL["panel_filter"]
+
+
+def qualifies(scenario, checks):
+    return all(checks.get(k) is True for k in COMMON + SPECIAL[scenario]) and all(
+        v is True for v in checks.values()
+    )
+
+
+def journal(filename):
+    path = ROOT / filename
+    if not path.is_file():
+        return []
+    require(path.stat().st_size < 4_000_000, "journal_too_large")
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def cli(result, *words):
+    """Never replay uncertain actions. Only keep bounded status codes, not the CLI envelope."""
+    if words[0] in {"do", "done"}:
+        words = (*words, "--no-judge")
+    rec = {"step": words[1] if words[0] == "do" else words[0]}
+    result["calls"].append(rec)
+    proc = subprocess.run(
+        [sys.executable, "-m", "jevdual.cli", "--json", *words],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    rec["exit"] = proc.returncode
+    try:
+        envelope = json.loads(proc.stdout)
+    except ValueError as exc:
+        diagnostics = proc.stderr[-4096:]
+        for name in ("ModuleNotFoundError", "ImportError", "RuntimeError", "TypeError", "ValueError"):
+            if name in diagnostics:
+                rec["exception"] = name
+        raise Blocked("invalid_cli_reply") from exc
+    require(envelope.get("exit_code") == proc.returncode, "status_mismatch")
+    if proc.returncode:
+        code = (envelope.get("error") or {}).get("code", "")
+        if isinstance(code, str) and re.fullmatch("[a-z][a-z0-9_]{1,80}", code):
+            rec["code"] = code
+        # Static categories only. Messages may contain session values, URLs and environment paths.
+        raw = json.dumps(envelope)
+        rec["markers"] = [
+            name
+            for name in (
+                "ModuleNotFoundError",
+                "ImportError",
+                "TypeError",
+                "ValueError",
+                "RuntimeError",
+                "FileNotFoundError",
+                "browser holder did not become ready",
+                "identity changed",
+                "accessibility_unavailable",
+                "no on-screen window",
+                "browser_window_native_wayland",
+                "browser_second_client",
+                "browser_client_check_unavailable",
+                "holder_request_invalid",
+                "ownership_revoked",
+                "linux_scene_unavailable",
+                "linux_web_area_unavailable",
+                "wheel_recipient_unsafe",
+                "wheel_motion_unobserved",
+                "typing_unverified",
+                "scroll_unverified",
+                "target_unfocused",
+                "coordination_refused",
+                "target_not_found",
+                "target_ambiguous",
+                "target_changed",
+                "permission denied",
+                "missing dependency",
+                "no module named",
+                "requires the matching",
+            )
+            if name.casefold() in raw.casefold()
+        ]
+    return proc.returncode
+
+
+def do(result, *words):
+    prior = len(journal("session.jsonl"))
+    status = cli(result, "do", *words)
+    rows = journal("session.jsonl")[prior:]
+    actions = [r for r in rows if r["kind"] == "do"]
+    receipts = [r for r in rows if r["kind"] == "receipt"]
+    rec = result["calls"][-1]
+    rec.update(action_count=len(actions), receipt_count=len(receipts))
+    if actions:
+        rec.update(dispatched=actions[-1].get("dispatched"), driver_effect=actions[-1]["driver_effect"])
+        if wheel := actions[-1].get("wheel_timeline"):
+            rec["wheel_outcome"] = wheel.get("outcome")
+            rec["wheel_events"] = len(wheel.get("events") or [])
+        if typing := actions[-1].get("typing"):
+            rec["typing_outcome"] = typing.get("outcome")
+            rec["typing_verified"] = typing.get("verified")
+    if receipts:
+        rec["receipt"] = receipts[-1]["effect"]
+    require(status == 0, "cli_action_failed")
+    require(
+        len(actions) == len(receipts) == 1
+        and actions[0]["op"] == words[0]
+        and actions[0].get("dispatched") is True
+        and not actions[0].get("error")
+        and receipts[0].get("dispatched") is True,
+        "action_unverified",
+    )
+    if words[0] in ("type", "scroll"):
+        require(rec["receipt"] == "confirmed" and rec["driver_effect"] == "confirmed", "incomplete_receipt")
+    return actions[0]
+
+
+def wheel_evidence(wheel):
+    require(
+        wheel["schema"] == "footwork.wheel/1"
+        and wheel["clock"] == "CLOCK_MONOTONIC"
+        and wheel["timestamp_unit"] == "ns"
+        and wheel["capture_verified"] is False
+        and wheel["profile"] == "precise"
+        and wheel["direction"] == "down"
+        and wheel["outcome"] == "complete"
+        and wheel["requested_px"] == wheel["moved_px"] == 400
+        and wheel["viewport"] is False,
+        "incomplete_wheel",
+    )
+    events = wheel["events"]
+    require(isinstance(events, list) and 1 <= len(events) <= 16, "missing_wheel_events")
+    last = previous = 0
+    deltas = []
+    for event in events:
+        delta = event["delta_px"]
+        require(
+            type(delta) is int
+            and delta > 0
+            and event["before_px"] == previous
+            and event["after_px"] == previous + delta,
+            "offset_mismatch",
+        )
+        require(0 <= last < event["t_ns"] <= event["ack_ns"] <= event["measured_ns"], "wheel_clock")
+        last = event["measured_ns"]
+        previous += delta
+        deltas.append(delta)
+    require(previous == 400, "wheel_incomplete")
+    return {
+        "deltas_px": deltas,
+        "final_px": previous,
+        "span_ns": last - events[0]["t_ns"],
+        "capture_verified": False,
+    }
+
+
+def exact_text(report):
+    previous = ""
+    final = report["after"]["data"]
+    require(not report["verified"] and not final["city"] and final["rows"] == [], "unrelated_effect")
+    for item in report["events"]:
+        require(item["kind"] == "input" and item["value"]["field"] == "Name", "unexpected_action")
+        text = item["value"]["text"]
+        require(
+            len(text) > len(previous) and text.startswith(previous) and FIELD.startswith(text), "bad_prefix"
+        )
+        previous = text
+    require(previous == final["name"] == FIELD, "wrong_field_value")
+    return {
+        "sha256": digest(previous),
+        "characters": len(previous),
+        "input_events": len(report["events"]),
+        "sibling_unchanged": True,
+        "saved_rows": 0,
+        "form_verified": False,
+    }
+
+
+def anchor_center(film, screen, label="Filters"):
+    anchor = screen["targets"][label]
+    require(anchor["visible"], "hidden_anchor")
+    return film.viewport(anchor["x"] + anchor["width"] / 2, anchor["y"] + anchor["height"] / 2)
+
+
+def panel(result, url, film, initial):
+    evidence = result["evidence"]
+    anchor = "All orders" if result["scenario"] == "panel_row" else "Filters"
+    center = anchor_center(film, initial, anchor)
+    header = anchor_center(film, initial)
+    with stage(result, "wheel"):
+        action = do(result, "scroll", anchor, "down", "400")
+        wheel = action["wheel_timeline"]
+        evidence["wheel"] = wheel_evidence(wheel)
+    with stage(result, "settled"):
+        first = fixture(url, action=True)
+        time.sleep(0.4)
+        second = fixture(url, action=True)
+        after = second["after"]
+        require(
+            second["last_received_ns"] > first["last_received_ns"] and after == first["after"],
+            "unstable_panel",
+        )
+        require(
+            all(e["kind"] == "panel" for e in second["events"])
+            and second["events"][-1]["value"] == 400
+            and after["data"]["panel"] == 400
+            and after["data"]["headerY"] == initial["data"]["headerY"]
+            and after["page"] == initial["page"]
+            and after["targets"]["Closed"]["visible"] is True,
+            "wrong_recipient",
+        )
+        here = independent_pointer()
+        require(
+            near(here, center)
+            and near(here, film.viewport(*wheel["point_css"]))
+            and anchor_center(film, after) == header,
+            "anchor_drift",
+        )
+        x, y, w, h = wheel["scroller_css"]
+        require(
+            x <= wheel["point_css"][0] < x + w and y <= wheel["point_css"][1] < y + h,
+            "pointer_outside_scroller",
+        )
+        actual = [p for p in second["page_pointer"]["samples"] if p[1] == "wheel"]
+        require(
+            actual
+            and second["page_pointer"]["dropped"] == 0
+            and all(
+                near(film.viewport(*p[2:4]), here) and p[4] == 0 and math.isfinite(p[5]) and p[5] > 0
+                for p in actual
+            ),
+            "wheel_pointer_unverified",
+        )
+        evidence.update(
+            page_wheels=len(actual),
+            page_offset_unchanged=True,
+            anchor_held=True,
+            closed_wholly_visible=True,
+            settled=True,
+        )
+    with stage(result, "selection"):
+        do(result, "click", "Closed")
+    with stage(result, "result"):
+        final = fixture(url, action=True)
+        selected = sum(e["kind"] == "filter" for e in final["events"])
+        evidence.update(
+            filters=selected, verified=final["verified"], rows=len(final["after"]["data"]["rows"])
+        )
+        require(final["verified"] and selected == 1 and evidence["rows"] == 8, "unverified_filter")
+
+
+def field(result, url):
+    evidence = result["evidence"]
+    with stage(result, "focus"):
+        do(result, "click", "Name")
+        require(not fixture(url)["events"], "focus_changed_content")
+    with stage(result, "typing"):
+        action = do(result, "type", "Name", FIELD)
+        require(exact_bursts(action), "typing_evidence_incomplete")
+        typing = action["typing"]
+        evidence["typing"] = {k: typing[k] for k in ("acknowledged", "verified", "planned", "exact")}
+    with stage(result, "result"):
+        evidence["text"] = exact_text(fixture(url, action=True))
+
+
+def active_holder(record):
+    identity = browser_session_holder.holder_live(Path(record["runtime"]))
+    return identity and all(record[k] == identity[k] for k in ("pid", "boot", "start"))
+
+
+def summarize_session(result, url):
+    evidence = result["evidence"]
+    report = fixture(url)
+    evidence.update(
+        final_events=len(report["events"]),
+        verified=report["verified"],
+        final_page_unchanged=report["before"]["page"] == report["after"]["page"],
+        unchanged=report["before"] == report["after"] and not report["events"],
+    )
+    trace = journal("pointer-gestures.jsonl")
+    evidence["approaches"] = len(trace)
+    evidence["posted_moves"] = sum(len(r.get("posted_samples") or []) for r in trace)
+    evidence["all_approaches_complete"] = bool(trace) and all(
+        r["completeness"] == "complete" and r["outcome"] == "arrived" and r["kind"] == "approach"
+        for r in trace
+    )
+    events = [r["what"] for r in journal(NAME)]
+    evidence["ledger"] = {
+        k: events.count(k)
+        for k in (
+            "take_start",
+            "action_start",
+            "pointer_arrived",
+            "gesture_unassessed",
+            "scrolling",
+            "scrolled",
+            "typing",
+            "typed",
+            "action_end",
+            "take_end",
+        )
+    }
+
+
+def measure(result, chrome, url):
+    scenario = result["scenario"]
+    evidence = result["evidence"]
+    with stage(result, "start"):
+        require(
+            cli(
+                result,
+                "start",
+                "Check the disposable local fixture",
+                "--browser",
+                "--mode",
+                "exclusive_desktop",
+                "--pointer-motion",
+                "filmed",
+                "--performance-profile",
+                "precise",
+                "--timeline",
+            )
+            == 0,
+            "start_failed",
+        )
+        state = json.loads((ROOT / "session.json").read_text())
+    record = state["browser_holder"]
+    token = state["coordination_token"]
+    coordinator = coordination.Coordinator()
+    try:
+        with stage(result, "holder"):
+            xid = active_window(chrome.pid)
+            require(
+                state["pid"] == chrome.pid
+                and state["window_id"] == xid
+                and chrome.alive()
+                and state["browser_target"]["pid"] == chrome.pid
+                and state["last_url"] == url,
+                "session_identity",
+            )
+            claim = coordinator.reservation_record(token)
+            require(
+                claim and claim["state"] == "active" and "desktop" in claim["resources"],
+                "missing_reservation",
+            )
+            require(active_holder(record), "holder_unavailable")
+        with stage(result, "geometry"):
+            film = Filmed.from_record(state["filmed"])
+            require(film.profile == "precise" and state["take"]["clock"] == "CLOCK_MONOTONIC", "profile")
+            live = linux_filmed.resolve_linux_filmed_geometry(chrome.pid, xid, mode="browser")
+            sample = fixture(url)
+            width, height, scale = sample["after"]["viewport"]
+            require(
+                live.basis == "x11_isolated"
+                and live.web_basis == "atspi_document_web"
+                and scale == 1
+                and live.content == film.content
+                and live.window == film.window
+                and live.content[2:] == (width, height),
+                "scene_mismatch",
+            )
+            scene_guard(chrome.pid, xid, film, url, None)
+            evidence.update(viewport=[width, height, scale], content=film.content, window=film.window)
+        with stage(result, "initial"):
+            initial = sample["after"]
+            require(initial == sample["before"] and not sample["events"], "initial_shift")
+            if scenario == "multi_field":
+                require(
+                    initial["data"] == {"name": "", "city": "", "rows": []}
+                    and initial["targets"]["Name"]["visible"],
+                    "nonblank_field",
+                )
+            else:
+                require(
+                    "Closed" not in initial["targets"]
+                    and initial["data"]["panel"] == 0
+                    and initial["data"]["filter"] == "All"
+                    and initial["targets"]["Filters"]["visible"],
+                    "panel_changed",
+                )
+        if scenario == "multi_field":
+            field(result, url)
+        else:
+            panel(result, url, film, initial)
+        require(active_holder(record), "holder_lost")
+    finally:
+        try:
+            with stage(result, "done"):
+                require(cli(result, "done") == 0, "done_failed")
+                require(not active_holder(record), "holder_still_active")
+                summarize_session(result, url)
+        finally:
+            with stage(result, "released"):
+                # Only the token read from this new private session.
+                require(cli(result, "control", "yield", token) == 0, "yield_failed")
+                claim = coordinator.reservation_record(token)
+                require(not claim or claim["state"] == "revoked", "reservation_remaining")
+
+
+def run(scenario, commit):
+    isolated()
+    require(scenario in SCENARIOS and re.fullmatch("[0-9a-f]{40}", commit), "invalid_arguments")
+    os.environ.update(
+        FOOTWORK_SESSION=str(ROOT.resolve()), FOOTWORK_BROWSER_HOLDER="1", TMPDIR=str(Path.home() / "runtime")
+    )
+    result = {
+        "scenario": scenario,
+        "commit": commit,
+        "host": [platform.freedesktop_os_release()["PRETTY_NAME"], platform.release(), platform.machine()],
+        "driver": version("cua-driver"),
+        "chromium": re.search(
+            r"\d+\.\d+\.\d+\.\d+", command(browser_driver.chrome_executable(), "--version")
+        )[0],
+        "checks": {},
+        "errors": {},
+        "calls": [],
+        "evidence": {},
+    }
+    try:
+        with owned_process("openbox"):
+            until(
+                lambda: (
+                    "_NET_SUPPORTING_WM_CHECK(WINDOW)"
+                    in command("xprop", "-root", "_NET_SUPPORTING_WM_CHECK")
+                    and "Openbox" in command("wmctrl", "-m")
+                )
+            )
+            with stage(result, "accessibility"):
+                start_accessibility(result["evidence"])
+            with serving("multi_field" if scenario == "multi_field" else "panel_filter") as server:
+                url = server.info()["url"]
+                try:
+                    with chrome_process(url) as chrome:
+                        measure(result, chrome, url)
+                finally:
+                    with stage(result, "cleanup"):
+                        require(browser_driver.chrome_pid() is None, "browser_remaining")
+    except Exception as exc:  # noqa: BLE001 - never export CLI logs, URLs, session data or input values
+        result["checks"]["runtime"] = False
+        result["errors"]["runtime"] = failure_code(exc)
+        tb = exc.__traceback__
+        lines = []
+        while tb:
+            if tb.tb_frame.f_code.co_filename == __file__:
+                lines.append(tb.tb_lineno)
+            tb = tb.tb_next
+        result["evidence"]["sites"] = lines
+    result["arm_passed"] = qualifies(scenario, result["checks"])
+    result["qualified"] = result["arm_passed"] and scenario != "panel_row"
+    Path("receipt.json").write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    run(*sys.argv[1:])
