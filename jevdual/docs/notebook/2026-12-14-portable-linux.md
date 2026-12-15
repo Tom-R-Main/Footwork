@@ -270,3 +270,18 @@ Test: On the same refused read, bound the upward walk by depth, same owner, exac
 Predicts: All nine anchors are structurally alike, with no active, checked or showing toggle. The upward paths terminate at known references or the same-owner null sentinel.
 Against: Unbounded, foreign or uncertain ancestry, conflicting reverse paths or a visible active anchor.
 Refs: 1da7439d, scripts/linux/portable_desktop.py
+
+## FWLQU19 · update · 2026-12-14 23:04
+Resolves: FWLQ20 = inconclusive
+Observed: Each reverse control traverses a stable, reciprocal toggle-button, filler, panel and toolbar path into a shared scroll pane. The diagnostic projection stopped at twelve levels without reaching the root.
+Inferred: The independent display cap obscures the rest of the ancestry. No additional application authority follows from the partial tree.
+Next: Inspect up to the production depth bound, keeping the same process, bus, node and time constraints and preserving all prior evidence.
+Refs: c68292e1, results/portable-linux-v1-20261214/x11-writer-c68292e1.json
+
+## FWLQ21 · prediction · 2026-12-14 23:04
+Revises: FWLQ20
+Hypothesis: The shared scroll pane has a short remaining upward path which terminates at the known tree or an unparented wrapper.
+Test: Use the production depth cap only for the diagnostic projection. Never modify production traversal, admission or timing. Check termination and reciprocity through the final links.
+Predicts: All nine paths terminate consistently and safely within the existing production depth and owner bounds.
+Against: Ambiguous, foreign or drifting parentage, absent termination or diagnostic timeout.
+Refs: c68292e1, docs/experiments/portable-linux-v1.md
