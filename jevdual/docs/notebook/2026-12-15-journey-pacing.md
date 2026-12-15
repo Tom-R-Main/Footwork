@@ -69,3 +69,16 @@ Test: Run an offline, normal-speed replay of each full pair. Observe the transit
 Predicts: The shorter clip finishes alone and each longer clip continues to its end. A new play starts both from the opening. Neither clip is modified.
 Against: A freeze, speed change, overwritten file, missed restart or early stop.
 Refs: e3243942, results/film-journey-pacing-v1-20261215
+
+## JPU5 · update · 2026-12-15 10:20
+Resolves: JP5 = held
+Observed: Both private comparison pairs played through at the original rate. The longer clip continued after its partner finished and Play restarted both from the opening. The four recording digests still match the sealed inputs.
+Inferred: Using each actual media duration also handles the silent audio tail in uninterrupted playback.
+Next: Keep the player private and publish only the redacted timing aggregates.
+Refs: 9f11cede, results/film-journey-pacing-v1-20261215
+
+## JPS2 · summary · 2026-12-15 10:20
+Established: Original-speed comparison, jump controls and full replay passed on both layouts. The registered four runs show shorter preparation gaps under isolated X11 with the same 37 commands.
+Uncertain: Perceived naturalness, desktop performance beyond this setup and cinema quality of stationary gestures remain untested.
+Decision: Retain flow as an opt-in route on this rehearsal. Keep serial defaults elsewhere and retain every refusal and quality threshold.
+Refs: 030d52ea, 9f11cede, results/film-journey-pacing-v1-20261215, docs/experiments/film-journey-pacing-v1.md
