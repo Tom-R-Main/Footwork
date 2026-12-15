@@ -257,6 +257,9 @@ def resolve_session_custody(
             ("session_path_mismatch", f"session directory binding changed for {directory}"),
             empty_trace,
         )
+    if state.browser_target.get("private_grant"):
+        return (None, "", "", str(directory),
+                ("private_grant_required", "coordinate gestures cannot pin a private document"), empty_trace)
     session_owner = str(directory)
     explicit_owner = getattr(args, "owner", None)
     reservation = state.coordination_token or ""

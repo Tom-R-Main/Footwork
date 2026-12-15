@@ -530,12 +530,23 @@ async def run_command(args: Any) -> int:
             reservation = raw.get("coordination_token", "")
             if args.cmd == "start" and reservation:
                 raise CoordinationError("reserved session cannot be restarted; yield and use a fresh directory")
+            # Planning never reconciles or projects durable operations. An ephemeral
+            # app claim preserves coordination without starting a desktop reservation.
+            if args.cmd == "preflight":
+                async with registry.claim(owner, resources, reservation=reservation) as claim:
+                    with activated(claim):
+                        return await args.fn(args)
             # Status is disk/journal inspection and remains available after revocation.
             if args.cmd == "status" and not getattr(args, "reconcile", False):
                 return await _run_authority_command(args)
             async with registry.claim(owner, resources, reservation=reservation) as claim:
                 args._coordination_claim = claim
                 with activated(claim):
+                    if args.cmd in {"park", "point"} and (raw.get("browser_target") or {}).get("private_grant"):
+                        from jevdual.browser_target import resolve
+
+                        _held_operations(SessionState.load(directory), read_only=True)
+                        await resolve(raw["pid"], expected=raw["browser_target"])
                     result = await _run_authority_command(args)
                 if result and getattr(args, "_created_reservation", ""):
                     registry.revoke(args._created_reservation)
@@ -547,6 +558,10 @@ async def run_command(args: Any) -> int:
         except Exception as exc:  # noqa: BLE001 - record failures while still owning session state
             if getattr(args, "_created_reservation", ""):
                 registry.revoke(args._created_reservation)
+            if args.cmd == "preflight":
+                _record_cli_error("preflight_unavailable", "read-only session inspection unavailable")
+                print("preflight_unavailable: read-only session inspection unavailable", file=sys.stderr)
+                return 4
             from jevdual.cli import _stopped
 
             return _stopped(args, exc)
@@ -646,6 +661,10 @@ def _operation_request(args: Any) -> dict[str, Any]:
             else {}
         ),
     }
+    for key in ("ready", "until", "condition", "timeout", "hold_ms"):
+        value = getattr(args, key, None)
+        if value is not None:
+            request[key] = value
     if getattr(args, "_native_scope", None):
         request["native_scope"] = dict(args._native_scope)
     if getattr(args, "_finder_scope", None):
@@ -1042,6 +1061,16 @@ def receipt_for(
             effect="unverifiable",
             evidence="input outcome unknown after error: " + str(state.pending["error"]),
         )
+    wheel = state.pending.get("wheel_timeline") or {}
+    if state.pending.get("op") == "scroll" and wheel and state.pending.get("dispatched") is not False:
+        measured = wheel.get("moved_px")
+        if (wheel.get("outcome") in {"complete", "boundary"} and not state.pending.get("error")
+                and state.pending.get("driver_effect") == "confirmed" and state.pending.get("dispatched") is True
+                and type(measured) in (int, float) and math.isfinite(measured) and measured):
+            r = dataclasses.replace(r, effect="confirmed",
+                                    evidence=f"the bound scroll container moved {measured:g} CSS px")
+        else:
+            r = dataclasses.replace(r, effect="unverifiable", evidence="wheel delivery or movement uncertain")
     if r.effect == "suspected_noop" and state.pending.get("driver_effect") == "confirmed":
         # the driver confirmed the press but nothing on the menu changed: say both
         text = receipt_text(r) + " The driver reported the press as delivered."
@@ -1336,6 +1365,10 @@ def _field_receipt(
     the intended text, ``append`` when it holds its earlier value plus the insertion; trailing
     whitespace is not compared, because the Cua Driver strips it from values. A step that was not
     dispatched stays ``refused`` whatever the field holds, and a secret's value is never quoted."""
+    if "typing_profile" in pending or "typing" in pending:
+        from jevdual.performance_receipt import guarded_receipt
+
+        return guarded_receipt(r, pending, nm, prev)
     if pending.get("op") not in ("type", "append") or not pending.get("target_label"):
         return r
     label = pending["target_label"]
@@ -1617,15 +1650,19 @@ def observation_record(
     return record
 
 
-def _held_operations(state: SessionState) -> Any:
+def _held_operations(state: SessionState, *, read_only: bool = False) -> Any:
     """The session holder's operations when the holder that start recorded is still the live one."""
     if not state.browser_holder:
+        if read_only:
+            raise NativeBridgeError("browser_holder_unavailable", "planning requires a live holder")
         return None
     from jevdual import browser_session_holder as bsh
 
     runtime = bsh.recorded_runtime(state.browser_holder, state.path)
     live = bsh.holder_live(runtime)
     if live is None or any(live.get(k) != state.browser_holder.get(k) for k in ("boot", "pid", "start")):
+        if read_only:
+            raise NativeBridgeError("browser_holder_unavailable", "the original browser holder is unavailable")
         state.log({"kind": "browser_holder_unavailable", "recorded": state.browser_holder.get("pid")})
         print("note: this session's browser holder is gone; this command builds its own driver, which needs "
               "the browser in front to attach", file=sys.stderr)
@@ -1688,7 +1725,7 @@ def _withhold_observation(nm: Any) -> Any:
     return out
 
 
-async def bind(state: SessionState):
+async def bind(state: SessionState, *, read_only: bool = False):
     if state.authority and state.mode == "browser":
         from jevdual.browser_driver import durable_authority_refusal
 
@@ -1705,13 +1742,20 @@ async def bind(state: SessionState):
         from jevdual.browser_driver import BrowserBridge, configured_driver
 
         current_url = state.last_url or None
+        if read_only and state.browser_target.get("private_grant"):
+            raise NativeBridgeError("private_preflight_unavailable", "private grant inspection requires a live session")
         if state.browser_target:
             from jevdual.browser_target import resolve
 
             _, current_url = await resolve(state.pid, expected=state.browser_target)
         from jevdual.posture import ExecutionPolicy
 
-        held = _held_operations(state)
+        held = _held_operations(state, read_only=True) if read_only else _held_operations(state)
+        if held is None and state.browser_target.get("private_grant"):
+            from jevdual.private_browser import revoke
+
+            revoke(state.browser_target["private_grant"])
+            raise NativeBridgeError("private_holder_lost", "workspace holder unavailable, access revoked")
         if held is not None:
             from jevdual.browser_session_holder import HeldDriver
 
@@ -1814,7 +1858,7 @@ async def _observe_initial(
     import inspect
 
     shot: str | None = None
-    if capture_screenshot:
+    if capture_screenshot and not state.browser_target.get("private_grant"):
         if state.secret_names:
             state.log({"kind": "screenshot withheld", "reason": "the session holds a secret"})
         else:
@@ -1868,7 +1912,9 @@ async def observe(
     state: SessionState, bridge: NativeBridge, *, secret_value: str | None = None, unique_capture: bool = False
 ) -> tuple[NativeMenu, dict[str, Any] | None]:
     shot: str | None = None
-    if state.secret_names or secret_value:
+    if state.browser_target.get("private_grant"):
+        state.log({"kind": "screenshot withheld", "reason": "private workspace"})
+    elif state.secret_names or secret_value:
         # the observation is scrubbed below, but pixels cannot be: once the session has handled a secret,
         # no screenshot is written. Keyed on the session's own record, not on whether the value is still
         # in the environment or long enough to scrub (secondary audit 2026-09-27, both rounds)
@@ -2035,19 +2081,48 @@ def _filmed_options(posture: str, args: Any) -> tuple[tuple[float, ...] | None, 
     if posture != "exclusive_desktop":
         raise ValueError("--pointer-motion filmed moves the real pointer; it needs --mode exclusive_desktop")
 
-    def pair(raw: str | None, n: int, name: str) -> tuple[float, ...] | None:
-        if raw is None:
-            return None
-        parts = [float(v) for v in raw.replace(" ", "").split(",")]
-        if len(parts) != n:
-            raise ValueError(f"{name} needs {n} numbers, got {raw!r}")
-        return tuple(parts)
-
-    keep = pair(getattr(args, "keep_out", None), 4, "--keep-out")
-    rest = pair(getattr(args, "rest", None), 2, "--rest")
-    if rest is not None and keep is not None and _inside(rest, keep):  # both shift by one origin later
+    regions, alternatives, _ = _extra_geometry(args)
+    keep = regions[0] if regions else None
+    rest = _geometry_tuple(args.rest, 2, "--rest") if getattr(args, "rest", None) is not None else None
+    if any(_inside(point, rect) for point in [rest, *alternatives] if point is not None for rect in regions):
         raise ValueError("the rest position is inside the keep-out")
     return keep, rest
+
+
+def _geometry_tuple(raw: str, count: int, name: str) -> tuple[float, ...]:
+    try:
+        values = tuple(float(v) for v in raw.split(","))
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError(f"{name} needs {count} finite numbers") from None
+    if len(values) != count:
+        raise ValueError(f"{name} needs {count} numbers, got {raw!r}")
+    if not all(math.isfinite(n) for n in values):
+        raise ValueError(f"{name} needs {count} finite numbers")
+    if count == 4 and min(values[2:]) <= 0:
+        raise ValueError(f"{name} needs positive width and height")
+    return values
+
+
+def _extra_geometry(args: Any) -> tuple[list, list, tuple | None]:
+    regions = getattr(args, "keep_out", None) or []
+    if isinstance(regions, str):
+        regions = [regions]
+    candidates = getattr(args, "rest_candidate", None) or []
+    footprint = getattr(args, "cursor_footprint", None)
+    if len(regions) > 16 or len(candidates) > 16:
+        raise ValueError("at most 16 keep-outs and 16 additional rest positions")
+    return ([_geometry_tuple(r, 4, "--keep-out") for r in regions],
+            [_geometry_tuple(r, 2, "--rest-candidate") for r in candidates],
+            _geometry_tuple(footprint, 4, "--cursor-footprint") if footprint is not None else None)
+
+
+def _configure_performance(filmed: Any, args: Any) -> None:
+    if profile := getattr(args, "performance_profile", None):
+        filmed.configure_profile(profile)
+    regions, candidates, footprint = _extra_geometry(args)
+    filmed.protect(*[(*filmed.viewport(x, y), w, h) for x, y, w, h in regions[1:]])
+    filmed.rest_candidates = tuple(filmed.viewport(x, y) for x, y in candidates)
+    filmed.cursor_footprint = footprint
 
 
 def _filmed_setup(state: SessionState, args: Any) -> str | None:
@@ -2094,6 +2169,7 @@ def _filmed_setup(state: SessionState, args: Any) -> str | None:
 
         if _inside(filmed.rest, filmed.keep_out):
             return "the rest position is inside the keep-out"
+    _configure_performance(filmed, args)
     state.filmed = filmed.to_record()
     print(
         f"filmed take: content {content.w:.0f}x{content.h:.0f} at {content.x:.0f},{content.y:.0f}; "
@@ -2204,9 +2280,10 @@ async def cmd_keep_out(args: Any) -> int:
     filmed.trace_path = str(state.path / "pointer-gestures.jsonl")
     if args.rect.strip().lower() == "off":
         filmed.keep_out = None
+        filmed.protected = ()
     else:
         try:
-            x, y, w, h = (float(v) for v in args.rect.replace(" ", "").split(","))
+            x, y, w, h = _geometry_tuple(args.rect, 4, "keep-out")
         except ValueError:
             print(f"keep-out takes X,Y,W,H or off, got {args.rect!r}", file=sys.stderr)
             return 2
@@ -2256,6 +2333,27 @@ async def cmd_park(args: Any) -> int:
     filmed.trace_path = str(state.path / "pointer-gestures.jsonl")
     point = filmed.viewport(args.x, args.y) if args.x is not None else None
     try:
+        if getattr(args, "reveal", None) is not None:
+            if point is not None or getattr(args, "place", False):
+                print("--reveal cannot be combined with --place or explicit coordinates", file=sys.stderr)
+                return 2
+            try:
+                x, y, w, h = _geometry_tuple(args.reveal, 4, "--reveal")
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            record = await filmed.voluntary_park(
+                (*filmed.viewport(x, y), w, h), hover_dependent=args.hover_dependent, force=True
+            )
+            state.filmed = filmed.to_record()
+            state.log(record)
+            state.save()
+            _record_cli_data(record, clear_output=True)
+            print(json.dumps(record, sort_keys=True) if fmt == "json" else f"reveal {record['reason']}")
+            return 0 if record["reason"] in ("hover_dependency", "result_clear", "parked") else 4
+        if getattr(args, "hover_dependent", False):
+            print("--hover-dependent requires --reveal", file=sys.stderr)
+            return 2
         record = filmed.place(point) if getattr(args, "place", False) else await filmed.park(point)
     except FilmedRefusal as refusal:
         safe_reason = _scrub_or_withhold(state, refusal.reason)
@@ -2293,6 +2391,19 @@ async def cmd_park(args: Any) -> int:
 
 async def cmd_start(args: Any) -> int:
     """Initialize a replacement separately; a refused start must not erase the prior trail."""
+    from jevdual.private_browser import validate_start
+
+    try:
+        validate_start(args)
+        if getattr(args, "pointer_motion", "off") == "filmed":
+            _filmed_options(getattr(args, "mode", None), args)
+        elif any(getattr(args, k, None) is not None for k in (
+            "performance_profile", "cursor_footprint", "rest_candidate",
+        )):
+            raise ValueError("performance options require --pointer-motion filmed")
+    except ValueError as exc:
+        print(f"not starting: {exc}", file=sys.stderr)
+        return 2
     directory = session_dir(args.session)
     names = ("session.json", "session.jsonl", "pointer-gestures.jsonl", carry.CARRIES, carry.SNAPSHOTS, grants.GRANTS)
     prior = directory / "session.json"
@@ -2720,7 +2831,11 @@ async def _start_browser(args: Any, d: Path) -> int:
     if bsh.enabled():
         from jevdual.browser_driver import BrowserBridge
 
-        identity = await bsh.spawn_owned(url=launch_url, page_accessibility=filmed)
+        private = getattr(args, "private_grant", None)
+        if private:
+            identity = await bsh.spawn_owned(url=None, page_accessibility=filmed, private_grant=private)
+        else:
+            identity = await bsh.spawn_owned(url=launch_url, page_accessibility=filmed)
         holder = {k: identity[k] for k in ("boot", "pid", "start", "runtime")}
         runtime = Path(identity["runtime"])
         driver = bsh.HeldDriver()
@@ -2730,6 +2845,8 @@ async def _start_browser(args: Any, d: Path) -> int:
         # holder is this start's
         print(f"browser holder pid {identity['pid']} keeps this session's driver", flush=True)
         try:
+            if private:
+                bridge.target_pin = identity["private_pin"]
             await bridge.attach()  # the active tab of the window the holder just bound, as without one
         except BaseException:
             try:
@@ -2758,6 +2875,7 @@ async def _start_browser(args: Any, d: Path) -> int:
             browser_tab=bridge.tab_id or "",
             browser_holder=holder,
             browser_launch=launch,
+            browser_target=dict(identity["private_pin"]) if getattr(args, "private_grant", None) else {},
         )
         if launch:
             # said before anything below can refuse: a caller that cleans up after a failed start learns
@@ -2798,7 +2916,10 @@ async def _start_browser(args: Any, d: Path) -> int:
         initial, initial_interval = await _observe_initial(bridge, state, capture_screenshot=True)
         from jevdual.browser_target import resolve
 
-        state.browser_target, _ = await resolve(state.pid, url=initial.menu.url)
+        if state.browser_target.get("private_grant"):
+            state.browser_target, _ = await resolve(state.pid, url=initial.menu.url, expected=state.browser_target)
+        else:
+            state.browser_target, _ = await resolve(state.pid, url=initial.menu.url)
         bridge.target_pin = state.browser_target
         nm, _ = finish_observation(state, initial, observed_interval=initial_interval)
         if _CLI_JSON_MODE.get():
@@ -2819,27 +2940,23 @@ async def _start_browser(args: Any, d: Path) -> int:
 async def cmd_look(args: Any) -> int:
     until = getattr(args, "until", None)
     timeout = getattr(args, "timeout", None)
-    if until is None and timeout is not None:
-        print("look: --timeout requires --until", file=sys.stderr)
+    from jevdual import target_wait
+
+    try:
+        target_wait.validate(args)
+    except ValueError as exc:
+        print(f"look: {exc}", file=sys.stderr)
         return 2
-    if until is not None:
-        if (
-            not until or until.strip() != until or len(until) > 80
-            or any(ord(c) < 32 or ord(c) == 127 for c in until)
-        ):
-            print(
-                "look: --until needs an exact nonempty label of at most 80 characters without control characters",
-                file=sys.stderr,
-            )
-            return 2
-        timeout = 10.0 if timeout is None else timeout
-        if not math.isfinite(timeout) or not 0.1 <= timeout <= 60:
-            print("look: --timeout must be finite and between 0.1 and 60 seconds", file=sys.stderr)
-            return 2
+    timeout = 10.0 if timeout is None else timeout
+    condition = getattr(args, "condition", None) or "appeared"
     state = SessionState.load(session_dir(args.session))
-    if until is not None and state.mode != "native":
-        print("look: --until currently supports native sessions only", file=sys.stderr)
+    if condition == "changed" and state.secret_names:
+        print("look: value comparisons are unavailable after private input", file=sys.stderr)
+        return 4
+    if until is not None and state.mode != "native" and not state.browser_target:
+        print("look: --until without a persistent tab pin supports native sessions only", file=sys.stderr)
         return 2
+    waited = None
     driver, bridge = await bind(state)
     nm, receipt, matches = None, None, []
     timed_out = False
@@ -2847,21 +2964,16 @@ async def cmd_look(args: Any) -> int:
         if until is None:
             nm, receipt = await observe(state, bridge)
         else:
-            deadline = asyncio.timeout(timeout)
-            try:
-                async with deadline:
-                    while True:
-                        nm, fresh_receipt = await observe(state, bridge, unique_capture=True)
-                        if fresh_receipt is not None:
-                            receipt = fresh_receipt
-                        matches = [candidate for candidate in nm.menu.candidates if candidate.label == until]
-                        if matches:
-                            break
-                        await asyncio.sleep(0.25)
-            except TimeoutError:
-                if not deadline.expired():
-                    raise
-                timed_out = True
+            waited = await target_wait.wait_for(
+                bridge, until, condition, timeout,
+                read=lambda: observe(state, bridge, unique_capture=True),
+            )
+            nm, receipt = waited.observation, waited.receipt
+            timed_out = not waited.satisfied
+            matches = range(waited.matches)
+            await waited.hold(args, getattr(bridge, "filmed", None))
+            if condition != "appeared" or getattr(args, "hold_ms", None) is not None:
+                state.log({"kind": "wait", **waited.record()})
         menus = None
         if not timed_out and getattr(args, "menu_bar", False) and state.mode == "native":
             # Q19 R4: the app's menu items, so a menu path is chosen from what exists (D09 guessed one); read
@@ -2892,14 +3004,17 @@ async def cmd_look(args: Any) -> int:
                 "label": safe_until,
                 "matches": len(matches),
                 "timed_out": timed_out,
-                "claim": "appearance_only",
+                "claim": "appearance_only" if condition == "appeared" else "observation_only",
             }
+            if condition != "appeared" or getattr(args, "hold_ms", None) is not None:
+                payload["wait"] = waited.record()
         if safe_menus is not None:
             payload["menu_bar"] = safe_menus
         print(json.dumps(payload, ensure_ascii=False, allow_nan=False))
         if safe_until is not None and timed_out:
             print(
                 f"look: timed out after {timeout:g}s; exact candidate label {safe_until!r} not observed; "
+                f"condition {condition} ({waited.reason}); "
                 "absence is not established", file=sys.stderr,
             )
             if nm is None:
@@ -2912,16 +3027,20 @@ async def cmd_look(args: Any) -> int:
         if timed_out:
             print(
                 f"look: timed out after {timeout:g}s; exact candidate label {safe_until!r} not observed; "
+                f"condition {condition} ({waited.reason}); "
                 "absence is not established", file=sys.stderr,
             )
             if nm is None:
                 print("look: no observation completed before the deadline", file=sys.stderr)
             return 6
         count = len(matches)
-        print(
-            f"observed exact candidate label {safe_until!r} ({count} {'match' if count == 1 else 'matches'}); "
-            "appearance only, not action authorization or task completion"
-        )
+        if condition != "appeared":
+            print(f"condition {condition} observed for {safe_until!r} after {waited.attempts} observations")
+        else:
+            print(
+                f"observed exact candidate label {safe_until!r} ({count} {'match' if count == 1 else 'matches'}); "
+                "appearance only, not action authorization or task completion"
+            )
     if safe_menus is not None:
         print(f"menu bar ({len(safe_menus)} items):")
         for path in safe_menus:
@@ -3332,6 +3451,17 @@ async def cmd_do(args: Any) -> int:
     args._native_scope = state.native_scope
     args._finder_scope = state.finder_scope
     args._ticket_scope = state.ticket_scope
+    from jevdual import target_wait
+
+    try:
+        target_wait.validate(args)
+    except ValueError as exc:
+        print(f"do: {exc}", file=sys.stderr)
+        return 2
+    ready = getattr(args, "ready", None)
+    until = getattr(args, "until", None)
+    condition = getattr(args, "condition", None) or "appeared"
+    wait_timeout = getattr(args, "timeout", None) or 10.0
     request = _operation_request(args)
     if operations is not None:
         token = token or uuid.uuid4().hex
@@ -3347,6 +3477,9 @@ async def cmd_do(args: Any) -> int:
         print("--token requires a durable session started with --authority", file=sys.stderr)
         return 2
     op, cid, raw_text, keys, path = parse_do(args.words)
+    if ready and (cid is None or str(cid).startswith("file:")):
+        print("do: --ready requires a control target", file=sys.stderr)
+        return 2
     expected_snapshot = getattr(args, "snapshot_id", None) or _CLI_SNAPSHOT_ID.get()
     if expected_snapshot is not None and expected_snapshot != state.last_snapshot:
         msg = (
@@ -3441,7 +3574,14 @@ async def cmd_do(args: Any) -> int:
             return 4
         raw_text = carried.text
         print(f"carrying {carried.provenance()}")
+    profiled = state.filmed.get("profile", "legacy") != "legacy"
+    paced = profiled and op in ("type", "append")
     text, secret_used = resolve_secrets(raw_text)
+    if (profiled or getattr(state, "take", None) or condition == "changed") and (secret_used or state.secret_names):
+        message = "Private entry must finish off camera before the recorded session starts."
+        print(message, file=sys.stderr)
+        _record_cli_error("private_input_off_camera", message, data={"dispatched": False})
+        return 4
     if secret_used:
         names = re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", raw_text or "")
         if any(len(os.environ.get(f"FOOTWORK_SECRET_{name}", "")) < 3 for name in names):
@@ -3508,7 +3648,25 @@ async def cmd_do(args: Any) -> int:
         numeric_selector = isinstance(cid, int)
         selected_browser_fp: dict[str, Any] | None = None
         requested_selector = str(cid) if cid is not None else None
-        nm, receipt = await observe(state, bridge)
+        if ready:
+            readiness = await target_wait.wait_for(bridge, cid, ready, wait_timeout, action=True)
+            state.log({"kind": "wait_ready", **readiness.record()})
+            if not readiness.satisfied:
+                message = f"readiness_timeout: {readiness.reason}. No input sent."
+                print(message, file=sys.stderr)
+                _record_cli_error("readiness_timeout", message,
+                                  data={"dispatched": False, "wait": readiness.record()})
+                return 6
+            nm, receipt = finish_observation(state, readiness.observation)
+        else:
+            nm, receipt = await observe(state, bridge)
+        if until is not None:
+            prior_reason = target_wait.baseline_refusal(nm, until, condition)
+            if prior_reason:
+                print(f"{prior_reason}: no input sent", file=sys.stderr)
+                _record_cli_error(prior_reason, "the requested result cannot establish a new observation",
+                                  data={"dispatched": False, "code": prior_reason})
+                return 4
 
         def targeting_refused(code: str, reason: str, *, destination: str | None = None) -> int:
             # These are attempted commands, not admitted/dispatched operations or receipts. Keep
@@ -3657,6 +3815,10 @@ async def cmd_do(args: Any) -> int:
                 return targeting_refused("stale_ref", msg)
             target = nm.menu.candidate(cid)
             known = chosen_from.get(cid)
+            if (paced or getattr(state, "take", None)) and target is not None and (
+                target.role == "password" or target.input_type == "password"
+            ):
+                return targeting_refused("private_input_off_camera", "Private fields are excluded from recorded takes.")
             if target is None:
                 named = [c for c in nm.menu.candidates if c.label == str(cid)]
                 hint = f" (an element is labelled {str(cid)!r}: address it as label:{cid})" if named else ""
@@ -4028,6 +4190,11 @@ async def cmd_do(args: Any) -> int:
                     )
                     else {}
                 )
+                if op in ("type", "append") and (
+                    (state.mode == "browser" and callable(getattr(bridge, "_validate_target", None)))
+                    or (state.mode == "native" and paced)
+                ):
+                    browser_exp_kw["secret"] = secret_used
                 if target.native_window_control is not None or target.native_row_control is not None or target.native_infobar_control is not None:
                     eff = await bridge.act(nm, op, target.id, text, operator_window_control=True)
                 elif route_arg and state.mode == "browser":
@@ -4096,6 +4263,20 @@ async def cmd_do(args: Any) -> int:
             driver_effect = "not dispatched" if dispatched is False else "unverifiable"
             error = f"{getattr(exc, 'reason', 'error')}: {exc}"[:160]
         except BaseException:
+            film = getattr(bridge, "filmed", None)
+            if film is not None and profiled:
+                film.take_ended = film.take_ended or "input_interrupted"
+                state.filmed = film.to_record()
+                interrupted = getattr(bridge, "interrupted_typing", None)
+                if operations is None:
+                    state.pending = {
+                        "line": f"{op} (interrupted)", "op": op, "driver_effect": "unverifiable",
+                        "error": "input interrupted", "dispatched": None, "mode": state.mode,
+                        "target_id": target.id if target else None,
+                        **({"typing": interrupted, "typing_profile": film.profile} if paced else {}),
+                    }
+                    state.log({"kind": "do_interrupted", **state.pending})
+                state.save()
             if operations is not None and operation is not None:
                 operations.finish(
                     operation.id,
@@ -4114,6 +4295,9 @@ async def cmd_do(args: Any) -> int:
             "dispatched": dispatched,
             "error": error,
             **({"filmed_note": filmed_note} if filmed_note else {}),
+            **({"wheel_timeline": eff.wheel_timeline} if getattr(eff, "wheel_timeline", None) else {}),
+            **({"typing": getattr(eff, "typing", None), "typing_profile": state.filmed["profile"]}
+               if paced else {}),
             "exec_ms": exec_ms,
             "op": op,
             "target_id": target.id if target is not None else None,
@@ -4224,11 +4408,27 @@ async def cmd_do(args: Any) -> int:
         if filmed_note:
             # the action went; the film may not show the pointer on it
             print(f"filmed take: {filmed_note}")
-        if dispatched is not False:
+        waiting = dispatched is True and until is not None and not error
+        if dispatched is not False and not waiting:
             await asyncio.sleep(args.settle)
         baseline = state.last_snapshot
+        waited = None
         try:
-            nm, receipt = await observe(state, bridge, secret_value=text if secret_used else None)
+            if waiting:
+                waited = await target_wait.wait_for(bridge, until, condition, wait_timeout, baseline=nm)
+                state.log({"kind": "result_wait", **waited.record()})
+                if not waited.satisfied:
+                    # Keep pending for explicit reconciliation. A late response must
+                    # never trigger an automatic second submission.
+                    message = f"result_unconfirmed: {waited.reason}. Input sent. Inspect before retrying."
+                    _record_cli_error("result_unconfirmed", message, data={
+                        "dispatched": True, "effect": "unverifiable", "wait": waited.record(),
+                    })
+                    print(message, file=sys.stderr)
+                    return 6
+                nm, receipt = finish_observation(state, waited.observation, secret_value=text if secret_used else None)
+            else:
+                nm, receipt = await observe(state, bridge, secret_value=text if secret_used else None)
         except Exception as exc:
             if state.pending is None or state.last_snapshot != baseline:
                 raise  # a later persistence/reconciliation error is not an absent observation
@@ -4251,6 +4451,15 @@ async def cmd_do(args: Any) -> int:
                 print("Read retained delivery evidence with footwork status; reconcile the owned browser "
                       "attachment before explicitly starting a fresh session. No replacement tab was selected.")
             return 6
+        if waited is not None:
+            await waited.hold(args, getattr(bridge, "filmed", None))
+            if waited.hold_end_ns is not None:
+                state.log({"kind": "reading_hold", **waited.record()})
+            _record_cli_data({"wait": waited.record(), "receipt": receipt, "snapshot_id": nm.snapshot_id})
+        elif until is not None and dispatched is not False:
+            _record_cli_error("result_unconfirmed", "input delivery uncertain, no verified result",
+                              data={"dispatched": dispatched, "effect": "unverifiable"})
+            return 6
     finally:
         await driver.shutdown()
     print(render_observation(nm, text_chars=args.text, receipt=receipt))
@@ -4262,7 +4471,7 @@ async def cmd_do(args: Any) -> int:
             getattr(eff, "error_code", None) if eff is not None else None,
             error or (receipt.get("evidence") if receipt else ""),
         )
-        if _CLI_JSON_MODE.get() or refusal_code in _ALWAYS_NONZERO_REFUSAL_CODES:
+        if profiled or _CLI_JSON_MODE.get() or refusal_code in _ALWAYS_NONZERO_REFUSAL_CODES:
             reason_msg = error or (receipt.get("evidence") if receipt else "") or "action refused before dispatch"
             print(f"not applied: {refusal_code}: {reason_msg}", file=sys.stderr)
             _record_cli_error(
@@ -4278,6 +4487,14 @@ async def cmd_do(args: Any) -> int:
                 },
             )
             return 4
+    if (paced or (profiled and op == "scroll")) and (
+        dispatched is not True or (receipt or {}).get("effect") != "confirmed"
+    ):
+        code = "typing_unverified" if paced else "scroll_unverified"
+        reason = "Input may have landed. Inspect the bound application before acting again."
+        _record_cli_error(code, reason, data={"dispatched": dispatched, "effect": "unverifiable", "receipt": receipt})
+        print(f"{code}: {reason}", file=sys.stderr)
+        return 5
     return 0
 
 

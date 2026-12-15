@@ -13,6 +13,13 @@ from pathlib import Path
 from typing import Any
 
 LEGACY = (
+    "mobile",
+    "wayland-writer",
+    "private-browser",
+    "recipe",
+    "worker",
+    "inspect-surface",
+    "preflight",
     "control",
     "park",
     "point",
@@ -38,7 +45,9 @@ LEGACY = (
     "glide",
     "llm",
 )
+DESKTOP_COMMANDS = tuple(item for item in LEGACY if item != "mobile")
 SESSION = {
+    "preflight",
     "look",
     "inspect-target",
     "visual-check",
@@ -125,7 +134,11 @@ def catalog() -> dict:
                 "cdp": discovery(),
                 "lightpanda": lightpanda_discovery(),
             },
-            "desktop": {"commands": list(LEGACY), "route": desktop_route},
+            "desktop": {"commands": list(DESKTOP_COMMANDS), "route": desktop_route},
+            "mobile": {
+                "commands": ["capabilities", "start", "look", "do", "status", "cancel", "export"],
+                "route": "App-scoped Android Emulator and iOS Simulator scratch sessions",
+            },
         },
         "capability": {
             "commands": ["doctor", "config", "server", "report"],
@@ -340,7 +353,7 @@ def _help() -> None:
 def _surface_help(surface: str) -> str:
     from .session import DO_OPERATIONS
 
-    commands = list(LEGACY) if surface == "desktop" else ["start", *sorted(SESSION), "cdp", "lightpanda"]
+    commands = list(DESKTOP_COMMANDS) if surface == "desktop" else ["start", *sorted(SESSION), "cdp", "lightpanda"]
     ops = (
         DO_OPERATIONS
         if surface == "desktop"
@@ -361,7 +374,7 @@ def _surface_args(surface: str, args: list[str]) -> list[str]:
         print(_surface_help(surface))
         return []
     command = args[0]
-    permitted = set(LEGACY) if surface == "desktop" else SESSION | {"start"}
+    permitted = set(DESKTOP_COMMANDS) if surface == "desktop" else SESSION | {"start"}
     if command not in permitted:
         raise RoutingError(
             f"{command!r} is not supported by the {surface} route",
@@ -566,7 +579,7 @@ def _schema(args: list[str]) -> dict:
         "arguments": options,
         "subcommands": sorted(children[0].choices) if children else [],
     }
-    if not cdp_schema and not lightpanda_schema and selected and selected[-1] in ("do", "grant"):
+    if not cdp_schema and not lightpanda_schema and selected in (["do"], ["grant"]):
         from .session import DO_OPERATIONS
 
         result["grammar"] = "OPERATION [ARGS...]"

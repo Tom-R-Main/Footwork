@@ -707,6 +707,9 @@ def filmed_setup_linux(
     )
     if filmed.rest is not None and filmed.keep_out is not None and _inside(filmed.rest, filmed.keep_out):
         return "the rest position is inside the keep-out"
+    from jevdual.session import _configure_performance
+
+    _configure_performance(filmed, args)
     state.filmed = filmed.to_record()
     basis_note = f"{geo.basis}" + (f"+{geo.web_basis}" if geo.web_basis else "")
     print(
