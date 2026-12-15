@@ -1,0 +1,64 @@
+"""Qualification harness unit tests. All desktop calls remain in the disposable container."""
+
+import pytest
+from jevdual.ax import AXError
+
+from scripts.linux import portable_desktop as probe
+
+INFO = """
+  Absolute upper-left X:  80
+  Absolute upper-left Y:  92
+  Relative upper-left X:  1
+  Relative upper-left Y:  20
+  Width: 1100
+  Height: 760
+"""
+
+
+def test_client_and_decorations_are_independent():
+    assert probe.x11_frames(INFO, "_NET_FRAME_EXTENTS(CARDINAL) = 1, 2, 20, 5\n") == (
+        (80, 92, 1100, 760),
+        (79, 72, 1103, 785),
+    )
+
+
+@pytest.mark.parametrize(
+    ("info", "extents"),
+    [
+        ("", "1, 2, 20, 5"),
+        (INFO, "1, 2"),
+        (INFO, "0, 0, 0, 0"),
+        (INFO.replace("Height: 760", "Height: 0"), "1, 2, 20, 5"),
+    ],
+)
+def test_absent_evidence_cannot_supply_a_baseline(info, extents):
+    with pytest.raises(probe.Blocked):
+        probe.x11_frames(info, "_NET_FRAME_EXTENTS(CARDINAL) = " + extents)
+
+
+@pytest.mark.parametrize("app", ["writer", "mousepad"])
+def test_requires_every_guard_and_exact_readback(app):
+    required = probe.CHECKS + (probe.WRITER_ONLY if app == "writer" else ())
+    checks = dict.fromkeys(required, True)
+    assert probe.qualified(app, checks)
+    for key in required:
+        assert not probe.qualified(app, {name: True for name in required if name != key})
+        assert not probe.qualified(app, {**checks, key: False})
+
+
+def test_refusal_requires_specific_code_and_discards_exception_text():
+    def bad():
+        raise AXError("not_writable", "private text")
+
+    with pytest.raises(AXError) as caught:
+        probe.expect_refusal(bad, "precondition_changed")
+    assert probe.code_for(caught.value) == "not_writable"
+    assert probe.expect_refusal(bad, "not_writable") == "not_writable"
+    with pytest.raises(probe.Blocked, match="unexpected_success"):
+        probe.expect_refusal(lambda: True, "not_writable")
+
+
+def test_owner_check_is_independent_of_filename(monkeypatch):
+    monkeypatch.setattr(probe, "command", lambda *_: "0x100000 0 1234 host Scratch.txt")
+    with pytest.raises(probe.Blocked, match="wrong_owner"):
+        probe.top_window("Scratch.txt", "mousepad", 1)

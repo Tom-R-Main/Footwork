@@ -1,0 +1,391 @@
+"""Disposable Openbox desktop qualification. Run only through portable_desktop.sh."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import re
+import signal
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from importlib.metadata import version
+from pathlib import Path
+from types import SimpleNamespace
+
+from jevdual import linux_ax, linux_filmed, linux_wayland_writer, session
+from jevdual.ax import AXError, Frame
+from jevdual.filmed import Filmed
+
+INITIAL = "Footwork scratch 481"
+APPEND = " checked"
+CHECKS = (
+    "window",
+    "geometry",
+    "setup",
+    "wrong_pid",
+    "initial",
+    "precondition",
+    "append",
+    "fresh_readback",
+    "moved_scene",
+    "stale_element",
+)
+WRITER_ONLY = ("no_browser_area", "no_wayland_binding")
+
+
+class Blocked(Exception):
+    """A controlled stop with a fixed code. Never export an application or D-Bus error message."""
+
+
+def require(condition, code):
+    if not condition:
+        raise Blocked(code)
+
+
+def code_for(exc):
+    if isinstance(exc, Blocked):
+        return str(exc)
+    if isinstance(exc, AXError):
+        return exc.reason
+    if isinstance(exc, (linux_filmed.LinuxFilmedRefusal, linux_wayland_writer.WaylandWriterRefusal)):
+        return exc.code
+    return type(exc).__name__
+
+
+def command(*args, timeout=5):
+    return subprocess.run(args, capture_output=True, text=True, check=True, timeout=timeout).stdout
+
+
+@contextmanager
+def owned_process(*args):
+    proc = subprocess.Popen(
+        args, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    try:
+        yield proc
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=3)
+
+
+def until(probe):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        result = probe()
+        if result:
+            return result
+        time.sleep(0.15)
+    raise Blocked("readiness_timeout")
+
+
+def app_command(writer):
+    if not writer:
+        path = Path.cwd() / "Scratch.txt"
+        path.write_text(INITIAL)
+        return path, ("mousepad", "--disable-server", str(path))
+    path = Path.cwd() / "Scratch.fodt"
+    path.write_text(
+        '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3">'
+        f"<office:body><office:text><text:p>{INITIAL}</text:p></office:text></office:body></office:document>"
+    )
+    profile = Path.cwd() / "writer"
+    (profile / "user").mkdir(parents=True)
+    (profile / "user/registrymodifications.xcu").write_text(
+        '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
+        '<item oor:path="/org.openoffice.Office.Common/Misc">'
+        '<prop oor:name="ShowTipOfTheDay" oor:op="fuse"><value>false</value></prop></item></oor:items>'
+    )
+    return path, (
+        "libreoffice",
+        f"-env:UserInstallation={profile.as_uri()}",
+        "--writer",
+        "--norestore",
+        "--nologo",
+        "--nofirststartwizard",
+        str(path),
+    )
+
+
+def top_window(name, exe, group):
+    matches = [line.split(None, 4) for line in command("wmctrl", "-lp").splitlines() if name in line]
+    require(len(matches) <= 1, "ambiguous_window")
+    if not matches:
+        return None
+    xid, _, pid, _, _ = matches[0]
+    pid = int(pid)
+    require(Path(f"/proc/{pid}/exe").resolve().name == exe, "wrong_owner")
+    require(os.getpgid(pid) == group, "unexpected_process_group")
+    return pid, int(xid, 16)
+
+
+def x11_frames(info, prop):
+    """Independent client coordinates from xwininfo and Openbox's measured frame extents."""
+    fields = ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")
+    values = [re.search(rf"^\s*{field}:\s*(-?\d+)\s*$", info, re.MULTILINE) for field in fields]
+    extents = re.fullmatch(r"_NET_FRAME_EXTENTS\(CARDINAL\) = (\d+), (\d+), (\d+), (\d+)", prop.strip())
+    require(all(values) and extents, "x11_evidence_incomplete")
+    x, y, w, h = (int(m.group(1)) for m in values)
+    left, right, top, bottom = map(int, extents.groups())
+    require(min(w, h, top) > 0, "x11_evidence_invalid")
+    return (x, y, w, h), (x - left, y - top, w + left + right, h + top + bottom)
+
+
+def frames(xid):
+    return x11_frames(
+        command("xwininfo", "-id", str(xid)), command("xprop", "-id", str(xid), "_NET_FRAME_EXTENTS")
+    )
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def observe_native(pid, role):
+    """Read the only visible target through libatspi in a fresh process, independent of Jeepney."""
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    def children(node):
+        return [node.get_child_at_index(i) for i in range(node.get_child_count())]
+
+    def owner():
+        apps = [app for app in children(Atspi.get_desktop(0)) if app.get_process_id() == pid]
+        require(len(apps) <= 1, "atspi_owner_ambiguous")
+        return apps
+
+    stack = until(owner)
+    targets = []
+    visited = 0
+    while stack:
+        node = stack.pop()
+        visited += 1
+        require(visited <= 4096, "observer_bound")
+        if node.get_role_name() == role:
+            frame = node.get_extents(Atspi.CoordType.SCREEN)
+            if min(frame.width, frame.height) > 0 and frame.x >= 0 and frame.y >= 0:
+                count = node.get_character_count()
+                require(0 <= count <= 65536, "observer_text_bound")
+                value = node.get_text(0, count)
+                require(len(value) == count == node.get_character_count(), "observer_incomplete")
+                targets.append(
+                    {
+                        "sha256": digest(value),
+                        "characters": count,
+                        "frame": [frame.x, frame.y, frame.width, frame.height],
+                    }
+                )
+        stack.extend(children(node))
+    require(len(targets) == 1, "observer_missing" if not targets else "observer_ambiguous")
+    return targets[0]
+
+
+def observe(pid, role):
+    result = json.loads(command(sys.executable, __file__, "--observe", str(pid), role, timeout=35))
+    if "error" in result:
+        raise Blocked(result["error"])
+    return result
+
+
+def expect_refusal(func, expected):
+    try:
+        func()
+    except (AXError, linux_filmed.LinuxFilmedRefusal, linux_wayland_writer.WaylandWriterRefusal) as exc:
+        if code_for(exc) == expected:
+            return expected
+        raise
+    raise Blocked("unexpected_success")
+
+
+def qualified(app, checks):
+    required = CHECKS + (WRITER_ONLY if app == "writer" else ())
+    return all(checks.get(name) is True for name in required)
+
+
+def probe(app, group, filename, result):
+    writer = app == "writer"
+    role = "paragraph" if writer else "text"
+    checks = result["checks"]
+    evidence = result["evidence"]
+
+    def check(name, action):
+        try:
+            value = action()
+        except Exception as exc:  # noqa: BLE001 - record the precise blocked stage, suppress private detail
+            checks[name] = False
+            result["errors"][name] = code_for(exc)
+            return None
+        checks[name] = True
+        return value
+
+    target = check(
+        "window", lambda: until(lambda: top_window(filename, "soffice.bin" if writer else "mousepad", group))
+    )
+    if not target:
+        return
+    pid, xid = target
+    command("wmctrl", "-ir", str(xid), "-b", "remove,maximized_vert,maximized_horz")
+    command("wmctrl", "-ir", str(xid), "-e", "0,80,60,1100,760")
+    time.sleep(1)
+    client, outer = frames(xid)
+    evidence.update(x11_client=client, x11_decorated=outer)
+
+    def geometry():
+        geo = linux_filmed.resolve_linux_filmed_geometry(pid, xid)
+        evidence.update(basis=geo.basis, content=geo.content, window=geo.window, displays=geo.display_bounds)
+        require(geo.basis == "x11_isolated", "unexpected_backend")
+        require(geo.display_bounds == ((0, 0, 1440, 960),), "unexpected_screen")
+        require((geo.content, geo.window) == (client, outer), "geometry_mismatch")
+        return geo
+
+    def setup():
+        state = SimpleNamespace(pid=pid, window_id=xid, posture="exclusive_desktop", mode="native")
+        args = SimpleNamespace(keep_out="5,6,10,11", rest="50,45")
+        require(session._filmed_setup(state, args) is None, "session_setup_refused")
+        take = Filmed.from_record(state.filmed)
+        require((take.content, take.window) == (client, outer), "session_geometry_mismatch")
+        x, y = client[:2]
+        require(take.keep_out == (x + 5, y + 6, 10, 11) and take.rest == (x + 50, y + 45), "origin_mismatch")
+        require(linux_filmed.linux_filmed_scene_change(pid, xid, take) is None, "scene_unstable")
+        return take
+
+    geo = check("geometry", geometry)
+    take = check("setup", setup)
+    check(
+        "wrong_pid",
+        lambda: expect_refusal(
+            lambda: linux_filmed.resolve_linux_filmed_geometry(os.getpid(), xid), "linux_window_identity_lost"
+        ),
+    )
+    if writer:
+        check(
+            "no_browser_area",
+            lambda: expect_refusal(
+                lambda: linux_filmed.resolve_linux_filmed_geometry(pid, xid, mode="browser"),
+                "linux_web_area_unavailable",
+            ),
+        )
+        check(
+            "no_wayland_binding",
+            lambda: expect_refusal(linux_wayland_writer.bind_writer, "compositor_unavailable"),
+        )
+
+    def initial():
+        read = observe(pid, role)
+        evidence["initial"] = read
+        require(read["sha256"] == digest(INITIAL), "unexpected_initial_text")
+        element = linux_ax.resolve(pid, xid, role, Frame(*read["frame"]))
+        require(linux_ax.value(element) == INITIAL, "initial_disagreement")
+        evidence["capabilities"] = linux_ax.text_capabilities(element)
+        return element
+
+    element = check("initial", initial)
+
+    def precondition():
+        expect_refusal(
+            lambda: linux_ax.insert_at_end(element, APPEND, expect="wrong"), "precondition_changed"
+        )
+        read = observe(pid, role)
+        evidence["after_refusal"] = read
+        require(read["sha256"] == digest(INITIAL), "changed_after_refusal")
+
+    def append():
+        require(linux_ax.value(element) == INITIAL, "changed_before_append")
+        evidence["authorized_attempts"] = 1
+        before, after = linux_ax.insert_at_end(element, APPEND, expect=INITIAL)
+        require((before, after) == (INITIAL, INITIAL + APPEND), "unexpected_reply")
+
+    def readback():
+        read = observe(pid, role)
+        evidence["after_attempt"] = read
+        require(read["sha256"] == digest(INITIAL + APPEND), "readback_mismatch")
+        require(linux_ax.value(element) == INITIAL + APPEND, "retained_readback_mismatch")
+
+    if element and all(checks.values()):
+        check("precondition", precondition)
+        if checks["precondition"]:
+            check("append", append)
+            check("fresh_readback", readback)
+
+    def moved_scene():
+        command("wmctrl", "-ir", str(xid), "-e", "0,180,115,-1,-1")
+        changed = until(lambda: frames(xid)[0] != client)
+        require(changed and geo and take, "missing_baseline")
+        evidence["moved_client"] = frames(xid)[0]
+        code = linux_filmed.linux_filmed_scene_change(
+            pid, xid, take, expected_process_start=geo.process_start
+        )
+        require(code and code.startswith("linux_scene_changed:"), "undetected_scene_change")
+
+    check("moved_scene", moved_scene)
+    if element:
+        check("stale_element", lambda: expect_refusal(lambda: linux_ax.value(element), "lost_identity"))
+
+
+def run(app, commit):
+    packages = ("openbox", "xvfb", "libreoffice-writer", "libreoffice-gtk3", "mousepad", "at-spi2-core")
+    result = {
+        "app": app,
+        "commit": commit,
+        "host": [platform.freedesktop_os_release()["PRETTY_NAME"], platform.release(), platform.machine()],
+        "packages": {pkg: command("dpkg-query", "-W", "-f=${Version}", pkg) for pkg in packages},
+        "python": platform.python_version(),
+        "libraries": {pkg: version(pkg) for pkg in ("jeepney", "psutil")},
+        "checks": {},
+        "evidence": {"authorized_attempts": 0},
+        "errors": {},
+    }
+    try:
+        with owned_process("openbox"):
+            until(
+                lambda: (
+                    "Openbox" in command("wmctrl", "-m")
+                    if "_NET_SUPPORTING_WM_CHECK(WINDOW)"
+                    in command("xprop", "-root", "_NET_SUPPORTING_WM_CHECK")
+                    else False
+                )
+            )
+            with linux_ax._Bus():
+                pass
+            path, cmd = app_command(app == "writer")
+            with owned_process(*cmd) as proc:
+                probe(app, proc.pid, path.name, result)
+    except Exception as exc:  # noqa: BLE001 - do not emit private startup or process diagnostics
+        result["errors"]["runtime"] = code_for(exc)
+    result["qualified"] = qualified(app, result["checks"]) and not result["errors"]
+    Path("receipt.json").write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    require(
+        Path("/.dockerenv").is_file()
+        and os.getuid() != 0
+        and Path.cwd() == Path.home()
+        and Path.cwd().parent == Path("/tmp")
+        and Path.cwd().name.startswith("footwork-x11.")
+        and len(Path("/proc/net/route").read_text().splitlines()) == 1,
+        "isolated_container_required",
+    )
+    if sys.argv[1] == "--observe":
+        try:
+            print(json.dumps(observe_native(int(sys.argv[2]), sys.argv[3])))
+        except Exception as error:  # noqa: BLE001 - export a bounded code to the parent
+            print(json.dumps({"error": code_for(error)}))
+    else:
+        require(
+            sys.argv[1] in {"writer", "mousepad"} and re.fullmatch("[0-9a-f]{40}", sys.argv[2]),
+            "invalid_invocation",
+        )
+        run(*sys.argv[1:])
