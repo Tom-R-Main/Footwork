@@ -5897,3 +5897,50 @@ def test_filmed_journey_rebinds_renumbered_controls_only_on_independent_identity
     assert w.report["form_backend_identity"] == "matched"
     assert w.sent[4:8] == [("click", "Name"), ("type", "Name"), ("click", "City"), ("type", "City")]
     assert w.report["fixture_verified"] and (w.root / "export").is_dir()
+
+
+def test_filmed_guest_journey_starts_on_a_blank_surface_then_visits_the_fixture_once(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from scripts.linux import portable_browser as launch
+    from scripts.linux import portable_input as guest
+
+    url = "http://127.0.0.1:8765/" + "a" * 32 + "/"
+    visits = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(launch.browser, "PROFILE_DIR", tmp_path / "chrome")
+    monkeypatch.setattr(launch.browser, "chrome_pid", lambda: 314)
+    monkeypatch.setattr(launch.browser, "_incarnation", lambda _: 1.0)
+    monkeypatch.setattr(launch.browser, "_chrome_env", dict)
+    monkeypatch.setattr(launch.browser, "_stop_launch", lambda _: None)
+    monkeypatch.setattr(launch.browser, "chrome_executable", lambda: "/simulated/Chrome")
+    monkeypatch.setattr(launch, "active_window", lambda pid: 42)
+    monkeypatch.setattr(guest, "isolated", lambda: None)
+    monkeypatch.setattr(guest.platform, "freedesktop_os_release", lambda: {"PRETTY_NAME": "fixture"})
+    monkeypatch.setattr(guest, "command", lambda *args: "Chrome 123.4.5.6 Openbox _NET_SUPPORTING_WM_CHECK(WINDOW)")
+    monkeypatch.setattr(guest, "owned_process", lambda *args: nullcontext())
+    monkeypatch.setattr(guest, "start_accessibility", lambda _: None)
+    monkeypatch.setattr(guest, "version", lambda _: "simulated")
+    monkeypatch.setattr(guest, "serving", lambda *args, **kw: nullcontext(SimpleNamespace(info=lambda: {"url": url})))
+    monkeypatch.setattr(launch, "OwnedChrome", lambda *args: SimpleNamespace(alive=lambda: True, pid=314))
+    endpoint = f"ws://127.0.0.1:{launch.browser.PORT}/devtools/browser/session"
+    mock = SimpleNamespace(read=lambda _: json.dumps({"webSocketDebuggerUrl": endpoint}))
+    monkeypatch.setattr(launch, "build_opener", lambda *_: SimpleNamespace(open=lambda *a, **kw: nullcontext(mock)))
+
+    def spawn(args, **kw):
+        visits.append(("launch", args[-1]))
+        return SimpleNamespace(pid=314, poll=lambda: None)
+
+    def observe(*args):
+        visits.append(("fixture_resize_during_launch", url))
+
+    def start(result, *words):
+        visits.append((words[0], words[words.index("--url") + 1] if "--url" in words else None))
+        return 2
+
+    monkeypatch.setattr(launch, "subprocess", SimpleNamespace(Popen=spawn, DEVNULL=-1))
+    monkeypatch.setattr(launch, "fixture", observe)
+    monkeypatch.setattr(guest, "cli", start)
+    guest.run("journey_folio", "a" * 40)
+    assert visits == [("launch", "about:blank"), ("start", url)]

@@ -122,3 +122,22 @@ def test_guest_journey_requires_exact_steps_and_matched_form():
         summarize(report | {"journey_steps": [*steps, steps[-1]]})
     with pytest.raises(Blocked, match="step_order"):
         summarize(report | {"journey_steps": steps[1:]})
+
+
+def test_guest_stdin_navigation_keeps_the_fixture_route_private(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    commands = []
+
+    def run(words, **kwargs):
+        commands.append((words, json.loads(kwargs["input"])))
+        return SimpleNamespace(returncode=0, stdout='{"exit_code":0}')
+
+    monkeypatch.setattr(probe, "subprocess", SimpleNamespace(DEVNULL=-3, run=run))
+    result = {"calls": []}
+    url = "http://127.0.0.1:8833/private-setup/"
+    assert probe.cli(result, "start", "task", "--url", url) == 0
+    (argv, payload), = commands
+    assert argv[-1] == "invoke" and url not in str(argv) and url not in str(result)
+    assert payload == {"command": "start", "args": ["task", "--url", url]}

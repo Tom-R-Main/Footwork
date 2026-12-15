@@ -166,13 +166,14 @@ def fixture(url, *, action=False):
 
 
 @contextmanager
-def chrome_process(url):
+def chrome_process(url, *, defer_navigation=False):
     """Use Footwork's ordinary owned profile and process checks plus isolated test flags."""
     require(re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/[a-f0-9]{32}/", url), "non_fixture")
     profile = browser.PROFILE_DIR
     require(profile == Path.home() / "chrome" and not profile.exists(), "existing_profile")
     profile.mkdir(mode=0o700)
-    args = browser._chrome_args(url, page_accessibility=True, ozone_x11=True)
+    launch = session.START_LAUNCH_PAGE if defer_navigation else url
+    args = browser._chrome_args(launch, page_accessibility=True, ozone_x11=True)
     args[1:1] = [
         "--no-sandbox",
         "--disable-dev-shm-usage",
@@ -195,7 +196,10 @@ def chrome_process(url):
         started = browser._incarnation(proc.pid)
         until(lambda: proc.poll() is not None or browser.chrome_pid() == proc.pid)
         require(proc.poll() is None, "chrome_exited")
-        fixture(url)
+        if defer_navigation:
+            until(lambda: active_window(proc.pid))
+        else:
+            fixture(url)
         opener = build_opener(ProxyHandler({}))
         with opener.open(f"http://127.0.0.1:{browser.PORT}/json/version", timeout=3) as reply:
             info = json.loads(reply.read(16384))

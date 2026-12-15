@@ -64,9 +64,12 @@ def cli(result, *words):
         words = (*words, "--no-judge")
     rec = {"step": words[1] if words[0] == "do" else words[0]}
     result["calls"].append(rec)
+    use_stdin = words[0] == "start" and "--url" in words
+    command = ["invoke"] if use_stdin else ["--json", *words]
+    payload = json.dumps({"command": "start", "args": list(words[1:])}) if use_stdin else None
     proc = subprocess.run(
-        [sys.executable, "-m", "jevdual.cli", "--json", *words],
-        stdin=subprocess.DEVNULL,
+        [sys.executable, "-m", "jevdual.cli", *command],
+        stdin=None if use_stdin else subprocess.DEVNULL, input=payload,
         capture_output=True,
         text=True,
         timeout=60,
@@ -396,6 +399,7 @@ def measure(result, chrome, url, *, server=None):
                 "start",
                 "Check the disposable local fixture",
                 "--browser",
+                *(("--url", url) if scenario in JOURNEYS else ()),
                 "--mode",
                 "exclusive_desktop",
                 "--pointer-motion",
@@ -531,7 +535,7 @@ def run(scenario, commit):
                          journey=scenario in JOURNEYS) as server:
                 url = server.info()["url"]
                 try:
-                    with chrome_process(url) as chrome:
+                    with chrome_process(url, defer_navigation=scenario in JOURNEYS) as chrome:
                         measure(result, chrome, url, server=server)
                 finally:
                     with stage(result, "cleanup"):
