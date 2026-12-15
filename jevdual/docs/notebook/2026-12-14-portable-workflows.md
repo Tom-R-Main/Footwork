@@ -1314,3 +1314,25 @@ Test: Check the operator guides for missing local links and compare the new comm
 Predicts: A reproducible wheel contains the new modules. The controls and top-level discovery commands work with the documented spelling. No extra desktop package or device access is required for metadata and no in-repo installation shadows the wheel under test.
 Against: A missing command, broken example, missing module, undetected source import or side effect during discovery.
 Refs: scripts/capability_package_check.py, python/jevdual/agent_cli.py, docs/portable-workflows.md, docs/demogeek-handoff.md
+
+## FWPWU102 · update · 2026-12-15 06:15
+Resolves: FWPW90 = held
+Observed: The clean offline build made two identical 280-member pure-Python wheels. The installed executable passed discovery from a directory containing shadow modules. A second isolated check included twelve metadata and schema calls, five bundled recipes, both mobile platforms and no capability claim. All 205 checked local document paths exist. The public command is schema take with export as a boundary choice. Worker host operations are directly under worker.
+Inferred: A clean light install can explain the available routes without starting the native backends. That check alone cannot qualify input.
+Next: Retain the discovery checks in the standard package test and publish the operator guide.
+Refs: c2ada4b4, eede2485, scripts/capability_package_check.py, output/footwork-qualification-6d73e1c2-discovery/receipt.json
+
+## FWPWU103 · update · 2026-12-15 06:15
+Resolves: FWPW89 = inconclusive
+Observed: All four embedded video source hashes matched. Every navigation and layout case completed on three of four original videos. The longer Folio duration assertion used a rounded HTML media duration. Chrome reported 41.685333 s, exactly the silent AAC stream duration. The video track is 41.666667 s and the display table contains frames 0 through 1249. A separate seek reached that last frame and ended playback normally.
+Inferred: Inferring the video count from total container time is unsound for these fragmented files. The player already uses the actual video frame table. Full-window review also shows the surrounding test-browser controls and letterbox, complicating inspection of the app.
+Next: Check decoded video frames independently and add an optional viewport-only framing control with the unchanged full-window view available.
+Refs: FWPW89, results/film-journey-frame-dwell-v1-20261215/summary.json, docs/demogeek-handoff.md
+
+## FWPW91 · prediction · 2026-12-15 06:15
+Revises: FWPW89
+Hypothesis: A reviewer can inspect just the authorized application at the bound window fit with unchanged clocks and embedded source bytes, and switch back to the complete capture. Decoded video counts explain the observed discrepancy independently of the container duration.
+Test: Hash original frame maps, capture, binding and events. Compute a view from the measured content and window fit on all four captures. Decode the video frames and check the silent audio samples. Test every action, seekable frame limit, pause, framing control and both supported layouts under disposable offline Chromium. Compare view dimensions and review ranges against original evidence and check narrow and wide layouts. Reject nonlocal media.
+Predicts: Every frame count agrees with the corresponding recorder and all 22 action entries and 18 pause ranges are reachable. The player crops only its own viewport, restores the original window and neither edits the clip nor removes any time.
+Against: Missing or displaced content, modified bytes, nonzero audio, wrong action identity, a broken control, unviewable output or any network request.
+Refs: FWPWU103, results/film-journey-frame-dwell-v1-20261215, results/film-filter-frame-dwell-v1-20261215
