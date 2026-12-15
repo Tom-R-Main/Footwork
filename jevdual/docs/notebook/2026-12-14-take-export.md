@@ -8,3 +8,16 @@ Test: tests/test_take_export.py drives the real take ledger producer through a s
 Predicts: the clean take exports four 0600 files in a fresh 0700 directory, whose rows parse under the mirrored DemoGeek rules and carry no sentinel string. Each negative case refuses, writes no output directory and leaves inputs unchanged. Interrupted actions stay present as attempted_action and action_end status interrupted.
 Against: a sentinel string, URL or label survives in an exported file; a negative case still produces output; an interrupted action disappears; or the export can only pass by synthesizing timestamps or positives absent from the inputs.
 Refs: python/jevdual/take_events.py, /Users/thomasmain/demogeek/app/src/proof_bundle.rs, capture/crates/capture-proto/src/lib.rs
+
+## TXU1 · update · 2026-12-14 22:58
+Resolves: TX1 = held
+Observed: tests/test_take_export.py passes. Clean takes export on both clocks, from the take_events producer and from the real `start --timeline` / `do click` / `take end` commands. Each of the 28 single faults refuses and leaves no output directory, and the inputs are unchanged. A write failure removes the partial directory. The interrupted action survives as attempted_action and as action_end status interrupted. The rows pass the DemoGeek session and gesture rules mirrored in the test.
+Inferred: Projection is enough; the export synthesized no timestamp or effect. The DemoGeek enum gap (do_interrupted and the wait kinds) is real and is handled by lowering or omitting those rows.
+Changes: python/jevdual/take_export.py, docs/take-export.md
+Next: the parent wires the CLI. Open questions: whether an empty pointer-gestures.jsonl should be omitted or refused for DemoGeek, and whether the Rust parsers should run on a fixture export.
+
+## TXS1 · summary · 2026-12-14 22:58
+Established: a closed take exports as four 0600 files in a fresh 0700 directory, bound by SHA-256 to the supplied media, CaptureRecord and Frames bytes. The DemoGeek rules mirrored in the test accept it.
+Uncertain: the DemoGeek Rust parsers were not run on an export; a take with no gestures exports an empty gestures file, which DemoGeek rejects.
+Decision: hand the API to the parent for CLI integration; the consumer decides what an empty gestures file means.
+Refs: tests/test_take_export.py, docs/take-export.md
