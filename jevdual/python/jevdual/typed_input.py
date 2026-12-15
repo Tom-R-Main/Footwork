@@ -6,7 +6,7 @@ import asyncio
 import re
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,7 +16,7 @@ from wcwidth import iter_graphemes
 from jevdual.action_timing import span
 
 from . import coordination, performance
-from .browser_driver import BrowserBridge, BrowserEffect, WebMenu
+from .browser_driver import BrowserBridge, BrowserEffect, WebMenu, fast_pacing_enabled
 from .effectors.base import BrowserRefusal, BrowserReply
 from .effectors.typed_input import MAX_UNITS, valid_identity
 from .filmed import FilmedRefusal
@@ -215,7 +215,7 @@ async def type_filmed(
     prefix = (candidate.value or "") if operation == "append" else ""
     final = prefix + text
     started = time.monotonic_ns()
-    moved = sending = False
+    moved = sending = merged = False
     verified = acknowledged = 0
     record: dict[str, Any] = {
         "producer": "footwork.browser.typed_input", "version": 1, "profile": profile,
@@ -233,7 +233,10 @@ async def type_filmed(
             outcome, effect, delivery = "not_sent", "refused", "not_sent"
             summary = f"Filmed typing stopped before text input ({code})."
         else:
-            partial = not sending and 0 < verified == acknowledged < record["planned"]
+            # A failed shared guard can leave one acknowledged insertion
+            # unverified. Report the partial dispatch, never credit that edit.
+            partial = (not sending and 0 < acknowledged < record["planned"]
+                       and (verified == acknowledged or merged))
             outcome, effect = ("partial", "partial") if partial else ("unknown", "unverifiable")
             delivery = "unknown"
             summary = (f"Typing stopped ({code}) after {verified} verified bursts. "
@@ -280,6 +283,8 @@ async def type_filmed(
             raise _Stopped("typing_recipient_changed")
         if identity is not None:
             _compare(identity, current, inserted=inserted, first=prefix == inserted)
+        if merged and current["caret"] != str(len(prefix.encode("utf-16-le")) // 2):
+            raise _Stopped("typing_caret_changed")
         identity = current
         record["field"] = current["kind"]
 
@@ -306,7 +311,9 @@ async def type_filmed(
         document = (nm.fingerprints.get(cid) or {}).get("backend_document")
         identity = None
         with span("dispatch.approach"):
-            refused, moved, at = await bridge._filmed_approach(operation, cid, candidate, ref, url)
+            refused, moved, at = await bridge._filmed_approach(
+                operation, cid, candidate, ref, url, paced_typing=True,
+            )
         if refused is not None:
             return refused
         if at is None:
@@ -321,6 +328,11 @@ async def type_filmed(
         plan = plan_typing(text, cadence or profile)
         if identity["kind"] == "contenteditable":
             plan = _editor_bursts(plan)
+        # Plain controls have one exact UTF-16 end offset. Rich hosts can
+        # change DOM caret paths without changing their logical text offset,
+        # so retain both sides of the pause for those editors.
+        merged = (fast_pacing_enabled() and not pin.get("private_grant") and len(plan) > 1
+                  and identity["kind"] not in ("contenteditable", "plaintext-only"))
         record["planned"] = len(plan)
         if len(plan) > 1024:
             return result("typing_too_long")
@@ -328,12 +340,20 @@ async def type_filmed(
             if i:
                 with span("typing.pause"):
                     await asyncio.sleep(burst.pause_ms / 1000)
-                with span("dispatch.scene"):
-                    await bridge._scene(url, at)
-                await inspect()  # Re-read after the pause, even if the preceding burst verified.
-            with span("dispatch.pointer"):
-                await filmed.held(at)
-            check()
+            shared = merged and i > 0
+            with span("typing.confirm") if shared else nullcontext():
+                if i:
+                    # Only the full pre-send scene (including active window and URL)
+                    # can both verify the last insertion and qualify the next one.
+                    with span("dispatch.scene"):
+                        await bridge._scene(url, at)
+                    await inspect(inserted=plan[i - 1].text if shared else "")
+                with span("dispatch.pointer"):
+                    await filmed.held(at)
+                check()
+                if shared:
+                    verified += 1
+                    record["events"][-1]["status"] = "verified"
             with span("typing.send"):
                 event = {"index": i, "pause_ms": burst.pause_ms, "boundary": burst.boundary,
                          "start_ns": time.monotonic_ns() - started, "status": "unknown"}
@@ -354,6 +374,12 @@ async def type_filmed(
             sending = False
             event["status"] = "acknowledged"
             prefix += burst.text
+            if merged and i + 1 < len(plan):
+                # Retain the immediate pointer fence. Confirmation follows
+                # the pause, before any further input.
+                with span("dispatch.pointer"):
+                    await filmed.held(at)
+                continue
             with span("typing.confirm"):
                 with span("dispatch.pointer"):
                     await filmed.held(at)
