@@ -1,0 +1,820 @@
+--- a/libs/cua-driver/rust/crates/platform-macos/src/document_edit.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/document_edit.rs
+@@ -75,7 +75,7 @@ struct CfRange {
+ ///
+ /// # Safety
+ /// `element` must be a live `AXUIElementRef`.
+-unsafe fn in_document_window(element: AXUIElementRef) -> bool {
++pub(crate) unsafe fn in_document_window(element: AXUIElementRef) -> bool {
+     let Some(window) = copy_element_attr(element, "AXWindow") else {
+         return false;
+     };
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/keyboard.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/keyboard.rs
+@@ -164,6 +164,14 @@ pub fn plan_chunks(text: &str) -> Vec<TypingChunk<'_>> {
+ /// [`TypingChunk`] instead of per character, with no inter-character sleep.
+ /// A 100-character string costs about 7 pairs rather than 100.
+ pub fn type_text_batched(pid: i32, text: &str) -> anyhow::Result<()> {
++    type_text_batched_checked(pid, text, || Ok(()))
++}
++
++fn type_text_batched_checked(
++    pid: i32,
++    text: &str,
++    mut before_key: impl FnMut() -> anyhow::Result<()>,
++) -> anyhow::Result<()> {
+     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+         .map_err(|_| anyhow::anyhow!("CGEventSource::new failed"))?;
+     for chunk in plan_chunks(text) {
+@@ -171,6 +179,7 @@ pub fn type_text_batched(pid: i32, text: &str) -> anyhow::Result<()> {
+             TypingChunk::Text(run) => key_events(&source, 0, Some(run))?,
+             TypingChunk::Control(ch) => char_key_events(&source, ch)?,
+         };
++        before_key()?;
+         post_keyboard_event(pid, &down);
+         key_gap_sleep();
+         post_keyboard_event(pid, &up);
+@@ -201,14 +210,25 @@ pub fn type_text(pid: i32, text: &str) -> anyhow::Result<()> {
+ /// for no pacing gets the fast path; any positive delay keeps one event pair
+ /// per character so debounce-sensitive fields see each key.
+ pub fn type_text_with_delay(pid: i32, text: &str, inter_char_delay_ms: u64) -> anyhow::Result<()> {
++    type_text_with_delay_checked(pid, text, inter_char_delay_ms, || Ok(()))
++}
++
++/// Recheck the recipient immediately before each new key, keeping each down/up pair intact.
++pub(crate) fn type_text_with_delay_checked(
++    pid: i32,
++    text: &str,
++    inter_char_delay_ms: u64,
++    mut before_key: impl FnMut() -> anyhow::Result<()>,
++) -> anyhow::Result<()> {
+     if inter_char_delay_ms == 0 {
+-        return type_text_batched(pid, text);
++        return type_text_batched_checked(pid, text, before_key);
+     }
+     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+         .map_err(|_| anyhow::anyhow!("CGEventSource::new failed"))?;
+
+     for ch in text.chars() {
+         let (down, up) = char_key_events(&source, ch)?;
++        before_key()?;
+         post_keyboard_event(pid, &down);
+         key_gap_sleep();
+         post_keyboard_event(pid, &up);
+@@ -499,6 +519,14 @@ pub fn type_text_global(text: &str, inter_char_delay_ms: u64) -> anyhow::Result<
+ /// payload carried by keycode 0, so the ordinary text synthesis path cannot be
+ /// used for them.
+ pub fn type_text_physical_global(text: &str, inter_char_delay_ms: u64) -> anyhow::Result<()> {
++    type_text_physical_global_checked(text, inter_char_delay_ms, || Ok(()))
++}
++
++pub(crate) fn type_text_physical_global_checked(
++    text: &str,
++    inter_char_delay_ms: u64,
++    mut before_key: impl FnMut() -> anyhow::Result<()>,
++) -> anyhow::Result<()> {
+     use core_graphics::event::CGEventTapLocation;
+
+     // Validate the complete payload before posting its first event. A string
+@@ -512,6 +540,7 @@ pub fn type_text_physical_global(text: &str, inter_char_delay_ms: u64) -> anyhow
+             .iter()
+             .map(|event| create_bare_keyboard_event(event.key_code, event.key_down))
+             .collect::<anyhow::Result<Vec<_>>>()?;
++        before_key()?;
+         for cg_event in native_events {
+             cg_event.post(CGEventTapLocation::HID);
+             key_gap_sleep();
+@@ -763,6 +792,11 @@ fn post_key_no_auth(
+     Ok(())
+ }
+
++/// Match the chord as posted, including aliases and duplicate Command modifiers.
++pub(crate) fn is_select_all(key: &str, modifiers: &[&str]) -> bool {
++    canonical_key_name(key) == "a" && modifier_flags(modifiers) == CGEventFlags::CGEventFlagCommand
++}
++
+ fn modifier_flags(modifiers: &[&str]) -> CGEventFlags {
+     let mut flags = CGEventFlags::CGEventFlagNull;
+     for m in modifiers {
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/press_key.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/press_key.rs
+@@ -19,7 +19,8 @@ use std::sync::Arc;
+
+ use crate::apps;
+ use crate::ax::bindings::{
+-    copy_bool_attr, copy_string_attr, focused_element_of_pid, AXUIElementRef,
++    copy_bool_attr, copy_string_attr, focused_element_of_pid, kAXErrorSuccess, set_bool_attr_true,
++    AXUIElementRef,
+ };
+ use crate::focus_guard;
+ use crate::window_change_detector::WindowChangeDetector;
+@@ -199,11 +200,36 @@ pub(super) fn with_confirmed_key_focus<T>(
+     dispatch()
+ }
+
+-fn delivery_failed(error: anyhow::Error) -> ToolResult {
++/// Preserve an existing selection. Otherwise require the setter to succeed, then let
++/// with_confirmed_key_focus independently check the application's focused element.
++pub(super) fn request_text_focus(pid: i32, target: usize) -> anyhow::Result<()> {
++    // The caller retains the snapshot element for the entire blocking operation.
++    if !crate::input::ax_actions::is_element_focused(pid, target)
++        && unsafe { set_bool_attr_true(target as AXUIElementRef, "AXFocused") } != kAXErrorSuccess
++    {
++        return Err(KeyFocusUnconfirmed.into());
++    }
++    Ok(())
++}
++
++fn key_focus_matches(
++    select_all: bool,
++    exact: impl FnOnce() -> bool,
++    compatible: impl FnOnce() -> bool,
++) -> bool {
++    if select_all {
++        exact()
++    } else {
++        compatible()
++    }
++}
++
++fn delivery_failed(error: anyhow::Error, foreground: bool) -> ToolResult {
+     if error.is::<KeyFocusUnconfirmed>() {
+         return ToolResult::error(error.to_string()).with_structured(serde_json::json!({
+             "code": "target_focus_unconfirmed", "effect": "refused", "dispatched": false,
+-            "message": error.to_string(),
++            "delivery_mode": if foreground { "foreground" } else { "background" },
++            "delivered_keys": 0, "message": error.to_string(),
+         }));
+     }
+     let message = format!("press_key delivery failed: {error}");
+@@ -258,10 +284,17 @@ impl Tool for PressKeyTool {
+
+     async fn invoke(&self, args: Value) -> ToolResult {
+         use cua_driver_core::tool_args::ArgsExt;
++        // The snapshot resolver treats a non-string as an absent token.
++        if !args["element_token"].is_null() && !args["element_token"].is_string() {
++            return ToolResult::error("element_token must be a string");
++        }
+         if args.opt_str("scope").as_deref() == Some("desktop")
+             && args.get("pid").is_none()
+             && args.get("window_id").is_none()
+         {
++            if args["element_token"].is_string() {
++                return ToolResult::error("desktop press_key cannot address an element_token");
++            }
+             let input = match parse_typed_projection::<PressKeyInput>("press_key", &args) {
+                 Ok(input) => input,
+                 Err(result) => return result,
+@@ -305,10 +338,6 @@ impl Tool for PressKeyTool {
+             Err(error) => return error,
+         };
+
+-        if let Err(error) = validate_post_target(pid) {
+-            return delivery_failed(error);
+-        }
+-
+         // Remap "+" / "plus" → "=" + Shift (same physical key on US layout).
+         let key = if key_raw == "+" || key_raw == "plus" {
+             if !modifiers.iter().any(|m| m.eq_ignore_ascii_case("shift")) {
+@@ -324,6 +353,9 @@ impl Tool for PressKeyTool {
+         // explicit NSMenu-activation rung. Matches click/type_text/hotkey.
+         let delivery_mode = super::DeliveryMode::parse(args.opt_str("delivery_mode").as_deref());
+         let fg = delivery_mode.is_foreground();
++        if let Err(error) = validate_post_target(pid) {
++            return delivery_failed(error, fg);
++        }
+
+         // Argument-shape errors are reported before any gating or retained
+         // lookups: a malformed call must fail the same way regardless of
+@@ -448,6 +480,23 @@ impl Tool for PressKeyTool {
+                 tokio::task::spawn_blocking(move || {
+                     let pre_focus_ptr = pre_focus_guard.as_ref().map(|guard| guard.as_ptr());
+                     let m: Vec<&str> = modifiers.iter().map(String::as_str).collect();
++                    // Both replacement routes must prove the same recipient as type_text.
++                    // Other keys keep the original compatibility check.
++                    let select_all = crate::input::keyboard::is_select_all(&key, &m);
++                    let focus = |target| {
++                        if select_all {
++                            request_text_focus(pid, target)
++                        } else {
++                            crate::input::ax_actions::focus_element(target)
++                        }
++                    };
++                    let focused = |target| {
++                        key_focus_matches(
++                            select_all,
++                            || crate::input::ax_actions::is_element_focused(pid, target),
++                            || crate::input::ax_actions::element_has_keyboard_focus(pid, target),
++                        )
++                    };
+                     // Foreground rung: keep the exact target frontmost through a genuine
+                     // physical HID key down/up pair, then restore. PID-routed events without the
+                     // authentication envelope reach NSMenu, but Chromium/Electron may
+@@ -466,34 +515,18 @@ impl Tool for PressKeyTool {
+                                 wid,
+                                 || {
+                                     // Activation may replace the first responder; confirm inside the HID guard.
+-                                    with_confirmed_key_focus(
+-                                        pre_focus_ptr,
+-                                        crate::input::ax_actions::focus_element,
+-                                        |target| {
+-                                            crate::input::ax_actions::element_has_keyboard_focus(
+-                                                pid, target,
+-                                            )
+-                                        },
+-                                        || {
+-                                            crate::input::keyboard::press_key_bare_global(
+-                                                pid, &key, &m,
+-                                            )
+-                                        },
+-                                    )
++                                    with_confirmed_key_focus(pre_focus_ptr, focus, focused, || {
++                                        crate::input::keyboard::press_key_bare_global(pid, &key, &m)
++                                    })
+                                 },
+                             )
+                         });
+                     }
+                     // background (default): auth-envelope post, no raise.
+                     dispatch_with_ax_oracle(pid, window_id, pre_focus_ptr, || {
+-                        with_confirmed_key_focus(
+-                            pre_focus_ptr,
+-                            crate::input::ax_actions::focus_element,
+-                            |target| {
+-                                crate::input::ax_actions::element_has_keyboard_focus(pid, target)
+-                            },
+-                            || crate::input::keyboard::press_key(pid, &key, &m),
+-                        )
++                        with_confirmed_key_focus(pre_focus_ptr, focus, focused, || {
++                            crate::input::keyboard::press_key(pid, &key, &m)
++                        })
+                     })
+                 })
+                 .await
+@@ -532,7 +565,7 @@ impl Tool for PressKeyTool {
+                 .with_structured(structured)
+                 .with_action_record(action_record(confirmed, fg))
+             }
+-            PressKeyDeliveryOutcome::Failed(error) => delivery_failed(error),
++            PressKeyDeliveryOutcome::Failed(error) => delivery_failed(error, fg),
+         }
+     }
+ }
+@@ -541,6 +574,51 @@ impl Tool for PressKeyTool {
+ mod tests {
+     use super::*;
+
++    #[test]
++    fn select_all_uses_the_posted_command_chord() {
++        use crate::input::keyboard::is_select_all;
++        for name in ["cmd", "Command", "super", "meta", "win"] {
++            assert!(is_select_all("A", &[name]));
++        }
++        assert!(is_select_all(" a ", &["cmd", "command"]));
++        assert!(!is_select_all("a", &[]));
++        assert!(!is_select_all("a", &["ctrl"]));
++        assert!(!is_select_all("a", &["cmd", "shift"]));
++        assert!(!is_select_all("c", &["cmd"]));
++        let matches = |key| key_focus_matches(is_select_all(key, &["cmd"]), || false, || true);
++        assert!(
++            !matches("a"),
++            "the target's AXFocused bit alone is insufficient"
++        );
++        assert!(matches("c"), "other chords retain the compatibility path");
++        assert!(key_focus_matches(true, || true, || panic!("no fallback")));
++    }
++
++    #[test]
++    fn key_focus_refusals_record_the_mode_and_zero_keys_only_before_dispatch() {
++        for foreground in [false, true] {
++            let result = delivery_failed(KeyFocusUnconfirmed.into(), foreground);
++            assert_eq!(result.is_error, Some(true));
++            let proof = result.structured_content.unwrap();
++            assert_eq!(proof["code"], "target_focus_unconfirmed");
++            assert_eq!(proof["effect"], "refused");
++            assert_eq!(proof["dispatched"], false);
++            assert_eq!(proof["delivered_keys"], 0);
++            assert_eq!(
++                proof["delivery_mode"],
++                if foreground {
++                    "foreground"
++                } else {
++                    "background"
++                }
++            );
++            let failed = delivery_failed(anyhow::anyhow!("post failed"), foreground);
++            let unknown = failed.structured_content.unwrap();
++            assert!(unknown.get("dispatched").is_none());
++            assert!(unknown.get("delivered_keys").is_none());
++        }
++    }
++
+     #[test]
+     fn targeted_key_requires_focus_readback_before_dispatch() {
+         use std::cell::RefCell;
+@@ -560,7 +638,7 @@ mod tests {
+                 Ok(())
+             },
+         );
+-        let failure = delivery_failed(result.unwrap_err());
++        let failure = delivery_failed(result.unwrap_err(), false);
+         assert_eq!(
+             failure.structured_content.as_ref().unwrap()["code"],
+             "target_focus_unconfirmed"
+@@ -687,7 +765,7 @@ mod tests {
+         let pid = child.id() as i32;
+         let mut child = child;
+         child.wait().expect("wait for child exit");
+-        let failure = delivery_failed(validate_post_target(pid).unwrap_err());
++        let failure = delivery_failed(validate_post_target(pid).unwrap_err(), false);
+         assert_eq!(failure.is_error, Some(true));
+         assert_eq!(
+             failure.structured_content.unwrap()["code"],
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
+@@ -133,10 +133,17 @@ impl Tool for TypeTextTool {
+
+     async fn invoke(&self, args: Value) -> ToolResult {
+         use cua_driver_core::tool_args::ArgsExt;
++        // The snapshot resolver treats a non-string as an absent token.
++        if !args["element_token"].is_null() && !args["element_token"].is_string() {
++            return ToolResult::error("element_token must be a string");
++        }
+         if args.opt_str("scope").as_deref() == Some("desktop")
+             && args.get("pid").is_none()
+             && args.get("window_id").is_none()
+         {
++            if args["element_token"].is_string() {
++                return ToolResult::error("desktop type_text cannot address an element_token");
++            }
+             let input = match parse_typed_projection::<TypeTextInput>("type_text", &args) {
+                 Ok(input) => input,
+                 Err(result) => return result,
+@@ -574,7 +581,10 @@ impl Tool for TypeTextTool {
+                 })
+             }
+             Ok(Err(e)) if e.is::<super::press_key::KeyFocusUnconfirmed>() => {
+-                foreground_text_focus_refusal()
++                text_focus_refusal(delivery_mode.is_foreground())
++            }
++            Ok(Err(e)) if e.is::<TextDispatchUnconfirmed>() => {
++                text_delivery_uncertain(delivery_mode.is_foreground())
+             }
+             Ok(Err(e)) => window_id
+                 .and_then(|wid| {
+@@ -1241,17 +1251,52 @@ fn await_front_settled(pid: i32, window_id: u32) -> bool {
+ const FRONT_SETTLE_STABLE: std::time::Duration = std::time::Duration::from_millis(250);
+ const FRONT_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+-/// Type via CGEvent keystrokes at the current insertion point, then verify by
+-/// read-back. `type_text` is deliberately non-idempotent: it must never clear
+-/// an existing value merely because AX cannot read that value back.
+-fn foreground_text_focus_refusal() -> ToolResult {
++fn text_focus_refusal(foreground: bool) -> ToolResult {
+     let message = "the addressed text element did not acquire verified keyboard focus; no text was dispatched";
+     ToolResult::error(message).with_structured(serde_json::json!({
+         "code": "target_focus_unconfirmed", "effect": "refused", "dispatched": false,
+-        "delivery_mode": "foreground", "delivered_chars": 0, "message": message,
++        "delivery_mode": if foreground { "foreground" } else { "background" },
++        "delivered_chars": 0, "message": message,
++    }))
++}
++
++#[derive(Debug, thiserror::Error)]
++#[error(
++    "text delivery could not be confirmed after input began; verify the target before continuing"
++)]
++struct TextDispatchUnconfirmed;
++
++fn text_delivery_uncertain(foreground: bool) -> ToolResult {
++    let message = TextDispatchUnconfirmed.to_string();
++    ToolResult::error(&message).with_structured(serde_json::json!({
++        "code": "type_text_delivery_uncertain", "effect": "unverifiable", "dispatched": true,
++        "delivery_mode": if foreground { "foreground" } else { "background" },
++        "retryable": false, "message": message,
+     }))
+ }
+
++/// Only an untargeted AX attempt may continue down the old fallback ladder.
++/// Keep a positively observed complete or partial insertion. A setter error,
++/// unchanged value or missing read-back cannot demonstrate zero delivery.
++fn ax_write_progress(
++    addressed: bool,
++    accepted: bool,
++    before: Option<&str>,
++    after: Option<&str>,
++    text: &str,
++) -> anyhow::Result<Option<TypedProgress>> {
++    let progress = accepted.then(|| typed_progress(before, after, text));
++    if addressed
++        && (!matches!(
++            progress,
++            Some(TypedProgress::Complete | TypedProgress::Partial(_))
++        ) || (!text.is_empty() && before == after))
++    {
++        return Err(TextDispatchUnconfirmed.into());
++    }
++    Ok(progress)
++}
++
+ fn dispatch_text_after_focus<T>(
+     target: Option<usize>,
+     foreground: bool,
+@@ -1266,20 +1311,60 @@ fn dispatch_text_after_focus<T>(
+         // Activation/settling can replace the first responder, so prove the
+         // addressed field AFTER settling and immediately before synthesis.
+         settle(std::time::Duration::from_millis(settle_ms));
+-        return super::press_key::with_confirmed_key_focus(
+-            target,
+-            |ptr| focus(ptr).map_err(|_| super::press_key::KeyFocusUnconfirmed.into()),
+-            is_focused,
+-            dispatch,
+-        );
+     }
+-    // Preserve the existing background best-effort focus behavior.
+-    if let Some(target) = target {
+-        let _ = focus(target);
++    super::press_key::with_confirmed_key_focus(
++        target,
++        |ptr| focus(ptr).map_err(|_| super::press_key::KeyFocusUnconfirmed.into()),
++        is_focused,
++        dispatch,
++    )
++}
++
++/// Never reacquire or replay mid-stream. Each producer calls the guard after
++/// constructing the events, immediately before its infallible first post. Once
++/// a pair starts, even a later event-construction failure is uncertain.
++fn post_text_pairs(
++    target: Option<usize>,
++    mut is_focused: impl FnMut(usize) -> bool,
++    post: impl FnOnce(&mut dyn FnMut() -> anyhow::Result<()>) -> anyhow::Result<()>,
++) -> anyhow::Result<()> {
++    let Some(target) = target else {
++        return post(&mut || Ok(()));
++    };
++    let mut began = false;
++    let result = post(&mut || {
++        if !is_focused(target) {
++            return Err(super::press_key::KeyFocusUnconfirmed.into());
++        }
++        began = true;
++        Ok(())
++    });
++    if began && result.is_err() {
++        return Err(TextDispatchUnconfirmed.into());
+     }
+-    dispatch()
++    result
++}
++
++fn dispatch_text_keys(
++    pid: i32,
++    target: Option<usize>,
++    foreground: bool,
++    settle_ms: u64,
++    post: impl FnOnce(&mut dyn FnMut() -> anyhow::Result<()>) -> anyhow::Result<()>,
++) -> anyhow::Result<()> {
++    let focused = |ptr| crate::input::ax_actions::is_element_focused(pid, ptr);
++    dispatch_text_after_focus(
++        target,
++        foreground,
++        settle_ms,
++        |ptr| super::press_key::request_text_focus(pid, ptr),
++        focused,
++        std::thread::sleep,
++        || post_text_pairs(target, focused, post),
++    )
+ }
+
++/// Type via CGEvent keystrokes at the current insertion point, then verify by read-back.
+ fn cgevent_type_verified(
+     pid: i32,
+     text: &str,
+@@ -1290,14 +1375,12 @@ fn cgevent_type_verified(
+     settle_ms: u64,
+     window_id: Option<u32>,
+ ) -> anyhow::Result<(bool, Option<usize>)> {
+-    dispatch_text_after_focus(
++    dispatch_text_keys(
++        pid,
+         element_ptr_and_idx.map(|(ptr, _)| ptr),
+         foreground,
+         settle_ms,
+-        crate::input::ax_actions::focus_element,
+-        |ptr| crate::input::ax_actions::is_element_focused(pid, ptr),
+-        std::thread::sleep,
+-        || crate::input::keyboard::type_text_with_delay(pid, text, delay_ms),
++        |check| crate::input::keyboard::type_text_with_delay_checked(pid, text, delay_ms, check),
+     )?;
+     let batched = delay_ms == 0;
+
+@@ -1314,6 +1397,14 @@ fn cgevent_type_verified(
+         || read_axvalue_bound(pid, element_ptr_and_idx, window_id),
+         || target_in_web_area(pid, element_ptr_and_idx, window_id),
+     );
++    // An addressed send has already posted events. Unknown ancestry or a stale
++    // value must never authorize a second send or certify a zero delivery.
++    if element_ptr_and_idx.is_some() {
++        return Ok(match outcome {
++            (false, Some(0)) => (false, None),
++            other => other,
++        });
++    }
+     // A batched send that a native field only partly took (an app that reads
+     // just the first character of a multi-character event) is finished one
+     // paced key at a time from where it stopped. Web content never takes this
+@@ -1552,12 +1643,17 @@ fn type_text_in_key_window(
+                     wid,
+                     || {
+                         ensure_enabled()?;
+-                        if foreground_settle_ms > 0 {
+-                            std::thread::sleep(std::time::Duration::from_millis(
+-                                foreground_settle_ms,
+-                            ));
+-                        }
+-                        crate::input::keyboard::type_text_physical_global(text, delay_ms)
++                        dispatch_text_keys(
++                            pid,
++                            element_ptr_and_idx.map(|(ptr, _)| ptr),
++                            true,
++                            foreground_settle_ms,
++                            |check| {
++                                crate::input::keyboard::type_text_physical_global_checked(
++                                    text, delay_ms, check,
++                                )
++                            },
++                        )
+                     },
+                 )?;
+                 ((false, None), true)
+@@ -1679,7 +1775,17 @@ fn type_text_in_key_window(
+     // to the focused element when it provably belongs to the exact target
+     // window — a sibling window's focused field is not the requested target.
+     let ax_target: Option<(AXUIElementRef, bool, Option<usize>)> = match element_ptr_and_idx {
+-        Some((ptr, idx)) => Some((ptr as AXUIElementRef, /*owns=*/ false, idx)),
++        Some((ptr, idx)) => {
++            // Pick one route before any mutation. An unsupported AX write could
++            // have side effects even on error. A document write would also send
++            // an implicit space/backspace to the process to mark it edited.
++            let element = ptr as AXUIElementRef;
++            let atomic = unsafe {
++                crate::ax::bindings::is_attribute_settable(element, "AXSelectedText")
++                    && !crate::document_edit::in_document_window(element)
++            };
++            atomic.then_some((element, /*owns=*/ false, idx))
++        }
+         None => match window_id {
+             Some(wid) => unsafe { crate::ax::exact_target::focused_element_in_window(pid, wid) }
+                 .map(|el| (el, /*owns=*/ true, None)),
+@@ -1718,18 +1824,32 @@ fn type_text_in_key_window(
+     if let Some((element, owns, idx_opt)) = ax_target {
+         let role = unsafe { copy_string_attr(element, "AXRole") }.unwrap_or_default();
+         let title = unsafe { copy_string_attr(element, "AXTitle") }.unwrap_or_default();
+-        let err = unsafe { set_string_attr(element, "AXSelectedText", text) };
++        let err = dispatch_text_after_focus(
++            element_ptr_and_idx.map(|(ptr, _)| ptr),
++            false,
++            0,
++            |ptr| match keyboard_policy {
++                BackgroundKeyboardPolicy::Allowed => super::press_key::request_text_focus(pid, ptr),
++                // A semantic-only lease cannot move focus or post keys.
++                BackgroundKeyboardPolicy::SemanticOnly(_) => Ok(()),
++            },
++            |ptr| crate::input::ax_actions::is_element_focused(pid, ptr),
++            std::thread::sleep,
++            || Ok(unsafe { set_string_attr(element, "AXSelectedText", text) }),
++        )?;
+         // Classify the atomic write before considering synthesis. Complete AX
+         // delivery returns immediately. Partial delivery is surfaced as such
+         // instead of appending the full payload again. When synthesis would
+         // exceed its transport-safe budget, rejected/unchanged AX writes fail
+         // safely and unreadable AX state is reported as indeterminate.
+         let after = unsafe { copy_string_attr(element, "AXValue") };
+-        let ax_progress = if err == kAXErrorSuccess {
+-            Some(typed_progress(before.as_deref(), after.as_deref(), text))
+-        } else {
+-            None
+-        };
++        let ax_progress = ax_write_progress(
++            element_ptr_and_idx.is_some(),
++            err == kAXErrorSuccess,
++            before.as_deref(),
++            after.as_deref(),
++            text,
++        )?;
+         // AXValue is not renderer evidence in web content. An unchanged echo
+         // there cannot prove that zero characters landed, so blind retry is
+         // unsafe even though no synthesis has run yet.
+@@ -1737,11 +1857,12 @@ fn type_text_in_key_window(
+             && target_in_web_area(pid, Some((element as usize, idx_opt)), window_id);
+         // An AX insert bypasses NSTextView's edit model, so a document is
+         // not marked edited and would never save the new text (DS-07).
+-        let document = if ax_progress == Some(TypedProgress::Complete) {
+-            unsafe { crate::document_edit::ensure_marked_after_ax_write(pid, element, false) }
+-        } else {
+-            crate::document_edit::DocumentEdited::NotADocument
+-        };
++        let document =
++            if element_ptr_and_idx.is_none() && ax_progress == Some(TypedProgress::Complete) {
++                unsafe { crate::document_edit::ensure_marked_after_ax_write(pid, element, false) }
++            } else {
++                crate::document_edit::DocumentEdited::NotADocument
++            };
+         if owns {
+             unsafe {
+                 CFRelease(element as _);
+@@ -1780,7 +1901,7 @@ fn type_text_in_key_window(
+              falling back to CGEvent keystrokes"
+         );
+     } else {
+-        tracing::debug!("No focused element for pid {pid}; using CGEvent keystrokes");
++        tracing::debug!("No atomic AX route for pid {pid}; checking CGEvent policy");
+     }
+
+     // The semantic AX rung did not land and this request is restricted to it:
+@@ -1950,7 +2071,7 @@ mod tests {
+         )
+         .unwrap();
+         assert_eq!(emitted, 1);
+-        let refused = super::foreground_text_focus_refusal();
++        let refused = super::text_focus_refusal(true);
+         let structured = refused.structured_content.unwrap();
+         assert_eq!(structured["effect"], "refused");
+         assert_eq!(structured["dispatched"], false);
+@@ -1959,22 +2080,168 @@ mod tests {
+     }
+
+     #[test]
+-    fn background_text_focus_remains_best_effort() {
++    fn background_text_mismatched_focus_emits_no_text() {
+         let mut emitted = 0;
+-        super::dispatch_text_after_focus(
++        let result = super::dispatch_text_after_focus(
+             Some(7),
+             false,
+             0,
+             |_| Ok(()),
+-            |_| false,
+-            |_| {},
++            |target| target == 8,
++            |_| panic!("no foreground transition"),
+             || {
+                 emitted += 1;
+                 Ok(())
+             },
+-        )
+-        .unwrap();
+-        assert_eq!(emitted, 1);
++        );
++        assert_eq!(emitted, 0);
++        assert!(result
++            .unwrap_err()
++            .is::<super::super::press_key::KeyFocusUnconfirmed>());
++    }
++
++    #[test]
++    fn background_text_focus_error_emits_no_text() {
++        let mut emitted = 0;
++        let result = super::dispatch_text_after_focus(
++            Some(7),
++            false,
++            0,
++            |_| Err(anyhow::anyhow!("focus setter failed")),
++            |_| panic!("no positive proof after setter failure"),
++            |_| panic!("no foreground transition"),
++            || {
++                emitted += 1;
++                Ok(())
++            },
++        );
++        assert_eq!(emitted, 0);
++        assert!(result
++            .unwrap_err()
++            .is::<super::super::press_key::KeyFocusUnconfirmed>());
++    }
++
++    #[test]
++    fn background_text_confirmed_target_and_untargeted_control_send_once() {
++        for target in [Some(7), None] {
++            let mut sent = 0;
++            super::dispatch_text_after_focus(
++                target,
++                false,
++                0,
++                |ptr| {
++                    assert_eq!(target, Some(ptr));
++                    Ok(())
++                },
++                |ptr| target == Some(ptr),
++                |_| panic!("no foreground transition"),
++                || {
++                    sent += 1;
++                    Ok(())
++                },
++            )
++            .unwrap();
++            assert_eq!(sent, 1);
++        }
++    }
++
++    #[test]
++    fn addressed_text_stops_before_the_next_pair_without_claiming_zero_after_a_post() {
++        for stop in [0, 1, 2, 3] {
++            let mut posted = 0;
++            let mut reads = 0;
++            let result = post_text_pairs(
++                Some(7),
++                |ptr| {
++                    reads += 1;
++                    ptr == 7 && reads <= stop
++                },
++                |check| {
++                    for _ in 0..3 {
++                        check()?;
++                        posted += 1;
++                    }
++                    Ok(())
++                },
++            );
++            assert_eq!(posted, stop);
++            if stop == 3 {
++                result.unwrap();
++                continue;
++            }
++            let error = result.unwrap_err();
++            assert_eq!(
++                error.is::<super::super::press_key::KeyFocusUnconfirmed>(),
++                stop == 0
++            );
++            assert_eq!(error.is::<TextDispatchUnconfirmed>(), stop > 0);
++        }
++        post_text_pairs(None, |_| panic!("no token"), |check| check()).unwrap();
++    }
++
++    #[test]
++    fn event_construction_failure_after_a_post_is_uncertain() {
++        for began in [false, true] {
++            let error = post_text_pairs(
++                Some(7),
++                |_| true,
++                |check| {
++                    if began {
++                        check()?;
++                    }
++                    anyhow::bail!("event construction failed")
++                },
++            )
++            .unwrap_err();
++            assert_eq!(error.is::<TextDispatchUnconfirmed>(), began);
++            assert!(!error.is::<super::super::press_key::KeyFocusUnconfirmed>());
++        }
++    }
++
++    #[test]
++    fn text_focus_refusals_record_zero_only_before_dispatch() {
++        for (fg, mode) in [(false, "background"), (true, "foreground")] {
++            let refused = text_focus_refusal(fg);
++            assert_eq!(refused.is_error, Some(true));
++            let proof = refused.structured_content.unwrap();
++            assert_eq!(proof["code"], "target_focus_unconfirmed");
++            assert_eq!(proof["effect"], "refused");
++            assert_eq!(proof["delivery_mode"], mode);
++            assert_eq!(proof["dispatched"], false);
++            assert_eq!(proof["delivered_chars"], 0);
++            let uncertain = text_delivery_uncertain(fg);
++            assert_eq!(uncertain.is_error, Some(true));
++            let proof = uncertain.structured_content.unwrap();
++            assert_eq!(proof["code"], "type_text_delivery_uncertain");
++            assert_eq!(proof["effect"], "unverifiable");
++            assert_eq!(proof["delivery_mode"], mode);
++            assert_eq!(proof["dispatched"], true);
++            assert_eq!(proof["retryable"], false);
++            assert!(proof.get("delivered_chars").is_none());
++        }
++    }
++
++    #[test]
++    fn addressed_ax_write_cannot_fall_through_to_synthesis() {
++        for (accepted, before, after) in [
++            (false, Some(""), Some("hi")),
++            (true, Some(""), None),
++            (true, Some(""), Some("")),
++            (true, Some("hi"), Some("hi")),
++        ] {
++            let error = ax_write_progress(true, accepted, before, after, "hi").unwrap_err();
++            assert!(error.is::<TextDispatchUnconfirmed>());
++            assert!(ax_write_progress(false, accepted, before, after, "hi").is_ok());
++        }
++        for (after, progress) in [
++            ("h", TypedProgress::Partial(1)),
++            ("hi", TypedProgress::Complete),
++        ] {
++            assert_eq!(
++                ax_write_progress(true, true, Some(""), Some(after), "hi").unwrap(),
++                Some(progress)
++            );
++        }
+     }
+
+     #[test]

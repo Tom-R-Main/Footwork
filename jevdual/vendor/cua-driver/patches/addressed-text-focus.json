@@ -1,0 +1,28 @@
+{
+  "upstream_commit": "5486b6246e4c807c0d793216e52df283671d9362",
+  "base_version": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+  "version": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus2",
+  "base_archive_sha256": "19ca3b1ccd7df267b73557719c92bee88147c2d8cf088887b11df816211cfb4d",
+  "patched_archive_sha256": "ca478eb646a414bcee66f9c80e3bc29dcfb978af25567414754286ac2b1f3c05",
+  "patch_sha256": "4a09b8ef9f1fa2714e33b65793bdc7de06364c89f8cb1058cae55a98ebaa3c02",
+  "files": {
+    "libs/cua-driver/rust/crates/platform-macos/src/document_edit.rs": {
+      "before": "c214594df1f43fcb992f8d474073736897ead9586762a78f84e78c8fe3e52b5b",
+      "after": "d2eacfd0eb9933ad188a8e7665544f42a50f47d7f6266efdae0b7ae937dc31b6"
+    },
+    "libs/cua-driver/rust/crates/platform-macos/src/input/keyboard.rs": {
+      "before": "729551c86c8be54b4f1ac0ece3dbb4683dc5ba518a54b2e0e1e7be8c5aaeca98",
+      "after": "045cafb8d258da046c991e6189539218f692837fbdeca54a521c1bc6c45fdcf8"
+    },
+    "libs/cua-driver/rust/crates/platform-macos/src/tools/press_key.rs": {
+      "before": "7026fbc135f62df527e041a0bb4d66158c6f74830b71dc5703513803842f0519",
+      "after": "aea95c7e843dc5a4866fa34e8f9dca5773fd992ae998be019569f7d39655843a"
+    },
+    "libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs": {
+      "before": "fa86a334d72b715abb62ba49b72e3577d789ea8d76fb0a15c37b2d16eaeeae89",
+      "after": "d65f0bdfce65dbb0bd1f854da1daa732451741fd42bfed9059e1922be98cf96d"
+    }
+  },
+  "abi": "Unchanged Python bindings, UniFFI records and dependencies. Private macOS text and Command-A focus checks only.",
+  "toolchain": "1.97.1"
+}
