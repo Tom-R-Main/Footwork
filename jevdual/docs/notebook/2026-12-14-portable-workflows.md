@@ -184,3 +184,17 @@ Test: Run the real rehearsal router with a delayed point, an unexpected intermed
 Predicts: Delayed exact acknowledgement admits only the expected point, all contradictory samples or timeouts end the take, and a new rehearsal either crosses the mark or records a precise privacy-safe reason.
 Against: A second post occurs, an unconfirmed point is used for a subsequent take or any private input appears in diagnostic output.
 Refs: tests/test_session_scenarios.py, tests/test_film_take.py, python/jevdual/drag.py
+
+## FWPWU13 · update · 2026-12-14 23:30
+Resolves: FWPW16 = held
+Observed: Before the correction the routed queued case gave starting_mark_refused. The queued and four negative cases now distinguish delay, displacement, no movement, missing read and concurrent input with one post. Harbor recovery acknowledged (922,720) and passed preflight. Its helper exited unsuccessfully in the record stage before the first command. No media survived and all four cleanup checks passed.
+Inferred: A bounded read is sufficient for this sample. The recorder close path can obscure the initiating error.
+Next: Separate launch/protocol diagnosis from desktop work. Do not infer a failed permission check from a process exit alone.
+Refs: 82dcae23, tests/test_session_scenarios.py, evals/film_recorder/protocol.py
+
+## FWPW17 · prediction · 2026-12-14 23:30
+Hypothesis: The native helper invoked from Python has an untested startup, protocol or build constraint. A clean non-capture status and EOF probe can distinguish launch failures from prepare and start failures. A secondary exit error should never erase the primary diagnostic.
+Test: Call status and close with a new empty local job directory and the same executable, arguments and minimal environment. Inspect only local helper diagnostics. Confirm the wire shape from producer definitions, simulate primary and close faults through the session harness, and verify the correction before the next fresh Harbor case.
+Predicts: Privacy-safe stage codes identify the failed boundary. A clean launch emits a protocol status and exits successfully without opening a stream. The corrected live path can reach a registered action or report an independent refusal.
+Against: The status probe starts a recording, an unverifiable operation is accepted, a diagnostic includes private payloads, or more than one click is issued.
+Refs: evals/film_recorder/__init__.py, evals/film_recorder/protocol.py, tests/test_film_take.py
