@@ -55,3 +55,17 @@ Test: Check private movie hashes, audio samples, frame counts and first-on-or-af
 Predicts: All four original movies match their receipts and play. All 36 markers agree with their own ledger, and each pair can be aligned at any of the nine actions without changing playback speed. There is no request for an external resource.
 Against: A changed media digest, a missing or unmet anchor, a misleading offset, a non-silent track, an external request or an unreachable control.
 Refs: results/film-journey-pacing-v1-20261215, 030d52ea, docs/demogeek-handoff.md
+
+## JPU4 · update · 2026-12-15 10:16
+Resolves: JP4 = failed
+Observed: All four hash, frame, silence and action joins passed. Scrubbing to the end in the first browser test stopped short of the end of the container because the silent audio track extends slightly past the last video frame. The local player now uses the media duration for seeking and frame timestamps for action alignment. The unchanged test subsequently passed all jumps, replay and nine viewport widths on both layouts.
+Inferred: Media duration and the timestamp of the last decoded frame serve different purposes. Seeking must allow the silent tail.
+Next: Verify that normal uninterrupted playback of both pairs advances to the end and that the longer clip continues by itself. Check the private output against the original hash again.
+Refs: e3243942, results/film-journey-pacing-v1-20261215
+
+## JP5 · prediction · 2026-12-15 10:16
+Hypothesis: Using actual media duration for the end control will let both comparisons finish naturally without stopping when the shorter recording ends.
+Test: Run an offline, normal-speed replay of each full pair. Observe the transition after the second clip ends and before the first ends. Confirm both can then restart and the original hashes are unchanged.
+Predicts: The shorter clip finishes alone and each longer clip continues to its end. A new play starts both from the opening. Neither clip is modified.
+Against: A freeze, speed change, overwritten file, missed restart or early stop.
+Refs: e3243942, results/film-journey-pacing-v1-20261215
