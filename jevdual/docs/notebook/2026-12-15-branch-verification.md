@@ -78,3 +78,10 @@ Observed: The five scenarios reproduced a revoked reservation refusal, two rejec
 Inferred: A closed take needs session ownership but no desktop claim. Descriptor-relative creation avoids relying on one runtime's chmod support and prevents files following a replaced directory. Both forms of reveal are park actions. Only a separately marked suggestion without action, delivery or effect data can be omitted.
 Next: Retain the existing authority journal path and rerun with the integrated pin.
 Refs: fe095cdc, tests/test_session_scenarios.py, tests/test_take_export.py, python/jevdual/session.py, python/jevdual/take_export.py
+
+## FWV7 · prediction · 2026-12-15 10:37
+Hypothesis: The final-step CLI scenario ends the recording after a fixed 280 ms. A busy host can stop the fixture before the first frame, so its nominal success branch fails for the same reason as FWV1.
+Test: Add delayed startup on the successful case and reproduce the failure. Run a real first-frame fixture step for recorded variants and retest every outcome, including an incomplete final wait.
+Predicts: A 600 ms delay changes the original success to failure. After synchronization only a successful stop with complete evidence counts as completed. All five error cases still fail with the original reasons.
+Against: The slow recorder succeeds before synchronization, a missing frame is accepted, or a documented refusal changes.
+Refs: bd67989e, tests/test_session_scenarios.py, tests/test_workers.py
