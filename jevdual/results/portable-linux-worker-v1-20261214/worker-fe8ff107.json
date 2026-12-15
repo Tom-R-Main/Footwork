@@ -1,0 +1,39 @@
+{
+  "commit": "fe8ff1076d851efac78e3dcf2f75cd3d88de8505",
+  "isolation": "stand_in",
+  "vm": "unassessed",
+  "recorder": false,
+  "platform": [
+    "Ubuntu 24.04.5 LTS",
+    "7.0.14-linuxkit",
+    "aarch64"
+  ],
+  "driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+  "target": [
+    580,
+    465
+  ],
+  "checks": {
+    "accessibility": true
+  },
+  "errors": {
+    "runtime": "CalledProcessError"
+  },
+  "evidence": {
+    "IsEnabled": true,
+    "ScreenReaderEnabled": true,
+    "registry_active": true,
+    "client": [
+      81,
+      80,
+      1100,
+      760
+    ],
+    "sites": [
+      325,
+      269,
+      110
+    ]
+  },
+  "qualified": false
+}

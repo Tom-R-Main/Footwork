@@ -1,0 +1,95 @@
+{
+  "commit": "f964cbe8330c64e871883dee702a8bf319a02aca",
+  "isolation": "stand_in",
+  "vm": "unassessed",
+  "recorder": false,
+  "platform": [
+    "Ubuntu 24.04.5 LTS",
+    "7.0.14-linuxkit",
+    "aarch64"
+  ],
+  "driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+  "target": [
+    580,
+    465
+  ],
+  "checks": {
+    "accessibility": true,
+    "ordinary": true,
+    "granted": true
+  },
+  "errors": {},
+  "evidence": {
+    "IsEnabled": true,
+    "ScreenReaderEnabled": true,
+    "registry_active": true,
+    "client": [
+      81,
+      80,
+      1100,
+      760
+    ],
+    "ordinary": {
+      "status": "failed",
+      "exit": 4,
+      "bundle_verified": true,
+      "before": [
+        720,
+        480
+      ],
+      "after": [
+        720,
+        480
+      ],
+      "trace_present": false,
+      "registry_empty": true,
+      "custody": [
+        "custody_acquired",
+        "custody_released"
+      ],
+      "aborted": false,
+      "class_reader_fault_site": false,
+      "outcome": "refused",
+      "moves": 0,
+      "code": "desktop_busy",
+      "document_unchanged": true
+    },
+    "granted": {
+      "status": "completed",
+      "exit": 0,
+      "bundle_verified": true,
+      "before": [
+        720,
+        480
+      ],
+      "after": [
+        580,
+        465
+      ],
+      "trace_present": true,
+      "registry_empty": true,
+      "custody": [
+        "custody_acquired",
+        "custody_lent",
+        "custody_returned",
+        "custody_released"
+      ],
+      "aborted": false,
+      "class_reader_fault_site": false,
+      "outcome": "arrived",
+      "moves": 72,
+      "trace": {
+        "moves": 72,
+        "buttons": 0,
+        "complete": true,
+        "backend": "XTest",
+        "endpoint": [
+          580,
+          465
+        ]
+      },
+      "document_unchanged": true
+    }
+  },
+  "qualified": true
+}

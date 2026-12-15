@@ -44,3 +44,14 @@ artifacts and grant references inside the private disposable guest.
 Retain existing project settings, authorization, timeouts and hit tests.
 Any failed negative control blocks the positive attempt. Do not release
 unrelated custody or invoke a recovery command to clear failed evidence.
+
+## Result
+
+The first archive failed before either job at the independent text observer. The worker's
+temporary home fell outside that observer's existing isolation check. The corrected archive
+used a fresh directory under the established X11 prefix, and the pair passed. The ungranted
+job refused before movement. The authorized CLI reached the exact endpoint without pressing a
+button. Both jobs left the document intact and returned custody.
+
+Keep this result limited to move-only execution in the local stand-in. See the
+[receipts and decision](../../results/portable-linux-worker-v1-20261214/report.md).
