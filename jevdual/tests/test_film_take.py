@@ -299,6 +299,10 @@ class World:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
+    return rehearsal_world(tmp_path, monkeypatch)
+
+
+def rehearsal_world(tmp_path, monkeypatch):
     if os.environ.get("FOOTWORK_LIVE") == "1":
         pytest.skip("this offline suite requires the isolated coordination registry")
     tmp_path = tmp_path.resolve()

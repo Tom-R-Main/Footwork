@@ -17,6 +17,46 @@ def _free_pointer():
     return all(not q.CGEventSourceButtonState(q.kCGEventSourceStateCombinedSessionState, n) for n in range(5))
 
 
+async def _confirmed_place(film, mark, check_cancelled):
+    """A Quartz post may return before the new position is observable. Never repeat it."""
+    from jevdual import drag
+    from jevdual.coordination import checkpoint
+    from jevdual.filmed import FilmedRefusal
+
+    try:
+        watcher = drag.default_poster()
+        clock = drag.MonotonicClock()
+        deadline = clock.now() + drag.DragSettings().max_gap_s
+        record = film.place(mark)
+    except Exception:  # noqa: BLE001 - never print the poster exception
+        raise RecordingRefused("setup_post_uncertain") from None
+    while True:
+        check_cancelled()
+        checkpoint()
+        try:
+            foreign = watcher.foreign_input()
+            location = watcher.location()
+            old = math.dist(location, record["from"]) == 0
+            arrived = math.dist(location, mark) == 0
+        except Exception:  # noqa: BLE001 - OS errors can include process data
+            raise RecordingRefused("setup_unreadable") from None
+        require(foreign is None and _free_pointer(), "setup_contended")
+        require(old or arrived, "setup_displaced")
+        now = clock.now()
+        require(now <= deadline and (arrived or now < deadline), "setup_timeout")
+        if arrived:
+            break
+        clock.sleep_until(min(deadline, now + 0.001))
+    try:
+        await film.held(mark)
+    except FilmedRefusal:
+        raise RecordingRefused("setup_displaced") from None
+    except Exception:  # noqa: BLE001 - retain the pending latch
+        raise RecordingRefused("setup_unreadable") from None
+    require(watcher.foreign_input() is None and _free_pointer(), "setup_contended")
+    return record
+
+
 async def _mark(guard, check_cancelled):
     from jevdual.coordination import Coordinator, activated, app_resource, checkpoint
     from jevdual.filmed import Filmed, browser_scene_change
@@ -53,8 +93,7 @@ async def _mark(guard, check_cancelled):
                     state.save()
                     check_cancelled()
                     checkpoint()
-                    record = film.place(mark)
-                    await film.held(mark)
+                    record = await _confirmed_place(film, mark, check_cancelled)
                     require(record["outcome"] == "arrived" and math.dist(mark, record["to"]) <= 0.5
                             and not browser_scene_change(state.pid, state.window_id, film, guard.url,
                                                          point=mark, delivered=True), "setup_unconfirmed")

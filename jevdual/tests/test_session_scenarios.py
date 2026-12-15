@@ -5247,3 +5247,61 @@ def test_linux_writer_hidden_gtk_panels_leave_a_read_only_paragraph(world, fw, m
     code, out, err = fw("look")
     assert code == 0 and bus.text not in out, (out, err)
     assert not bus.writes and not world.tool_calls
+
+
+@pytest.mark.parametrize("delivery", ["queued", "diverted", "never", "lost", "foreign"])
+def test_filmed_rehearsal_waits_for_exact_off_camera_mark(tmp_path, monkeypatch, capsys, delivery):
+    from jevdual import drag, filmed, preflight
+
+    from evals.film_recorder import mark
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import SENTINEL, rehearsal_world
+    from tests.test_pointer_delivery import Clock, DelayedPoster
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+    clock = Clock()
+    poster = DelayedPoster(clock, delay=1.0 if delivery == "never" else 0.03)
+    poster.pointer = (500.0, 400.0)
+    if delivery == "diverted":
+        poster.external = (480.0, 390.0)
+    if delivery == "lost":
+        read = poster.location
+
+        def location():
+            if poster.moves():
+                raise OSError(SENTINEL)
+            return read()
+
+        poster.location = location
+    if delivery == "foreign":
+        poster.foreign = lambda: "key_down" if poster.moves() else None
+
+    def scene(*_args, **kw):
+        if kw.get("delivered"):
+            w.page.send("sample")
+
+    monkeypatch.setattr(drag, "MonotonicClock", lambda: clock)
+    monkeypatch.setattr(drag, "default_poster", lambda: poster)
+    monkeypatch.setattr(filmed, "browser_scene_change", scene)
+    monkeypatch.setattr(mark, "_free_pointer", lambda: True)
+    monkeypatch.setattr(preflight, "_read_pointer", poster.location)
+    code = rehearsal.main([*w.args(profile="legacy"), "--starting-mark"])
+    output = capsys.readouterr()
+    assert SENTINEL not in output.out + output.err
+    result = json.loads(output.out)
+    assert poster.moves() == 1
+    assert all(result["cleanup"].values())
+    if delivery == "queued":
+        assert code == 0, (result, w.events)
+        assert list(poster.location()) == result["starting_mark_pt"]
+        assert len(w.inputs) == 1
+    else:
+        assert code != 0 and result["stage"] == "starting_mark"
+        assert result["error"] == {
+            "diverted": "setup_displaced", "never": "setup_timeout",
+            "lost": "setup_unreadable", "foreign": "setup_contended",
+        }[delivery]
+        assert "helper-start" not in w.events and not w.inputs
+        state = json.loads((w.root / "session" / "session.json").read_text())
+        assert state["filmed"]["take_ended"] == "starting_mark_unconfirmed"
+

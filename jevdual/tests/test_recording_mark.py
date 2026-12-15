@@ -34,7 +34,8 @@ def desk(tmp_path, monkeypatch):
     def move(x, y):
         events.append((x, y))
 
-    poster = SimpleNamespace(move=move, location=lambda: events[-1] if isinstance(events[-1], tuple) else (20, 30))
+    poster = SimpleNamespace(move=move, foreign_input=lambda: None,
+                             location=lambda: events[-1] if isinstance(events[-1], tuple) else (20, 30))
     guard = SimpleNamespace(session=root, url=url, check=lambda **_: events.append("checked"))
     monkeypatch.setattr(coordination, "Coordinator", lambda: SimpleNamespace(claim=claim))
     monkeypatch.setattr(mark, "Guard", lambda *_: guard)
