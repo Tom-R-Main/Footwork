@@ -1,15 +1,18 @@
 """One measured navigation, wheel and form journey inside the detached X11 test guest."""
 
+import asyncio
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
-from jevdual import browser_session_holder, coordination
+from jevdual import browser_session_holder, coordination, linux_ax, linux_filmed
+from jevdual.filmed import Filmed
 from jevdual.surface_inspect import load_session
 
 from evals.film_recorder import RecordingRefused
 from evals.film_take import Refused, host, journey, save, workflow
-from scripts.linux.portable_browser import stage
+from scripts.linux.portable_browser import independent_pointer, isolated, scene_guard, stage
 from scripts.linux.portable_desktop import Blocked, require
 
 ORDER = ("orders", "panel", "filter", "projects", "focus_Name", "Name", "focus_City", "City", "save")
@@ -91,6 +94,72 @@ class Guest:
         return data
 
 
+def _prepare_once(ref, validate, journal):
+    with linux_ax._Bus() as bus:
+        target = bus.unique(ref)
+        require(target == ref and linux_ax._role(bus, target) in {"document web", "web area"},
+                "document_changed")
+        state = linux_ax._state(bus, target)
+        require(state & (1 << 25) and state & (1 << 30), "document_hidden")
+        require("document_focus" not in journal, "document_already_checked")
+        if state & (1 << 12):
+            journal["document_focus"] = "already"
+            validate()
+            return
+        require(state & (1 << 11), "document_not_focusable")
+        validate()
+        journal["document_focus"] = "pending"
+        coordination.checkpoint()
+        reply = bus.call(target, "org.a11y.atspi.Component", "GrabFocus")
+        require(len(reply) == 1 and reply[0] is True, "document_focus_refused")
+        journal["document_focus"] = "acknowledged"
+        validate()
+
+
+def prepare_document(browser, evidence):
+    isolated()
+    state = browser._state()
+    pid, xid, url = state.pid, state.window_id, state.last_url
+    film = Filmed.from_record(state.filmed)
+    require(state.dir == str(browser.session) and state.status == "open" and not state.pending
+            and not state.secret_names and not film.last_pointer and not film.take_ended and not film.gestures
+            and not state.browser_target.get("private_grant") and url == evidence.url, "document_scope")
+    at = independent_pointer()
+
+    def document():
+        browser.check()
+        runtime = Path(state.browser_holder["runtime"])
+        live = browser_session_holder.holder_live(runtime)
+        require(live and all(live[k] == state.browser_holder[k] for k in ("pid", "boot", "start"))
+                and browser_session_holder.exclusive_page(runtime, live, state.browser_target["target"], url),
+                "document_binding")
+        reading = linux_filmed._read_window_once(pid, xid)
+        require(reading.basis == "x11_isolated", "document_desktop")
+        scene_guard(pid, xid, film, url, None)
+        ref, box = linux_filmed._web_area_identity(pid, reading, url=url)
+        require(tuple(film.content) == box and independent_pointer() == at, "document_changed")
+        return ref
+
+    async def prepare():
+        owner = str(browser.session)
+        registry = coordination.Coordinator()
+        resources = ["desktop", coordination.app_resource("Google Chrome")]
+        async with (
+            registry.claim(owner, ["session/" + quote(owner, safe="")], timeout=2),
+            registry.claim(owner, resources, reservation=state.coordination_token, timeout=2) as claim,
+        ):
+            with coordination.activated(claim):
+                ref = document()
+
+                def validate():
+                    require(document() == ref, "document_changed")
+                    evidence.settled("same")
+
+                _prepare_once(ref, validate, browser.result["evidence"])
+
+    asyncio.run(prepare())
+
+
 def rehearse(result, state, server, app):
     options = SimpleNamespace(journey=True, app=app, scenario="panel_filter", profile="natural")
     browser = Guest(state, result)
@@ -101,6 +170,7 @@ def rehearse(result, state, server, app):
             evidence = journey.Evidence(server, options)
             require(evidence.url == state["last_url"], "wrong_page")
             evidence.settled("before")
+            prepare_document(browser, evidence)
             first = workflow._prepare(browser, 1, "click", "Orders")
         with stage(result, "journey"):
             journey._run(browser, evidence, report, browser.check, first)

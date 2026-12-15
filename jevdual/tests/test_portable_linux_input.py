@@ -141,3 +141,49 @@ def test_guest_stdin_navigation_keeps_the_fixture_route_private(monkeypatch):
     (argv, payload), = commands
     assert argv[-1] == "invoke" and url not in str(argv) and url not in str(result)
     assert payload == {"command": "start", "args": ["task", "--url", url]}
+
+
+@pytest.mark.parametrize(("fault", "count", "status"), [
+    ("none", 1, "acknowledged"), ("focused", 0, "already"), ("lost", 0, None),
+    ("dialog", 0, None), ("denied", 1, "pending"), ("uncertain", 1, "pending"),
+    ("after", 1, "acknowledged"), ("hidden", 0, None), ("not_focusable", 0, None),
+])
+def test_atspi_document_focus_is_single_shot_and_keeps_uncertain_state(monkeypatch, fault, count, status):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from scripts.linux import portable_journey as guest
+    from scripts.linux.portable_desktop import Blocked
+
+    requests = []
+    ref = (":1.10", "/document")
+    state = (1 << 25) | (1 << 30)
+    if fault != "not_focusable":
+        state |= (1 << 11)
+    if fault == "focused":
+        state |= (1 << 12)
+    if fault == "hidden":
+        state &= ~(1 << 30)
+
+    def call(target, iface, method):
+        requests.append((target, iface, method))
+        if fault == "uncertain":
+            raise OSError
+        return (fault != "denied",)
+
+    def check():
+        if fault == "lost" or (fault == "after" and requests):
+            raise Blocked("document_changed")
+
+    bus = SimpleNamespace(unique=lambda r: r, call=call)
+    monkeypatch.setattr(guest.linux_ax, "_Bus", lambda: nullcontext(bus))
+    monkeypatch.setattr(guest.linux_ax, "_role", lambda *_: "dialog" if fault == "dialog" else "document web")
+    monkeypatch.setattr(guest.linux_ax, "_state", lambda *_: state)
+    journal = {}
+    with (nullcontext() if fault in ("none", "focused") else pytest.raises((Blocked, OSError))):
+        guest._prepare_once(ref, check, journal)
+    if status is not None:
+        with pytest.raises(Blocked, match="document_already_checked"):
+            guest._prepare_once(ref, check, journal)
+    assert requests == [(ref, "org.a11y.atspi.Component", "GrabFocus")] * count
+    assert journal.get("document_focus") == status

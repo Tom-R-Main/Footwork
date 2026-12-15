@@ -5944,3 +5944,33 @@ def test_filmed_guest_journey_starts_on_a_blank_surface_then_visits_the_fixture_
     monkeypatch.setattr(guest, "cli", start)
     guest.run("journey_folio", "a" * 40)
     assert visits == [("launch", "about:blank"), ("start", url)]
+
+
+def test_filmed_linux_rehearsal_requires_document_focus_even_with_an_active_window(tmp_path, monkeypatch):
+    from evals.film_take import Refused
+    from scripts.linux import portable_journey as guest
+    from scripts.linux.portable_desktop import Blocked
+
+    events = []
+    url = "http://127.0.0.1:8765/" + "f" * 32 + "/"
+
+    def focus(browser, evidence):
+        events.append("document")
+
+    def prepare(*args):
+        events.append("preflight")
+        if events != ["document", "preflight"]:
+            raise Refused("caption_focus")
+        raise Refused("target_unavailable")
+
+    monkeypatch.setattr(guest, "prepare_document", focus, raising=False)
+    monkeypatch.setattr(guest.journey, "_registered", lambda *args: None)
+    monkeypatch.setattr(guest.journey, "Evidence", lambda *args: SimpleNamespace(
+        url=url, settled=lambda *args, **kw: {}))
+    monkeypatch.setattr(guest.workflow, "_prepare", prepare)
+    state = {"last_url": url, "take": {"id": "test"}}
+    report = {"checks": {}, "evidence": {}, "errors": {}}
+    with pytest.raises(Blocked, match="target_unavailable"):
+        guest.rehearse(report, state, None, "folio")
+    assert events == ["document", "preflight"] and not report["checks"]["initial"]
+    assert report["evidence"]["journey"]["steps"] == 0

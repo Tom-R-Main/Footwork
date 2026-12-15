@@ -599,6 +599,16 @@ def _read_web_area_atspi(
     bus_factory: Callable[[], Any] | None = None,
     url: str | None = None,
 ) -> Rect:
+    return _web_area_identity(pid, reading, bus_factory=bus_factory, url=url)[1]
+
+
+def _web_area_identity(
+    pid: int,
+    reading: _WindowReading,
+    *,
+    bus_factory: Callable[[], Any] | None = None,
+    url: str | None = None,
+) -> tuple[tuple[str, str], Rect]:
     """Locate the unique visible AT-SPI web area contained in ``reading.window``."""
     checkpoint()
     factory = bus_factory if bus_factory is not None else linux_ax._Bus
@@ -692,7 +702,7 @@ def _read_web_area_atspi(
                         "linux_url_mismatch",
                         f"browser AT-SPI web area shows {doc_url[:120]!r}, not session page {url[:120]!r}",
                     )
-            return web_rect
+            return web_ref, web_rect
     except LinuxFilmedRefusal:
         raise
     except AXError as exc:
