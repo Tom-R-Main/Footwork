@@ -1,0 +1,15 @@
+# Isolated X11 browser qualification
+
+## FWLB1 · prediction · 2026-12-14 23:10
+Hypothesis: A full Chromium binary with forced accessibility on a local, network-detached Xvfb desktop can supply an owned web area, scene geometry and a visible Open button via Footwork. The motion dependency may be absent from this minimal Linux environment.
+Test: Install a Linux arm64 Chromium build and the pinned CDP dependencies inside the dedicated Ubuntu container. Bind a fresh profile to a single local visible_filter page and query independent X11 and browser dimensions, production AT-SPI geometry and the browser menu from a named source archive.
+Predicts: Headful Chromium is available, the owner is unambiguous, the web-area dimensions agree with the viewport at scale one and the target is fully visible. The proof records any unavailable Linux planner separately.
+Against: Package or startup failure, ambiguous owner, missing or unstable AT-SPI web area, mismatched scale or dimensions, clipped target or blocked page.
+Refs: docs/experiments/portable-linux-browser-v1.md, tests/test_film_battery_browser.py, python/jevdual/linux_filmed.py
+
+## FWLB2 · prediction · 2026-12-14 23:10
+Hypothesis: Given native planner availability, a fully admitted visible_filter gesture will be recorded through XTest and followed by exactly one independently verified filter change.
+Test: Run the original scene, bounds, focus and hit checks, use the production browser action once, then check the pointer record, destination and fixture report independently. Move the window only after the outcome and check retained-scene invalidation.
+Predicts: The complete production approach ends over the Open button, the real pointer and posted endpoint agree, the single effect is verified, and the old scene is refused after movement.
+Against: Refused or undelivered input, partial record, endpoint divergence, ambiguous or duplicate effect, or accepted stale scene. A missing prerequisite leaves motion unassessed.
+Refs: docs/experiments/portable-linux-browser-v1.md, python/jevdual/pointer_trace.py, evals/film_battery/
