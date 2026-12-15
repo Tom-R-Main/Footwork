@@ -119,7 +119,7 @@ class _FakeAtspiBrowserBus(linux_ax._Bus):
         if method == "GetExtents":
             return (node["frame"],)
         if method == "GetState":
-            return ([node.get("state", (1 << 25) | (1 << 28)), 0],)
+            return ([node.get("state", (1 << 25) | (1 << 30)), 0],)
         raise linux_ax.AXError("invalid_reply", f"unexpected call {interface}.{method}")
 
 
@@ -127,7 +127,7 @@ def _browser_nodes(
     *,
     win_frame: tuple[int, int, int, int] = (100, 80, 1200, 900),
     web_frame: tuple[int, int, int, int] = (100, 168, 1200, 812),
-    web_state: int = (1 << 25) | (1 << 28),
+    web_state: int = (1 << 25) | (1 << 30),
     doc_url: str | None = "https://example.test/app",
 ) -> dict[str, dict[str, Any]]:
     web_node: dict[str, Any] = {
@@ -646,10 +646,13 @@ def test_hyprland_never_silently_falls_back_to_unverified_x11_and_checks_atspi_v
         )
     assert exc_unverified.value.code == "linux_window_missing"
 
-    # Hidden AT-SPI web area (SHOWING=0) is skipped -> linux_web_area_unavailable
+    # Hidden AT-SPI web area (VISIBLE=30 only, SHOWING=25 unset) is skipped -> linux_web_area_unavailable
+    assert linux_filmed._STATE_SHOWING == (1 << 25)
+    assert linux_filmed._STATE_TRANSIENT == (1 << 28)
+    assert linux_filmed._STATE_VISIBLE == (1 << 30)
     client = _make_hypr_client()
     snap = _hypr_snapshot([client])
-    hidden_nodes = _browser_nodes(web_state=1 << 28)  # VISIBLE only, SHOWING unset
+    hidden_nodes = _browser_nodes(web_state=1 << 30)  # VISIBLE only, SHOWING unset
     with pytest.raises(linux_filmed.LinuxFilmedRefusal) as exc_hidden:
         linux_filmed.resolve_linux_filmed_geometry(
             4242,
@@ -662,6 +665,54 @@ def test_hyprland_never_silently_falls_back_to_unverified_x11_and_checks_atspi_v
             sleep_fn=lambda _s: None,
         )
     assert exc_hidden.value.code == "linux_web_area_unavailable"
+
+    # SHOWING (25) | TRANSIENT (28) without VISIBLE (30) is ALSO rejected (catches old bit-28 bug!)
+    transient_only_nodes = _browser_nodes(web_state=(1 << 25) | (1 << 28))
+    with pytest.raises(linux_filmed.LinuxFilmedRefusal) as exc_transient:
+        linux_filmed.resolve_linux_filmed_geometry(
+            4242,
+            0x18000042,
+            mode="browser",
+            hypr_socket=fake_sock,
+            hypr_snapshot_fn=lambda _s: snap,
+            process_start_fn=lambda _p: "start-4242",
+            bus_factory=lambda: _FakeAtspiBrowserBus(pid=4242, nodes=transient_only_nodes),
+            sleep_fn=lambda _s: None,
+        )
+    assert exc_transient.value.code == "linux_web_area_unavailable"
+
+    # Browser with 1 hidden background tab (VISIBLE=30 only) + 1 active visible tab (SHOWING=25 | VISIBLE=30)
+    # filters out the hidden tab and resolves uniquely to the active visible tab!
+    two_tab_nodes = {
+        "/registry": {"role": "desktop", "children": ["/app"]},
+        "/app": {"role": "application", "children": ["/win"]},
+        "/win": {"role": "frame", "children": ["/bg_tab", "/fg_tab"], "parent": "/app", "frame": (100, 80, 1200, 900)},
+        "/bg_tab": {
+            "role": "document web",
+            "children": [],
+            "parent": "/win",
+            "frame": (100, 168, 1200, 812),
+            "state": 1 << 30,  # VISIBLE only, not SHOWING
+        },
+        "/fg_tab": {
+            "role": "document web",
+            "children": [],
+            "parent": "/win",
+            "frame": (100, 168, 1200, 812),
+            "state": (1 << 25) | (1 << 30),  # SHOWING | VISIBLE, TRANSIENT=0
+        },
+    }
+    geo_active_tab = linux_filmed.resolve_linux_filmed_geometry(
+        4242,
+        0x18000042,
+        mode="browser",
+        hypr_socket=fake_sock,
+        hypr_snapshot_fn=lambda _s: snap,
+        process_start_fn=lambda _p: "start-4242",
+        bus_factory=lambda: _FakeAtspiBrowserBus(pid=4242, nodes=two_tab_nodes),
+        sleep_fn=lambda _s: None,
+    )
+    assert geo_active_tab.content == (100.0, 168.0, 1200.0, 812.0)
 
     # AT-SPI DocURL mismatch refuses pre-delivery scene check
     filmed = fw_filmed.Filmed(window=(100.0, 80.0, 1200.0, 900.0), content=(100.0, 168.0, 1200.0, 812.0))

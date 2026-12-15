@@ -34,7 +34,8 @@ from jevdual.coordination import checkpoint
 
 _HEX_ADDR_RE = re.compile(r"^0x[0-9a-fA-F]+$")
 _WRITER_CLASSES = frozenset({"libreoffice-writer", "org.libreoffice.libreoffice.writer"})
-_WRITER_TITLE_SUFFIX = " - LibreOffice Writer"
+_WRITER_TITLE_SUFFIXES = (" - LibreOffice Writer", " \u2014 LibreOffice Writer")
+_WRITER_TITLE_SUFFIX = _WRITER_TITLE_SUFFIXES[0]
 _WRITER_DOC_ROLES = frozenset({"document text", "document frame"})
 _MODAL_ROLES = frozenset({"dialog", "alert", "file chooser"})
 _RECOVERY_TOKENS = ("document recovery", "recovery", "recover")
@@ -43,13 +44,23 @@ _MAX_TEXT = linux_ax._MAX_TEXT
 _MAX_PARAGRAPHS = 2048
 _DEFAULT_DEADLINE_S = 10.0
 
-# AT-SPI StateType bits
-_STATE_ACTIVE = 1 << 0
+# AT-SPI 2.52 StateType bits (verified on Ubuntu 24.04 at-spi2-core 2.52; bit 0 is INVALID)
+_STATE_ACTIVE = 1 << 1
 _STATE_EDITABLE = 1 << 7
 _STATE_ENABLED = 1 << 8
-_STATE_FOCUSED = 1 << 11
+_STATE_FOCUSABLE = 1 << 11
+_STATE_FOCUSED = 1 << 12
 _STATE_SENSITIVE = 1 << 24
 _WRITABLE_BITS = _STATE_EDITABLE | _STATE_ENABLED | _STATE_SENSITIVE
+
+
+def _writer_exact_titles(document_name: str) -> frozenset[str]:
+    """Exact LibreOffice Writer window titles for ``document_name`` (ASCII hyphen or U+2014 em dash)."""
+    return frozenset(
+        f"{prefix}{document_name}{suffix}"
+        for prefix in ("", "*")
+        for suffix in _WRITER_TITLE_SUFFIXES
+    )
 
 
 class WaylandWriterRefusal(ValueError):
@@ -499,10 +510,7 @@ def _select_writer_client(
         want = _canonical_address(address)
         candidates = [c for c in candidates if _canonical_address(c.address) == want]
     if document_name is not None:
-        exact_titles = {
-            f"{document_name}{_WRITER_TITLE_SUFFIX}",
-            f"*{document_name}{_WRITER_TITLE_SUFFIX}",
-        }
+        exact_titles = _writer_exact_titles(document_name)
         candidates = [c for c in candidates if c.title.strip() in exact_titles]
     if title_contains:
         needle = title_contains.casefold()
@@ -961,7 +969,7 @@ def _validate_scratch_authorization(
         raise WaylandWriterRefusal(
             "not_scratch_document", "scratch_document_name must be a non-empty bounded name without controls"
         )
-    allowed_titles = (f"{name}{_WRITER_TITLE_SUFFIX}", f"*{name}{_WRITER_TITLE_SUFFIX}")
+    allowed_titles = _writer_exact_titles(name)
     if current_title.strip() not in allowed_titles or binding.document.frame_title.strip() not in allowed_titles:
         raise WaylandWriterRefusal(
             "not_scratch_document",

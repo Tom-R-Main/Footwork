@@ -31,9 +31,11 @@ DEFAULT_STABILITY_WAIT_S = 1.0
 DEFAULT_STABILITY_POLL_S = 0.05
 
 _WEB_AREA_ROLES = frozenset({"document web", "web area"})
-# AT-SPI StateType bits: SHOWING=25, VISIBLE=28 (defunct/stale checked by linux_ax._state)
+# AT-SPI 2.52 StateType bits (verified on Ubuntu 24.04 at-spi2-core 2.52):
+# SHOWING=25, TRANSIENT=28, VISIBLE=30 (DEFUNCT=6, STALE=27 checked by linux_ax._state)
 _STATE_SHOWING = 1 << 25
-_STATE_VISIBLE = 1 << 28
+_STATE_TRANSIENT = 1 << 28
+_STATE_VISIBLE = 1 << 30
 _LOCK_OVERLAY_TOKENS = ("hyprlock", "swaylock", "gtklock", "lock")
 _DOCUMENT_IFACE = "org.a11y.atspi.Document"
 
