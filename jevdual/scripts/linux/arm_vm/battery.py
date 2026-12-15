@@ -156,14 +156,18 @@ def check_end(before, after):
 def await_playback(url, before, after):
     """A quiet page may still be decoding the saved canvas. Do not send Stop again."""
     deadline = time.monotonic() + 15
+    recorded = after["artifacts"]["library"]["take-1.webm"]
+    events = after["events"]
     while True:
         require(time.monotonic() < deadline, "playback_timeout")
         require(
             before["attempt"] == after["attempt"]
             and before["setup_sha256"] == after["setup_sha256"]
-            and after["after"]["active"]
-            and after["after"]["visible"]
+            and after["after"]["active"] is True
+            and after["events"] == events
             and after["events"]
+            and after["artifacts"]["library"] == {"take-1.webm": recorded}
+            and after["events"][-1]["clip_sha256"] == recorded["sha256"]
             and after["events"][-1]["kind"] == "finalize"
             and after["events"][-1]["value"] == "take-1.webm"
             and after["checks"].get("ordered_once") is True
@@ -171,6 +175,10 @@ def await_playback(url, before, after):
             "playback_changed",
         )
         if after["verified"] is True:
+            require(
+                after["after"]["visible"] is True and after["after"]["data"]["stage"] == "saved",
+                "missing_result",
+            )
             return after
         data = after["after"]["data"]
         require(

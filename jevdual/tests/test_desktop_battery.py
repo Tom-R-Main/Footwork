@@ -102,7 +102,8 @@ def test_card_must_have_two_separate_visible_endpoints(fault):
 
 
 @pytest.mark.parametrize(
-    "change", ["complete", "stale", "changed", "order", "invisible", "timeout", "wrong_clip"]
+    "change",
+    ["complete", "stale", "changed", "order", "invisible", "timeout", "wrong_clip", "missing", "bytes"],
 )
 def test_playback_completion_is_read_only_and_bounded(monkeypatch, change):
     first = base()
@@ -110,6 +111,9 @@ def test_playback_completion_is_read_only_and_bounded(monkeypatch, change):
     first["after"]["data"] = {"stage": "finalizing", "active": False, "count": 1, "played": True}
     first["checks"] = {"fresh": True, "settled": True, "ordered_once": True, "playable": False}
     first["verified"] = False
+    first["after"]["visible"] = False
+    first["artifacts"] = {"library": {"take-1.webm": {"size": 100, "sha256": "x"}}}
+    first["events"][0]["clip_sha256"] = "x"
     reads = []
     now = [123.0]
 
@@ -117,8 +121,9 @@ def test_playback_completion_is_read_only_and_bounded(monkeypatch, change):
         assert reset is False and url == "fixture"
         reads.append(len(reads))
         row = copy.deepcopy(first)
-        if change == "complete" and len(reads) == 3:
+        if change == "missing" or change == "complete" and len(reads) == 3:
             row["after"]["data"]["stage"] = "saved"
+            row["after"]["visible"] = change == "complete"
             row.update(verified=True, checks={k: True for k in row["checks"]})
         if change == "stale":
             row["attempt"] = "b"
@@ -127,7 +132,9 @@ def test_playback_completion_is_read_only_and_bounded(monkeypatch, change):
         if change == "order":
             row["checks"]["ordered_once"] = False
         if change == "invisible":
-            row["after"]["visible"] = False
+            row["after"]["active"] = False
+        if change == "bytes":
+            row["artifacts"]["library"]["take-1.webm"]["sha256"] = "y"
         if change == "wrong_clip":
             row["events"][-1]["value"] = "take-2.webm"
         return row
