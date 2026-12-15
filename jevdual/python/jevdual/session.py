@@ -2053,13 +2053,17 @@ def _filmed_options(posture: str, args: Any) -> tuple[tuple[float, ...] | None, 
 def _filmed_setup(state: SessionState, args: Any) -> str | None:
     """Record a filmed take's geometry at start: the scene window, its web content origin, and the keep-out
     and rest position converted from viewport CSS px to screen points."""
-    from jevdual import ax
-    from jevdual.filmed import Filmed
-
     try:
         keep, rest = _filmed_options(state.posture, args)
     except ValueError as exc:
         return str(exc)
+    if sys.platform == "linux":
+        from jevdual.linux_filmed import filmed_setup_linux
+
+        return filmed_setup_linux(state, args, keep=keep, rest=rest)
+    from jevdual import ax
+    from jevdual.filmed import Filmed
+
     try:
         win = ax.window_element(state.pid, state.window_id)
         window = ax.frame_of(win)
