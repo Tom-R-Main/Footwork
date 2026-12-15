@@ -154,7 +154,7 @@ async def test_one_ack_never_authorizes_a_second_send(field, when, fault, code):
             effect = await bridge.act(bridge.last, "type", 1, "Atlas")
     assert [a["text"] for a in field.sent] == ["Atl"]
     assert effect.error_code == code and effect.dispatched is True and effect.delivery == "unknown"
-    assert effect.effect == effect.typing["outcome"] == "partial"
+    assert effect.effect == "unverifiable" and effect.typing["outcome"] == "unknown"
     assert not effect.retryable and not exact_bursts(pending(effect)) and bridge._last_typed is None
     assert effect.typing["acknowledged"] == 1 and effect.typing["verified"] == 0
     assert [event["status"] for event in effect.typing["events"]] == ["acknowledged"]
@@ -171,7 +171,7 @@ async def test_later_partial_preserves_only_verified_prefix(field):
     async with owned_take():
         with fast_pacing(), typed_input.typing_cadence("natural"):
             effect = await bridge.act(bridge.last, "type", 1, "Atlas chart")
-    assert effect.effect == "partial" and effect.error_code == "typing_prefix_changed"
+    assert effect.effect == effect.typing["outcome"] == "partial" and effect.error_code == "typing_prefix_changed"
     assert not effect.retryable and not exact_bursts(pending(effect))
     assert effect.typing["acknowledged"] == len(field.sent) == 2 and effect.typing["verified"] == 1
     assert [e["status"] for e in effect.typing["events"]] == ["verified", "acknowledged"]

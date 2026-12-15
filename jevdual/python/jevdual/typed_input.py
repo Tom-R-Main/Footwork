@@ -234,8 +234,9 @@ async def type_filmed(
             summary = f"Filmed typing stopped before text input ({code})."
         else:
             # A failed shared guard can leave one acknowledged insertion
-            # unverified. Report the partial dispatch, never credit that edit.
-            partial = (not sending and 0 < acknowledged < record["planned"]
+            # unverified. Report partial only after at least one burst is
+            # verified; zero verified bursts remain unverifiable/unknown.
+            partial = (not sending and 0 < verified <= acknowledged < record["planned"]
                        and (verified == acknowledged or merged))
             outcome, effect = ("partial", "partial") if partial else ("unknown", "unverifiable")
             delivery = "unknown"

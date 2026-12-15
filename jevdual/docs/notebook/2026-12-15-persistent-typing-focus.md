@@ -32,3 +32,9 @@ Established: The corrected mode skips the default sleep only for a proven field 
 Uncertain: No new guest timing or movie was collected. A transient edit or loss of focus that resolves between samples can escape observation. The separate Linux scene work has not been integrated here.
 Decision: Leave registered schedules unchanged. Construct Worker(fast=True) for an independently identified journey treatment and enable natural cadence separately. Enter any context-local Linux scene scope inside invoke's fresh context alongside fast_pacing. Early and Discard still require a reading interval for their prepared observations.
 Refs: fe258801, tests/test_persistent_pacing_guards.py, evals/film_take/_warm_worker.py, results/film-visible-pacing-v1-20261215/typing.json
+
+## PTFU3 · update · 2026-12-15 18:24
+Observed: Review caught that `typed_input.py` reported `effect="partial"` and `outcome="partial"` under `merged=True` when burst 0 was acknowledged (`acknowledged=1`) and failed its post-send or shared guard (`verified=0`). Requiring `0 < verified <= acknowledged < planned` aligns zero-verified stops with `tests/test_filmed_typing.py` and `receipts.py` (`effect="unverifiable"`, `outcome="unknown"`), while preserving `partial` once at least one earlier burst is verified (`acknowledged=2, verified=1`).
+Inferred: Acknowledgment without any verified burst proves dispatch happened, not that any change was observed; `partial` belongs strictly to cases with at least one verified burst followed by an unverified stop.
+Next: Verify all offline typing, preflight, worker, and motion-stability suites on the integrated `feat/persistent-pacing-v2` branch.
+Refs: python/jevdual/typed_input.py, python/jevdual/receipts.py, tests/test_filmed_typing.py, tests/test_persistent_pacing_guards.py (test_one_ack_never_authorizes_a_second_send, test_later_partial_preserves_only_verified_prefix)
