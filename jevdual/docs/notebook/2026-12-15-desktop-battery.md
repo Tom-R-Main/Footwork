@@ -253,3 +253,17 @@ Test: Use fb_tunnels=none for battery only with no emulated NIC, recompile and s
 Predicts: Both guests satisfy the existing isolation checks and produce verified panel and multiline recordings at 24/1.
 Against: An additional interface remains, a guest cannot run the app, or either host fails to seal the original evidence.
 Refs: FWDBU17, scripts/linux/arm_vm/Boot.swift, scripts/linux/arm_vm/probe.py
+
+## FWDBU18 · update · 2026-12-15 05:54
+Resolves: FWDB19 = failed
+Observed: The LinuxKit worker again stopped at network_device with the amended boot line and no emulated network hardware. No action or clip was produced.
+Inferred: The fallback tunnel option alone is insufficient on this kernel.
+Next: Diagnose the category of extra interfaces without publishing arbitrary interface names or addresses.
+Refs: e2d75fcf, FWDB17
+
+## FWDB20 · prediction · 2026-12-15 05:54
+Hypothesis: One or more built-in, non-tunnel virtual adapters are present at boot.
+Test: Add a fixed allowlist of virtual interface categories to the existing refusal only. Test a clean guest, missing loopback, several familiar classes and an unrecognized private label. Boot another disposable guest. No change to the sole-loopback requirement.
+Predicts: The diagnostic returns at least one known additional virtual adapter. No arbitrary name is emitted and the browser cannot start.
+Against: Only unknown, physical or tunnel interfaces, no class evidence, disclosure of arbitrary text or any acceptance of a non-loopback interface.
+Refs: FWDBU18, scripts/linux/arm_vm/probe.py
