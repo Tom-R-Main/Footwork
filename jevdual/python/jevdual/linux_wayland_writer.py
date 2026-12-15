@@ -127,6 +127,16 @@ class WriterProcessIdentity:
         }
 
 
+_Ref = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class _HiddenPanel:
+    slot: _Ref
+    filler: _Ref | None = None
+    toggle: _Ref | None = None
+
+
 @dataclass(frozen=True)
 class WriterDocumentIdentity:
     """Verified AT-SPI document ancestry bound to the compositor window and process."""
@@ -139,6 +149,7 @@ class WriterDocumentIdentity:
     document_ref: tuple[str, str]
     document_role: str
     document_chain: tuple[tuple[str, str], ...]
+    hidden_panels: tuple[_HiddenPanel, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -575,6 +586,50 @@ def _frame_geometry_compatible(bus: Any, frame_ref: tuple[str, str], bounds: tup
     return abs(float(frame.w) - bw) <= 64.0 and abs(float(frame.h) - bh) <= 96.0
 
 
+def _hidden_panels(bus: Any, pid: int, frame: _Ref, toolkit: str | None) -> tuple[_HiddenPanel, ...]:
+    """Pin inactive GTK menu slots reported as modal under the frame.
+
+    Newer Writer exports one empty filler under each closed menu and
+    points the slot back at its unshown toggle. A real dialog, shown
+    child, different owner or an opened toggle is never such a slot.
+    """
+    panels: list[_HiddenPanel] = []
+    toggles: set[_Ref] = set()
+    base = _STATE_ENABLED | _STATE_SENSITIVE
+    visible = 1 << 30
+
+    def require(condition: bool) -> None:
+        if not condition:
+            raise WaylandWriterRefusal("recovery_or_modal_dialog_present", "unverified panel in Writer frame")
+
+    for child in bus.children(frame):
+        slot = bus.unique(child, pid)
+        role, state = linux_ax._role(bus, slot), linux_ax._state(bus, slot)
+        require(role not in _MODAL_ROLES)
+        if not state & linux_ax._MODAL:
+            continue
+        require(role == "panel" and slot[0] == frame[0] and state == base | linux_ax._MODAL)
+        children = bus.children(slot)
+        if not children:
+            panels.append(_HiddenPanel(slot))
+            continue
+        require(toolkit == "gtk" and len(children) == 1 and len(toggles) < 32)
+        require(linux_ax._frame(bus, slot) == linux_ax.Frame(-(2**31), -(2**31), 1, 1)
+                and _atspi_name(bus, slot) == ""
+                and bus.call(slot, linux_ax._ACCESSIBLE, "GetIndexInParent") == (-1,))
+        filler = bus.unique(children[0], pid)
+        toggle = bus.unique(bus.prop(slot, linux_ax._ACCESSIBLE, "Parent"), pid)
+        require(filler[0] == toggle[0] == slot[0] and toggle not in toggles)
+        require(linux_ax._role(bus, filler) == "filler" and not bus.children(filler)
+                and linux_ax._state(bus, filler) == base | visible | (1 << 29)
+                and bus.unique(bus.prop(filler, linux_ax._ACCESSIBLE, "Parent"), pid) == slot)
+        require(linux_ax._role(bus, toggle).replace(" ", "-") == "toggle-button" and not bus.children(toggle)
+                and linux_ax._state(bus, toggle) == base | visible | _STATE_FOCUSABLE)
+        toggles.add(toggle)
+        panels.append(_HiddenPanel(slot, filler, toggle))
+    return tuple(panels)
+
+
 def _locate_writer_document(
     bus: Any,
     pid: int,
@@ -627,6 +682,8 @@ def _locate_writer_document(
             f"{len(matching_frames)} AT-SPI frames match title {want_title!r} on pid {pid}",
         )
     frame_ref, frame_title = matching_frames[0]
+    panels = _hidden_panels(bus, pid, frame_ref, toolkit_name)
+    slots = {panel.slot for panel in panels}
 
     # Walk bounded AT-SPI subtree inside the bound frame to locate the unique Writer document node.
     stack: list[tuple[tuple[str, str], tuple[tuple[str, str], ...]]] = [(frame_ref, (app_ref, frame_ref))]
@@ -643,10 +700,7 @@ def _locate_writer_document(
             checkpoint()
         state = linux_ax._state(bus, ref)
         role = linux_ax._role(bus, ref)
-        if role in _MODAL_ROLES or (state & linux_ax._MODAL and (
-            role != "panel" or len(chain) != 3 or state != (_STATE_ENABLED | _STATE_SENSITIVE | linux_ax._MODAL)
-            or bus.children(ref)
-        )):
+        if role in _MODAL_ROLES or (state & linux_ax._MODAL and (len(chain) != 3 or ref not in slots)):
             raise WaylandWriterRefusal("recovery_or_modal_dialog_present", "unexpected modal in Writer frame")
         if role in _WRITER_DOC_ROLES:
             docs.append((ref, role, chain))
@@ -678,6 +732,7 @@ def _locate_writer_document(
         document_ref=doc_ref,
         document_role=doc_role,
         document_chain=doc_chain,
+        hidden_panels=panels,
     )
 
 
@@ -756,8 +811,7 @@ def _gtk_focused_paragraph(
             if role in _MODAL_ROLES:
                 return False
             if bits & linux_ax._MODAL and (
-                node != doc.frame_ref or role != "panel" or bus.children(ref)
-                or bits != (_STATE_ENABLED | _STATE_SENSITIVE | linux_ax._MODAL)
+                node != doc.frame_ref or not any(panel.slot == ref for panel in doc.hidden_panels)
             ):
                 return False
     return True
@@ -880,6 +934,9 @@ def _validate_bus_binding(bus: Any, binding: WriterBinding) -> None:
         raise WaylandWriterRefusal("atspi_identity_lost", "AT-SPI bus identity changed")
     _check_no_modal_or_recovery_dialogs(bus, binding.document.app_ref, binding.process.pid)
     _validate_ancestry_chain(bus, binding.document.document_chain, binding.process.pid)
+    doc = binding.document
+    if _hidden_panels(bus, binding.process.pid, doc.frame_ref, doc.toolkit_name) != doc.hidden_panels:
+        raise WaylandWriterRefusal("atspi_identity_lost", "Writer menu evidence changed")
     title = _atspi_name(bus, binding.document.frame_ref).strip()
     if title not in (binding.document.frame_title, "*" + binding.document.frame_title):
         raise WaylandWriterRefusal("atspi_identity_lost", "Writer frame title changed")

@@ -891,3 +891,71 @@ def test_oversized_writer_frame_never_becomes_a_partial_scan():
         bind_writer(hypr_snapshot_fn=lambda: _snapshot([client]), process_identity_fn=_proc_identity,
                     bus_factory=lambda: bus, desktop_dirs=[])
     assert not bus.writes
+
+
+def inactive_popovers(bus):
+    for i in range(9):
+        slot, toggle, filler = f"/slot{i}", f"/toggle{i}", f"/filler{i}"
+        bus.nodes[slot].update(parent=toggle, frame=(-(2**31), -(2**31), 1, 1), index=-1,
+                               children=[filler])
+        bus.nodes[toggle] = {"role": "toggle button", "children": [], "state": 1090521344}
+        bus.nodes[filler] = {"role": "filler", "state": 1627390208, "children": [], "parent": slot}
+
+    call = bus.call
+
+    def extended(ref, interface, method, *args):
+        if method == "GetIndexInParent":
+            return (bus.nodes[ref[1]]["index"],)
+        return call(ref, interface, method, *args)
+
+    bus.call = extended
+
+
+
+@pytest.mark.parametrize("fault", [
+    "coordinate", "name", "index", "show", "extra", "filled", "foreign", "missing",
+    "presented", "focus", "duplicate", "popup", "recycle", "detached", "substituted",
+])
+def test_open_or_changed_native_gtk_popover_blocks_dispatch(fault):
+    client, bus = native_gtk_window(large=True)
+    inactive_popovers(bus)
+    options = {"process_identity_fn": _proc_identity, "bus_factory": lambda: bus,
+               "hypr_snapshot_fn": lambda: _snapshot([client]), "desktop_dirs": []}
+    binding = bind_writer(**options)
+    slot = bus.nodes["/slot0"]
+    filler = bus.nodes["/filler0"]
+    toggle = bus.nodes["/toggle0"]
+    if fault == "coordinate":
+        slot["frame"] = (0, 0, 1, 1)
+    elif fault == "name":
+        slot["name"] = "Recovery"
+    elif fault == "index":
+        slot["index"] = 0
+    elif fault == "show":
+        slot["state"] |= 1 << 25
+    elif fault == "extra":
+        slot["children"].append("/filler1")
+    elif fault == "filled":
+        filler["children"] = ["/p0"]
+    elif fault == "foreign":
+        filler["parent"] = "/slot1"
+    elif fault == "missing":
+        slot["children"] = []
+    elif fault == "presented":
+        filler["state"] |= 1 << 25
+    elif fault == "focus":
+        toggle["state"] |= 1 << 12
+    elif fault == "duplicate":
+        slot["parent"] = "/toggle1"
+    elif fault == "popup":
+        toggle["children"] = ["/slot0"]
+    elif fault == "recycle":
+        slot["parent"] = "/replacement"
+        bus.nodes["/replacement"] = toggle.copy()
+    elif fault == "detached":
+        bus.nodes["/frame"]["children"].remove("/slot0")
+    elif fault == "substituted":
+        filler["role"] = "entry"
+    edit = guarded_scratch_edit(binding, " checked",
+                                WriterScratchAuthorization(True, "Scratch.odt", bus.paragraphs[0]), **options)
+    assert not edit.dispatched and not bus.writes and edit.outcome == "refused"
