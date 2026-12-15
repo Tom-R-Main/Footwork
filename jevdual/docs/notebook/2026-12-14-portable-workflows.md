@@ -55,3 +55,17 @@ Hypothesis: Distinguishing length errors from nonfinite values will preserve leg
 Test: Repeat the session and single-navigation matrix and exercise opt-in wait, profile, protection and new command discovery tests.
 Predicts: Legacy strings match, no invalid geometry causes launch, and the new commands remain available with no default profile change.
 Against: A legacy failure, a nonfinite target reaching a driver, a missing command or a default route change.
+
+## FWPW8 · prediction · 2026-12-14 22:32
+Hypothesis: A quick iOS swipe can return before inertial animation ends. A short settling interval charged against an explicit wait budget can avoid a transiently incomplete first read without consuming a second permission or discarding evidence of foreground drift.
+Test: In tests/test_session_scenarios.py model a swipe with an incomplete accessibility tree during motion, a persistent incomplete tree, a short budget and a changed panel. Check the current failure first. Then use a new iOS scratch session with an inertial swipe over inert rows.
+Predicts: One send and a settled displacement from at least two matching anchors in the transient case. Incomplete or changed observations stay unknown. No input is retried.
+Against: A false confirmation, a second send, a budget extension or production evidence still insufficient on the fresh trial.
+Refs: docs/mobile.md, tests/test_session_scenarios.py, python/jevdual/mobile/__init__.py
+
+## FWPW9 · prediction · 2026-12-14 22:32
+Hypothesis: Carrying the browser and native guarded typing result through session persistence will keep a partial write uncertain even when a trimmed field preview agrees. Separated private setup and early refusal can keep private input out of recorded sessions.
+Test: Exercise the public session with generated exact, partial, interrupted and unknown receipts, missing or wrong target and contradictory values, secret input and profiled selection. Repeat installed browser and legacy compatibility tests.
+Predicts: Confirmations require matching identity and complete evidence. The session never automatically resends or reports partial as exact. Pre-dispatch refusals send no text.
+Against: A preview upgrades an uncertain write, any secret enters filmed evidence, a duplicate insertion, or a profiled failure exits as successful.
+Refs: docs/filmed-typing.md, python/jevdual/session.py, python/jevdual/typed_input.py
