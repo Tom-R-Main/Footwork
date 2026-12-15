@@ -42,3 +42,16 @@ Test: Build isolated scratch apps, attempt installation and qualification using 
 Predicts: Each available runtime exposes the scratch app and a fresh, single-action outcome. An unavailable runner remains explicitly unqualified.
 Against: A claimed pass without device readback, an effect in another app, lost custody, or incompatible identifier semantics on a working runtime.
 Refs: docs/notebook/2026-12-14-mobile-scratch.md, python/jevdual/mobile/
+
+## FWPWU1 · update · 2026-12-14 22:24
+Resolves: FWPW5 = failed
+Observed: The first integrated CLI run failed four cases in tests/test_start_single_navigation.py. The parser rejected the inputs before launch but changed two established diagnostics for coordinate length. The other 632 tests passed in that run.
+Inferred: The error string belongs to the filmed-start compatibility contract.
+Next: Restore the existing errors for wrong lengths and retain new refusals for nonfinite coordinates.
+
+## FWPW7 · prediction · 2026-12-14 22:24
+Revises: FWPW5
+Hypothesis: Distinguishing length errors from nonfinite values will preserve legacy errors without weakening geometry admission or changing the opt-in boundaries.
+Test: Repeat the session and single-navigation matrix and exercise opt-in wait, profile, protection and new command discovery tests.
+Predicts: Legacy strings match, no invalid geometry causes launch, and the new commands remain available with no default profile change.
+Against: A legacy failure, a nonfinite target reaching a driver, a missing command or a default route change.
