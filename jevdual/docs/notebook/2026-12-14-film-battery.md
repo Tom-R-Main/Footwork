@@ -109,3 +109,17 @@ Test: Inspect the paragraph DOM immediately after Enter and run character-by-cha
 Predicts: The paragraph ends with a sole placeholder break. All three intended entry methods produce a passing two-line artifact. An extra blank line or second save remains disqualifying.
 Against: The intermediate paragraph lacks that structure, an intended entry still fails, or the saved note is normalized and the wrong line count passes.
 Refs: tests/test_film_battery_browser.py, evals/film_battery/app.js
+
+## FWBTU8 · update · 2026-12-14 22:20
+Resolves: FWBT8 = held
+Observed: Enter ended in an empty div with a single break. A check confined to the intermediate insertParagraph event admitted the one-call, two-call and character-by-character positive paths. The extra paragraph stayed present in both rendered and reopened text and failed verification. No file normalization was needed.
+Next: Keep the exact artifact check and verify the operator protocol.
+Refs: tests/test_film_battery_browser.py::test_document_typed_with_enter_and_per_key_changes, test_two_line_edit_and_wrong_exact_text, test_repeat_effect_rejected_even_when_last_result_looks_right
+
+## FWBT9 · prediction · 2026-12-14 22:20
+Question: Can the recording handoff present exact targets and supply optional native scratch materials without treating a file or a successful command as proof of a desktop action?
+Hypothesis: Disposable inputs and fixed output names allow independent byte checks for CSV export and an invoice transfer. A separate protocol can require native receipts, focus history, decoded media and recorder state even if all file checks pass.
+Test: Exercise the CLI and optional handoff with fixture bytes only. Test absent, changed, duplicate and linked files and verify cleanup. Run the full headless suite with the operator catalog checked against the study lead's file. No system save dialog, app switch, microphone, desktop capture or live data.
+Predicts: Only the specific expected scratch bytes pass artifact checks. Critical extra evidence stays unassessed. The CLI lists the ten IDs and both layouts expose the intended targets, including the named fields and controls.
+Against: An invalid artifact passes, any file-only check indicates native or capture success, the fixture leaks outside its temporary directory, or the controls do not match the stated targets.
+Refs: evals/film_battery/, tests/test_film_battery.py, tests/test_film_battery_browser.py
