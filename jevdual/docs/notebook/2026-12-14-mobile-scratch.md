@@ -15,3 +15,23 @@ Test: Simulate timeout, loss of foreground, missing postcondition, re-entry, can
 Predicts: A possibly sent action without qualified readback remains uncertain, blocks additional input and is never replayed. A cancellation before dispatch sends nothing. A successful readback of the intended changed value is confirmed.
 Against: A replay emits a second input, a lost or unchanged result is reported as successful, a pre-dispatch stop sends an event, or a manual cancellation allows subsequent input.
 Refs: jevdual/python/jevdual/mobile/; jevdual/tests/test_mobile*.py
+
+## FWMBU1 · update · 2026-12-14 22:05
+Resolves: FWMB1 = failed
+Observed: Offline cases in tests/test_mobile.py passed using the available 0.21.41 command spelling. The newly installed T3 agent-device 0.22.0 help and sdk-snapshot.js explicitly retire the old pin separator for all interactive press and fill invocations.
+Inferred: A fixture that copies the 0.21.41 spelling can report a false positive on T3's current version.
+Next: Require 0.22.0 pins in the fixture and implementation. Exercise the subprocess transport and recheck acceptance without changing any SDK or app.
+
+## FWMBU2 · update · 2026-12-14 22:05
+Resolves: FWMB2 = held
+Observed: test_uncertainty_survives_restart_and_blocks_new_session read the pending or unknown operation after each synthetic interruption and rejected a new device owner until explicit review. test_refuse_drift_before_dispatch stopped input on cancellation. test_cancel_after_admission_preserves_readback_and_blocks_next_action kept the exact readback and rejected further input.
+Inferred: The durable dispatch boundary can preserve uncertainty even when a request ends during the driver call. These tests use scripted replies only.
+Next: Retain the same custody rules for the separately authorized local iOS runner.
+
+## FWMB3 · prediction · 2026-12-14 22:05
+Revises: FWMB1
+Hypothesis: The installed 0.22.0 command grammar can drive the same bounded workflow through a T3 binding or a specifically consented local simulator session.
+Test: Repeat both platform fixture suites with 0.22.0 pins. Exercise strict JSON, private stdin, transport failures and a separate direct iOS path limited to the pinned local binary, disposable app, dedicated session, exact simulator and local host.
+Predicts: The same acceptance and refusal cases hold. Requests outside the direct scratch scope cannot dispatch. Driver stdout, stderr and text never enter receipts. Existing device custody covers either route.
+Against: An accepted invocation uses unsupported grammar, a driver override selects an unintended app or device, transport errors invite a replay, or private payloads enter Footwork records.
+Refs: tests/test_mobile*.py; python/jevdual/mobile/
