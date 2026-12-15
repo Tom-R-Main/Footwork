@@ -1,0 +1,7 @@
+{
+  "at-spi2-core": "2.52.0-1build1",
+  "api": "gi.repository.Atspi.StateType",
+  "indices": {
+    "MODAL": 16
+  }
+}

@@ -86,3 +86,10 @@ Test: In a fresh scratch Writer attempt retain role codes, safe state flags, fra
 Predicts: The pane's Parent repeats exactly, names a frame of the same process and bus owner, and reciprocally lists the pane. The listed route still rejects mutation.
 Against: A different owner, unstable or non-reciprocal relation, different initial refusal, or an undetected write.
 Refs: results/portable-linux-v1-20261214/x11-writer-77095ca1.json
+
+## FWLQU6 · update · 2026-12-14 22:49
+Resolves: FWLQ7 = held
+Observed: The separate frame shares the process, bus owner and exact title with the original frame and the root pane. It has a stable null Parent, index -1, and the root pane as its only child. Both frames are active and showing. The paragraph is focused, editable and enabled, with no SENSITIVE flag. No mutation was attempted.
+Inferred: A stable GTK wrapper exists outside the ordinary ancestor chain. Its identity and independent editability policy each need explicit handling before this document can qualify.
+Next: Hand the unchanged evidence to the production owners. Use a named revision and fresh prediction for any subsequent verification.
+Refs: 98dda13b, results/portable-linux-v1-20261214/x11-writer-98dda13b.json, results/portable-linux-v1-20261214/atspi-modal.json
