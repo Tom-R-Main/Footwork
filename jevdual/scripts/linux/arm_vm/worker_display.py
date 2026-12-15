@@ -18,6 +18,7 @@ from jevdual.workers.guest import GuestAgent
 from jevdual.workers.spec import GUEST_SCHEMA, JOB_SCHEMA, job_digest, parse_job, parse_manifest
 
 from evals.film_battery.server import serving
+from scripts.linux.arm_vm.probe import check_network
 from scripts.linux.arm_vm.worker import EXCHANGE, ROOT
 from scripts.linux.portable_browser import active_window, fixture, near, rect, screen_bounds
 from scripts.linux.portable_desktop import Blocked, command, owned_process, require, until
@@ -448,10 +449,10 @@ def main():
             and sys.argv[1] in LAYOUTS,
             "wrong_desktop",
         )
+        check_network(report)
         mode = (ROOT / "mode").read_text().strip()
         require(
             mode in ("rehearse", "worker-" + sys.argv[1])
-            and {node.name for node in Path("/sys/class/net").iterdir()} == {"lo"}
             and any(
                 row.split()[:3] == ["fw_exchange", str(EXCHANGE), "virtiofs"]
                 for row in Path("/proc/mounts").read_text().splitlines()

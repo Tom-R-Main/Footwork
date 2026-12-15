@@ -19,6 +19,7 @@ from jevdual.artifacts import read_regular
 from evals.film_battery.__main__ import _read
 from evals.film_battery.catalog import SCENARIOS
 from evals.film_battery.server import serving
+from scripts.linux.arm_vm.probe import check_network
 from scripts.linux.arm_vm.worker import EXCHANGE, ROOT
 from scripts.linux.arm_vm.worker_display import APP, LAYOUTS, capture_spec, entry_page, pointer
 from scripts.linux.arm_vm.writer import start_accessibility
@@ -476,16 +477,15 @@ def capture(report, chrome, xid, url, layout, scenario):
 
 
 def operate(report, layout, scenario):
+    require(layout in LAYOUTS and scenario in ROUTES, "wrong_guest")
+    check_network(report)
     mode = f"desk-{layout}-{scenario.replace('_', '-')}"
     require(
-        layout in LAYOUTS
-        and scenario in ROUTES
-        and Path.cwd() == Path.home() == Path("/home/qualifier")
+        Path.cwd() == Path.home() == Path("/home/qualifier")
         and os.getuid() == 1000
         and (ROOT / "mode").read_text().strip() == mode
         and os.environ["XDG_SESSION_TYPE"] == "x11"
         and not os.environ.get("WAYLAND_DISPLAY")
-        and {entry.name for entry in Path("/sys/class/net").iterdir()} == {"lo"}
         and any(
             row.split()[:3] == ["fw_exchange", str(EXCHANGE), "virtiofs"]
             for row in Path("/proc/mounts").read_text().splitlines()

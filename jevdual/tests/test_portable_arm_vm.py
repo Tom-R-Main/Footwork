@@ -391,3 +391,18 @@ def test_sysfs_attribute_cannot_hide_a_guest_adapter(tmp_path, monkeypatch, case
         with pytest.raises(probe.Stop, match="^network_device$"):
             probe.check_network(report, network / "absent" if case == "sysfs_missing" else network)
     assert "hidden" not in str(report)
+
+
+def test_vm_app_rechecks_network_before_launch(tmp_path, monkeypatch):
+    from scripts.linux.arm_vm import battery, probe
+
+    (tmp_path / "lo").mkdir()
+    monkeypatch.setattr(probe.socket, "if_nameindex", lambda: [(1, "lo")])
+    probe.check_network({}, tmp_path)
+    (tmp_path / "dummy0").mkdir()
+    monkeypatch.setattr(battery, "check_network", lambda report: probe.check_network(report, tmp_path))
+    monkeypatch.setattr(battery, "owned_process", lambda *_: pytest.fail("started an app"))
+    report = {}
+    with pytest.raises(probe.Stop, match="^network_device$"):
+        battery.operate(report, "harbor", "panel_filter")
+    assert report["extra_devices"] == {"dummy": 1}

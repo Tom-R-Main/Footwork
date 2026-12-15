@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+from scripts.linux.arm_vm.probe import check_network
 from scripts.linux.arm_vm.worker import EXCHANGE, ROOT
 from scripts.linux.portable_browser import active_window, screen_bounds
 from scripts.linux.portable_desktop import command, require
@@ -35,6 +36,7 @@ def marked(directory: Path, name: str, job_id: str) -> bool:
 
 def main():
     os.umask(0o077)
+    check_network({})
     job = os.environ["FOOTWORK_WORKER_JOB_ID"]
     pid, xid = map(int, sys.argv[1:])
     mode = (ROOT / "mode").read_text().strip()
@@ -42,8 +44,7 @@ def main():
         os.getuid() == 1000
         and mode in {"worker-harbor", "worker-folio"}
         and os.environ["FOOTWORK_WORKER_GUEST"] == mode
-        and os.environ["XDG_SESSION_TYPE"] == "x11"
-        and {node.name for node in Path("/sys/class/net").iterdir()} == {"lo"},
+        and os.environ["XDG_SESSION_TYPE"] == "x11",
         "wrong_runtime",
     )
 
