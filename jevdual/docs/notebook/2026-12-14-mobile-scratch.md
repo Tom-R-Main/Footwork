@@ -55,3 +55,10 @@ Test: Compare scripted pre- and post-action trees for both directions, unchanged
 Predicts: Distinct visible descendants that move together in the commanded content direction support changed-state readback. A moving viewport, missing or conflicting evidence or a different direction remains unknown.
 Against: A retry is sent, an unrelated movement is accepted or labels are retained in a receipt.
 Refs: tests/test_mobile.py; python/jevdual/mobile/gestures.py
+
+## FWMB6 · prediction · 2026-12-14 22:13
+Hypothesis: The local iOS scratch app's measured software keyboard can be distinguished from a second application window after an explicitly granted field-focus tap. A runner-reported input failure must stay uncertain even if focus is visible.
+Test: Reproduce the live visible-keyboard scene through the CLI in tests/test_session_scenarios.py before changing admission. Vary subtree ownership, geometry, focused field, direct versus T3 binding and the driver failure independently.
+Predicts: A grant-bound focus tap admits the verified keyboard scene only on the dedicated scratch simulator. A target overlapping the band, an unrelated window or an unowned keyboard fails. A text_input_not_focused driver error preserves uncertainty and does not cause an automatic retry.
+Against: Unknown ownership grants access, an on-screen keyboard obscures a target that still receives input or a failed fill is reported as applied.
+Refs: tests/test_session_scenarios.py; tests/test_mobile.py
