@@ -144,6 +144,9 @@ class Tool:
     argv: tuple[str, ...]
     params: dict[str, str]  # param name -> regex (fullmatch) or "@apps"
     timeout_s: int
+    # "inherit": the operator authorizes this tool, a Footwork CLI stage, to acquire the job's
+    # desktop and app custody under the worker's claim through a process-group-bound, step-long grant.
+    custody: str = "none"
 
 
 @dataclass(frozen=True)
@@ -236,6 +239,8 @@ def parse_manifest(raw: Any, *, check_paths: bool = True) -> GuestManifest:
     if not isinstance(env, dict) or not all(
             isinstance(k, str) and _ENV_KEY.fullmatch(k) and isinstance(v, str) for k, v in env.items()):
         raise SpecError("invalid_env", "env must map UPPER_CASE names to literal strings")
+    if "FOOTWORK_CUSTODY_GRANT" in env:
+        raise SpecError("reserved_env", "env cannot set FOOTWORK_CUSTODY_GRANT; the agent issues it per step")
     limits = dict(DEFAULT_LIMITS)
     raw_limits = raw.get("limits", {})
     if not isinstance(raw_limits, dict):
@@ -251,7 +256,10 @@ def parse_manifest(raw: Any, *, check_paths: bool = True) -> GuestManifest:
         where = f"tools.{name}"
         if not _TOOL.fullmatch(name):
             raise SpecError("invalid_tool_name", f"{where}: tool names match [a-z][a-z0-9-]*")
-        _exact_keys(spec, {"argv", "params", "timeout_s", "notes"}, {"argv"}, where)
+        _exact_keys(spec, {"argv", "params", "timeout_s", "custody", "notes"}, {"argv"}, where)
+        custody = spec.get("custody", "none")
+        if custody not in {"none", "inherit"}:
+            raise SpecError("invalid_custody", f"{where}.custody must be 'none' or 'inherit'")
         params = spec.get("params", {})
         if not isinstance(params, dict):
             raise SpecError("invalid_shape", f"{where}.params must be an object")
@@ -269,7 +277,7 @@ def parse_manifest(raw: Any, *, check_paths: bool = True) -> GuestManifest:
         argv = _argv(spec["argv"], f"{where}.argv", names) if check_paths else tuple(spec["argv"])
         timeout = _int(spec.get("timeout_s", limits["max_step_seconds"]), 1, limits["max_step_seconds"],
                        f"{where}.timeout_s")
-        tools[name] = Tool(name, argv, dict(params), timeout)
+        tools[name] = Tool(name, argv, dict(params), timeout, custody)
     recorder = None
     if raw.get("recorder") is not None:
         rec = _exact_keys(raw["recorder"], {"argv", "output", "stop_signal", "settle_ms", "stop_timeout_s",

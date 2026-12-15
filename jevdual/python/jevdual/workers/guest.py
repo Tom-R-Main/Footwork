@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ..artifacts import ArtifactError, read_regular
-from ..coordination import CoordinationError, Coordinator, desktop_id
+from ..coordination import GRANT_ENV, CoordinationError, Coordinator, desktop_id
 from .evidence import seal_bundle, write_json_atomic
 from .spec import (
     IDENTITY_SCHEMA,
@@ -188,10 +188,12 @@ class GuestAgent:
             digest_ = next((e.get("job_digest") for e in events if e.get("job_digest")), "")
             job = self._read_claimed(job_id)
             executed = any(s in {"recorder_started", "step_started"} for s in stages)
+            stage = self._lent_stage(events)
             journal.append("interrupted", last_stage=last)
             recovered.append(self._seal(
                 job_id, job, digest_, journal, status="interrupted", reason="worker_exited_during_job",
                 executed=executed, recorder=recorder, custody_token=claim_token, last_stage=last,
+                stage_process=stage,
                 custody_note=("desktop custody stays orphaned until an operator checks held input and runs "
                               "`worker guest recover`") if claim_token and "custody_released" not in stages else None))
         return recovered
@@ -219,6 +221,18 @@ class GuestAgent:
             journal.append("recorder_stopped", on_recovery=True, forced=info.get("forced", False))
         return info
 
+    @staticmethod
+    def _lent_stage(events: list[dict]) -> dict | None:
+        """A stage that held lent custody when the agent died. It is reported, never signalled: the
+        grant died with the agent's claim, so the stage is fenced at its next checkpoint."""
+        lent = [e for e in events if e.get("stage") == "custody_lent"]
+        if not lent or any(e.get("stage") == "custody_returned" and e.get("index") == lent[-1].get("index")
+                           for e in events):
+            return None
+        pid, born = lent[-1].get("stage_pid"), lent[-1].get("stage_create_time")
+        running = isinstance(pid, int) and born is not None and _process_start(pid) == born
+        return {"index": lent[-1].get("index"), "pid": pid, "possibly_running": running}
+
     def _read_claimed(self, job_id: str) -> dict | None:
         try:
             raw = json.loads(read_regular(self.claimed / f"{job_id}.json", limit=MAX_JOB_FILE))
@@ -234,18 +248,20 @@ class GuestAgent:
             raise SpecError("invalid_job_id", "job id")
         journal = Journal(self.jobs / job_id / "journal.jsonl", self.boot)
         events = journal.read()
-        if not any(e.get("stage") == "interrupted" for e in events):
-            raise SpecError("not_interrupted", "only an interrupted job's custody can be recovered")
+        if not any(e.get("stage") in {"interrupted", "custody_abandoned"} for e in events):
+            raise SpecError("not_interrupted", "only an interrupted job's custody, or custody a stage left "
+                            "held, can be recovered")
         token = next((e.get("claim_token") for e in events if e.get("stage") == "custody_acquired"), None)
         if not token:
             raise SpecError("no_custody", "this job never acquired custody")
         assert self.registry is not None
         try:
-            self.registry.recover(token)
+            # The job's own request and any stage request borrowed under it go together, or not at all.
+            released = self.registry.recover_with_borrowers(token)
         except CoordinationError as exc:
             raise SpecError("custody_not_orphaned", str(exc)) from exc
-        journal.append("custody_recovered", claim_token=token)
-        return {"job_id": job_id, "recovered_token": token}
+        journal.append("custody_recovered", claim_token=token, stage_requests=len(released) - 1)
+        return {"job_id": job_id, "recovered_token": token, "stage_requests": len(released) - 1}
 
     # -- intake ----------------------------------------------------------------------------
     def stop_requested(self, job_id: str) -> bool:
@@ -335,11 +351,22 @@ class GuestAgent:
             return self._seal(job_id, job, digest_, journal, status="refused", reason="custody_unavailable",
                               detail=str(exc)[:300])
         journal.append("custody_acquired", claim_token=claim.token, resources=resources, desktop=claim.desktop)
+        abandon = False
         try:
             outcome = await self._execute(job, claim, journal, artifacts)
+            abandon = bool(outcome.pop("abandon_custody", False))
         finally:
-            await claim.__aexit__(None, None, None)
-            journal.append("custody_released")
+            if abandon:
+                # A stage left lent custody held, so its input state is unknown: keep the whole
+                # family orphaned until an operator checks the guest and recovers it.
+                claim.abandon()
+                journal.append("custody_abandoned", claim_token=claim.token)
+            else:
+                await claim.__aexit__(None, None, None)
+                journal.append("custody_released")
+        if abandon:
+            outcome["custody_note"] = ("a stage left lent desktop custody held; it stays orphaned until an operator "
+                                       "checks held input and runs `worker guest recover`")
         return self._seal(job_id, job, digest_, journal, **outcome)
 
     async def _execute(self, job: dict, claim, journal: Journal, artifacts: Path) -> dict:
@@ -347,7 +374,7 @@ class GuestAgent:
         deadline = time.monotonic() + job.get("max_seconds", self.m.limits["max_job_seconds"])
         recorder = None
         steps: list[dict] = []
-        status, reason = "completed", None
+        status, reason, abandon = "completed", None, False
         try:
             if job.get("record"):
                 recorder = await self._start_recorder(job, journal, artifacts)
@@ -369,8 +396,14 @@ class GuestAgent:
                 if recorder is not None and recorder["proc"].poll() is not None:
                     status, reason = "failed", "recorder_exited"
                     break
-                record = await self._run_step(index, step, job, journal, artifacts, deadline)
+                record = await self._run_step(index, step, job, journal, artifacts, deadline, claim)
                 steps.append(record)
+                if record.get("custody_left_held"):
+                    status, reason, abandon = "failed", "stage_custody_left_held", True
+                    break
+                if record["outcome"] == "custody_revoked":
+                    status, reason = "stopped", "custody_revoked"
+                    break
                 if record["outcome"] == "stopped":
                     status, reason = "stopped", "stop_requested"
                     break
@@ -385,7 +418,8 @@ class GuestAgent:
             steps.append({"index": index, "outcome": "not_run"})
         if status == "completed" and summary is not None and not summary.get("output_bytes"):
             status, reason = "failed", "recorder_no_output"
-        return {"status": status, "reason": reason, "steps": steps, "recorder": summary}
+        return {"status": status, "reason": reason, "steps": steps, "recorder": summary,
+                **({"abandon_custody": True} if abandon else {})}
 
     def _env(self, job_id: str, artifacts: Path) -> dict[str, str]:
         env = {"PATH": "/usr/bin:/bin", **self.m.env}
@@ -397,9 +431,13 @@ class GuestAgent:
     def _render(argv: tuple[str, ...], values: dict[str, str]) -> list[str]:
         return [argv[0], *(_PLACEHOLDER.sub(lambda m: values[m.group(1)], a) for a in argv[1:])]
 
-    def _spawn(self, argv: list[str], job_id: str, artifacts: Path, log_name: str) -> subprocess.Popen:
+    def _spawn(self, argv: list[str], job_id: str, artifacts: Path, log_name: str,
+               extra_env: dict[str, str] | None = None) -> subprocess.Popen:
+        env = self._env(job_id, artifacts) | (extra_env or {})
         with open(artifacts / log_name, "ab") as log:  # the child keeps its own descriptor
-            return subprocess.Popen(argv, shell=False, env=self._env(job_id, artifacts), cwd=artifacts,
+            # start_new_session makes the child its own process group and session leader: a lent
+            # grant binds to exactly that group, which no other process can join.
+            return subprocess.Popen(argv, shell=False, env=env, cwd=artifacts,
                                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                     start_new_session=True, close_fds=True)
 
@@ -455,7 +493,7 @@ class GuestAgent:
             {"output": recorder["output"].name} if "output" in recorder else {})
 
     async def _run_step(self, index: int, step: dict, job: dict, journal: Journal, artifacts: Path,
-                        deadline: float) -> dict:
+                        deadline: float, claim=None) -> dict:
         job_id = job["job_id"]
         if "wait_ms" in step:
             start = journal.append("step_started", index=index, kind="wait", wait_ms=step["wait_ms"])
@@ -473,12 +511,55 @@ class GuestAgent:
                   **step.get("params", {})}
         argv = self._render(tool.argv, values)
         timeout = min(tool.timeout_s, max(0.0, deadline - time.monotonic()))
-        start = journal.append("step_started", index=index, kind="tool", tool=tool.name)
+        grant = None
+        lent: list[str] = []
+        if tool.custody == "inherit":
+            assert claim is not None and self.registry is not None
+            # Lend the job's desktop and app custody, never the worker's own recorder or guest
+            # resources, for no longer than this step may run.
+            lent = [r for r in claim.resources if not r.startswith("worker/")]
+            try:
+                grant = self.registry.issue_grant(claim, lent, ttl_s=max(timeout, 0.05),
+                                                  label=f"worker:{self.m.guest_id}:{job_id}:{index}")
+            except CoordinationError:
+                return {"index": index, "tool": tool.name, "outcome": "custody_revoked"}
+        start = journal.append("step_started", index=index, kind="tool", tool=tool.name,
+                               **({"custody": "inherited"} if grant else {}))
         try:
-            proc = self._spawn(argv, job_id, artifacts, f"step-{index:02d}.log")
+            proc = self._spawn(argv, job_id, artifacts, f"step-{index:02d}.log",
+                               {GRANT_ENV: grant} if grant else None)
         except OSError:
+            if grant:
+                self.registry.end_grant(grant)
             journal.append("step_finished", index=index, outcome="spawn_failed")
             return {"index": index, "tool": tool.name, "outcome": "spawn_failed", "started_mono_ns": start["mono_ns"]}
+        try:
+            return await self._wait_step(proc, index, tool, journal, start, timeout, grant, lent)
+        finally:
+            if grant and proc.poll() is None:
+                # Only reached when this coroutine is torn down mid-step; the stage is not left running
+                # with a grant it can no longer return.
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+                self.registry.end_grant(grant)
+
+    async def _wait_step(self, proc: subprocess.Popen, index: int, tool, journal: Journal, start: dict,
+                         timeout: float, grant: str | None, lent: list[str]) -> dict:
+        if grant:
+            assert self.registry is not None
+            try:
+                self.registry.bind_grant(grant, proc.pid)
+            except CoordinationError:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+                self.registry.end_grant(grant)
+                journal.append("step_finished", index=index, outcome="custody_bind_failed")
+                return {"index": index, "tool": tool.name, "outcome": "custody_bind_failed",
+                        "started_mono_ns": start["mono_ns"]}
+            journal.append("custody_lent", index=index, resources=lent, stage_pid=proc.pid,
+                           stage_create_time=_process_start(proc.pid))
         # A started step is never interrupted by a stop request: it runs to its bounded end so it
         # cannot leave half-delivered input. Its timeout terminates it and marks it uncertain.
         end_at = time.monotonic() + timeout
@@ -502,6 +583,16 @@ class GuestAgent:
                   "started_mono_ns": start["mono_ns"], "ended_mono_ns": end["mono_ns"]}
         if outcome == "timeout":
             record["effect"] = "uncertain"
+        if grant:
+            assert self.registry is not None
+            left = self.registry.end_grant(grant)
+            journal.append("custody_returned", index=index, left_held=len(left),
+                           left_states=sorted({r["state"] for r in left}))
+            record["custody"] = "inherited"
+            if left:
+                # The stage (or a process it left behind) still holds, or died holding, lent custody.
+                record["custody_left_held"] = len(left)
+                record["effect"] = "uncertain"
         return record
 
     # -- sealing ---------------------------------------------------------------------------
