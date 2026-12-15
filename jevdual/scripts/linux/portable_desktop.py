@@ -352,6 +352,7 @@ def inspect_links(bus, pid, chain, title):
                 row["null_parent"] = True
                 row["empty_bus_name"] = raw[0] == ""
                 row["canonical_null_path"] = raw[1] == "/org/a11y/atspi/null"
+                row["null_parent_owner_matches"] = bool(raw[0] and bus.unique(raw, pid)[0] == chain[0][0])
                 continue
             parent = bus.unique(raw, pid)
             if parent[0] != chain[0][0]:
@@ -371,7 +372,7 @@ def inspect_links(bus, pid, chain, title):
     return result
 
 
-def inspect_ancestry(pid, title):
+def inspect_ancestry(pid, title, frame):
     """Explain a refused read without selecting an alternative element or attempting an edit."""
     with linux_ax._Bus() as bus:
         apps = []
@@ -384,16 +385,77 @@ def inspect_ancestry(pid, title):
                 apps.append(ref)
         require(len(apps) == 1, "diagnostic_owner")
         seen, stack, hits = set(), [(apps[0],)], []
+        safe_roles = {
+            "application",
+            "frame",
+            "panel",
+            "root pane",
+            "document text",
+            "document frame",
+            "paragraph",
+            "toolbar",
+            "tool bar",
+            "menu bar",
+            "menu",
+            "menu item",
+            "push button",
+            "dialog",
+            "alert",
+            "file chooser",
+            "scroll pane",
+            "filler",
+            "text",
+            "split pane",
+            "label",
+            "list",
+            "tree",
+            "status bar",
+            "separator",
+        }
+        flags = {
+            "documents": {"document text": 0, "document frame": 0},
+            "paragraphs": 0,
+            "modal_count": 0,
+            "modal_nodes": [],
+        }
+        roles = {}
         while stack:
             chain = stack.pop()
             ref = chain[-1]
             require(len(chain) <= 64 and ref not in seen and len(seen) < 2048, "diagnostic_bound")
             seen.add(ref)
-            if linux_ax._role(bus, ref) == "paragraph":
+            role = linux_ax._role(bus, ref)
+            roles[ref] = role if role in safe_roles else "other"
+            state = linux_ax._state(bus, ref)
+            if role in flags["documents"]:
+                flags["documents"][role] += 1
+            if role == "paragraph":
+                flags["paragraphs"] += 1
                 hits.append(chain)
+            if state & (1 << 16) or role in {"dialog", "alert", "file chooser"}:
+                flags["modal_count"] += 1
+                if len(flags["modal_nodes"]) < 12:
+                    flags["modal_nodes"].append(
+                        {
+                            "ancestry": [roles[ancestor] for ancestor in chain],
+                            "modal": bool(state & (1 << 16)),
+                            "active": bool(state & (1 << 1)),
+                            "showing": bool(state & (1 << 25)),
+                            "visible": bool(state & (1 << 30)),
+                            "enabled": bool(state & (1 << 8)),
+                            "children": len(bus.children(ref)),
+                        }
+                    )
             stack.extend((*chain, bus.unique(child, pid)) for child in bus.children(ref))
-        require(len(hits) == 1, "diagnostic_ambiguous")
-        return describe_chain(bus, pid, hits[0]), inspect_links(bus, pid, hits[0], title)
+        if len(hits) != 1:
+            return [], {"guard_summary": flags}
+        chain = hits[0]
+        flags["frame_equal"] = linux_ax._frame(bus, chain[-1]) == Frame(*frame)
+        pane = next(ref for ref in chain if roles[ref] == "root pane")
+        flags["reverse_frame_seen"] = bus.unique(bus.prop(pane, linux_ax._ACCESSIBLE, "Parent"), pid) in seen
+        links = inspect_links(bus, pid, chain, title)
+        links["guard_summary"] = flags
+        return describe_chain(bus, pid, chain), links
 
 
 def expect_refusal(func, expected):
@@ -500,9 +562,11 @@ def probe(app, group, filename, result):
         return element
 
     element = check("initial", initial)
-    if writer and result["errors"].get("initial") == "lost_identity":
+    if writer and result["errors"].get("initial") in {"lost_identity", "writer_identity_unqualified"}:
         try:
-            evidence["read_only_chain"], evidence["links"] = inspect_ancestry(pid, title)
+            evidence["read_only_chain"], evidence["links"] = inspect_ancestry(
+                pid, title, evidence["initial"]["frame"]
+            )
         except (AXError, Blocked) as exc:
             evidence["diagnostic_error"] = code_for(exc)
 
