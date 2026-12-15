@@ -1,0 +1,20 @@
+{
+  "os": "Arch Linux ARM",
+  "architecture": "aarch64",
+  "kernel": "7.0.14-linuxkit",
+  "packages": [
+    "hyprland 0.57.2-4",
+    "mesa 1:26.3.1-3",
+    "aquamarine 0.16.0-1",
+    "dbus 1.16.6-1",
+    "weston 15.0.1-3"
+  ],
+  "mode": "nested",
+  "status": "unassessed",
+  "drm_device": false,
+  "non_root": true,
+  "parent_socket": true,
+  "exit_code": -6,
+  "blocker": "compositor_exited",
+  "diagnostics": []
+}

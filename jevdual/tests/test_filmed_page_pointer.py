@@ -916,6 +916,7 @@ def _scene(monkeypatch, *, front=42, main=True, window=WINDOW, area=(CONTENT, UR
     return browser_scene_change(42, 7, Filmed(window=WINDOW, content=CONTENT), url, point, delivered=delivered)
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_the_reading_after_a_delivery_looks_at_the_frames_and_under_the_pointer_and_nothing_else(monkeypatch):
     """FP26, FP35: after a delivery the action's own effects may have changed the address, the main
     window and the frontmost application; where the page is and what is under the pointer still say
@@ -936,6 +937,7 @@ def test_the_reading_after_a_delivery_looks_at_the_frames_and_under_the_pointer_
     assert "without a frame" in _scene(monkeypatch, window=None, delivered=True)
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_the_recorded_scene_holds_while_nothing_changed(monkeypatch):
     assert _scene(monkeypatch) is None
     # a fragment is not another page; float noise is not another place
@@ -971,6 +973,7 @@ def test_the_recorded_scene_holds_while_nothing_changed(monkeypatch):
     ({"point": GO_SCREEN, "over": (None, False)}, "something that is not the page"),
     ({"point": GO_SCREEN, "over": (None, True)}, "something that is not the page"),
 ])
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_a_changed_scene_is_named(monkeypatch, changed, why):
     reason = _scene(monkeypatch, **changed)
     assert reason and why in reason, reason
@@ -1074,3 +1077,55 @@ def test_the_pointer_check_refuses_and_ends_the_take_when_the_pointer_was_moved(
     with pytest.raises(FilmedRefusal) as again:
         asyncio.run(filmed.held())
     assert again.value.code == "take_ended"
+
+@pytest.mark.parametrize("message,expects_press", [
+    ("clicked snap-1:1", True),
+    ("dispatched synthetic DOM click on snap-1:1 in tab-1; application effect not verified", True),
+    ("dispatched synthetic DOM click on snap-1:1 in other-tab; response", False),
+    ("clicked snap-1:10", False),
+    ("done", False),
+])
+def test_take_ack_is_bound_to_the_ref_and_has_no_raw_driver_text(take, tmp_path, message, expects_press):
+    from jevdual import take_events
+    from jevdual.session import SessionState
+
+    state = SessionState(str(tmp_path), "Scratch", 1, 2, "demo", filmed={"profile": "presenter"})
+    take_events.begin(state)
+    with take_events.action(tmp_path, vars(state), "do") as action:
+        _act(take, "click", "Go", action_text=message)
+    acknowledgments = [e for e in action.events if e["what"] in ("pressed", "click_returned")]
+    assert len(acknowledgments) == int(expects_press)
+    if acknowledgments:
+        event = acknowledgments[0]
+        assert event["basis"] == "browser_press_ack"
+        assert event["uncertainty_ns"] >= 0
+        assert (event["what"] == "pressed") == (event["uncertainty_ns"] <= 2_000_000)
+        assert "snap-" not in json.dumps(event)
+
+
+
+@pytest.mark.parametrize("status,kind,pressed", [
+    ("ok", "dialog", False), ("unrecognized", "complete", False), (None, "complete", False),
+    ("ok", "before", False), ("ok", "after", True), ("ok", "no_focus", True),
+])
+def test_timeline_requires_an_authenticated_press_result(take, tmp_path, status, kind, pressed):
+    from jevdual import take_events
+    from jevdual.session import SessionState
+
+    from tests.test_filmed_outcome_reporting import COMPLETED, DIALOG, PARTIAL, UNFOCUSED
+
+    target = {"ext": "snap-1:1", "tab_id": "tab-1"}
+    text = COMPLETED.format(**target)
+    if kind == "dialog":
+        text = DIALOG.format("alert", "1", **target)
+    elif kind in ("before", "after"):
+        text = PARTIAL.format(why="the ref's node left the filmed point", last="pointerdown" if kind == "after" else "mouseover",
+                              count=3, **target)
+    elif kind == "no_focus":
+        text += UNFOCUSED
+    state = SessionState(str(tmp_path), "Scratch", 1, 2, "demo", filmed={"profile": "natural"})
+    take_events.begin(state)
+    with take_events.action(tmp_path, vars(state), "do") as action:
+        _act(take, "click", "Go", action_text=text, action={"status": status})
+    events = [e for e in action.events if e["what"] in ("pressed", "click_returned")]
+    assert len(events) == int(pressed)

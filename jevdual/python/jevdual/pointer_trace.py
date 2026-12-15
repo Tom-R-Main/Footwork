@@ -6,6 +6,7 @@ import json
 import math
 import sys
 import time
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -51,18 +52,28 @@ def display_geometry() -> list[dict[str, Any]]:
     return displays
 
 
+def new_gesture_id() -> str:
+    """A fresh per-gesture identifier (UUID4, canonical text form)."""
+    return str(uuid.uuid4())
+
+
 class GestureTrace:
-    """Accumulate small timestamp tuples during posts; encode/write only after playback."""
+    """Accumulate small timestamp tuples during posts; encode/write only after playback.
+
+    Every record carries ``gesture_id``, a UUID4 unique to the gesture, so a session's own log and a
+    timeline can name the same gesture. ``planning`` is the plan's provenance (``DragPlan.provenance``)
+    when a planned path was given. Both are additive keys of ``pointer_gesture/1``."""
 
     def __init__(self, filmed: Any, kind: str, label: str, start: Any, target: Any,
-                 plan: Any = None, *, completeness: str = 'complete') -> None:
+                 plan: Any = None, *, completeness: str = 'complete', gesture_id: str | None = None) -> None:
         self.path = filmed.trace_path
         self.plan = plan
+        self.gesture_id = gesture_id or new_gesture_id()
         self.posts: list[tuple[int, int, float, float, str]] = []
         self.errors: list[dict[str, Any]] = []
         started_ns = uptime_raw_ns()
         self.record: dict[str, Any] = {
-            'schema': 'pointer_gesture/1', 'clock': CLOCK,
+            'schema': 'pointer_gesture/1', 'gesture_id': self.gesture_id, 'clock': CLOCK,
             'timestamp_unit': 'ns', 'kind': kind, 'label': label,
             'start': list(start), 'requested_target': list(target) if target is not None else None,
             'recording_started_ns': started_ns, 't0_ns': None, 'playback_started_ns': None,
@@ -73,6 +84,14 @@ class GestureTrace:
             'displays': [], 'backing_scale': None,
             'posted_basis': 'poster_call_entry; post_returned_ns bounds the call; not OS delivery',
         }
+        from .take_events import active
+
+        self.action = active()
+        if self.action is not None:
+            self.record.update(action_id=self.action.id, take=self.action.take["id"], label=self.action.target)
+        provenance = getattr(plan, 'provenance', None)
+        if provenance is not None:
+            self.record['planning'] = dict(provenance)
         try:
             self.record['displays'] = display_geometry()
             self.record['backing_scale'] = self.scale_at(target if target is not None else start)
@@ -160,7 +179,19 @@ class GestureTrace:
         if result is not None:
             self.record.update(posted=result.posted_drags, max_gap_s=result.max_gap_s,
                                lateness_s=result.lateness_s, causes=result.causes)
-        if self.path:
+        if self.path and self.action is not None:
+            from .take_events import _append
+
+            try:
+                path = Path(self.path)
+                if path != self.action.path / "pointer-gestures.jsonl":
+                    self.action.failed = True
+                else:
+                    _append(path, [self.record], create=not path.exists())
+                    self.action.gesture(self.record)
+            except Exception:  # noqa: BLE001 - finish button release before reporting an evidence fault
+                self.action.failed = True
+        elif self.path:
             try:
                 with Path(self.path).open('a') as stream:
                     stream.write(json.dumps(self.record, separators=(',', ':')) + '\n')

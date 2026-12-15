@@ -1,19 +1,23 @@
 # jevdual · the package behind Footwork
 
-[Footwork](../README.md) gives people and agents one CLI for browser and desktop work: observe a
-fresh menu, choose an action, read its receipt, and check the resulting state. `jevdual` supplies the
-shared menus, gates, verification, durable operation history and optional Jev System 1.
+[Footwork](../README.md) gives people and agents one CLI for browser and desktop actions on
+macOS and Linux. A separate mobile command works with explicitly authorized scratch apps on
+Android Emulator and iOS Simulator. Observe the current controls, choose an action, read its
+receipt and check the result. `jevdual` supplies the shared menus, guards, verification,
+operation history and optional Jev System 1.
 
 [**Install and get a first checked result →**](docs/quickstart.md) · [Why Footwork?](docs/why-footwork.md)
 
-- **Use it:** [CLI and bundled tools](docs/unified-cli.md), [Linux X11 requirements](docs/linux-support.md).
+- **Use it:** [CLI and bundled tools](docs/unified-cli.md), [Linux requirements](docs/linux-support.md), [Android and iOS scratch apps](docs/mobile.md).
+- **Record a walkthrough.** [Portable workflows](docs/portable-workflows.md), [DemoGeek handoff](docs/demogeek-handoff.md).
 - **Connect an agent:** [scoped MCP setup](docs/capability-packaging.md), [agent-host recipe](docs/installed-agent-host.md).
 - **Work on it:** [contributing](../CONTRIBUTING.md), [source setup](#run-it), [architecture](#how-it-works).
 
 Browser routes use [browser-use](https://github.com/browser-use/browser-use) 0.13.14 or the CUA
 DevTools route. Native apps use the pinned [CUA driver](docs/upstream/cua-driver-build.md), with macOS
-accessibility and preview Linux X11/AT-SPI paths. Repeated Linux desktop sessions still expose
-native teardown aborts and target-readiness timeouts; the Linux guide carries the current limits.
+accessibility and preview Linux X11/AT-SPI paths. The Linux guide covers the
+[tested lifecycle fix](results/linux-native-reliability-20261030/report.md) and a separate,
+narrow [Hyprland Writer workflow](results/portable-linux-vm-v1-20261215/report.md).
 The portable consumer wheel uses Python for Footwork's optional Rust hot paths; desktop control
 still needs the compatible native CUA wheel.
 

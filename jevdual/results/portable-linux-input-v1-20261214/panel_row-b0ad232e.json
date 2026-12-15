@@ -1,0 +1,125 @@
+{
+  "scenario": "panel_row",
+  "commit": "b0ad232ef7653848ed6e288e571438ad2ef2744e",
+  "host": [
+    "Ubuntu 24.04.5 LTS",
+    "7.0.14-linuxkit",
+    "aarch64"
+  ],
+  "driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+  "chromium": "160.0.8195.19",
+  "checks": {
+    "accessibility": true,
+    "start": true,
+    "holder": true,
+    "geometry": true,
+    "initial": true,
+    "wheel": true,
+    "settled": true,
+    "selection": true,
+    "result": true,
+    "done": true,
+    "released": true,
+    "cleanup": true
+  },
+  "errors": {},
+  "calls": [
+    {
+      "step": "start",
+      "exit": 0
+    },
+    {
+      "step": "scroll",
+      "exit": 0,
+      "action_count": 1,
+      "receipt_count": 1,
+      "dispatched": true,
+      "driver_effect": "confirmed",
+      "wheel_outcome": "complete",
+      "wheel_events": 8,
+      "receipt": "confirmed"
+    },
+    {
+      "step": "click",
+      "exit": 0,
+      "action_count": 1,
+      "receipt_count": 1,
+      "dispatched": true,
+      "driver_effect": "confirmed",
+      "receipt": "confirmed"
+    },
+    {
+      "step": "done",
+      "exit": 0
+    },
+    {
+      "step": "control",
+      "exit": 0
+    }
+  ],
+  "evidence": {
+    "IsEnabled": true,
+    "ScreenReaderEnabled": true,
+    "registry_active": true,
+    "viewport": [
+      1192,
+      696,
+      1
+    ],
+    "content": [
+      14.0,
+      210.0,
+      1192.0,
+      696.0
+    ],
+    "window": [
+      10.0,
+      10.0,
+      1200.0,
+      900.0
+    ],
+    "wheel": {
+      "deltas_px": [
+        29,
+        57,
+        57,
+        57,
+        57,
+        57,
+        57,
+        29
+      ],
+      "final_px": 400,
+      "span_ns": 2508880918,
+      "capture_verified": false
+    },
+    "page_wheels": 8,
+    "page_offset_unchanged": true,
+    "anchor_held": true,
+    "closed_wholly_visible": true,
+    "settled": true,
+    "filters": 1,
+    "verified": true,
+    "rows": 8,
+    "final_events": 9,
+    "final_page_unchanged": true,
+    "unchanged": false,
+    "approaches": 2,
+    "posted_moves": 177,
+    "all_approaches_complete": true,
+    "ledger": {
+      "take_start": 1,
+      "action_start": 2,
+      "pointer_arrived": 2,
+      "gesture_unassessed": 0,
+      "scrolling": 1,
+      "scrolled": 1,
+      "typing": 0,
+      "typed": 0,
+      "action_end": 2,
+      "take_end": 1
+    }
+  },
+  "arm_passed": true,
+  "qualified": false
+}

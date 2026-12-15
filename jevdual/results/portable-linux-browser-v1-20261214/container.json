@@ -1,0 +1,12 @@
+{
+  "image": "sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b",
+  "added_bytes": 1840128000,
+  "mount_count": 0,
+  "network_count": 0,
+  "privileged": false,
+  "nano_cpus": 2000000000,
+  "memory_bytes": 2147483648,
+  "published_port_count": 0,
+  "cua_wheel_sha256": "5f4b6b5f86fa1c06c842e7e0b8ff27a305dd4f33524edfbc03ae682fe565a27c",
+  "chromium_binary_sha256": "efca349dce367922c6f7c5542ceac52f0af9325f1531988e4c26706a954d37b6"
+}

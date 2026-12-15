@@ -1,0 +1,59 @@
+{
+  "app": "writer",
+  "commit": "5fd4559ce271fd2094fe5f3f40766b5d746b3582",
+  "qualified": false,
+  "checks": {},
+  "errors": {
+    "runtime": "desktop_exited"
+  },
+  "exit_status": 134,
+  "native_abort": true,
+  "invalid_free": false,
+  "fault_sites": [
+    {
+      "module": "linux_x11",
+      "line": 209,
+      "function": "_read_x11_class"
+    },
+    {
+      "module": "linux_x11",
+      "line": 272,
+      "function": "query_scene_state"
+    },
+    {
+      "module": "linux_filmed",
+      "line": 340,
+      "function": "_read_x11_window"
+    },
+    {
+      "module": "linux_filmed",
+      "line": 546,
+      "function": "_read_window_once"
+    },
+    {
+      "module": "linux_filmed",
+      "line": 736,
+      "function": "resolve_linux_filmed_geometry"
+    },
+    {
+      "module": "portable_desktop",
+      "line": 454,
+      "function": "geometry"
+    },
+    {
+      "module": "portable_desktop",
+      "line": 422,
+      "function": "check"
+    },
+    {
+      "module": "portable_desktop",
+      "line": 472,
+      "function": "probe"
+    },
+    {
+      "module": "portable_desktop",
+      "line": 577,
+      "function": "run"
+    }
+  ]
+}

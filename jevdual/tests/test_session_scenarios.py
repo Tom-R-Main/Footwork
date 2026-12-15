@@ -2450,7 +2450,7 @@ def _foreground_styles_fixture(
     row = _native_styles_field(world, monkeypatch, initial=initial)
     row["in_web_content"] = True
     selection = [(0, 0)]
-    monkeypatch.setattr(native, "_foreground_web_text_version", lambda: "0.46.0+footwork.5486b624.cleanup2.focus1",
+    monkeypatch.setattr(native, "_foreground_web_text_version", lambda: native.BACKGROUND_WEB_TEXT_CUA_VERSION,
                         raising=False)
     monkeypatch.setattr(posture, "MacActivity", lambda: Activity(idle=idle, fronts=(77,)))
     monkeypatch.setattr(ax, "raise_window", lambda *a: None)
@@ -4273,6 +4273,7 @@ def test_reserved_native_session_can_observe_while_competing_subject_waits(world
     assert not thread.is_alive()
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_filmed_point_retains_failed_gap_without_delivering_a_late_event(world, fw, monkeypatch):
     """A recorded stall must identify its failed interval, not only earlier successful gaps."""
     from jevdual import ax, drag
@@ -4301,6 +4302,7 @@ def test_filmed_point_retains_failed_gap_without_delivering_a_late_event(world, 
     assert Poster.events == [] and world.presses == []
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_filmed_point_waits_for_delayed_native_delivery_before_claiming_arrival(world, fw, monkeypatch):
     """Public point must not classify our queued move as foreign or save an undelivered endpoint."""
     from jevdual import ax, drag
@@ -4807,3 +4809,2875 @@ def test_native_fullscreen_ordinary_receipt_binds_independent_session(world, fw,
     receipt = next(row for row in rows if row['kind'] == 'receipt')
     assert code == 0 and len(attempts) == 1, (out, err)
     assert receipt['effect'] == 'unverifiable'
+
+
+@pytest.mark.parametrize("fault", ["none", "second_app", "foreign_window", "sheet", "unhealthy",
+                                    "no_hit_evidence", "covered", "unhittable"])
+def test_mobile_ios_observe_only_single_scene(tmp_path, monkeypatch, capsys, fault):
+    """The local simulator's healthy tree can report unknown presentation on the scratch screen."""
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import FakeDevice, node, tap
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake = FakeDevice("ios", tmp_path)
+    monkeypatch.setattr(driver, "_invoke", fake.invoke)
+    monkeypatch.setattr(driver, "boot_identity", lambda: "test-boot")
+    view = {"x": 0, "y": 0, "width": 400, "height": 800}
+    scene = [
+        {"type": "Application", "kind": "application", "enabled": True, "depth": 0, "index": 0,
+         "rect": view, "ref": "e10"},
+        {"type": "Other", "enabled": True, "hittable": True, "depth": 1, "index": 1,
+         "parentIndex": 0, "rect": view, "ref": "e11"},
+        {"type": "Other", "enabled": True, "hittable": True, "depth": 2, "index": 2,
+         "parentIndex": 1, "rect": view, "ref": "e12"},
+    ]
+    fake.tree.update(presentedSurface="unknown", snapshotQuality={"state": "healthy", "backend": "tree"},
+                     visibility={"partial": True, "reasons": ["scroll-hidden-above", "scroll-hidden-below"]},
+                     nodes=scene + fake.tree["nodes"])
+    fake.button.pop("bundleId")
+    if fault == "second_app":
+        fake.tree["nodes"].append(dict(scene[0], index=20, ref="e20"))
+    if fault == "foreign_window":
+        fake.tree["nodes"].append(node("other", "e20", type="Window", bundleId="com.other.app"))
+    if fault == "sheet":
+        fake.tree["nodes"].append(node("sheet", "e21", type="Sheet"))
+    if fault == "unhealthy":
+        fake.tree["snapshotQuality"]["state"] = "sparse"
+    if fault == "no_hit_evidence":
+        fake.button.pop("hittable")
+        fake.button["clickable"] = True
+    if fault == "covered":
+        fake.button["interactionBlocked"] = "covered"
+    if fault == "unhittable":
+        fake.button["hittable"] = False
+
+    def mobile_cli(*args):
+        code = cli.main(["--json", "mobile", *args, "--session", "demo"])
+        return code, json.loads(capsys.readouterr().out)["data"]
+
+    assert mobile_cli(*fake.start)[0] == 0
+    code, result = mobile_cli("look")
+    if fault in ("second_app", "foreign_window", "sheet", "unhealthy"):
+        assert code == 4 and not fake.sent
+        return
+    assert code == 0, result
+    code, result = mobile_cli(*tap(result["generation"]))
+    if fault == "none":
+        assert code == 0 and result["receipt"]["verified"] and len(fake.sent) == 1, result
+    else:
+        assert code == 4 and not fake.sent, result
+
+
+def _mobile_case(capsys, *args):
+    code = cli.main(["--json", "mobile", *args, "--session", "demo"])
+    return code, json.loads(capsys.readouterr().out)["data"]
+
+
+@pytest.mark.parametrize("extra", ["none", "app", "geometry", "package", "role", "resource", "value"])
+def test_mobile_android_status_caption_drift(tmp_path, monkeypatch, capsys, extra):
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import FakeDevice, node, tap
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake = FakeDevice("android", tmp_path)
+    monkeypatch.setattr(driver, "_invoke", fake.invoke)
+    monkeypatch.setattr(driver, "boot_identity", lambda: "test-boot")
+    system = [node(f"com.android.systemui:id/{name}", f"e{index}", systemBar="status",
+                   type="TextView", bundleId="com.android.systemui", label="first",
+                   contentDescription="before", rect={"x": 24, "y": 8, "width": 40, "height": 18})
+              for index, name in enumerate(("clock", "mobile_combo"), 11)]
+    fake.tree["nodes"].extend(system)
+    if extra == "package":
+        system[0]["bundleId"] = "org.footwork.Scratch"
+    if extra == "role":
+        system[0]["systemBar"] = "navigation"
+    if extra == "resource":
+        system[0]["identifier"] = "com.android.systemui:id/not_the_clock"
+    assert _mobile_case(capsys, *fake.start)[0] == 0
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    for h in system:
+        h.update(label="second", contentDescription="after")
+    if extra == "app":
+        fake.button["label"] = "A different filter"
+    if extra == "geometry":
+        system[0]["rect"]["y"] += 1
+    if extra == "value":
+        system[0]["value"] = "different evidence"
+    code, result = _mobile_case(capsys, *tap(gen))
+    if extra == "none":
+        assert code == 0 and result["receipt"]["verified"] and len(fake.sent) == 1, result
+    else:
+        assert code == 4 and result["receipt"]["reason"] == "stale_screen" and not fake.sent, result
+
+
+def _mobile_keyboard_scene(fake):
+    full = {"x": 0, "y": 0, "width": 400, "height": 800}
+    base = {"x": 0, "y": 490, "width": 400, "height": 310}
+    keys = {"x": 0, "y": 534, "width": 400, "height": 220}
+
+    def view(index, kind, depth, parent, rect, **kwargs):
+        return {"type": kind, "depth": depth, "index": index, "parentIndex": parent,
+                "enabled": True, "hittable": True, "rect": rect, "ref": f"e{index+20}", **kwargs}
+
+    chrome = [
+        view(0, "Application", 0, None, full), view(1, "Window", 1, 0, full),
+        view(2, "Other", 2, 1, full), view(3, "Other", 3, 2, base),
+        view(4, "Other", 4, 3, keys), view(5, "Keyboard", 5, 4, keys, keyboardOwned=True),
+        view(6, "Button", 5, 4, {"x": 0, "y": 746, "width": 50, "height": 54}),
+        view(7, "Other", 1, 0, base), view(8, "Other", 1, 0, full), view(9, "Other", 2, 8, full),
+    ]
+    fake.field.update(focused=True, hittable=True, depth=3, index=11, parentIndex=9)
+    fake.tree.update(nodes=chrome + fake.tree["nodes"], presentedSurface="unknown",
+                     keyboard={"kind": "visible", "treeBound": True, "frame": dict(base, height=264)},
+                     snapshotQuality={"backend": "tree", "state": "healthy"})
+    return chrome
+
+
+@pytest.mark.parametrize("fault", ["none", "overlay", "unowned", "covered", "keyboard_target",
+                                    "extra_window", "not_focused", "wrong_binding", "unmeasured"])
+def test_mobile_ios_direct_keyboard_scene(tmp_path, monkeypatch, capsys, fault):
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import FakeDevice, fill, make_local_ios
+
+    fake, args = make_local_ios(tmp_path, monkeypatch)
+    if fault == "wrong_binding":
+        monkeypatch.setenv("HOME", str(tmp_path / "other"))
+        fake = FakeDevice("ios", tmp_path / "other")
+        monkeypatch.setattr(driver, "_invoke", fake.invoke)
+        args = fake.start
+    chrome = _mobile_keyboard_scene(fake)
+    if fault == "unowned":
+        chrome[5].pop("keyboardOwned")
+    if fault == "covered":
+        fake.field["rect"]["y"] = 480
+    if fault == "keyboard_target":
+        fake.field["parentIndex"] = 3
+        fake.tree["nodes"].remove(fake.field)
+        fake.tree["nodes"].insert(5, fake.field)
+    if fault == "extra_window":
+        fake.tree["nodes"].append(dict(chrome[1], index=22, ref="e66"))
+    if fault == "not_focused":
+        fake.field["focused"] = False
+    if fault == "overlay":
+        chrome[6]["rect"]["y"] = 240
+    if fault == "unmeasured":
+        fake.tree["keyboard"].pop("treeBound")
+    assert _mobile_case(capsys, *args)[0] == 0
+    code, result = _mobile_case(capsys, "look")
+    if fault == "none":
+        assert code == 0, result
+    if code == 0:
+        import io
+        import sys
+
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"After")))
+        code, result = _mobile_case(capsys, *fill(result["generation"]))
+    if fault == "none":
+        assert code == 0 and result["receipt"]["verified"] and len(fake.sent) == 1, result
+    else:
+        assert code == 4 and not fake.sent, result
+
+
+@pytest.mark.parametrize("fault", ["none", "unbound_absence", "missing_post_focus", "runner_refused"])
+def test_mobile_ios_focus_with_missing_false(tmp_path, monkeypatch, capsys, fault):
+    """iOS omits focused before the first tap and publishes a positive flag once editing starts."""
+    import io
+    import sys
+
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import fill, make_local_ios
+
+    fake, args = make_local_ios(tmp_path, monkeypatch)
+    fake.tree["keyboard"] = {"kind": "absent", "treeBound": fault != "unbound_absence"}
+    fake.field.update(hittable=True, kind="text-field")
+    invoke = driver._invoke
+
+    async def focus(command, words, stdin):
+        result = await invoke(command, words, stdin)
+        if words[0] == "press":
+            _mobile_keyboard_scene(fake)
+            if fault == "missing_post_focus":
+                fake.field.pop("focused")
+        if words[0] == "fill" and fault == "runner_refused":
+            raise driver.Refusal("text_input_not_focused")
+        return result
+
+    monkeypatch.setattr(driver, "_invoke", focus)
+    assert _mobile_case(capsys, *args, "--allow", "tap=project_name")[0] == 0
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    code, result = _mobile_case(capsys, "do", "tap", "project_name", "--generation", gen,
+                                "--operation-id", "focus", "--expect-id", "project_name",
+                                "--expect-state", "focused")
+    if fault == "unbound_absence":
+        assert code == 4 and not fake.sent
+        return
+    if fault == "missing_post_focus":
+        assert code == 5 and len(fake.sent) == 1
+        return
+    assert code == 0 and result["receipt"]["verified"], result
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"After")))
+    code, result = _mobile_case(capsys, *fill(gen))
+    if fault == "runner_refused":
+        assert code == 5 and result["receipt"]["reason"] == "text_input_not_focused"
+        assert _mobile_case(capsys, "status")[1]["review_required"]
+    else:
+        assert code == 0 and result["receipt"]["verified"]
+    assert len(fake.sent) == 2
+
+
+@pytest.mark.parametrize("case", ["settled", "default", "still_ambiguous"])
+def test_mobile_ios_keyboard_dismissal_first_read(tmp_path, monkeypatch, capsys, case):
+    """An ambiguous window during save must never be re-read as evidence after a refusal."""
+    import time
+
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import make_local_ios
+
+    fake, args = make_local_ios(tmp_path, monkeypatch)
+    chrome = _mobile_keyboard_scene(fake)
+    fake.button.update(identifier="save_name", label="Save name")
+    invoke = driver._invoke
+    submitted, reads = [], []
+
+    async def dismiss(command, words, stdin):
+        if submitted and words[0] == "snapshot":
+            elapsed = time.monotonic() - submitted[0]
+            reads.append(elapsed)
+            fake.tree["keyboard"] = {"kind": "absent", "treeBound": True}
+            if elapsed >= 0.45 and case != "still_ambiguous":
+                fake.tree["nodes"] = [chrome[0], *fake.tree["nodes"][8:]]
+        result = await invoke(command, words, stdin)
+        if words[0] == "press":
+            submitted.append(time.monotonic())
+            fake.tree["nodes"][-1].update(identifier="name_saved", type="StaticText")
+        return result
+
+    monkeypatch.setattr(driver, "_invoke", dismiss)
+    assert _mobile_case(capsys, *args, "--allow", "tap=save_name", "--allow", "read=name_saved")[0] == 0
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    wait = [] if case == "default" else ["--wait-ms", "2500"]
+    code, result = _mobile_case(capsys, "do", "tap", "save_name", "--generation", gen,
+                                "--operation-id", "save", "--expect-id", "name_saved",
+                                "--expect-state", "appears", *wait)
+    assert len(submitted) == len(reads) == 1
+    if case == "settled":
+        assert code == 0 and result["receipt"]["verified"] and reads[0] >= 0.45, result
+    else:
+        assert code == 5 and result["receipt"]["reason"] == "scene_uncertain", result
+
+
+@pytest.mark.parametrize("case", ["ulp", "changed_panel", "one_anchor", "android"])
+def test_mobile_ios_scroll_bounds_roundoff(tmp_path, monkeypatch, capsys, case):
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import FakeDevice
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake = FakeDevice("android" if case == "android" else "ios", tmp_path)
+    fake.tree["viewport"] = {"width": 393, "height": 852}
+    fake.panel.update(depth=3, rect={"height": 759, "width": 393, "x": 0, "y": 59})
+    visible = [{"type": "StaticText", "depth": 4, "label": f"Parcel {i}", "ref": f"e{i+10}",
+                "rect": {"x": 40, "y": y, "width": 132, "height": 48}} for i, y in enumerate((350, 450))]
+    fake.tree["nodes"][3:3] = visible
+
+    async def moved(command, words, stdin):
+        result = await fake.invoke(command, words, stdin)
+        if words[0] == "gesture":
+            fake.panel["rect"]["height"] = 759.0001 if case == "changed_panel" else 759.0000000000001
+            for child in visible:
+                child["rect"]["y"] -= 120
+                child["rect"]["height"] = 48.00000000000001
+            if case == "one_anchor":
+                visible[0]["label"] = "Different parcel"
+        return result
+
+    monkeypatch.setattr(driver, "_invoke", moved)
+    monkeypatch.setattr(driver, "boot_identity", lambda: "test-boot")
+    assert _mobile_case(capsys, *fake.start)[0] == 0
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    code, result = _mobile_case(capsys, "do", "scroll", "scroll_panel", "--generation", gen,
+                                "--direction", "down", "--operation-id", "pan", "--expect-id", "scroll_panel",
+                                "--expect-state", "moved")
+    assert len(fake.sent) == 1
+    if case == "ulp":
+        assert code == 0 and result["receipt"]["details"]["measurement"]["dy"] == -120, result
+    else:
+        assert code == 5 and result["receipt"]["outcome"] == "unknown", result
+
+
+@pytest.mark.parametrize("case", ["inertia", "truncated", "short_budget", "panel_changed"])
+def test_mobile_swipe_waits_before_first_inertial_read(tmp_path, monkeypatch, capsys, case):
+    import time
+
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import FakeDevice
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake = FakeDevice("ios", tmp_path)
+    fake.panel["depth"] = 3
+    visible = [{"type": "StaticText", "depth": 4, "label": f"Parcel {i}", "ref": f"e{i+10}",
+                "rect": {"x": 50, "y": y, "width": 132, "height": 48}} for i, y in enumerate((420, 560))]
+    fake.tree["nodes"][3:3] = visible
+    motion_start = None
+
+    async def swiping(command, words, stdin):
+        nonlocal motion_start
+        if words[0] == "snapshot" and motion_start is not None:
+            fake.tree["truncated"] = case == "truncated" or time.monotonic() - motion_start < 0.55
+        result = await fake.invoke(command, words, stdin)
+        if words[0] == "swipe":
+            motion_start = time.monotonic()
+            for child in visible:
+                child["rect"]["y"] -= 90
+            if case == "panel_changed":
+                fake.panel["rect"]["y"] += 1
+        return result
+
+    monkeypatch.setattr(driver, "_invoke", swiping)
+    monkeypatch.setattr(driver, "boot_identity", lambda: "test-boot")
+    assert _mobile_case(capsys, *fake.start)[0] == 0
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    code, result = _mobile_case(capsys, "do", "swipe", "scroll_panel", "--generation", gen,
+                                "--direction", "up", "--operation-id", "swipeonce", "--expect-id", "scroll_panel",
+                                "--expect-state", "moved", "--wait-ms", "200" if case == "short_budget" else "2500")
+    assert len(fake.sent) == 1
+    receipt = result["receipt"]
+    if case == "inertia":
+        assert code == 0 and receipt["details"]["measurement"]["dy"] == -90, receipt
+    else:
+        assert code == 5 and receipt["outcome"] == "unknown", result
+        assert receipt["reason"] == ("panel_changed" if case == "panel_changed" else "incomplete_snapshot")
+
+
+def test_linux_writer_gtk_embedded_frame_qualifies_exact_focused_paragraph(world, fw, monkeypatch):
+    """The driver offers only a preview. The real Linux adapter has to verify its independent value."""
+    from jevdual import native
+
+    from tests.test_linux_ax_writer import PARAGRAPH, TITLE, install_writer
+
+    bus = install_writer(monkeypatch)
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="linux"))
+    world.apps = [("LibreOffice Writer", 77, True)]
+    world.base.update(app_name="LibreOffice Writer", window_title=TITLE, pid=77, tree_markdown="",
+                      elements=[{"element_index": 1, "role": "paragraph", "label": "Draft",
+                                 "value": "preview", "actions": [], "enabled": True,
+                                 "frame": dict(zip(("x", "y", "w", "h"), PARAGRAPH, strict=True))}])
+    code, out, err = fw("start", "Inspect a draft", "--app", "LibreOffice Writer", "--pid", "77")
+    assert code == 0 and bus.text in out, (out, err)
+    assert not bus.writes and not world.tool_calls
+    for entry in _state(fw)["last_candidates"]:
+        assert not {"type", "enter", "append"}.intersection(entry["operations"])
+
+
+@pytest.mark.parametrize(("name", "app_class", "expected"), [
+    (b"soffice", b"libreoffice-writer", "libreoffice-writer"),
+    (b"mousepad", None, "mousepad"),
+    (b"fallback", b"", "fallback"),
+    (None, b"x\xff", "x\ufffd"),
+    (None, None, ""),
+])
+def test_linux_x11_scene_frees_the_original_class_hint_buffers(monkeypatch, name, app_class, expected):
+    """Openbox startup must release exactly the addresses Xlib allocated, including empty strings."""
+    import ctypes
+    from unittest.mock import Mock
+
+    from jevdual import linux_ax, linux_filmed, linux_x11
+
+    lib = Mock()
+    monkeypatch.setenv("DISPLAY", ":99")
+    monkeypatch.setattr(linux_x11.ctypes, "CDLL", lambda name: lib)
+    monkeypatch.setattr(linux_x11, "_read_x11_prop", lambda *args: (77,))
+    lib.XOpenDisplay.return_value = 1
+    lib.XDefaultRootWindow.return_value = 2
+
+    def attributes(_, win, out):
+        out._obj.map_state = 2
+        return 1
+
+    buffers = [ctypes.create_string_buffer(s) if s is not None else None for s in (name, app_class)]
+    addresses = [ctypes.addressof(buf) if buf is not None else None for buf in buffers]
+
+    def get_class(_, win, out):
+        fields = ctypes.cast(out, ctypes.POINTER(ctypes.c_void_p))
+        fields[0], fields[1] = addresses
+        return 1
+
+    released = []
+    lib.XGetWindowAttributes.side_effect = attributes
+    lib.XGetClassHint.side_effect = get_class
+    lib.XFree.side_effect = lambda ptr: released.append(ctypes.cast(ptr, ctypes.c_void_p).value)
+    _, _, scene = linux_filmed._read_x11_window(
+        77, 77, x11_window_fn=lambda *_: linux_ax.WindowGeometry(linux_ax.Frame(80, 60, 1100, 760)),
+        x11_displays_fn=list, x11_scene_fn=linux_x11.query_scene_state,
+    )
+    assert scene["app_class"] == expected
+    assert released == [address for address in addresses if address]
+
+
+@pytest.mark.parametrize("hidden_toolbar", [False, True])
+def test_linux_writer_hidden_gtk_panels_leave_a_read_only_paragraph(world, fw, monkeypatch, hidden_toolbar):
+    """The Writer frame publishes inactive modal panel leaves even on an ordinary empty workspace."""
+    from jevdual import native
+
+    from tests.test_linux_ax_writer import (
+        PARAGRAPH,
+        TITLE,
+        add_hidden_panels,
+        add_hidden_toolbar,
+        install_writer,
+    )
+
+    bus = install_writer(monkeypatch)
+    (add_hidden_toolbar if hidden_toolbar else add_hidden_panels)(bus)
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="linux"))
+    world.apps = [("LibreOffice Writer", 77, True)]
+    world.base.update(app_name="LibreOffice Writer", window_title=TITLE, pid=77, tree_markdown="",
+                      elements=[{"element_index": 1, "role": "paragraph", "label": "Draft",
+                                 "value": "preview", "actions": [], "enabled": True,
+                                 "frame": dict(zip(("x", "y", "w", "h"), PARAGRAPH, strict=True))}])
+    code, out, err = fw("start", "Inspect a draft", "--app", "LibreOffice Writer", "--pid", "77")
+    assert code == 0 and bus.text in out, (out, err)
+    assert not bus.writes and not world.tool_calls
+    bus.nodes["/placeholder4"]["state"] |= 1 << 25
+    code, out, err = fw("look")
+    assert code == 0 and bus.text not in out, (out, err)
+    assert not bus.writes and not world.tool_calls
+
+
+@pytest.mark.parametrize("delivery", ["queued", "diverted", "never", "lost", "foreign"])
+def test_filmed_rehearsal_waits_for_exact_off_camera_mark(tmp_path, monkeypatch, capsys, delivery):
+    from jevdual import drag, filmed, preflight
+
+    from evals.film_recorder import mark
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import SENTINEL, rehearsal_world
+    from tests.test_pointer_delivery import Clock, DelayedPoster
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+    clock = Clock()
+    poster = DelayedPoster(clock, delay=1.0 if delivery == "never" else 0.03)
+    poster.pointer = (500.0, 400.0)
+    if delivery == "diverted":
+        poster.external = (480.0, 390.0)
+    if delivery == "lost":
+        read = poster.location
+
+        def location():
+            if poster.moves():
+                raise OSError(SENTINEL)
+            return read()
+
+        poster.location = location
+    if delivery == "foreign":
+        poster.foreign = lambda: "key_down" if poster.moves() else None
+
+    def scene(*_args, **kw):
+        if kw.get("delivered"):
+            w.page.send("sample")
+
+    monkeypatch.setattr(drag, "MonotonicClock", lambda: clock)
+    monkeypatch.setattr(drag, "default_poster", lambda: poster)
+    monkeypatch.setattr(filmed, "browser_scene_change", scene)
+    monkeypatch.setattr(mark, "_free_pointer", lambda: True)
+    monkeypatch.setattr(preflight, "_read_pointer", poster.location)
+    code = rehearsal.main([*w.args(profile="legacy"), "--starting-mark"])
+    output = capsys.readouterr()
+    assert SENTINEL not in output.out + output.err
+    result = json.loads(output.out)
+    assert poster.moves() == 1
+    assert all(result["cleanup"].values())
+    if delivery == "queued":
+        assert code == 0, (result, w.events)
+        assert list(poster.location()) == result["starting_mark_pt"]
+        assert len(w.inputs) == 1
+    else:
+        assert code != 0 and result["stage"] == "starting_mark"
+        assert result["error"] == {
+            "diverted": "setup_displaced", "never": "setup_timeout",
+            "lost": "setup_unreadable", "foreign": "setup_contended",
+        }[delivery]
+        assert "helper-start" not in w.events and not w.inputs
+        state = json.loads((w.root / "session" / "session.json").read_text())
+        assert state["filmed"]["take_ended"] == "starting_mark_unconfirmed"
+
+
+
+@pytest.mark.parametrize(("instance", "window_class", "expected"), [
+    (b"mousepad", b"Mousepad", "Mousepad"),
+    (b"shared", b"shared", "shared"),
+    (b"google-chrome", None, "Google Chrome"),
+    (b"fallback", b"", "fallback"),
+    (None, b"Chromium\xff", "Chromium\ufffd"),
+    (b"", b"", None),
+    (None, None, None),
+])
+def test_linux_app_at_releases_class_and_tree_allocations(monkeypatch, instance, window_class, expected):
+    """Follow the glide recipient route through an Openbox frame without calling a native free."""
+    import ctypes
+    from unittest.mock import Mock
+
+    from jevdual import linux_pointer, point_drag
+
+    monkeypatch.setattr(point_drag, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(linux_pointer, "hyprland_socket_path", lambda: None)
+    monkeypatch.setenv("DISPLAY", ":99")
+    lib = Mock()
+    monkeypatch.setattr(ctypes, "CDLL", lambda name: lib)
+    lib.XOpenDisplay.return_value = 100
+    lib.XDefaultRootWindow.return_value = 1
+    # Root has two children. Only the second, topmost frame should be visited.
+    arrays = {1: (ctypes.c_ulong * 2)(8, 2), 2: (ctypes.c_ulong * 1)(3)}
+    strings = [ctypes.create_string_buffer(v) if v is not None else None for v in (instance, window_class)]
+    if instance == b"shared":
+        strings[1] = strings[0]  # an aliased hint must not cause a double free
+    addresses = [ctypes.addressof(s) if s is not None else None for s in strings]
+
+    def children(_, win, root, parent, data, count):
+        if win not in arrays:
+            return 0
+        ctypes.cast(data, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(arrays[win])
+        count._obj.value = len(arrays[win])
+        return 1
+
+    def attributes(_, win, out):
+        attrs = out._obj
+        attrs.x, attrs.y = (80, 60) if win == 2 else (5, 5) if win == 3 else (0, 0)
+        attrs.width, attrs.height, attrs.map_state = 85, 65, 2
+        return 1
+
+    def hint(_, win, out):
+        if win != 3:
+            return 0
+        fields = ctypes.cast(out, ctypes.POINTER(ctypes.c_void_p))
+        fields[0], fields[1] = addresses
+        return 1
+
+    released = []
+    lib.XQueryTree.side_effect = children
+    lib.XGetWindowAttributes.side_effect = attributes
+    lib.XGetClassHint.side_effect = hint
+    lib.XFree.side_effect = lambda ptr: released.append(ctypes.cast(ptr, ctypes.c_void_p).value)
+    if expected:
+        assert point_drag.app_at((100, 90)) == expected
+    else:
+        with pytest.raises(LookupError, match="WM_CLASS"):
+            point_drag.app_at((100, 90))
+    assert released == list(dict.fromkeys(p for p in addresses if p)) + [ctypes.addressof(arrays[w]) for w in (2, 1)]
+    lib.XCloseDisplay.assert_called_once_with(100)
+
+
+@pytest.mark.parametrize("phase", ["prepare", "start"])
+def test_filmed_rehearsal_keeps_primary_recorder_refusal_when_close_also_fails(
+    tmp_path, monkeypatch, capsys, phase,
+):
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import SENTINEL, rehearsal_world
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+
+    def refuse(cmd, reply):
+        if cmd == phase:
+            reply.update(status="error", code="invalid_request", message=SENTINEL)
+
+    w.pipe.changed = refuse
+    monkeypatch.setattr(w.pipe, "wait", lambda **_: 2)
+    assert rehearsal.main(w.args()) == 1
+    console = capsys.readouterr()
+    assert SENTINEL not in console.out + console.err
+    report = json.loads(console.out)
+    assert report["error"] == "helper_invalid_request"
+    assert report["recorder"] == {"command": phase, "close": "helper_exit_failed", "exit": 2}
+    assert not w.inputs and "take begin" not in w.events
+    assert not (w.root / "capture").exists() and all(report["cleanup"].values())
+
+
+
+@pytest.mark.parametrize("profile,choice", [("legacy", 0), ("natural", 0), ("presenter", None)])
+def test_filmed_preflight_keeps_a_measured_button_caption_clear(tmp_path, monkeypatch, capsys, profile, choice):
+    from jevdual import browser_session_holder, filmed
+    from jevdual.effectors.base import BrowserReply
+
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import rehearsal_world
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+    probes, plans = [], []
+
+    async def inspect(self, **kw):
+        probes.append(kw["rect"])
+        return BrowserReply("ok", "", False, {"choice": choice}, dispatched=False)
+
+    def admit(self, start, end, **kw):
+        plans.append((end, kw["target"]))
+
+    monkeypatch.setattr(browser_session_holder.RemoteBrowserOperations, "inspect_caption", inspect, raising=False)
+    monkeypatch.setattr(filmed.Filmed, "admit", admit)
+    code = rehearsal.main(w.args(profile=profile))
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0, result
+    assert len(plans) == 1
+    (x, y), (left, top, width, height) = plans[0]
+    if profile == "legacy" or choice is None:
+        assert (x, y) == (left + width / 2, top + height / 2)
+    else:
+        # The reference hand extends four points above the hot spot. The caption is 18pt tall.
+        assert y - 4 > top + height / 2 + 9 and left + 5 < x < left + width - 5
+    assert probes == ([] if profile == "legacy" else [[60, 70, 100, 45]])
+
+
+
+@pytest.mark.parametrize("drift", [False, True])
+def test_cdp_look_preserves_map_fragment_and_refuses_mid_snapshot_drift(tmp_path, fw, monkeypatch, drift):
+    """The catalogue includes the fragment. Page.getFrameTree sends it separately."""
+    from jevdual import browser_target, session
+
+    from tests.test_cdp_click_contract import Connection, operations
+
+    page = "https://example.invalid/maps"
+    fragment = "#map=5/40/-3"
+    url = page + fragment
+
+    class MapConnection(Connection):
+        frame_reads = 0
+
+        async def send(self, method, params=None, **kwargs):
+            reply = await super().send(method, params, **kwargs)
+            if method == "Target.getTargets":
+                reply["targetInfos"][0]["url"] = url
+            elif method == "Page.createIsolatedWorld":
+                reply["executionContextId"] = 99
+            elif method == "Page.getFrameTree":
+                self.frame_reads += 1
+                current = "#map=6/40/-3" if drift and self.frame_reads > 1 else fragment
+                reply["frameTree"]["frame"].update(url=page, urlFragment=current)
+            return reply
+
+    connection = MapConnection()
+    ops = operations(connection)
+    identity = {"pid": 42, "incarnation": 7.0, "port": 5000, "profile": "/temporary"}
+    monkeypatch.setattr(browser_target, "_catalog", lambda pid: (identity, [{"id": "tab", "url": url}]))
+    monkeypatch.setattr(session, "_held_operations", lambda state: ops)
+    path = (tmp_path / "session").resolve()
+    path.mkdir()
+    state = session.SessionState(str(path), "Google Chrome (footwork)", 42, 7, "map", mode="browser",
+                                 browser_target={**identity, "target": "tab"}, last_url=url)
+    state.save()
+    code, _, err = fw("look")
+    observed = session.SessionState.load(path)
+    assert connection.frame_reads == 2
+    if drift:
+        assert code != 0 and "snapshot refused" in err and "#map=" not in err
+        assert not observed.last_snapshot and not ops._refs
+    else:
+        assert code == 0 and observed.last_snapshot and observed.last_url == url
+
+
+@pytest.mark.parametrize("adapter", ["cdp", "cua"])
+async def test_browser_holder_preserves_frozen_typed_refusals(tmp_path, adapter):
+    """An unsupported editor route is a refusal even when adapter details are immutable."""
+    import asyncio
+
+    from jevdual import browser_session_holder as holder
+    from jevdual.effectors.cdp.operations import _refused
+    from jevdual.effectors.cua import browser_reply
+
+    from tests.test_browser_session_holder import FakeOperations, _held
+
+    expected = _refused("browser_mutation_unqualified", "not qualified",
+                        detail_extra={"retryable": False, "checks": [{"passed": False}]})
+    if adapter == "cua":
+        expected = browser_reply(SimpleNamespace(structured_json=json.dumps(dict(expected.payload)),
+                                                text=expected.text, is_error=False))
+
+    class Operations(FakeOperations):
+        async def type_text(self, **kwargs):
+            return expected
+
+    task, _ = await _held(tmp_path, Operations())
+    try:
+        actual = await holder.RemoteBrowserOperations(tmp_path).type_text(
+            target_id="target-1", tab_id="tab-1", ref="snap-1:1", text="a", replace=True,
+        )
+        assert actual.refusal == expected.refusal and actual.dispatched is expected.dispatched
+        assert actual.refusal.delivery == "not_sent" and actual.refusal.retryable is False
+        assert holder.reply_from_wire(json.loads(json.dumps(holder.reply_to_wire(expected)))) == expected
+    finally:
+        await holder.stop_async(tmp_path)
+        await asyncio.wait_for(task, 5)
+
+@pytest.mark.parametrize("fault,reason", [
+    ("refused", "caption_geometry"), ("moved", "caption_geometry"),
+    ("endpoint", "caption_endpoint"), ("document", "caption_document"), ("holder", "caption_binding"),
+    ("arbitrary", "caption_unavailable"),
+])
+def test_filmed_caption_preflight_preserves_bounded_failure(tmp_path, monkeypatch, capsys, fault, reason):
+    """A read-only holder refusal must not imply the original center was unavailable."""
+    from jevdual import browser_session_holder, caption
+    from jevdual.effectors.base import BrowserRefusal, BrowserReply
+
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import SENTINEL, rehearsal_world
+    from tests.test_filmed_page_pointer import at
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+
+    async def locate(**kwargs):
+        if fault == "refused":
+            return BrowserReply("refused", SENTINEL, True)
+        return BrowserReply("ok", "", False, {"locate": at((61 if fault == "moved" else 60, 70, 100, 45))})
+
+    def endpoint(port):
+        if fault == "endpoint":
+            raise RuntimeError(SENTINEL)
+        return SENTINEL
+
+    async def connect(*args, **kwargs):
+        async def close():
+            pass
+        return SimpleNamespace(close=close)
+
+    async def document(*args):
+        return -2
+
+    async def inspect(self, **kwargs):
+        if fault in ("holder", "arbitrary"):
+            code = "caption_binding" if fault == "holder" else SENTINEL
+            return BrowserReply("refused", SENTINEL, True, refusal=BrowserRefusal(code, SENTINEL),
+                                dispatched=False)
+        return await caption.inspect_caption(SimpleNamespace(locate=locate), **kwargs)
+
+    monkeypatch.setattr(caption, "_browser_url", endpoint)
+    monkeypatch.setattr(caption, "CdpConnection", SimpleNamespace(open=connect))
+    monkeypatch.setattr(caption, "_read", document)
+    monkeypatch.setattr(browser_session_holder.RemoteBrowserOperations, "inspect_caption", inspect)
+    assert rehearsal.main(w.args()) == 1
+    console = capsys.readouterr()
+    report = json.loads(console.out)
+    assert report["stage"] == "preflight" and all(report["cleanup"].values())
+    assert not w.inputs and not (w.root / "capture").exists()
+    plan = (w.root / "preflight-1.json").read_text()
+    assert SENTINEL not in plan + console.out + console.err
+    assert json.loads(plan)["first_blocker"]["code"] == reason
+
+@pytest.mark.parametrize("focus", ["chrome", "already", "ambiguous", "unwritable", "lost", "stale", "denied"])
+def test_filmed_starting_mark_checks_the_document_before_recording(tmp_path, monkeypatch, capsys, focus):
+    """A foreground Chrome window can still give its keyboard to the address bar."""
+    import sys
+
+    from jevdual import ax, browser_session_holder, drag, filmed, preflight
+    from jevdual.effectors.base import BrowserReply
+
+    from evals.film_recorder import mark
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import rehearsal_world
+    from tests.test_pointer_delivery import Clock, DelayedPoster
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+    clock = Clock()
+    poster = DelayedPoster(clock, delay=0.0)
+    poster.pointer = (500.0, 400.0)
+    window, area, other = object(), object(), object()
+    writes = []
+    keyboard = area if focus == "already" else other
+
+    def attr(el, name):
+        if name == "AXChildren":
+            return ([area, object()] if focus == "ambiguous" else [area]) if el is window else []
+        if name == "AXRole":
+            return "AXWindow" if el is window else "AXWebArea"
+        if name == "AXURL":
+            return w.page.info()["url"] + ("other" if focus == "stale" else "")
+        if name == "AXFocusedUIElement":
+            return keyboard
+        if name == "AXFocused":
+            return el is keyboard
+
+    def request(el, name, value):
+        nonlocal keyboard
+        assert el is area and name == "AXFocused" and value is True and not poster.moves()
+        assert (w.root / "session" / "starting-mark.jsonl").read_text().strip()
+        writes.append(el)
+        if focus == "denied":
+            return 5
+        if focus != "lost":
+            keyboard = el
+        return 0
+
+    async def inspect(self, **kw):
+        from jevdual.caption import refused
+
+        if keyboard is not area:
+            return refused("caption_focus")
+        return BrowserReply("ok", "", False, {"choice": 0}, dispatched=False)
+
+    def scene(*args, **kwargs):
+        w.page.send("sample")
+
+    monkeypatch.setitem(sys.modules, "ApplicationServices", SimpleNamespace(
+        AXUIElementIsAttributeSettable=lambda *args: (0, focus != "unwritable"),
+        AXUIElementSetAttributeValue=request,
+    ))
+    monkeypatch.setattr(ax, "window_element", lambda *_: window)
+    monkeypatch.setattr(ax, "_app_element", lambda *_: window)
+    monkeypatch.setattr(ax, "_attr", attr)
+    monkeypatch.setattr(ax, "same_element", lambda a, b: a is b)
+    monkeypatch.setattr(ax, "is_main", lambda *_: True)
+    monkeypatch.setattr(ax, "focused_window_id", lambda pid: 42)
+    monkeypatch.setattr(ax, "focused_element_matches", lambda pid, wid, el: keyboard is el)
+    monkeypatch.setattr(drag, "MonotonicClock", lambda: clock)
+    monkeypatch.setattr(drag, "default_poster", lambda: poster)
+    monkeypatch.setattr(filmed, "browser_scene_change", scene)
+    monkeypatch.setattr(mark, "_free_pointer", lambda: True)
+    monkeypatch.setattr(preflight, "_read_pointer", poster.location)
+    monkeypatch.setattr(browser_session_holder.RemoteBrowserOperations, "inspect_caption", inspect)
+    code = rehearsal.main([*w.args(profile="natural"), "--starting-mark"])
+    report = json.loads(capsys.readouterr().out)
+    assert all(report["cleanup"].values())
+    if focus in ("chrome", "already"):
+        assert code == 0, report
+        assert len(w.inputs) == poster.moves() == 1
+        assert writes == ([] if focus == "already" else [area])
+    else:
+        assert report["stage"] == "starting_mark" and code == 1
+        assert not w.inputs and not poster.moves() and "helper-start" not in w.events
+        assert writes == ([area] if focus in ("lost", "denied") else [])
+
+
+@pytest.mark.parametrize("delivered", [4, 3, None])
+def test_held_editor_proof_requires_delivery_before_resolving_a_partial_preview(tmp_path, delivered):
+    """The semantic preview loses blank lines. The producer's receipt must remain partial."""
+    from jevdual import recipe_observer as proof
+    from jevdual import session
+    from jevdual.browser_driver import menu_from_semantic
+    from jevdual.effectors.base import BrowserReply
+
+    value = "A\n\nB"
+    scope = "http://127.0.0.1/editor"
+    state = session.SessionState(str(tmp_path), "Google Chrome (footwork)", 42, 7, "editor",
+                                 mode="browser", browser_tab="tab", step=1, last_url=scope)
+
+    def observe(name, current):
+        return menu_from_semantic({"snapshot": {"id": name}, "page": {"url": scope},
+                                   "refs": [{"ref": name + ":1", "role": "textbox", "name": "Draft",
+                                             "actions": ["type"], "backend_node_id": 9, "value": current}]})
+
+    state.remember(observe("before", ""))
+    state.pending = {
+        "op": "type", "mode": "browser", "target_id": 1, "target_label": "Draft", "intended": value,
+        "target_identity": session._target_identity(state.last_menu().candidate(1)), "line": "type",
+        "app": state.app, "secret": False, "error": None, "dispatched": True, "driver_effect": "unverifiable",
+    }
+    state.log({"kind": "do", **state.pending})
+    _, receipt = session.finish_observation(state, observe("later", "A B"))
+    assert receipt["effect"] == "partial"
+    before_log = (tmp_path / "session.jsonl").read_bytes()
+
+    witness = proof.Watch("plan", str(tmp_path), "scope", scope, 0, float("inf"), "loader", 9, "editor",
+                          1, "Draft", proof.digest(value.encode()), True, 0, 9, snapshots=1,
+                          binding=("target", "tab", "before:1"))
+    reply = BrowserReply(None, "", False, {"delivery": {"mode": "background", "delivered_count": delivered}},
+                         effect="unverifiable")
+    args = {"target_id": "target", "tab_id": "tab", "ref": "before:1", "text": value, "replace": False}
+    accepted = witness.track("type_text", args, reply, {"owner": str(tmp_path)})
+    if delivered == len(value):
+        assert accepted is witness
+        witness.snapshots, witness.binding = 3, ("target", "tab", "later:1")
+        assert witness.receipt(state, value) == "partial"
+    else:
+        assert accepted is None
+    assert (tmp_path / "session.jsonl").read_bytes() == before_log
+
+
+@pytest.mark.parametrize("fault", ["watch", "foreign", "extra_page"])
+def test_filmed_observer_does_not_collide_with_a_guarded_send(tmp_path, monkeypatch, capsys, fault):
+    """Interleave the socket scan with the observer's page check just before input."""
+    import os
+
+    from jevdual import browser_driver, session
+    from jevdual import browser_session_holder as holder
+
+    from evals.film_recorder import scope
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import PORT, TARGET, rehearsal_world
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+    original = browser_driver.BrowserBridge.act
+    sent, refused, outside = [], [], []
+    acting = False
+
+    def scan(watched_pid):
+        clients = [{"pid": os.getpid(), "command": "holder", "connections": 1},
+                   {"pid": watched_pid, "command": "observer", "connections": 1}]
+        if fault == "foreign":
+            clients.append({"pid": os.getpid() + 2, "command": "other", "connections": 1})
+        refusal = holder.second_client_refusal(clients)
+        if refusal:
+            refused.append(refusal.refusal.code)
+
+    def observer(port, path):
+        if port == PORT:
+            outside.append(path)
+            if acting:
+                scan(os.getpid() + 1)
+        return w.get(port, path)
+
+    def exclusive(runtime, record, target, url):
+        assert str(runtime) == record["runtime"] and record["pid"] == 82
+        assert target == TARGET and url == w.page.info()["url"]
+        if acting:
+            scan(os.getpid())
+        return fault != "extra_page"
+
+    async def act(self, *args, **kwargs):
+        nonlocal acting
+        acting = True
+        scope._browser(session.SessionState.load(w.root / "session"), w.page.info()["url"])
+        acting = False
+        if refused:
+            return browser_driver.BrowserEffect("click", 2, "Open", "refused", dispatched=False,
+                                                error_code=refused[-1])
+        sent.append(True)
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(scope, "_get", observer)
+    monkeypatch.setattr(holder, "exclusive_page", exclusive, raising=False)
+    monkeypatch.setattr(browser_driver.BrowserBridge, "act", act)
+    code = rehearsal.main(w.args())
+    report = json.loads(capsys.readouterr().out)
+    assert all(report["cleanup"].values())
+    assert code == int(fault != "watch"), (report, refused)
+    assert not outside and bool(sent) == (fault == "watch")
+    assert report["exported"] == (fault == "watch")
+    assert refused == (["browser_second_client"] if fault == "foreign" else [])
+
+
+def test_held_editor_rejects_receipt_rewritten_after_fresh_look(tmp_path):
+    """A trusted send cannot turn an edited journal into a producer confirmation."""
+    import json
+
+    from jevdual import recipe_observer as proof
+    from jevdual import session
+    from jevdual.browser_driver import menu_from_semantic
+    from jevdual.effectors.base import BrowserReply
+
+    url, text = "http://127.0.0.1/editor", "A\n\nB"
+    state = session.SessionState(str(tmp_path), "Google Chrome (footwork)", 42, 7, "editor",
+                                 mode="browser", browser_tab="tab", step=1, last_url=url)
+
+    def snapshot(name, value):
+        return {"snapshot": {"id": name}, "page": {"url": url}, "refs": [
+            {"ref": name + ":1", "role": "textbox", "name": "Draft", "actions": ["type"],
+             "backend_node_id": 9, "value": value},
+        ]}
+
+    state.remember(menu_from_semantic(snapshot("before", "")))
+    state.pending = {
+        "op": "type", "mode": "browser", "target_id": 1, "target_label": "Draft", "intended": text,
+        "target_identity": session._target_identity(state.last_menu().candidate(1)), "line": "type",
+        "app": state.app, "secret": False, "error": None, "dispatched": True, "driver_effect": "unverifiable",
+    }
+    state.log({"kind": "do", **state.pending})
+    _, receipt = session.finish_observation(state, menu_from_semantic(snapshot("post", "A B")))
+    assert receipt["effect"] == "partial"
+    witness = proof.Watch("plan", str(tmp_path), "scope", url, 0, float("inf"), "loader", 9, "editor",
+                          1, "Draft", proof.digest(text.encode()), True, 0, 9, sent=True, snapshots=2)
+    final = snapshot("fresh", "A B")
+    reply = BrowserReply("ok", "", False, final)
+    assert witness.track("snapshot", {"target_id": "target", "tab_id": "tab"}, reply, None) is witness
+    state.remember(menu_from_semantic(final))
+    assert witness.receipt(state, text) == "partial"
+    log = tmp_path / "session.jsonl"
+    rows = [json.loads(row) for row in log.read_text().splitlines()]
+    rows[-1]["effect"] = "confirmed"
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    with pytest.raises(proof.RecipeError, match="proof_record_invalid"):
+        witness.receipt(state, text)
+
+
+def test_ordinary_recipe_guest_cleanup_without_filmed_reservation(world, fw, monkeypatch):
+    """A stopped non-filmed browser has only command claims. No empty token may be yielded."""
+    from jevdual import browser_driver, browser_target
+    from jevdual.native import NativeBridge
+
+    from scripts.linux import recipe_holder as guest
+    from scripts.linux.portable_desktop import Blocked
+
+    async def browser(url, policy, page_accessibility=False):
+        bridge = NativeBridge(world, 77, 40335)
+        bridge.tab_id = "owned-browser-tab"
+        return world, bridge
+
+    monkeypatch.setattr(browser_target, "_catalog", lambda pid: (
+        {"pid": pid, "incarnation": 1.0}, [{"type": "page", "id": "page-1", "url": "app://Calculator"}]))
+    monkeypatch.setattr(browser_driver, "bind_footwork_chrome", browser)
+    monkeypatch.setattr(guest, "ROOT", fw.session)
+    monkeypatch.setattr(guest, "active_holder", lambda record: False)
+    requested = []
+
+    def invoke(result, *words):
+        requested.append(words[0])
+        if words[0] == "control":
+            return cli.main(list(words))
+        return fw(*words, *(["--no-judge"] if words[0] == "done" else []))[0]
+
+    monkeypatch.setattr(guest, "cli", invoke)
+    run = {"checks": {}, "errors": {}, "evidence": {}}
+    with pytest.raises(Blocked, match="holder_identity"):
+        guest.measure(run, None, "app://Calculator")
+    assert _state(fw)["coordination_token"] == ""
+    assert requested == ["start", "done"]
+    assert run["checks"]["done"] and run["checks"]["released"]
+
+
+@pytest.mark.parametrize("fault", ["none", "node", "loader", "missing"])
+def test_filmed_journey_rebinds_renumbered_controls_only_on_independent_identity(tmp_path, monkeypatch, fault):
+    from jevdual import browser_driver
+    from jevdual.effectors.base import BrowserReply
+
+    from evals.film_take import Refused
+    from tests.test_film_journey import rehearsal_visit
+
+    original = browser_driver.BrowserBridge.observe
+    w = rehearsal_visit(tmp_path, monkeypatch)
+
+    async def observe(bridge, **kwargs):
+        menu = w.observation()
+        if w.page.view != "projects":
+            bridge.last = menu
+            return menu
+        refs = []
+        for n, element in enumerate(menu.menu.candidates):
+            focused = element.label == w.page.focus
+            ref = 1 if focused else {"Name": 7, "City": 27}.get(element.label, n + 30)
+            refs.append({
+                "ref": f"{menu.snapshot_id}:{ref}", "role": element.role,
+                "name": element.label, "value": element.value, "actions": list(element.operations),
+                "states": {"focused": focused},
+            })
+
+        async def snapshot(**args):
+            return BrowserReply("ok", "", False, {
+                "page": {"url": menu.menu.url, "title": menu.menu.title},
+                "snapshot": {"id": menu.snapshot_id, "complete": True}, "refs": refs,
+                "content_refs": [{"role": "statictext", "name": w.page.current.after["result"]}],
+            })
+
+        async def inspect_fields(*, fields, **args):
+            assert {item["label"] for item in fields} == {"Name", "City"}
+            changed = w.page.focus == "Name"
+            if changed and fault == "missing":
+                return BrowserReply("refused", "", True, dispatched=False)
+            ids = {"Name": 803 if changed and fault == "node" else 801, "City": 802}
+            return BrowserReply("ok", "", False, {
+                "nodes": [ids[item["label"]] for item in fields],
+                "document": ("b" if changed and fault == "loader" else "a") * 64,
+            }, dispatched=False)
+
+        prior = bridge.operations
+        bridge.operations = SimpleNamespace(snapshot=snapshot, inspect_fields=inspect_fields)
+        try:
+            return await original(bridge, **kwargs)
+        finally:
+            bridge.operations = prior
+
+    monkeypatch.setattr(browser_driver.BrowserBridge, "observe", observe)
+    if fault != "none":
+        with pytest.raises(Refused, match="field_changed"):
+            w.run(fault="no-backend")
+        assert len(w.inputs) == 5 and w.sent[-1] == ("click", "Name")
+        assert not any(op == "type" for op, _ in w.sent)
+        assert not (w.root / "export").exists()
+        return
+    w.run(fault="no-backend")
+    assert w.report["form_backend_identity"] == "matched"
+    assert w.sent[4:8] == [("click", "Name"), ("type", "Name"), ("click", "City"), ("type", "City")]
+    assert w.report["fixture_verified"] and (w.root / "export").is_dir()
+
+
+def test_filmed_guest_journey_starts_on_a_blank_surface_then_visits_the_fixture_once(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from urllib.parse import unquote
+
+    from scripts.linux import portable_browser as launch
+    from scripts.linux import portable_input as guest
+
+    url = "http://127.0.0.1:8765/" + "a" * 32 + "/"
+    visits = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(launch.browser, "PROFILE_DIR", tmp_path / "chrome")
+    monkeypatch.setattr(launch.browser, "chrome_pid", lambda: 314)
+    monkeypatch.setattr(launch.browser, "_incarnation", lambda _: 1.0)
+    monkeypatch.setattr(launch.browser, "_chrome_env", dict)
+    monkeypatch.setattr(launch.browser, "_stop_launch", lambda _: None)
+    monkeypatch.setattr(launch.browser, "chrome_executable", lambda: "/simulated/Chrome")
+    monkeypatch.setattr(launch, "active_window", lambda pid: 42)
+    monkeypatch.setattr(guest, "isolated", lambda: None)
+    monkeypatch.setattr(guest.platform, "freedesktop_os_release", lambda: {"PRETTY_NAME": "fixture"})
+    monkeypatch.setattr(guest, "command", lambda *args: "Chrome 123.4.5.6 Openbox _NET_SUPPORTING_WM_CHECK(WINDOW)")
+    monkeypatch.setattr(guest, "owned_process", lambda *args: nullcontext())
+    monkeypatch.setattr(guest, "start_accessibility", lambda _: None)
+    monkeypatch.setattr(guest, "version", lambda _: "simulated")
+    monkeypatch.setattr(guest, "serving", lambda *args, **kw: nullcontext(SimpleNamespace(info=lambda: {"url": url})))
+    monkeypatch.setattr(launch, "OwnedChrome", lambda *args: SimpleNamespace(alive=lambda: True, pid=314))
+    endpoint = f"ws://127.0.0.1:{launch.browser.PORT}/devtools/browser/session"
+    mock = SimpleNamespace(read=lambda _: json.dumps({"webSocketDebuggerUrl": endpoint}))
+    monkeypatch.setattr(launch, "build_opener", lambda *_: SimpleNamespace(open=lambda *a, **kw: nullcontext(mock)))
+
+    def spawn(args, **kw):
+        visits.append(("launch", args[-1]))
+        return SimpleNamespace(pid=314, poll=lambda: None)
+
+    def observe(*args):
+        visits.append(("fixture_resize_during_launch", url))
+
+    def start(result, *words):
+        visits.append((words[0], words[words.index("--url") + 1] if "--url" in words else None))
+        return 2
+
+    monkeypatch.setattr(launch, "subprocess", SimpleNamespace(Popen=spawn, DEVNULL=-1))
+    monkeypatch.setattr(launch, "fixture", observe)
+    monkeypatch.setattr(guest, "cli", start)
+    import os
+
+    keys = ("FOOTWORK_SESSION", "FOOTWORK_BROWSER_HOLDER", "TMPDIR")
+    monkeypatch.delenv(keys[0], raising=False)
+    monkeypatch.setenv(keys[1], "")
+    monkeypatch.setenv(keys[2], str(tmp_path))
+    original = {k: os.getenv(k) for k in keys}
+    guest.run("journey_folio", "a" * 40)
+    assert {k: os.getenv(k) for k in keys} == original
+    assert len(visits) == 2 and visits[0][0] == "launch" and visits[1] == ("start", url)
+    initial = visits[0][1]
+    assert initial != "about:blank", "Chromium can keep focus in the omnibox on this special page"
+    assert unquote(initial) == "data:text/html,<title>Footwork</title>"
+
+    def cannot_start(package):
+        assert os.environ["FOOTWORK_SESSION"] == str(guest.ROOT.resolve())
+        assert os.environ["FOOTWORK_BROWSER_HOLDER"] == "1"
+        assert os.environ["TMPDIR"] == str(tmp_path / "runtime")
+        raise RuntimeError("fixture startup error")
+
+    monkeypatch.setattr(guest, "version", cannot_start)
+    with pytest.raises(RuntimeError, match="fixture startup error"):
+        guest.run("journey_folio", "a" * 40)
+    assert {k: os.getenv(k) for k in keys} == original
+
+
+def test_filmed_linux_rehearsal_requires_document_focus_even_with_an_active_window(tmp_path, monkeypatch):
+    from evals.film_take import Refused
+    from scripts.linux import portable_journey as guest
+    from scripts.linux.portable_desktop import Blocked
+
+    events = []
+    url = "http://127.0.0.1:8765/" + "f" * 32 + "/"
+
+    def focus(browser, evidence):
+        events.append("document")
+
+    def prepare(*args):
+        events.append("preflight")
+        if events != ["document", "preflight"]:
+            raise Refused("caption_focus")
+        raise Refused("target_unavailable")
+
+    monkeypatch.setattr(guest, "prepare_document", focus, raising=False)
+    monkeypatch.setattr(guest.journey, "_registered", lambda *args: None)
+    monkeypatch.setattr(guest.journey, "Evidence", lambda *args: SimpleNamespace(
+        url=url, settled=lambda *args, **kw: {}))
+    monkeypatch.setattr(guest.workflow, "_prepare", prepare)
+    state = {"last_url": url, "take": {"id": "test"}}
+    report = {"checks": {}, "evidence": {}, "errors": {}}
+    with pytest.raises(Blocked, match="target_unavailable"):
+        guest.rehearse(report, state, None, "folio")
+    assert events == ["document", "preflight"] and not report["checks"]["initial"]
+    assert report["evidence"]["journey"]["steps"] == 0
+
+
+def test_filmed_type_preflight_admits_the_already_focused_point(tmp_path, monkeypatch):
+    from jevdual import browser_driver, preflight
+    from jevdual.filmed import Filmed
+
+    from tests.test_film_journey import rehearsal_visit
+
+    admit = Filmed.admit
+    w = rehearsal_visit(tmp_path, monkeypatch)
+    locate = browser_driver.BrowserBridge._locate
+    at = (358.8359375, 464.5859375)
+    checks = []
+
+    async def located(bridge, ref):
+        rect, why, info = await locate(bridge, ref)
+        if info.get("focused"):
+            return (7.0, 288.5390625, 503.671875, 52.09375), why, info
+        return rect, why, info
+
+    def pointer():
+        if w.page.focus in ("Name", "City"):
+            checks.append(w.page.focus)
+            return at
+        return (500, 400)
+
+    monkeypatch.setattr(browser_driver.BrowserBridge, "_locate", located)
+    monkeypatch.setattr(preflight, "_read_pointer", pointer)
+    monkeypatch.setattr(Filmed, "admit", admit)
+    w.run(fault="stationary")
+    assert "Name" in checks and "City" in checks
+    assert w.report["fixture_verified"] and w.sent[5:8:2] == [("type", "Name"), ("type", "City")]
+    assert [step["arrival"] for step in w.report["journey_steps"]][5:8:2] == ["gesture_unassessed"] * 2
+
+
+@pytest.mark.parametrize("fault", ["none", "page", "client", "owner", "private", "binding", "incarnation", "window"])
+def test_linux_journey_checks_the_guest_launched_document_under_its_claim(tmp_path, monkeypatch, fault):
+    from contextlib import nullcontext
+
+    from jevdual.filmed import Filmed
+
+    from scripts.linux import portable_journey as guest
+    from scripts.linux.portable_desktop import Blocked
+
+    url = "http://127.0.0.1:8765/" + "a" * 32 + "/"
+    holder = guest.browser_session_holder
+    pin = {"pid": 111, "target": "a" * 32, "port": 9777, "incarnation": 1.5}
+    record = {"pid": 201, "runtime": str(tmp_path), "boot": "start", "start": 1}
+    live = dict(record, chrome_pid=111, chrome_incarnation="1.5", window_id=351, port=9777,
+                target_id="cua-connection-handle", launch_identity={"new_process": False, "pid": 111, "incarnation": 1.5})
+    if fault == "owner":
+        live["pid"] += 1
+    if fault == "private":
+        live["private_pin"] = {"key": "test"}
+    if fault == "binding":
+        live["chrome_pid"] += 1
+    if fault == "incarnation":
+        live["chrome_incarnation"] = "1.6"
+    if fault == "window":
+        live["window_id"] += 1
+    box = (20, 80, 600, 400)
+    state = SimpleNamespace(pid=111, window_id=351, dir=str(tmp_path), last_url=url, status="open",
+                            pending=None, secret_names=[], browser_target=pin, browser_holder=record,
+                            coordination_token="claim", filmed=Filmed((20, 20, 600, 460), box).to_record())
+    browser = SimpleNamespace(_state=lambda: state, session=tmp_path, check=lambda: None, result={"evidence": {}})
+    evidence = SimpleNamespace(url=url, settled=lambda *_: None)
+    events = []
+
+    def catalog(identity, digest):
+        assert identity == live and digest == holder._page_digest(pin["target"], url)
+        events.append("catalog")
+        return fault != "page"
+
+    def prepare(ref, validate, journal):
+        validate()
+        events.append("focus")
+        validate()
+
+    monkeypatch.setattr(guest, "isolated", lambda: None)
+    monkeypatch.setattr(guest.coordination, "Coordinator", lambda: SimpleNamespace(claim=lambda *a, **k: nullcontext()))
+    monkeypatch.setattr(guest.coordination, "activated", lambda _: nullcontext())
+    monkeypatch.setattr(guest, "independent_pointer", lambda: (100, 100))
+    monkeypatch.setattr(guest, "scene_guard", lambda *a: None)
+    monkeypatch.setattr(guest.linux_filmed, "_read_window_once", lambda *a: SimpleNamespace(basis="x11_isolated"))
+    monkeypatch.setattr(guest.linux_filmed, "_web_area_identity", lambda *a, **k: ((":1.5", "/app"), box))
+    monkeypatch.setattr(holder, "holder_live", lambda _: live)
+    monkeypatch.setattr(holder, "exclusive_page", lambda *a: live["launch_identity"]["new_process"])
+    monkeypatch.setattr(holder, "_exclusive_catalog", catalog)
+    monkeypatch.setattr(holder, "devtools_clients", lambda port: [{"pid": 202 if fault == "client" else 201}])
+    monkeypatch.setattr(guest, "_prepare_once", prepare)
+    with (nullcontext() if fault == "none" else pytest.raises(Blocked)):
+        guest.prepare_document(browser, evidence)
+    if fault == "none":
+        assert events == ["catalog", "catalog", "focus", "catalog"]
+    else:
+        assert "focus" not in events
+
+
+def test_linux_rehearsal_cannot_credit_a_typing_motion_for_an_unmeasured_save():
+    from scripts.linux.portable_desktop import Blocked
+    from scripts.linux.portable_journey import ORDER, complete, summarize
+
+    steps = [
+        {"stage": stage, "arrival": "gesture_unassessed" if stage in {"City", "save"} else "pointer_arrived",
+         "focus_observed": stage.startswith("focus_"), "application_effect": "confirmed"}
+        for stage in ORDER
+    ]
+    report = summarize({"journey_steps": steps, "form_backend_identity": "matched", "stage": "save"})
+    assert report["arrived"] == 7
+    with pytest.raises(Blocked, match="journey_incomplete"):
+        complete(report)
+
+@pytest.mark.parametrize(("when", "fault", "reason"), [
+    ("preflight", "moved", "setup_displaced"),
+    ("helper-start", "moved", "setup_displaced"),
+    ("preflight", "button", "setup_contended"),
+    ("helper-start", "unreadable", "setup_unreadable"),
+    ("preflight", "changed", "setup_not_fresh"),
+])
+def test_rehearsal_preserves_original_mark_across_recorder_start(
+    tmp_path, monkeypatch, capsys, when, fault, reason
+):
+    from jevdual import drag, filmed, preflight
+
+    from evals.film_recorder import mark
+    from evals.film_take import __main__ as rehearsal
+    from evals.film_take import host
+    from tests.test_film_take import SENTINEL, rehearsal_world
+    from tests.test_pointer_delivery import Clock, DelayedPoster
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+    clock = Clock()
+    poster = DelayedPoster(clock, delay=0.03)
+    poster.pointer = (500.0, 400.0)
+    location = poster.location
+
+    def position():
+        if when in w.events and fault == "unreadable":
+            raise OSError(SENTINEL)
+        if when in w.events and fault == "moved":
+            return 481., 391.
+        return location()
+
+    def invoke(env, command, args):
+        reply = w.invoke(env, command, args)
+        if command == when and fault == "changed":
+            path = w.root / "session" / "session.json"
+            state = json.loads(path.read_bytes())
+            state["filmed"]["last_pointer"] = [481., 391.]
+            path.write_text(json.dumps(state))
+        return reply
+
+    def scene(*_args, **kw):
+        if kw.get("delivered"):
+            w.page.send("sample")
+
+    monkeypatch.setattr(host, "_invoke", invoke)
+    monkeypatch.setattr(drag, "MonotonicClock", lambda: clock)
+    monkeypatch.setattr(drag, "default_poster", lambda: poster)
+    monkeypatch.setattr(filmed, "browser_scene_change", scene)
+    monkeypatch.setattr(mark, "_free_pointer", lambda: not (fault == "button" and when in w.events))
+    monkeypatch.setattr(preflight, "_read_pointer", location)
+    monkeypatch.setattr(poster, "location", position)
+    code = rehearsal.main([*w.args(profile="legacy"), "--starting-mark"])
+    output = capsys.readouterr()
+    assert SENTINEL not in output.out + output.err
+    report = json.loads(output.out)
+    assert code != 0 and report.get("error") == reason, (report, w.events)
+    assert ("helper-start" in w.events) == (when == "helper-start")
+    assert "take begin" not in w.events and not w.inputs
+    assert poster.moves() == 1 and all(report["cleanup"].values())
+    assert not (w.root / "capture" / "geometry.json").exists()
+    assert not (w.root / "export").exists()
+
+
+def test_kde_missing_pipewire_response2_preserves_restore_token_and_reports_backend_error(
+    tmp_path, monkeypatch, capsys
+):
+    """Observed KDE 5.27 missing PipeWire response=2 fault (FWLP5 / kde-f2a3007f.json).
+
+    Drives real ``footwork linux-dev-qualify --surface portal --execute-live --allow-portal-session``
+    and real ``PortalRemoteDesktopPoster(token_path=...)`` against a fake Jeepney session bus
+    modeling xdg-desktop-portal 1.18.4 frontend v2 XML over xdg-desktop-portal-kde 5.27.11 v1
+    backend returning ``Response(2, {})`` on ``RemoteDesktop.Start``.
+    """
+    import itertools
+    import sys
+    import types
+    from collections import deque
+    from enum import Enum
+
+    from jevdual import linux_dev_qualify, linux_portal_pointer
+
+    class _MessageType(Enum):
+        method_call = 1
+        method_return = 2
+        error = 3
+        signal = 4
+
+    class _Header:
+        def __init__(self, mtype, fields):
+            self.message_type = mtype
+            self.fields = dict(fields)
+
+    class _Message:
+        def __init__(self, mtype, fields, body=()):
+            self.header = _Header(mtype, fields)
+            self.body = body
+
+    class _DBusAddress:
+        def __init__(self, object_path, *, bus_name=None, interface=None):
+            self.object_path = object_path
+            self.bus_name = bus_name
+            self.interface = interface
+
+    class _MatchRule:
+        def __init__(self, *, type=None, interface=None, member=None, path=None):
+            self.type = type
+            self.interface = interface
+            self.member = member
+            self.path = path
+
+    def _new_method_call(addr, method, signature="", body=()):
+        return _Message(
+            _MessageType.method_call,
+            {1: addr.object_path, 2: addr.interface, 3: method, 6: addr.bus_name, 8: signature},
+            body,
+        )
+
+    class _MessageBus:
+        def AddMatch(self, rule):
+            return _Message(
+                _MessageType.method_call,
+                {1: "/org/freedesktop/DBus", 2: "org.freedesktop.DBus", 3: "AddMatch", 6: "org.freedesktop.DBus"},
+                (rule,),
+            )
+
+        def RemoveMatch(self, rule):
+            return _Message(
+                _MessageType.method_call,
+                {1: "/org/freedesktop/DBus", 2: "org.freedesktop.DBus", 3: "RemoveMatch", 6: "org.freedesktop.DBus"},
+                (rule,),
+            )
+
+        def ListNames(self):
+            return _Message(
+                _MessageType.method_call,
+                {1: "/org/freedesktop/DBus", 2: "org.freedesktop.DBus", 3: "ListNames", 6: "org.freedesktop.DBus"},
+                (),
+            )
+
+    frontend_xml = (
+        "<node>"
+        '<interface name="org.freedesktop.portal.RemoteDesktop">'
+        '<method name="CreateSession"/><method name="SelectDevices"/><method name="Start"/>'
+        '<method name="ConnectToEIS"/><method name="NotifyPointerMotionAbsolute"/>'
+        '<property name="AvailableDeviceTypes" type="u" access="read"/>'
+        '<property name="version" type="u" access="read"/>'
+        "</interface>"
+        '<interface name="org.freedesktop.portal.ScreenCast">'
+        '<method name="SelectSources"/>'
+        "</interface>"
+        "</node>"
+    )
+    kde_backend_xml = (
+        "<node>"
+        '<interface name="org.freedesktop.impl.portal.RemoteDesktop">'
+        '<method name="CreateSession"/><method name="SelectDevices"/><method name="Start"/>'
+        '<method name="NotifyPointerMotionAbsolute"/>'
+        '<property name="AvailableDeviceTypes" type="u" access="read"/>'
+        '<property name="version" type="u" access="read"/>'
+        "</interface>"
+        "</node>"
+    )
+
+    events = []
+
+    class _FakeKdeBusConnection:
+        def __init__(self, bus="SESSION", enable_fds=False):
+            self.bus = bus
+            self.enable_fds = enable_fds
+            self.unique_name = ":1.77"
+            self.outgoing_serial = itertools.count(1)
+            self._inbox = deque()
+            self._closed = False
+            self._session_counter = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.close()
+
+        def close(self):
+            self._closed = True
+
+        def _dispatch(self, msg, serial):
+            dest = msg.header.fields.get(6)
+            iface = msg.header.fields.get(2)
+            member = msg.header.fields.get(3)
+            path = msg.header.fields.get(1)
+            events.append((dest, iface, member, path))
+            sender = self.unique_name.lstrip(":").replace(".", "_")
+
+            if dest == "org.freedesktop.DBus":
+                if member == "ListNames":
+                    self._inbox.append(
+                        _Message(
+                            _MessageType.method_return,
+                            {5: serial},
+                            (["org.freedesktop.portal.Desktop", "org.freedesktop.impl.portal.desktop.kde", "org.kde.KWin"],),
+                        )
+                    )
+                    return
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, ()))
+                return
+
+            if iface == "org.freedesktop.DBus.Introspectable" and member == "Introspect":
+                xml = kde_backend_xml if dest == "org.freedesktop.impl.portal.desktop.kde" else frontend_xml
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, (xml,)))
+                return
+
+            if iface == "org.freedesktop.DBus.Properties" and member == "GetAll":
+                target_iface = msg.body[0] if msg.body else ""
+                if dest == "org.freedesktop.impl.portal.desktop.kde" and target_iface == "org.freedesktop.impl.portal.RemoteDesktop":
+                    props = {"version": ("u", 1), "AvailableDeviceTypes": ("u", 7)}
+                else:
+                    props = {"version": ("u", 2), "AvailableDeviceTypes": ("u", 7)}
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, (props,)))
+                return
+
+            if iface == "org.freedesktop.portal.Session" and member == "Close":
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, ()))
+                return
+
+            if iface == "org.freedesktop.portal.Request" and member == "Close":
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, ()))
+                return
+
+            if member == "CreateSession":
+                opts = msg.body[0]
+                tok = opts["handle_token"][1]
+                req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{tok}"
+                self._session_counter += 1
+                sess_path = f"/org/freedesktop/portal/desktop/session/{sender}/fws_kde_{self._session_counter}"
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, (req_path,)))
+                self._inbox.append(
+                    _Message(
+                        _MessageType.signal,
+                        {1: req_path, 2: "org.freedesktop.portal.Request", 3: "Response"},
+                        (0, {"session_handle": ("s", sess_path)}),
+                    )
+                )
+                return
+
+            if member in ("SelectDevices", "SelectSources"):
+                opts = msg.body[1]
+                tok = opts["handle_token"][1]
+                req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{tok}"
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, (req_path,)))
+                self._inbox.append(
+                    _Message(
+                        _MessageType.signal,
+                        {1: req_path, 2: "org.freedesktop.portal.Request", 3: "Response"},
+                        (0, {}),
+                    )
+                )
+                return
+
+            if member == "Start":
+                opts = msg.body[2]
+                tok = opts["handle_token"][1]
+                req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{tok}"
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, (req_path,)))
+                # Real KDE 5.27 without PipeWire returns response=2 (OTHER / backend error).
+                self._inbox.append(
+                    _Message(
+                        _MessageType.signal,
+                        {1: req_path, 2: "org.freedesktop.portal.Request", 3: "Response"},
+                        (2, {}),
+                    )
+                )
+                return
+
+            self._inbox.append(
+                _Message(
+                    _MessageType.error,
+                    {4: "org.freedesktop.DBus.Error.UnknownMethod", 5: serial},
+                    (f"unexpected {iface}.{member}",),
+                )
+            )
+
+        def send(self, msg, serial=None):
+            if serial is None:
+                serial = next(self.outgoing_serial)
+            self._dispatch(msg, serial)
+
+        def receive(self, timeout=None):
+            if not self._inbox:
+                raise TimeoutError("no queued D-Bus messages")
+            return self._inbox.popleft()
+
+        def send_and_get_reply(self, msg, timeout=None):
+            serial = next(self.outgoing_serial)
+            self._dispatch(msg, serial)
+            while self._inbox:
+                reply = self._inbox.popleft()
+                if reply.header.fields.get(5) == serial:
+                    return reply
+            raise TimeoutError("no matching reply")
+
+    jeepney_pkg = types.ModuleType("jeepney")
+    jeepney_pkg.DBusAddress = _DBusAddress
+    jeepney_pkg.MatchRule = _MatchRule
+    jeepney_pkg.MessageType = _MessageType
+    jeepney_pkg.new_method_call = _new_method_call
+    jeepney_bus = types.ModuleType("jeepney.bus_messages")
+    jeepney_bus.message_bus = _MessageBus()
+    jeepney_io = types.ModuleType("jeepney.io")
+    jeepney_blocking = types.ModuleType("jeepney.io.blocking")
+    jeepney_blocking.open_dbus_connection = lambda bus="SESSION", enable_fds=False: _FakeKdeBusConnection(
+        bus=bus, enable_fds=enable_fds
+    )
+    monkeypatch.setitem(sys.modules, "jeepney", jeepney_pkg)
+    monkeypatch.setitem(sys.modules, "jeepney.bus_messages", jeepney_bus)
+    monkeypatch.setitem(sys.modules, "jeepney.io", jeepney_io)
+    monkeypatch.setitem(sys.modules, "jeepney.io.blocking", jeepney_blocking)
+
+    runtime_dir = tmp_path / "run"
+    runtime_dir.mkdir(mode=0o700)
+    (runtime_dir / "wayland-0").write_text("", encoding="utf-8")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime_dir))
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-kde-portal-bus")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    monkeypatch.setattr(linux_dev_qualify.sys, "platform", "linux")
+
+    # 1) Real Footwork CLI command: `footwork linux-dev-qualify --surface portal --execute-live --allow-portal-session --json`
+    rc = cli.main(
+        ["linux-dev-qualify", "--surface", "portal", "--execute-live", "--allow-portal-session", "--json"]
+    )
+    out = capsys.readouterr().out
+    report = json.loads(out)
+    assert rc == linux_dev_qualify.EXIT_FAILED
+    assert report["host"]["portal_remote_desktop_available"] is True
+    portal_surface = report["surfaces"][0]
+    assert portal_surface["status"] == "failed"
+    assert portal_surface["evidence"]["code"] == "portal_backend_error"
+    assert report["host"]["portal_backend_eis_supported"] is False
+
+    # 2) Real production PortalRemoteDesktopPoster with a pre-existing valid 0600 restore token:
+    # KDE missing-PipeWire response=2 must preserve the token, close the session, and never retry or post input.
+    events.clear()
+    tok_path = tmp_path / "kde-restore-token.json"
+    original_secret = "VALID_KDE_RESTORE_TOKEN_PRESERVE_ME"
+    linux_portal_pointer.save_restore_token(tok_path, linux_portal_pointer.RedactedToken(original_secret))
+
+    with pytest.raises(linux_portal_pointer.PortalRemoteDesktopUnavailable) as exc_info:
+        linux_portal_pointer.PortalRemoteDesktopPoster(token_path=tok_path)
+
+    assert not isinstance(exc_info.value, linux_portal_pointer.PortalGrantRevoked)
+    assert exc_info.value.code == "portal_backend_error"
+    kept = linux_portal_pointer.load_restore_token(tok_path)
+    assert kept is not None and kept.reveal() == original_secret
+    assert sum(1 for _d, _i, m, _p in events if m == "Start") == 1
+    assert sum(1 for _d, i, m, _p in events if i == "org.freedesktop.portal.Session" and m == "Close") == 1
+    assert not any(m.startswith("Notify") for _d, _i, m, _p in events)
+
+
+def test_operator_preserves_xvfb_testing_chrome_class_and_requires_the_exact_owner(monkeypatch):
+    from types import SimpleNamespace
+
+    from evals.film_recorder import RecordingRefused, operator
+    from scripts.linux import portable_capture as adapter
+
+    film = SimpleNamespace(content=(40, 100, 1100, 760))
+    hit = {"window_id": 414, "pid": 988, "override_redirect": False, "app_class": "Chromium-browser"}
+    monkeypatch.setattr(adapter, "active_window", lambda _: 414)
+    monkeypatch.setattr(adapter.linux_x11, "window_at", lambda _: hit)
+    value = adapter._client_window(988, 414, film)
+    scene = operator._X11Scene(988, 414, (40, 40, 1100, 820), film.content, 1, (1100, 760, 1), value)
+    frames = {"timebase": {"num": 1, "den": 1}, "rows": [{"display_host_ticks": 20}],
+              "clock_pairs": [{"host_ticks": 10, "wall_unix_ns": 31}, {"host_ticks": 30, "wall_unix_ns": 51}]}
+    assert operator._native_target(scene, frames) == {
+        "window_id": 414, "bundle_id": "Chromium-browser"
+    }
+    for key, wrong in (("window_id", 415), ("pid", 989), ("app_class", "Chromium-browser-twin"),
+                       ("override_redirect", True)):
+        with monkeypatch.context() as wrong_scene:
+            wrong_scene.setitem(hit, key, wrong)
+            with pytest.raises(RecordingRefused, match="x11_owner"):
+                adapter._client_window(988, 414, film)
+
+
+@pytest.mark.parametrize("ticks", [[], [5], [12, 41], [5, 27], [41, 5], [5, 31]])
+def test_operator_clock_samples_must_enclose_the_original_linux_frames(ticks):
+    from evals.film_recorder import RecordingRefused, operator
+
+    scene = operator._X11Scene(988, 414, (40, 40, 1100, 820), (40, 100, 1100, 760), 1,
+                               (1100, 760, 1), "Chromium-browser")
+    frames = {"version": 1, "timescale": 30, "timebase": {"num": 1, "den": 1},
+              "rows": [{"index": i, "pts": i, "display_host_ticks": t} for i, t in enumerate([10, 20, 30])],
+              "clock_pairs": [{"host_ticks": t, "wall_unix_ns": t + 1000} for t in ticks]}
+    if ticks == [5, 31]:
+        assert operator._native_target(scene, frames)["bundle_id"] == "Chromium-browser"
+    else:
+        with pytest.raises(RecordingRefused, match="x11_clock_evidence"):
+            operator._native_target(scene, frames)
+
+
+def test_guest_recorder_success_waits_for_capacity_and_process_cleanup(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from scripts.linux import portable_input as guest
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("FOOTWORK_SESSION", "FOOTWORK_BROWSER_HOLDER", "TMPDIR"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr(guest, "isolated", lambda: None)
+    monkeypatch.setattr(guest.platform, "freedesktop_os_release", lambda: {"PRETTY_NAME": "synthetic"})
+    monkeypatch.setattr(guest, "version", lambda _: "1")
+    monkeypatch.setattr(guest.browser_driver, "chrome_executable", lambda: "chrome")
+    monkeypatch.setattr(guest.browser_driver, "chrome_pid", lambda: None)
+    monkeypatch.setattr(guest, "command", lambda *_: "1.0.0.1")
+    monkeypatch.setattr(guest, "owned_process", lambda _: nullcontext())
+    monkeypatch.setattr(guest, "until", lambda _: None)
+    monkeypatch.setattr(guest, "start_accessibility", lambda _: None)
+    monkeypatch.setattr(guest, "chrome_process", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(guest, "serving", lambda *a, **kw: nullcontext(
+        SimpleNamespace(info=lambda: {"url": "http://127.0.0.1/"})
+    ))
+
+    def measured(result, *args, **kwargs):
+        result["checks"].update(operator=True, done=True, released=True)
+
+    monkeypatch.setattr(guest, "measure", measured)
+    guest.run("capture_probe", "1" * 40)
+    pending = json.loads((tmp_path / "receipt.json").read_text())
+    assert pending["checks"]["cleanup"] is True
+    assert pending["arm_passed"] is False
+
+    from scripts.linux.portable_supervisor import assess
+
+    assert assess(pending, before=1, after=1, drained=True)["arm_passed"] is True
+    for after, drained in ((2, True), (1, False), (0, True)):
+        blocked = assess(pending, before=1, after=after, drained=drained)
+        assert blocked["arm_passed"] is False
+        assert blocked["qualified"] is False
+    assert pending["arm_passed"] is False
+
+
+def test_target_catalog_does_not_appear_as_another_recording_controller(monkeypatch, tmp_path):
+    import json
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+
+    from jevdual import browser_driver, browser_session_holder, browser_target
+
+    from scripts.linux import portable_capture as capture
+
+    class CompletedCensus(Exception):
+        pass
+
+    (tmp_path / "runtime").mkdir(mode=0o700)
+    runtime = tmp_path / "runtime"
+    st = runtime.stat()
+    executable = tmp_path / "browser"
+    executable.touch()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(runtime))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    monkeypatch.setenv("FOOTWORK_X11_CATALOG_GUARD", f"{st.st_dev}:{st.st_ino}")
+    monkeypatch.setenv("FOOTWORK_CHROME_EXECUTABLE", str(executable))
+    profile = str(tmp_path / "chrome")
+    holder = {"pid": 111, "start": 22, "boot": "boot", "runtime": str(runtime)}
+    pin = {"pid": 222, "port": 3128, "profile": profile, "incarnation": 33, "target": "T"}
+    url = "http://127.0.0.1:3129/" + "a" * 32 + "/"
+    owner = {"browser_holder": holder, "browser_target": pin, "pid": 222, "window_id": 17, "last_url": url,
+                 "coordination_token": "local"}
+    state = SimpleNamespace(**owner, mode="browser", status="open", dir=str(tmp_path / "session"),
+                            posture="exclusive_desktop", filmed={"profile": "natural"}, pending={}, secret_names=[])
+    live = dict(holder, chrome_pid=222, window_id=17, chrome_incarnation="33")
+    browser = SimpleNamespace(owner=owner, channel=threading.Lock(), session=Path(state.dir))
+    monkeypatch.setattr(capture, "_display", lambda: ())
+    observer = capture._Window(browser, "harbor")
+    assert observer.profile == "natural"
+    monkeypatch.setattr(capture, "load_session", lambda _: state)
+    monkeypatch.setattr(capture, "psutil", SimpleNamespace(Process=lambda _: SimpleNamespace(exe=lambda: executable)))
+    monkeypatch.setattr(capture.scope, "_reservation", lambda _: None)
+    monkeypatch.setattr(browser_session_holder, "holder_live", lambda _: live)
+    monkeypatch.setattr(browser_driver, "chrome_pid", lambda: pin["pid"])
+    monkeypatch.setattr(browser_driver, "_incarnation", lambda _: pin["incarnation"])
+    monkeypatch.setattr(browser_driver, "PROFILE_DIR", tmp_path / "chrome")
+    monkeypatch.setattr(browser_driver, "PORT", pin["port"])
+    reading, ready, observed = threading.Event(), threading.Event(), threading.Event()
+    history = []
+
+    def clients(_):
+        observed.set()
+        history.append("scan")
+        return [holder, {"pid": 333}] if reading.is_set() else [holder]
+
+    class Catalog:
+        def open(self, url, timeout):
+            assert url == "http://127.0.0.1:3128/json/list"
+            return self
+
+        def __enter__(self):
+            return self
+
+        def read(self, _):
+            reading.set()
+            assert ready.wait(2)
+            observed.wait(0.05)
+            return json.dumps([{"type": "page", "id": "T", "url": url}]).encode()
+
+        def __exit__(self, *_):
+            history.append("closed")
+            reading.clear()
+
+    def complete(*_args):
+        raise CompletedCensus
+
+    monkeypatch.setattr(browser_target, "build_opener", lambda *_: Catalog())
+    monkeypatch.setattr(browser_session_holder, "devtools_clients", clients)
+    monkeypatch.setattr(capture.scope, "_get", complete)
+    with observer.browser.channel, ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(browser_target._resolve, 222, url, pin)
+        assert reading.wait(2)
+        ready.set()
+        with pytest.raises(CompletedCensus):
+            observer._snapshot(False)
+        assert request.result(timeout=2) == (pin, url)
+    assert history == ["closed", "scan"]
+
+
+@pytest.mark.parametrize("fault", [
+    "none", "typed", "already", "hover", "silent", "missing-document", "bad-ack",
+    "refocused", "moved", "unmeasured", "private", "incomplete", "silent-status",
+    "dialog", "page-absent", "page-blurred-before", "page-unknown-after", "not-plain",
+])
+def test_filmed_focus_only_click_proves_same_field_transition(tmp_path, monkeypatch, fault):
+    """A menu diff cannot see focus. Exercise the real filmed click and the command's receipt."""
+    import json
+
+    from jevdual import browser_driver
+    from jevdual.effectors.base import BrowserReply
+    from jevdual.filmed import Filmed
+
+    from tests.test_film_journey import rehearsal_visit
+    from tests.test_film_take import approach
+
+    cls = browser_driver.BrowserBridge
+    click = cls.act
+    w = rehearsal_visit(tmp_path, monkeypatch)
+    observe = cls.observe
+    fake_act = cls.act
+    base_locate = cls._locate
+    in_click = False
+
+    async def read(bridge, **kwargs):
+        menu = await observe(bridge, **kwargs)
+        if fault != "missing-document":
+            for cid, fp in menu.fingerprints.items():
+                fp["backend_document"] = "a" * 64
+                if fault != "not-plain":
+                    fp["isolated_plain_field"] = True
+                if fault == "refocused" and fp["label"] == w.page.focus:
+                    menu.control_states[cid]["focused"] = False
+        return menu
+
+    async def locate(bridge, ref, point=None):
+        box, reason, block = await base_locate(bridge, ref)
+        if not in_click and block["focused"] and fault in ("moved", "unmeasured"):
+            # A background helper status can arrive between invocation and readback.
+            w.protocol("status", {"result": {}})
+        if fault != "page-absent" and (fault != "page-unknown-after" or in_click):
+            block["page_focused"] = not (fault == "page-blurred-before" and in_click)
+        if in_click:
+            if fault == "already" or fault == "hover" and point is not None:
+                block["focused"] = True
+            if fault == "silent":
+                block.pop("focused")
+        elif block["focused"] and w.page.view == "projects" and w.current_command == "do click":
+            if fault == "moved":
+                box = (80, *box[1:])
+            if fault == "unmeasured":
+                block.pop("focused")
+        return box, reason, block
+
+    async def move(film, *args, **kwargs):
+        approach(film)
+
+    async def position(film):
+        return film.viewport(110.0, 92.5)
+
+    async def noop(*args, **kwargs):
+        return None
+
+    async def act(bridge, nm, op, cid, text, **kwargs):
+        nonlocal in_click
+        candidate = nm.menu.candidate(cid)
+        if op != "click" or candidate.role != "textbox":
+            return await fake_act(bridge, nm, op, cid, text, **kwargs)
+
+        async def delivered(*, ref, filmed_point, **args):
+            assert ref == nm.refs[cid] and filmed_point == (110.0, 92.5)
+            w.sent.append(("click", candidate.label))
+            w.page.focus = candidate.label
+            w.page.send("sample")
+            w.page.send("sample")
+            if fault in ("typed", "incomplete", "silent-status", "dialog"):
+                from tests.test_filmed_outcome_reporting import COMPLETED, DIALOG, UNFOCUSED
+
+                ack = COMPLETED.format(ext=ref, tab_id=bridge.tab_id)
+                if fault == "incomplete":
+                    ack += UNFOCUSED
+                if fault == "dialog":
+                    ack = DIALOG.format("alert", "1", ext=ref, tab_id=bridge.tab_id)
+                if fault == "silent-status":
+                    return BrowserReply(None, ack, False)
+                return BrowserReply(None, ack, False, {"effect": "unverifiable", "summary": ack},
+                                    effect="unverifiable")
+            ack = "unrecognized click" if fault == "bad-ack" else f"clicked {ref}"
+            return BrowserReply("ok", ack, False, dispatched=None)
+
+        original, pin = bridge.operations, bridge.target_pin
+        bridge.operations = SimpleNamespace(click=delivered)
+        if fault == "private":
+            bridge.target_pin = {**(pin or {}), "private_grant": "withheld"}
+        in_click = True
+        try:
+            result = await click(bridge, nm, op, cid, text, **kwargs)
+            if fault in ("silent-status", "incomplete", "dialog", "not-plain", "page-blurred-before"):
+                assert result.unfocused_field is None
+            return result
+        finally:
+            in_click = False
+            bridge.operations, bridge.target_pin = original, pin
+
+    monkeypatch.setattr(cls, "observe", read)
+    monkeypatch.setattr(cls, "act", act)
+    monkeypatch.setattr(cls, "_locate", locate)
+    monkeypatch.setattr(cls, "_validate_pin", noop)
+    monkeypatch.setattr(Filmed, "approach", move)
+    monkeypatch.setattr(Filmed, "pointer", position)
+    monkeypatch.setattr(Filmed, "held", noop)
+    if fault in ("incomplete", "dialog"):
+        from evals.film_take import Refused
+
+        stop = "do_refused" if fault == "dialog" else "action_trace_mismatch"
+        with pytest.raises(Refused, match=stop):
+            w.run()
+        assert w.sent[-1] == ("click", "Name") and len(w.sent) == 5
+        assert not (w.root / "export").exists()
+        events = [json.loads(line) for line in (w.root / "session" / "take-events.jsonl").read_bytes().splitlines()]
+        final = [e for e in events if e.get("action_id") == next(
+            x["action_id"] for x in reversed(events) if x["what"] == "action_start"
+        )]
+        assert any(e["what"] in ("pressed", "click_returned") for e in final) is (fault == "incomplete")
+        return
+    w.run()
+    assert len(w.sent) == 9 and w.sent[4:8] == [
+        ("click", "Name"), ("type", "Name"), ("click", "City"), ("type", "City"),
+    ]
+    rows = [json.loads(line) for line in (w.root / "export" / "session.jsonl").read_bytes().splitlines()]
+    receipts = [row for row in rows if row["kind"] == "receipt"]
+    verified = fault in ("none", "typed")
+    for idx in (4, 6):
+        assert receipts[idx]["effect"] == ("confirmed" if verified else "suspected_noop")
+        assert (receipts[idx].get("code") == "field_focus_changed") is verified
+
+
+@pytest.mark.parametrize("during", ["discovery", "read", "shutdown"])
+def test_film_recorder_census_in_a_transient_field_reader(tmp_path, monkeypatch, during):
+    """The holder is alone, but one connection can vanish between the socket and owner reads."""
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from jevdual import browser_driver, browser_session_holder, browser_target
+    from jevdual.effectors import typed_input
+
+    from scripts.linux.portable_capture import _only_controller
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    pin = runtime.stat()
+    for k in ("XDG_RUNTIME_DIR", "TMPDIR"):
+        monkeypatch.setenv(k, str(runtime))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("FOOTWORK_X11_CATALOG_GUARD", f"{pin.st_dev}:{pin.st_ino}")
+    ready = threading.Event()
+    scanning = threading.Event()
+    started = threading.Event()
+    history = []
+
+    def pause(phase):
+        if phase != during:
+            return
+        history.append("entered")
+        ready.set()
+        assert started.wait(2)
+        scanning.wait(0.1)
+        history.append("left")
+
+    def clients(port):
+        assert port == 1234
+        history.append("scan")
+        scanning.set()
+        if during != "read" and "left" not in history:
+            return None
+        return [{"pid": 117}]
+
+    class Discovery:
+        status = 200
+
+        def request(self, verb, path):
+            assert (verb, path) == ("GET", "/json/version")
+
+        def getresponse(self):
+            return self
+
+        def read(self, limit):
+            pause("discovery")
+            return b'{"webSocketDebuggerUrl":"ws://127.0.0.1:1234/devtools/browser/abc"}'
+
+        def close(self):
+            history.append("http_closed")
+
+    class Reader:
+        @classmethod
+        async def open(cls, url, timeout):
+            return cls()
+
+        async def close(self):
+            pause("shutdown")
+            history.append("reader_closed")
+
+    async def locate(**kwargs):
+        payload = {"locate": {"focused": True, "page_focused": True}}
+        return SimpleNamespace(status="ok", refused=False, payload=payload)
+
+    async def resolve(*args, **kwargs):
+        pass
+
+    async def read(*args):
+        pause("read")
+        return "checked"
+
+    monkeypatch.setattr(typed_input, "HTTPConnection", lambda *a, **k: Discovery())
+    monkeypatch.setattr(typed_input, "CdpConnection", Reader)
+    monkeypatch.setattr(typed_input, "_read", read)
+    monkeypatch.setattr(browser_target, "resolve", resolve)
+    monkeypatch.setattr(browser_driver, "located_rect", lambda *_: ((2, 3, 50, 30), None))
+    monkeypatch.setattr(browser_session_holder, "devtools_clients", clients)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        task = pool.submit(asyncio.run, typed_input.inspect_typing(
+            SimpleNamespace(locate=locate), target_id="test", tab_id="only", ref="1",
+            pin={"pid": 99, "port": 1234}, url="http://127.0.0.1/", filmed_point=[25, 15],
+            expected="", units=1, multiline=False, preserve=False,
+        ))
+        assert ready.wait(2)
+        started.set()
+        _only_controller(1234, 117)
+        assert task.result(timeout=2) == "checked"
+    assert history.count("http_closed") == history.count("reader_closed") == history.count("scan") == 1
+    if during == "read":
+        assert history.index("entered") < history.index("scan") < history.index("left")
+    else:
+        assert history.index("http_closed" if during == "discovery" else "reader_closed") < history.index("scan")
+
+
+def test_film_census_does_not_treat_an_unattributed_socket_as_holder_only(tmp_path):
+    from jevdual import browser_session_holder as holder
+
+    net = tmp_path / "net"
+    net.mkdir()
+    (net / "tcp").write_text("header\n" + "".join(
+        f"{n}: 0100007F:C001 0100007F:04D2 01 00000000:00000000 00:00000000 00000000 1000 0 {n} 1\n"
+        for n in (10, 11)
+    ))
+    directory = tmp_path / "117" / "fd"
+    directory.mkdir(parents=True)
+    (directory / "8").symlink_to("socket:[10]")
+    # No EACCES is necessary. A connection can simply close before the FD listing.
+    assert holder._linux_proc_devtools_clients(1234, proc_root=tmp_path) is None
+
+
+@pytest.mark.parametrize("large", [True, False])
+def test_native_gtk_writer_on_hyprland_requires_exact_full_tree_and_one_scratch_append(
+    world, monkeypatch, tmp_path, capsys, large
+):
+    from jevdual import linux_ax, linux_wayland_writer
+
+    from tests.test_linux_wayland_writer import _proc_identity, _snapshot, native_gtk_window
+
+    client, bus = native_gtk_window(large=large)
+
+    class FixtureBus(linux_ax._Bus):
+        def __new__(cls):
+            return bus
+
+    monkeypatch.setattr(linux_ax, "_Bus", FixtureBus)
+    monkeypatch.setattr(linux_wayland_writer, "_default_hyprland_snapshot", lambda: _snapshot([client]))
+    monkeypatch.setattr(linux_wayland_writer, "_default_process_identity", _proc_identity)
+    doc = tmp_path / "Scratch.odt"
+    doc.write_text("fixture")
+    code = cli.main([
+        "wayland-writer", "append", "--address", client.address, "--document-name", doc.name,
+        "--authorize-scratch-edit", "--scratch-dir", str(tmp_path), "--document-path", str(doc),
+        "--text", " checked", "--expect-text", "Footwork scratch 481",
+    ])
+    result = capsys.readouterr()
+    assert code == 0, (result.out, result.err)
+    assert json.loads(result.out)["result"]["outcome"] == "confirmed"
+    assert bus.paragraphs == ["Footwork scratch 481 checked"]
+    assert bus.writes == [("InsertText", (20, " checked", 8))]
+    assert not world.tool_calls
+
+
+def test_native_gtk_writer_with_pinned_offscreen_fillers(world, monkeypatch, tmp_path, capsys):
+    from jevdual import linux_ax, linux_wayland_writer
+
+    from tests.test_linux_wayland_writer import (
+        _proc_identity,
+        _snapshot,
+        inactive_popovers,
+        native_gtk_window,
+    )
+
+    client, bus = native_gtk_window(large=True)
+    inactive_popovers(bus)
+
+    class FixtureBus(linux_ax._Bus):
+        def __new__(cls):
+            return bus
+
+    monkeypatch.setattr(linux_ax, "_Bus", FixtureBus)
+    monkeypatch.setattr(linux_wayland_writer, "_default_hyprland_snapshot", lambda: _snapshot([client]))
+    monkeypatch.setattr(linux_wayland_writer, "_default_process_identity", _proc_identity)
+    doc = tmp_path / "Scratch.odt"
+    doc.write_text("fixture")
+    code = cli.main([
+        "wayland-writer", "append", "--address", client.address, "--document-name", doc.name,
+        "--authorize-scratch-edit", "--scratch-dir", str(tmp_path), "--document-path", str(doc),
+        "--text", " checked", "--expect-text", "Footwork scratch 481",
+    ])
+    result = capsys.readouterr()
+    assert code == 0, (result.out, result.err)
+    assert json.loads(result.out)["result"]["outcome"] == "confirmed"
+    assert bus.paragraphs == ["Footwork scratch 481 checked"]
+    assert bus.writes == [("InsertText", (20, " checked", 8))]
+    assert not world.tool_calls
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_wayland_writer_requires_custody_before_edit(world, monkeypatch, capsys, standalone):
+    import asyncio
+
+    from jevdual import coordination, linux_ax, linux_wayland_writer, linux_wayland_writer_cli
+
+    from tests.test_linux_wayland_writer import _proc_identity, _snapshot, native_gtk_window
+
+    client, bus = native_gtk_window()
+
+    class FixtureBus(linux_ax._Bus):
+        def __new__(cls):
+            return bus
+
+    monkeypatch.setattr(linux_ax, "_Bus", FixtureBus)
+    monkeypatch.setattr(linux_wayland_writer, "_default_hyprland_snapshot", lambda: _snapshot([client]))
+    monkeypatch.setattr(linux_wayland_writer, "_default_process_identity", _proc_identity)
+    args = [
+        "append", "--address", client.address, "--document-name", "Scratch.odt", "--text", " checked",
+        "--expect-text", "Footwork scratch 481", "--authorize-scratch-edit",
+    ]
+    claim = coordination.Coordinator().claim("other-client", ["desktop"])
+    asyncio.run(claim.__aenter__())
+    try:
+        code = linux_wayland_writer_cli.main(args) if standalone else cli.main(["wayland-writer", *args])
+        assert bus.writes == [] and not world.tool_calls and bus.paragraphs == ["Footwork scratch 481"]
+        result = json.loads(capsys.readouterr().out)
+        assert code == 4 and result["code"] == "writer_custody_unavailable"
+        assert result["outcome"] == "refused" and result["dispatched"] is False
+    finally:
+        claim.close()
+
+
+@pytest.mark.parametrize(("mode", "expected"), [
+    ("stop-error", "recorder_stop_failed"),
+    ("dies", "recorder_exited"),
+    ("unresponsive", "recorder_forced"),
+    ("omitted", "recorder_unsealed"),
+    ("wait-deadline", "job_deadline"),
+    ("ok", None),
+])
+def test_worker_final_step_requires_completed_wait_and_sealed_capture(tmp_path, capsys, mode, expected):
+    """Exercise a real local worker process and recorder under a disposable registry."""
+    from tests.test_workers import TOOL, _script, job, manifest_dict
+
+    recorder = _script(tmp_path / "local-recorder", """#!{py}
+import signal, sys, time
+out, mode = sys.argv[1:]
+if mode == "ok":
+    time.sleep(0.6)
+def stop(*_):
+    if mode != "unresponsive":
+        sys.exit(3 if mode == "stop-error" else 0)
+signal.signal(signal.SIGINT, stop)
+with open(out, "x") as stream:
+    stream.write("test recording frame\\n")
+time.sleep(0.5 if mode == "dies" else 12)
+""")
+    shared = tmp_path / "g-check" / "exchange"
+    registry = tmp_path / "disposable.sqlite"
+    first_frame = _script(tmp_path / "fixture-tool", TOOL)
+    spec = manifest_dict({"root": tmp_path, "tool": first_frame, "recorder": recorder,
+                          "log": tmp_path / "actions.log"}, "g-check")
+    spec["recorder"].update(argv=[str(recorder), "{output}", mode], settle_ms=200, stop_timeout_s=1)
+    if mode == "omitted":
+        spec["limits"]["max_file_bytes"] = 4
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(spec))
+    key = "fixture-recording"
+    steps = [] if mode == "wait-deadline" else [{"tool": "first-frame"}]
+    steps.append({"wait_ms": {"dies": 800, "wait-deadline": 2000}.get(mode, 80)})
+    action = job(key, steps, record=mode != "wait-deadline", max_seconds=1 if mode == "wait-deadline" else 7)
+    (shared / "inbox").mkdir(parents=True)
+    (shared / "inbox" / (key + ".json")).write_text(json.dumps(action))
+    args = ["worker", "guest", "serve", "--once", "--manifest", str(path), "--registry", str(registry)]
+    assert cli.main(args) == 0
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [row["event"] for row in rows] == ["ready", "sealed"]
+    result = json.loads((shared / "outbox" / key / "result.json").read_bytes())
+    job_dir = tmp_path / "g-check" / "state" / "jobs" / key
+    journal = [json.loads(line) for line in (job_dir / "journal.jsonl").read_bytes().splitlines()]
+    assert journal[-1]["stage"] == "sealed"
+    status = "failed" if expected else "completed"
+    assert rows[-1]["status"] == journal[-1]["status"] == result["status"] == status
+    assert result["reason"] == rows[-1]["reason"] == expected
+    assert any(event["stage"] == "custody_released" for event in journal)
+    if mode == "omitted":
+        assert "recording.txt" not in result["files"] and result["omitted"]
+        assert (job_dir / "artifacts" / "recording.txt").read_text() == "test recording frame\n"
+    if mode == "wait-deadline":
+        assert result["steps"][0]["outcome"] == "timeout"
+    assert cli.main(args) == 0
+    assert [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()] == ["ready"]
+
+
+@pytest.mark.parametrize("change", ["none", "whitespace", "node", "stale", "unavailable", "other_value"])
+def test_verified_multiline_edit_rechecks_the_projected_field(fw, monkeypatch, change):
+    """Harbor note used to stop before Save because a semantic preview flattened its line break."""
+    import asyncio
+
+    from jevdual import browser_target, session
+    from jevdual.coordination import Coordinator, app_resource
+    from jevdual.effectors.base import BrowserReply
+    from jevdual.effectors.typed_input import refused
+
+    from tests.fixtures.typed_input import PIN, URL, ack, located, make_bridge
+
+    intended = "Packing list\nBlue folder"
+
+    class Projected:
+        def __init__(self):
+            self.text = ""
+            self.input_values = []
+            self.checks = 0
+
+        async def snapshot(self, **kw):
+            sid = "fresh" if self.text and change != "stale" else "snap"
+            preview = " ".join(self.text.split())
+            if self.text and change == "other_value":
+                preview += "!"
+            if self.text and change == "whitespace":
+                self.text = preview
+            return BrowserReply("ok", "", False, {
+                "snapshot": {"id": sid, "complete": True}, "page": {"url": URL},
+                "refs": [{"ref": sid + ":1", "role": "textbox", "name": "Note", "frame": "main",
+                          "value": preview, "actions": ["type"]}],
+            }, dispatched=False)
+
+        async def locate(self, *, point=None, **kw):
+            return located(point)
+
+        async def inspect_typing(self, *, ref, expected, **kw):
+            fresh = ref == "fresh:1"
+            self.checks += int(fresh)
+            if expected != self.text or (fresh and change == "unavailable"):
+                return refused("typing_prefix_changed")
+            identity = {"frame": "f", "loader": "l", "node": 4 if fresh and change == "node" else 3,
+                        "block": 5, "previous": 3, "caret": "0", "kind": "contenteditable"}
+            return BrowserReply("ok", "", False, {"identity": identity}, dispatched=False)
+
+        async def type_text(self, *, text, **kw):
+            self.text += text
+            self.input_values.append(self.text + ("\n" if text == "\n" else ""))
+            return ack(text)
+
+        async def shutdown(self):
+            pass
+
+    monkeypatch.setattr(browser_target, "_catalog", lambda pid: (
+        {k: v for k, v in PIN.items() if k != "target"}, [{"id": PIN["target"], "url": URL}]))
+    ops = Projected()
+    bridge = make_bridge(ops, profile="efficient")
+    store = Coordinator()
+    fw.session.mkdir()
+    state = session.SessionState(str(fw.session), "Chrome", bridge.pid, 7, "Draft a note", mode="browser",
+                                 posture="exclusive_desktop", filmed=bridge.filmed.to_record(), browser_target=PIN)
+
+    async def reserve():
+        async with store.claim(str(fw.session.resolve()), [app_resource("Chrome", window="42/7"), "desktop"]) as claim:
+            return store.reserve(claim, claim.resources)
+
+    async def bind(s):
+        return ops, bridge
+
+    state.remember(bridge.last)
+    state.coordination_token = asyncio.run(reserve())
+    state.save()
+    monkeypatch.setattr(session, "bind", bind)
+    try:
+        code, out, err = fw("do", "type", "Note", intended, "--no-judge")
+        assert ops.text == (intended.replace("\n", " ") if change == "whitespace" else intended), (out, err)
+        rows = [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()]
+        receipt, = [row for row in rows if row["kind"] == "receipt"]
+        assert receipt["action"]["typing"]["exact"] is True
+        assert all(intended.startswith(prefix) for prefix in ops.input_values)
+        assert code == (0 if change == "none" else 5), (out, err)
+        assert receipt["effect"] == ("confirmed" if not code else "unverifiable")
+        if change in ("none", "whitespace", "node", "unavailable"):
+            assert ops.checks == 1
+    finally:
+        store.revoke(state.coordination_token)
+
+
+def _embedded_note(world, monkeypatch, initial, *, pin, stop=None, contradiction=None):
+    """The inner web editor can decline focus while the outer composer keeps it."""
+    from jevdual import ax, native
+
+    note = _native_styles_field(world, monkeypatch, initial=initial)
+    note.update(label="Editor note", in_web_content=True, parent_index=915)
+    composer = {**note, "element_index": 911, "element_token": "initial:911",
+                "label": "Main composer", "value": "", "parent_index": 914,
+                "frame": {**note["frame"], "y": 234}}
+    world.base["elements"].extend([
+        {"role": "AXWebArea", "element_index": 914, "parent_index": 0, "label": "Outer"},
+        {"role": "AXWebArea", "element_index": 915, "parent_index": 914, "label": "Embedded"},
+        composer,
+    ])
+    monkeypatch.setattr(native, "_foreground_web_text_version", lambda: pin)
+    monkeypatch.setattr(ax, "resolve", lambda pid, wid, role, frame: note if frame.y == 20 else composer)
+    monkeypatch.setattr(ax, "value", lambda el: el["value"])
+    monkeypatch.setattr(ax, "placeholder", lambda el: None)
+    original = world.call_tool
+
+    async def insert(name, encoded):
+        if name not in {"press_key", "type_text"}:
+            return await original(name, encoded)
+        args = json.loads(encoded)
+        world.tool_calls.append((name, args))
+        assert args["delivery_mode"] == "background" and args["element_token"].endswith(":910")
+        if name == stop:
+            count = "delivered_keys" if name == "press_key" else "delivered_chars"
+            info = {"code": "target_focus_unconfirmed", "dispatched": False, "effect": "refused",
+                    "delivery_mode": "background", count: 0}
+            info.update(contradiction or {})
+            return SimpleNamespace(
+                action=None, text="focus refusal", is_error=True,
+                error_code="target_focus_unconfirmed", structured_json=json.dumps(info),
+            )
+        if name == "type_text":
+            # Model the pinned legacy SDK posting to the wrong first responder.
+            (note if pin.endswith(".focus2") else composer)["value"] = args["text"]
+        return SimpleNamespace(action=SimpleNamespace(effect=cd.ActionEffect.CONFIRMED, delivery=None),
+                               is_error=False, text="", error_code=None)
+
+    monkeypatch.setattr(world, "call_tool", insert)
+    return note, composer
+
+
+def _do_embedded_note(fw):
+    assert fw("start", "Edit note", "--app", "Calculator", "--mode", "background_only")[0] == 0
+    code, out, err = fw("do", "type", "Editor note", "status update", "--authorize", "replace")
+    assert code == 0, (out, err)
+    records = [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()]
+    return next(record for record in records if record["kind"] == "receipt")
+
+
+@pytest.mark.parametrize("initial", ["", "original"])
+@pytest.mark.parametrize("pin_suffix", ["", ".focus20", ".unknown"])
+def test_embedded_note_rejects_unqualified_background_before_any_key(world, fw, monkeypatch, initial, pin_suffix):
+    from jevdual import native
+
+    pin = native.FOREGROUND_EDGE_CUA_VERSION + pin_suffix
+    note, composer = _embedded_note(world, monkeypatch, initial, pin=pin)
+    receipt = _do_embedded_note(fw)
+    assert composer["value"] == "" and note["value"] == initial
+    assert not world.tool_calls
+    assert receipt["dispatched"] is False
+    assert "background_web_text_runtime_unqualified" in json.dumps(receipt)
+
+
+@pytest.mark.parametrize("initial,stop", [("", "type_text"), ("old", "press_key"), ("old", "type_text")])
+def test_embedded_note_stops_on_exact_focus_refusal(world, fw, monkeypatch, initial, stop):
+    from jevdual import native
+
+    note, composer = _embedded_note(world, monkeypatch, initial, pin=native.FOREGROUND_EDGE_CUA_VERSION + ".focus2",
+                                    stop=stop)
+    receipt = _do_embedded_note(fw)
+    assert note["value"] == initial and composer["value"] == ""
+    assert [name for name, _ in world.tool_calls] == ((["press_key"] if initial else []) +
+                                                     (["type_text"] if stop == "type_text" else []))
+    assert receipt["dispatched"] is (bool(initial) and stop == "type_text")
+    field = "text_dispatch" if stop == "type_text" else "selection_dispatch"
+    refusal = receipt["action"]["native_readback"][field]
+    assert refusal["code"] == "target_focus_unconfirmed" and refusal["dispatched"] is False
+
+
+@pytest.mark.parametrize("conflict", [
+    {"delivered_chars": False}, {"delivered_chars": 1}, {"dispatched": True},
+    {"delivery_mode": "foreground"}, {"effect": "confirmed"}, {"delivered_keys": 1},
+])
+def test_embedded_note_contradiction_does_not_certify_zero_dispatch(world, fw, monkeypatch, conflict):
+    from jevdual import native
+
+    _embedded_note(world, monkeypatch, "", pin=native.FOREGROUND_EDGE_CUA_VERSION + ".focus2",
+                   stop="type_text", contradiction=conflict)
+    receipt = _do_embedded_note(fw)
+    assert receipt["dispatched"] is not False
+    assert [name for name, _ in world.tool_calls] == ["type_text"]
+
+
+@pytest.mark.parametrize("initial", ["", "old"])
+def test_embedded_note_verified_path_is_single_write(world, fw, monkeypatch, initial):
+    from jevdual import native
+
+    note, composer = _embedded_note(world, monkeypatch, initial, pin=native.FOREGROUND_EDGE_CUA_VERSION + ".focus2")
+    receipt = _do_embedded_note(fw)
+    assert note["value"] == "status update" and composer["value"] == ""
+    assert [name for name, _ in world.tool_calls] == (["press_key"] if initial else []) + ["type_text"]
+    assert receipt["dispatched"] is True
+
+
+# --- explicit foreground click-to-focus for a nested web text field (notebook WFC1) ---
+
+
+def _web_field_click_fixture(world, monkeypatch, *, role="AXTextArea", hit="note", focus_after="note",
+                             outcome=None, screen=(1512, 982, 2.0), window=(0, 0, 1200, 800), on_front=None,
+                             idle=60, recycled=False, field=(100, 200, 300, 40), pointer_fault=None):
+    """A web text field in a native window whose AX focus moves only on a real pointer click."""
+    from jevdual import ax
+
+    row = _foreground_styles_fixture(world, monkeypatch, initial="draft", idle=idle)
+    row.update(role=role, label="Editor note", frame=dict(zip("xywh", field, strict=True)))
+    focus = ["composer"]
+    attempts = []
+    frames = {"note": ax.Frame(*field), "window": ax.Frame(*window)}
+    monkeypatch.setattr(ax, "resolve", lambda pid, wid, r, frame: "recycled" if recycled and attempts else "note")
+    monkeypatch.setattr(ax, "window_element", lambda pid, wid: "window")
+    monkeypatch.setattr(ax, "frame_of", lambda el: frames.get(el))
+    monkeypatch.setattr(ax, "element_at", lambda x, y: hit if frames["note"].x <= x <= frames["note"].x
+                        + frames["note"].w and frames["note"].y <= y <= frames["note"].y + frames["note"].h
+                        else "composer", raising=False)
+    monkeypatch.setattr(ax, "same_element", lambda a, b: a is not None and a == b)
+    monkeypatch.setattr(ax, "focused_element_matches", lambda pid, wid, el: wid == 40335 and focus[0] == el)
+    styles_call = world.call_tool
+
+    async def call(name, encoded):
+        if name == "get_screen_size":
+            world.tool_calls.append((name, json.loads(encoded)))
+            width, height, scale = screen
+            return SimpleNamespace(is_error=False, action=None, error_code=None, text="",
+                                   structured_json=json.dumps({"width": width, "height": height, "scale_factor": scale}))
+        result = await styles_call(name, encoded)
+        if name == "bring_to_front" and on_front is not None:
+            on_front(row, frames)
+        return result
+
+    monkeypatch.setattr(world, "call_tool", call)
+
+    from jevdual import drag
+
+    class Pointer:
+        point = (0, 0)
+        down_now = False
+
+        def move(self, x, y):
+            self.point = (0, 0) if pointer_fault == "misplaced" else (x, y)
+            if pointer_fault == "covered":
+                monkeypatch.setattr(ax, "element_at", lambda *_: "overlay")
+            if pointer_fault == "shifted":
+                frames["note"] = ax.Frame(20, 50, 100, 30)
+            if pointer_fault == "key":
+                monkeypatch.setattr(ax, "focused_window_id", lambda pid: 900)
+
+        def down(self, x, y):
+            assert not self.down_now
+            self.down_now = True
+            attempts.append((x, y))
+            if isinstance(outcome, Exception):
+                raise outcome
+
+        def up(self, x, y):
+            assert self.down_now and (x, y) == attempts[-1]
+            self.down_now = False
+            focus[0] = focus_after
+            if pointer_fault == "after":
+                self.point = (1, 2)
+
+        def location(self):
+            return self.point
+
+        def left_button_down(self):
+            return self.down_now or pointer_fault == "held"
+
+        def foreign_input(self):
+            return "key_down" if pointer_fault == "foreign" else None
+
+    pointer = Pointer()
+    monkeypatch.setattr(drag, "QuartzPoster", lambda: pointer)
+
+    async def click(inp):
+        ratio = 1.875
+        attempts.append((window[0] + inp.position.x * ratio / screen[2],
+                         window[1] + inp.position.y * ratio / screen[2]))
+        if isinstance(outcome, Exception):
+            raise outcome
+        if outcome is not None:
+            return outcome
+        if hasattr(inp.position, "x"):
+            focus[0] = focus_after
+        return cd.ActionResult(
+            effect=cd.ActionEffect.UNVERIFIABLE, route=cd.ActionRoute.GLOBAL_INPUT,
+            delivery=cd.ActionDelivery(mode=cd.ActionDeliveryMode.FOREGROUND, delivered_count=1),
+            evidence=[], escalation=None, summary="Posted click (cgevent_fg)", error=None,
+            hint=None, next_call=None, fast_path=None,
+        )
+
+    monkeypatch.setattr(world, "click", click)
+    return row, attempts, focus
+
+
+def _receipt(fw):
+    records = [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()]
+    return [record for record in records if record["kind"] == "receipt"][-1]
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0])
+def test_embedded_note_click_is_exact_despite_scaled_sdk_thumbnail(world, fw, monkeypatch, scale):
+    row, attempts, focus = _web_field_click_fixture(
+        world, monkeypatch, screen=(1512, 982, scale), window=(87, 34, 1280, 820), field=(612, 621, 383, 41))
+    code, out, err = _web_field_click_run(fw)
+    assert code == 0, (out, err)
+    assert attempts == [(803.5, 641.5)]
+    assert focus == ["note"] and row["value"] == "draft" and _no_text_input(world)
+    assert _receipt(fw)["effect"] == "confirmed"
+
+
+def test_explicit_foreground_click_focuses_nested_web_text_field_with_one_pointer_click(world, fw, monkeypatch):
+    row, attempts, focus = _web_field_click_fixture(world, monkeypatch)
+    assert fw("start", "Focus own editor note", "--app", "Calculator", "--mode", "foreground_permitted")[0] == 0
+    code, out, err = fw("do", "click", "Editor note", "--click-delivery", "foreground", "--authorize", "Editor note")
+    assert code == 0, (out, err)
+    assert attempts == [(250, 220)]
+    assert focus == ["note"] and row["value"] == "draft"
+    assert not [name for name, _ in world.tool_calls if name in ("type_text", "press_key", "set_value")]
+    receipt = _receipt(fw)
+    assert receipt["dispatched"] is True and receipt["effect"] == "confirmed", receipt
+    assert receipt["action"]["click_delivery"] == "foreground"
+
+
+def _web_field_click_run(fw):
+    assert fw("start", "Focus own editor note", "--app", "Calculator", "--mode", "foreground_permitted")[0] == 0
+    return fw("do", "click", "Editor note", "--click-delivery", "foreground", "--authorize", "Editor note")
+
+
+def _no_text_input(world):
+    return not [name for name, _ in world.tool_calls if name in ("type_text", "press_key", "set_value")]
+
+
+_WEB_FIELD_CLICK_REFUSALS = {
+    "secure": "foreground_click_unsupported", "search": "foreground_click_unsupported",
+    "not_web": "foreground_click_unsupported", "covered": "target_covered",
+    "off_main_display": "web_field_focus_geometry_unqualified", "mixed_scale": "scale_unknown",
+    "changed_before_input": "web_field_changed", "human_active": "human_active", "ambiguous": "target_ambiguous",
+    "disabled": "Editor note",
+}
+
+
+@pytest.mark.parametrize("variant", sorted(_WEB_FIELD_CLICK_REFUSALS))
+def test_explicit_foreground_web_field_click_refuses_before_any_click(world, fw, monkeypatch, variant):
+    def change(row, frames):
+        row["role"] = "AXTextField"
+
+    row, attempts, focus = _web_field_click_fixture(
+        world, monkeypatch, role={"secure": "AXSecureTextField", "search": "AXSearchField"}.get(variant, "AXTextArea"),
+        hit="composer" if variant == "covered" else "note",
+        window=(1400, 0, 1200, 800) if variant == "off_main_display" else (0, 0, 1200, 800),
+        screen=(1512, 982, 1.5) if variant == "mixed_scale" else (1512, 982, 2.0),
+        on_front=change if variant == "changed_before_input" else None,
+        idle=0 if variant == "human_active" else 60)
+    if variant == "not_web":
+        row["in_web_content"] = False
+    if variant == "disabled":
+        row["enabled"] = False
+    if variant == "ambiguous":
+        world.base["elements"].append({**row, "element_index": 911, "element_token": "initial:911",
+                                       "frame": {"x": 100, "y": 300, "w": 300, "h": 40}})
+    code, out, err = _web_field_click_run(fw)
+    assert attempts == [] and focus == ["composer"], (code, out, err)
+    assert _no_text_input(world)
+    assert _WEB_FIELD_CLICK_REFUSALS[variant] in out + err
+    receipts = [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()
+                if json.loads(line)["kind"] == "receipt"]
+    assert all(receipt.get("dispatched") is not True for receipt in receipts), receipts
+
+
+def test_explicit_foreground_web_field_click_guides_secure_field_to_no_bypass(world, fw, monkeypatch):
+    _web_field_click_fixture(world, monkeypatch, role="AXSecureTextField")
+    _, out, err = _web_field_click_run(fw)
+    assert "non-secret web AXTextArea" in out + err and "secure fields are never pointer-focused" in out + err
+    assert "--web-text-delivery" not in out + err
+
+
+@pytest.mark.parametrize("variant", ["focus_elsewhere", "recycled", "lost_reply"])
+def test_explicit_foreground_web_field_click_after_input_is_unverifiable_and_never_retried(
+    world, fw, monkeypatch, variant
+):
+    row, attempts, _ = _web_field_click_fixture(
+        world, monkeypatch, focus_after="composer" if variant == "focus_elsewhere" else "note",
+        recycled=variant == "recycled",
+        outcome=RuntimeError("click reply lost") if variant == "lost_reply" else None)
+    code, out, err = _web_field_click_run(fw)
+    assert code == 0 and len(attempts) == 1, (out, err)
+    assert attempts == [(250, 220)]
+    assert _no_text_input(world) and row["value"] == "draft"
+    receipt = _receipt(fw)
+    assert receipt["dispatched"] is True and receipt["effect"] == "unverifiable", receipt
+
+
+@pytest.mark.parametrize("fault", ["misplaced", "covered", "shifted", "key", "after", "held", "foreign"])
+def test_web_field_click_revalidates_before_press_and_after_release(world, fw, monkeypatch, fault):
+    row, attempts, focus = _web_field_click_fixture(world, monkeypatch, pointer_fault=fault)
+    focus[0] = "note"
+    _web_field_click_run(fw)
+    assert attempts == ([(250, 220)] if fault == "after" else [])
+    assert _no_text_input(world) and row["value"] == "draft"
+    receipt = _receipt(fw)
+    assert receipt["effect"] != "confirmed", receipt
+    assert receipt["dispatched"] is (fault not in ("held", "foreign")), receipt
+
+
+@pytest.mark.parametrize("variant", ["ordinary", "background_only", "type_with_click_delivery"])
+def test_web_field_click_without_explicit_foreground_click_stays_refused(world, fw, monkeypatch, variant):
+    _, attempts, focus = _web_field_click_fixture(world, monkeypatch)
+    assert fw("start", "Focus own editor note", "--app", "Calculator", "--mode",
+              "background_only" if variant == "background_only" else "foreground_permitted")[0] == 0
+    args = ["do", "type", "Editor note", "x"] if variant == "type_with_click_delivery" else ["do", "click", "Editor note"]
+    if variant != "ordinary":
+        args.extend(["--click-delivery", "foreground"])
+    code, out, err = fw(*args, "--authorize", "Editor note")
+    assert attempts == [] and focus == ["composer"], (code, out, err)
+    assert _no_text_input(world)
+
+
+@pytest.mark.parametrize("case", ["yielded", "reveal", "suppressed", "no_link_chmod", "proposal", "pre_proposal"])
+@pytest.mark.usefixtures("mac_filmed_contract")
+def test_closed_recording_export_is_offline_and_keeps_action_links(world, fw, tmp_path, monkeypatch, case):
+    import os
+
+    from jevdual import ax, drag, session
+    from jevdual.coordination import Coordinator
+
+    from tests.test_filmed_session import CONTENT, WINDOW, Clock, Poster, _start
+    from tests.test_take_export import display, recorder, rows
+
+    display(monkeypatch)
+    Poster.events, Poster.pointer = [], (600.0, 400.0)
+    monkeypatch.setattr(drag, "QuartzPoster", Poster)
+    monkeypatch.setattr(drag, "MonotonicClock", Clock)
+    monkeypatch.setattr(ax, "window_element", lambda pid, wid: object())
+    monkeypatch.setattr(ax, "frame_of", lambda el: ax.Frame(*WINDOW))
+    monkeypatch.setattr(ax, "web_area_frame", lambda el: ax.Frame(*CONTENT))
+    timeline = [] if case == "pre_proposal" else ["--timeline"]
+    out = _start(fw, *timeline, "--performance-profile", "presenter", "--rest-candidate", "40,40")
+    if case == "pre_proposal":
+        _Policy.script = ["8"]
+        assert fw("s1")[0] == 0
+        assert fw("take", "begin")[0] == 0
+    assert fw("do", "click", str(_id(out, "7")), "--no-judge")[0] == 0
+    if case in ("reveal", "suppressed"):
+        extra = ["--hover-dependent"] if case == "suppressed" else []
+        assert fw("park", "--reveal", "20,210,60,50", *extra)[0] == 0
+    if case == "proposal":
+        _Policy.script = ["8"]
+        code, _, err = fw("s1")
+        assert code == 0, err
+    assert fw("take", "end")[0] == 0
+    state = session.SessionState.load(fw.session)
+    args = recorder(tmp_path, state)
+    if case == "yielded":
+        assert state.coordination_token
+        Coordinator().revoke(state.coordination_token)
+    if case == "no_link_chmod":
+        original = os.chmod
+
+        def unsupported(*a, **kw):
+            if kw.get("follow_symlinks") is False:
+                raise NotImplementedError("no AT_SYMLINK_NOFOLLOW")
+            return original(*a, **kw)
+
+        monkeypatch.setattr(os, "chmod", unsupported)
+    before = list(Poster.events)
+    status, _, stderr = fw("take", "export", "--media", args.media, "--capture", args.capture,
+                            "--frames", args.frames, "--output", args.output)
+    assert status == 0, stderr
+    assert Poster.events == before
+    records = rows(tmp_path / "export" / "session.jsonl")
+    actions = {e["action_id"] for e in rows(tmp_path / "export" / "take-events.jsonl") if e["what"] == "action_start"}
+    if case in ("reveal", "suppressed"):
+        park, = [r for r in records if r["kind"] == "park"]
+        assert park["action_id"] in actions
+    if case in ("proposal", "pre_proposal"):
+        assert all(r.get("action_id") in actions for r in records if r["kind"] == "s1")
+    if case == "yielded":
+        assert fw("do", "click", "8", "--no-judge")[0] != 0
+        assert Poster.events == before
+
+
+@pytest.mark.parametrize("fault", ["up_failed", "still_down", "unreadable", "down_unknown", "clear"])
+def test_web_field_release_custody(world, fw, monkeypatch, fault):
+    from jevdual import drag, posture
+    from jevdual.coordination import Coordinator
+
+    from tests.test_posture import Activity
+
+    _, attempts, _ = _web_field_click_fixture(
+        world, monkeypatch, outcome=OSError("press unknown") if fault == "down_unknown" else None)
+    activity = Activity(fronts=(77,))
+    monkeypatch.setattr(posture, "MacActivity", lambda: activity)
+    before = posture.ExecutionPolicy.before_foreground
+
+    def previous(policy):
+        return {**before(policy), "front_before": 88}
+
+    monkeypatch.setattr(posture.ExecutionPolicy, "before_foreground", previous)
+    pointer = drag.QuartzPoster()
+    released = []
+    up = pointer.up
+
+    def release(x, y):
+        released.append((x, y))
+        if fault == "up_failed":
+            raise OSError("post failed")
+        up(x, y)
+
+    def state():
+        if released and fault == "unreadable":
+            raise OSError("state unavailable")
+        return bool(released) and fault in ("still_down", "down_unknown")
+
+    monkeypatch.setattr(pointer, "up", release)
+    monkeypatch.setattr(pointer, "left_button_down", state)
+    code, out, err = _web_field_click_run(fw)
+    assert released == attempts == [(250, 220)] and _no_text_input(world)
+    held = [r for r in Coordinator().status()["requests"] if "desktop" in r["resources"]]
+    if fault == "clear":
+        assert code == 0 and not held and activity.activated == [77, 88], (out, err)
+        return
+    assert activity.activated == [77], (out, err)
+    assert len(held) == 1 and held[0]["state"] == "orphaned"
+    assert f"footwork control recover {held[0]['token']} --input-cleaned" in out
+    assert _receipt(fw)["effect"] == "unverifiable"
+
+
+@pytest.mark.parametrize("key", ["move_attempted", "pointer_confirmed"])
+def test_web_field_proof_requires_placement(key):
+    from jevdual.receipts import Receipt
+    from jevdual.session import _outside_receipt
+
+    proof = {"producer": "footwork.ax.web_field_focus", "click_attempted": True, "click_acknowledged": True,
+             "focus_confirmed": True, "identity_retained": True, "value_retained": True,
+             "move_attempted": True, "pointer_confirmed": True}
+    pending = {"op": "click", "dispatched": True, "driver_effect": "confirmed", "native_readback": proof,
+               "native_delivery": {"delivery_basis": "ax_focused_element_readback"}}
+    receipt = Receipt(1, ("click",), "unverifiable", "review")
+    assert _outside_receipt(receipt, pending).effect == "confirmed"
+    proof.pop(key)
+    assert _outside_receipt(receipt, pending).effect == "unverifiable"
+
+
+def test_legacy_foreground_replacement_never_selects_outer_composer(world, fw, monkeypatch):
+    from jevdual import native
+
+    row = _foreground_styles_fixture(world, monkeypatch, initial="untouched")
+    monkeypatch.setattr(native, "_foreground_web_text_version", lambda: native.FOREGROUND_EDGE_CUA_VERSION)
+    assert fw("start", "Edit owned styles", "--app", "Calculator", "--mode", "foreground_permitted")[0] == 0
+    code, out, err = fw("do", "type", "Styles", "signal", "--web-text-delivery", "foreground", "--authorize", "replace")
+    assert _no_text_input(world), (out, err)
+    assert code != 0 and row["value"] == "untouched"
+    assert _receipt(fw)["dispatched"] is False
+
+
+def test_web_field_click_refuses_trailing_input(world, fw, monkeypatch):
+    _, attempts, _ = _web_field_click_fixture(world, monkeypatch)
+    assert fw("start", "Focus own editor note", "--app", "Calculator", "--mode", "foreground_permitted")[0] == 0
+    code, _, _ = fw("do", "click", "Editor note", "extra", "--click-delivery", "foreground",
+                    "--authorize", "Editor note")
+    assert code == 2 and attempts == [] and _no_text_input(world)
+
+
+@pytest.mark.parametrize(("control", "damaged", "reason"), [
+    ("bundle.json", b'{"private":"BODY"', "invalid_json"),
+    ("bundle.json", b'\xffBODY', "invalid_json"),
+    ("result.json", b'{"private":"BODY"', "invalid_json"),
+    ("result.json", b'["BODY"]', "schema_mismatch"),
+    ("result.json", b'{"status":["BODY"]}', "schema_mismatch"),
+    pytest.param("result.json", b"[" * 2000 + b"]" * 2000, ("invalid_json", "schema_mismatch"), id="deep-array"),
+    ("result.json", b"BODY", "digest_mismatch"),
+])
+def test_worker_collect_quarantines_only_the_bad_job(tmp_path, capsys, control, damaged, reason):
+    import asyncio
+    import hashlib
+
+    from jevdual.workers.evidence import bundle_binding
+    from jevdual.workers.host import Dispatcher, Ledger, load_pool
+
+    from tests.test_workers import RECORDER, TOOL, _script, agent_for, job, launches, pool_file
+
+    fx = {"root": tmp_path, "tool": _script(tmp_path / "tool", TOOL),
+          "recorder": _script(tmp_path / "recorder", RECORDER), "log": tmp_path / "launches.log"}
+    guests = ["g-bad", "g-good"]
+    pool = pool_file(fx, [(g, "stand_in") for g in guests])
+    ledger_file, results = tmp_path / "ledger.sqlite", tmp_path / "results"
+    ledger = Ledger(ledger_file)
+    dispatcher = Dispatcher(load_pool(pool), ledger, results, allow_stand_in=True, host_boot="host")
+    agents = [agent_for(fx, g) for g in guests]
+
+    async def publish():
+        for agent in agents:
+            agent.open()
+        try:
+            jobs = [job(f"job-{g}-01", [{"tool": "note", "params": {"text": "ok"}}], guest=g) for g in guests]
+            assert len((await dispatcher.run(jobs, wait=False))["sent"]) == 2
+            for agent in agents:
+                await agent.run_once()
+        finally:
+            for agent in agents:
+                agent.close()
+
+    asyncio.run(publish())
+    bad = agents[0].outbox / "job-g-bad-01"
+    (bad / control).write_bytes(damaged)
+    if control == "result.json" and reason != "digest_mismatch":
+        manifest = bad / "bundle.json"
+        bundle = json.loads(manifest.read_bytes())
+        bundle["result_sha256"] = hashlib.sha256(damaged).hexdigest()
+        bundle["binding"] = bundle_binding(**{k: v for k, v in bundle.items() if k not in {"binding", "schema"}})
+        manifest.write_text(json.dumps(bundle))
+    before = launches(fx)
+    args = ["worker", "collect", "--pool", str(pool), "--results", str(results), "--ledger", str(ledger_file),
+            "--allow-stand-in"]
+    assert cli.main(args) == 0
+    output = capsys.readouterr()
+    assert "BODY" not in output.out + output.err
+    collected = {r["guest_id"]: r for r in json.loads(output.out)["collected"]}
+    assert collected["g-bad"]["status"] == "verify_failed"
+    assert collected["g-bad"]["reason"] in ((reason,) if isinstance(reason, str) else reason)
+    assert collected["g-good"]["status"] == "completed"
+    assert (results / "g-bad" / "job-g-bad-01.rejected" / control).read_bytes() == damaged
+    assert (results / "g-good" / "job-g-good-01" / "note.txt").is_file()
+    assert all(row["state"] == "collected" for row in ledger.rows())
+    assert "BODY" not in json.dumps(ledger.rows())
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["collected"] == [] and launches(fx) == before

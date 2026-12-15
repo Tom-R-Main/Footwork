@@ -1,0 +1,517 @@
+{
+  "schema": "footwork.development.mobile-scratch/1",
+  "local_date": "2026-12-14",
+  "source": {
+    "agent_device": "0.22.0",
+    "scratch": "fef2d158",
+    "mobile": "0fc10cbd",
+    "swipe": "83548827"
+  },
+  "outcome_source": "driver reply with fresh accessibility observation",
+  "film": "unassessed",
+  "android": {
+    "host": "Android 16 API 36 AOSP arm64 emulator",
+    "access": "T3 bound launcher, accessibility only",
+    "development": [
+      [
+        {
+          "seq": 1,
+          "action": "tap",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true
+        },
+        {
+          "seq": 2,
+          "action": "text",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true
+        },
+        {
+          "seq": 3,
+          "action": "tap",
+          "outcome": "refused",
+          "reason": "stale_screen",
+          "verified": false,
+          "possibly_sent": false
+        },
+        {
+          "seq": 4,
+          "action": "tap",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "unit": "pixels"
+        },
+        {
+          "seq": 5,
+          "action": "scroll",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "unit": "pixels",
+          "measurement": {
+            "basis": "visible_content_displacement",
+            "dx": 0,
+            "dy": -1558,
+            "anchors": 3
+          }
+        },
+        {
+          "seq": 6,
+          "action": "swipe",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "direction": "down",
+          "unit": "pixels",
+          "measurement": {
+            "basis": "visible_content_displacement",
+            "dx": 0,
+            "dy": 1558,
+            "anchors": 3
+          }
+        }
+      ]
+    ],
+    "final": [
+      {
+        "seq": 1,
+        "action": "tap",
+        "outcome": "confirmed",
+        "reason": "changed_as_expected",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "android-helper",
+        "helper": "0.22.0",
+        "observations": 1,
+        "unit": "pixels",
+        "command_bracket_ns": 315604917,
+        "observation_after_reply_ns": 1118794833
+      },
+      {
+        "seq": 2,
+        "action": "text",
+        "outcome": "confirmed",
+        "reason": "changed_as_expected",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "android-helper",
+        "helper": "0.22.0",
+        "observations": 1,
+        "unit": "pixels",
+        "command_bracket_ns": 603975750,
+        "observation_after_reply_ns": 1029023291
+      },
+      {
+        "seq": 3,
+        "action": "tap",
+        "outcome": "confirmed",
+        "reason": "changed_as_expected",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "android-helper",
+        "helper": "0.22.0",
+        "observations": 1,
+        "unit": "pixels",
+        "command_bracket_ns": 279233250,
+        "observation_after_reply_ns": 1027822458
+      },
+      {
+        "seq": 4,
+        "action": "scroll",
+        "outcome": "confirmed",
+        "reason": "changed_as_expected",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "android-helper",
+        "helper": "0.22.0",
+        "observations": 1,
+        "direction": "down",
+        "unit": "pixels",
+        "distance_percent": 15,
+        "measurement": {
+          "basis": "visible_content_displacement",
+          "dx": 0,
+          "dy": -371,
+          "anchors": 10
+        },
+        "command_bracket_ns": 789349833,
+        "observation_after_reply_ns": 1118097500
+      },
+      {
+        "seq": 5,
+        "action": "swipe",
+        "outcome": "refused",
+        "reason": "actionable_contact",
+        "verified": false,
+        "possibly_sent": false
+      },
+      {
+        "seq": 6,
+        "action": "swipe",
+        "outcome": "confirmed",
+        "reason": "changed_as_expected",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "android-helper",
+        "helper": "0.22.0",
+        "observations": 1,
+        "direction": "up",
+        "unit": "pixels",
+        "distance_percent": 15,
+        "measurement": {
+          "basis": "visible_content_displacement",
+          "dx": 0,
+          "dy": -1099,
+          "anchors": 6
+        },
+        "command_bracket_ns": 508006750,
+        "observation_after_reply_ns": 1394472917
+      }
+    ],
+    "cancel": {
+      "outcome": "refused",
+      "reason": "session_cancelled"
+    }
+  },
+  "ios": {
+    "host": "iOS 27.2 arm64 Simulator",
+    "access": "authorized test runner for the scratch app only",
+    "development": [
+      [
+        {
+          "seq": 1,
+          "action": "tap",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true
+        },
+        {
+          "seq": 2,
+          "action": "text",
+          "outcome": "unknown",
+          "reason": "driver_refused",
+          "verified": false,
+          "possibly_sent": true
+        }
+      ],
+      [
+        {
+          "seq": 1,
+          "action": "tap",
+          "outcome": "confirmed",
+          "reason": "focus_observed",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "unit": "points",
+          "command_bracket_ns": 261302833,
+          "observation_after_reply_ns": 1624937708
+        },
+        {
+          "seq": 2,
+          "action": "text",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "unit": "points",
+          "command_bracket_ns": 1910557375,
+          "observation_after_reply_ns": 563690541
+        },
+        {
+          "seq": 3,
+          "action": "tap",
+          "outcome": "unknown",
+          "reason": "scene_uncertain",
+          "verified": false,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 0,
+          "unit": "points",
+          "command_bracket_ns": 302312250
+        }
+      ],
+      [
+        {
+          "seq": 1,
+          "action": "tap",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "unit": "points",
+          "command_bracket_ns": 240085083,
+          "observation_after_reply_ns": 536462375
+        },
+        {
+          "seq": 2,
+          "action": "tap",
+          "outcome": "confirmed",
+          "reason": "focus_observed",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "unit": "points",
+          "command_bracket_ns": 214881250,
+          "observation_after_reply_ns": 616577083
+        },
+        {
+          "seq": 3,
+          "action": "text",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "unit": "points",
+          "command_bracket_ns": 1992712917,
+          "observation_after_reply_ns": 562736458
+        },
+        {
+          "seq": 4,
+          "action": "tap",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "unit": "points",
+          "settle_ms": 500,
+          "command_bracket_ns": 287813583,
+          "observation_after_reply_ns": 1045492667
+        },
+        {
+          "seq": 5,
+          "action": "scroll",
+          "outcome": "unknown",
+          "reason": "panel_changed",
+          "verified": false,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "direction": "down",
+          "unit": "points",
+          "command_bracket_ns": 845841542,
+          "observation_after_reply_ns": 536731291
+        }
+      ],
+      [
+        {
+          "seq": 1,
+          "action": "tap",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "unit": "points",
+          "command_bracket_ns": 274089875,
+          "observation_after_reply_ns": 536716333
+        },
+        {
+          "seq": 2,
+          "action": "tap",
+          "outcome": "confirmed",
+          "reason": "focus_observed",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "unit": "points",
+          "command_bracket_ns": 243569458,
+          "observation_after_reply_ns": 1187457000
+        },
+        {
+          "seq": 3,
+          "action": "text",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "unit": "points",
+          "command_bracket_ns": 2054404583,
+          "observation_after_reply_ns": 592236708
+        },
+        {
+          "seq": 4,
+          "action": "tap",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "unit": "points",
+          "settle_ms": 500,
+          "command_bracket_ns": 299631833,
+          "observation_after_reply_ns": 1103213833
+        },
+        {
+          "seq": 5,
+          "action": "scroll",
+          "outcome": "confirmed",
+          "reason": "changed_as_expected",
+          "verified": true,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 1,
+          "direction": "down",
+          "unit": "points",
+          "distance_percent": 15,
+          "measurement": {
+            "basis": "visible_content_displacement",
+            "dx": 0,
+            "dy": -97,
+            "anchors": 13
+          },
+          "command_bracket_ns": 847112750,
+          "observation_after_reply_ns": 568047916
+        },
+        {
+          "seq": 6,
+          "action": "swipe",
+          "outcome": "refused",
+          "reason": "actionable_contact",
+          "verified": false,
+          "possibly_sent": false
+        },
+        {
+          "seq": 7,
+          "action": "swipe",
+          "outcome": "unknown",
+          "reason": "incomplete_snapshot",
+          "verified": false,
+          "possibly_sent": true,
+          "backend": "tree",
+          "observations": 0,
+          "direction": "up",
+          "unit": "points",
+          "distance_percent": 15,
+          "command_bracket_ns": 584936458
+        }
+      ]
+    ],
+    "final": [
+      {
+        "seq": 1,
+        "action": "tap",
+        "outcome": "confirmed",
+        "reason": "changed_as_expected",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "tree",
+        "observations": 1,
+        "unit": "points",
+        "command_bracket_ns": 245714583,
+        "observation_after_reply_ns": 526916834
+      },
+      {
+        "seq": 2,
+        "action": "tap",
+        "outcome": "confirmed",
+        "reason": "focus_observed",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "tree",
+        "observations": 1,
+        "unit": "points",
+        "command_bracket_ns": 244701542,
+        "observation_after_reply_ns": 925999625
+      },
+      {
+        "seq": 3,
+        "action": "text",
+        "outcome": "confirmed",
+        "reason": "changed_as_expected",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "tree",
+        "observations": 1,
+        "unit": "points",
+        "command_bracket_ns": 2014904750,
+        "observation_after_reply_ns": 598622375
+      },
+      {
+        "seq": 4,
+        "action": "tap",
+        "outcome": "confirmed",
+        "reason": "changed_as_expected",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "tree",
+        "observations": 1,
+        "unit": "points",
+        "settle_ms": 500,
+        "command_bracket_ns": 289619250,
+        "observation_after_reply_ns": 1035333292
+      },
+      {
+        "seq": 5,
+        "action": "scroll",
+        "outcome": "confirmed",
+        "reason": "changed_as_expected",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "tree",
+        "observations": 1,
+        "direction": "down",
+        "unit": "points",
+        "distance_percent": 15,
+        "measurement": {
+          "basis": "visible_content_displacement",
+          "dx": 0,
+          "dy": -97,
+          "anchors": 13
+        },
+        "command_bracket_ns": 824444417,
+        "observation_after_reply_ns": 520981458
+      },
+      {
+        "seq": 6,
+        "action": "swipe",
+        "outcome": "confirmed",
+        "reason": "changed_as_expected",
+        "verified": true,
+        "possibly_sent": true,
+        "backend": "tree",
+        "observations": 1,
+        "direction": "up",
+        "unit": "points",
+        "distance_percent": 15,
+        "settle_ms": 1000,
+        "measurement": {
+          "basis": "visible_content_displacement",
+          "dx": 0,
+          "dy": -385,
+          "anchors": 5
+        },
+        "command_bracket_ns": 598133625,
+        "observation_after_reply_ns": 2305766375
+      }
+    ],
+    "cancel": {
+      "outcome": "refused",
+      "reason": "session_cancelled"
+    }
+  }
+}

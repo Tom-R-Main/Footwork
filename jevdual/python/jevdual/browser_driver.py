@@ -28,6 +28,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -346,12 +347,15 @@ class WebMenu:
     frames: dict[int, tuple[float, float, float, float]] = field(default_factory=dict)
     #: current value per text control, read by the authorization boundary's replacement rule
     values: dict[int, str] = field(default_factory=dict)
+    #: One-shot readback of a lossy preview. Never feeds the grant or the menu.
+    checked_projection: tuple[int, str] | None = field(default=None, repr=False)
     #: Coverage of the normalized semantic projection, not original webpage bytes.
     text_original_length: int | None = None
     text_truncated: bool = False
     value_truncated: tuple[int, ...] = ()
     #: Per-candidate identity fingerprint captured at observation time to guard against stale numeric IDs.
     fingerprints: dict[int, dict[str, Any]] = field(default_factory=dict)
+    control_states: dict[int, dict[str, bool]] = field(default_factory=dict)
 
     def token(self, id: int) -> str | None:
         return self.refs.get(id)
@@ -426,6 +430,8 @@ def check_target_identity(
                 False,
                 f"id {id} ({now.label!r}) changed operations since prior observation; nothing dispatched",
             )
+        if was_fp.get("backend_document") and was_fp["backend_document"] != now_fp.get("backend_document"):
+            return False, f"id {id} changed documents; nothing dispatched"
         if isinstance(was_fp.get("backend_node_id"), int) and (
             now_fp.get("backend_node_id") != was_fp["backend_node_id"]
         ):
@@ -463,6 +469,8 @@ def check_target_identity(
             )
     if "operations" in expected and tuple(expected.get("operations") or ()) != tuple(now_fp.get("operations") or ()):
         return False, f"id {id} ({now.label!r}) changed operations; nothing dispatched"
+    if expected.get("backend_document") and expected["backend_document"] != now_fp.get("backend_document"):
+        return False, f"id {id} changed documents; nothing dispatched"
     if isinstance(expected.get("backend_node_id"), int) and (
         now_fp.get("backend_node_id") != expected["backend_node_id"]
     ):
@@ -684,6 +692,7 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
     cands: list[Candidate] = []
     refs: dict[int, str] = {}
     fingerprints: dict[int, dict[str, Any]] = {}
+    control_states: dict[int, dict[str, bool]] = {}
     for x in s.get("refs") or []:
         ref = x.get("ref") or ""
         try:
@@ -692,6 +701,9 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
             continue
         role = str(x.get("role") or "element")
         states = x.get("states") or {}
+        control_states[rid] = {k: v for k in ("enabled", "focused") if isinstance(v := states.get(k), bool)}
+        if isinstance(states.get("disabled"), bool):
+            control_states[rid]["enabled"] = not states["disabled"] and states.get("enabled") is not False
         acts = set(x.get("actions") or ())
         if role in _TEXT_ROLES or "type" in acts and "click" not in acts:
             ops: tuple[str, ...] = ("type",)
@@ -775,6 +787,7 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
         text_truncated=len(projected_text) > _PAGE_TEXT_LIMIT,
         value_truncated=clipped_values,
         fingerprints=fingerprints,
+        control_states=control_states,
     )
 
 
@@ -791,7 +804,7 @@ class BrowserEffect:
     summary: str = ""
     error_code: str | None = None
     #: False when the posture refused the step before anything reached the browser
-    dispatched: bool = True
+    dispatched: bool | None = True
     #: the effector's own delivery word on a refusal ("unknown" after an acknowledged input), and
     #: whether it says a retry is safe. Carried for the record; a refusal alone never means not sent.
     delivery: str | None = None
@@ -801,6 +814,11 @@ class BrowserEffect:
     next_call: dict[str, Any] | None = None
     #: the effector's escalation advice (target, reason); diagnostic data, never a next step
     escalation: dict[str, Any] | None = None
+    #: Actual wheel sends and offset observations. Never a captured-frame assertion.
+    wheel_timeline: dict[str, Any] | None = None
+    #: Two matching unfocused reads bracketing a filmed approach, plus an exact click acknowledgement.
+    #: Ephemeral input for verifying an explicit focus wait. Never sufficient on its own.
+    unfocused_field: Rect | None = None
 
 
 #: effector effect words carried through unchanged. Each reads the target's state around the action
@@ -854,6 +872,9 @@ class BrowserBridge:
         #: last dispatched type/append action on this bridge, used on the immediate next observe()
         #: to rematch fields whose placeholder accessible name shifted after typing (V3x fix)
         self._last_typed: tuple[WebMenu, int, str, str] | None = None
+        self._projection_check: Callable[[WebMenu], Awaitable[None]] | None = None
+        #: Aggregate, text-free progress if cancellation interrupted a profiled insertion.
+        self.interrupted_typing: dict[str, Any] | None = None
         #: filmed pointer mode (``jevdual.filmed``, B7): the real pointer travels onto each page target
         #: before the page action; set by the session from its filmed record
         self.filmed: Any = None
@@ -961,6 +982,8 @@ class BrowserBridge:
         return dataclasses.replace(fresh, menu=new_menu, fingerprints=new_fps)
 
     async def observe(self, *, screenshot_path: str | None = None, **_: Any) -> WebMenu:
+        # Consume before I/O. A failed snapshot must not qualify a later observation.
+        recheck, self._projection_check = self._projection_check, None
         if self.target_id is None:
             await self.attach()
         await self._validate_pin()
@@ -969,8 +992,14 @@ class BrowserBridge:
             raise RuntimeError(f"snapshot refused: {_refusal_message(reply)[:200]}")
         fresh = menu_from_semantic(dict(reply.payload))
         if self._last_typed is not None:
+            if recheck is not None:
+                await recheck(fresh)
             fresh = self._apply_placeholder_rematch(fresh, self._last_typed)
             self._last_typed = None
+        if getattr(self.filmed, "profile", "legacy") != "legacy":
+            from .effectors.field_identity import bind_fields
+
+            await bind_fields(self, fresh)
         self.last = fresh
         await self._validate_pin(self.last.menu.url)
         return self.last
@@ -1126,6 +1155,7 @@ class BrowserBridge:
         route: str | None = None,
         expected_target: WebMenu | Candidate | dict[str, Any] | None = None,
         expected_snapshot_id: str | None = None,
+        secret: bool = False,
     ) -> BrowserEffect:
         c, ref, refused_target = self._validate_target(
             nm,
@@ -1136,6 +1166,23 @@ class BrowserBridge:
         )
         if refused_target is not None:
             return refused_target
+        if operation == "scroll" and getattr(self.filmed, "profile", "legacy") != "legacy":
+            from jevdual.filmed_scroll import filmed_scroll
+
+            label = c.label if c is not None else "viewport"
+            return await filmed_scroll(self, nm.menu.url, id, ref, label, self._parse_scroll(text))
+        private_type = False
+        if operation in ("type", "append"):
+            self.interrupted_typing = None
+            profile = getattr(self.filmed, "profile", "legacy")
+            if isinstance(profile, str) and profile != "legacy":
+                from jevdual.typed_input import PROFILES, type_filmed
+
+                if profile in PROFILES:
+                    assert c is not None and ref is not None
+                    private_type = secret is not False or _is_password_candidate(c)
+                    if not private_type:
+                        return await type_filmed(self, nm, operation, c, ref, text or "", profile)
         await self._validate_pin(nm.menu.url)
         if operation == "scroll":
             parsed = self._parse_scroll(text)
@@ -1206,12 +1253,48 @@ class BrowserBridge:
             # successes); the DOM route did all of them. DOM is the default; the receipt proves the
             # outcome either way, and --route trusted is there for controls that ignore synthetic clicks.
             input_route = route or "dom_event"
-            refused, moved, at = await self._filmed_approach(operation, id, c, ref, nm.menu.url, route=input_route)
+            focus_reads: list[Rect] = []
+            refused, moved, at = await self._filmed_approach(
+                operation, id, c, ref, nm.menu.url, route=input_route, focus_reads=focus_reads,
+            )
             if refused is not None:
                 return refused
+            from .take_events import active, uptime_raw_ns
+
+            timeline = active()
+            started = uptime_raw_ns() if timeline is not None else 0
             out = await self.operations.click(**base, input_route=input_route, **self._filmed_point(at))
+            returned = uptime_raw_ns() if timeline is not None else 0
             eff = self._after_approach(self._incomplete_click(self._effect(out, operation, id, c.label), out), moved)
+            acknowledged = False
+            if timeline is not None and at is not None and not out.refused and out.dispatched is not False:
+                # A dialog on hover can return the same text prefix as a successful click.
+                # Only the pinned partial-after-down response independently identifies a press.
+                text_reply = out.text or ""
+                accepted = (out.status == "ok" and out.effect in (None, "confirmed", "unverifiable")
+                            or out.status is None and out.effect in ("confirmed", "unverifiable")
+                            and out.payload.get("effect") == out.effect)
+                acknowledged = accepted and "click_interrupted" not in eff.evidence and (
+                    text_reply == f"clicked {ref}" or
+                    text_reply.startswith(f"dispatched synthetic DOM click on {ref} in {self.tab_id};")
+                )
+                partial = (accepted and "click_stopped_after_press" in eff.evidence and
+                           text_reply.startswith(f"sent part of a synthetic DOM click on {ref} in {self.tab_id}: "))
+                if acknowledged or partial:
+                    width = returned - started
+                    timeline.add("pressed" if width <= 2_000_000 else "click_returned", returned,
+                                 basis="browser_press_ack", uncertainty_ns=width)
             eff = await self._after_delivery(eff, at, nm.menu.url)
+            if acknowledged and c.role == "textbox":
+                from .filmed import PAGE_MARKS
+
+                if (c.operations == ("type",) and not _is_password_candidate(c)
+                        and not set(PAGE_MARKS).intersection(eff.evidence)
+                        and not (self.target_pin or {}).get("private_grant")
+                        and getattr(self.filmed, "profile", "legacy") != "legacy"
+                        and (nm.fingerprints.get(id) or {}).get("isolated_plain_field") is True
+                        and len(focus_reads) == 2 and focus_reads[0] == focus_reads[1]):
+                    eff.unfocused_field = focus_reads[0]
             self._last_typed = None
             self.last = None
             return dataclasses.replace(eff, route=out.route or input_route)
@@ -1263,8 +1346,14 @@ class BrowserBridge:
                                                              replacing=needs_replace)
             if refused is not None:
                 return refused
-            out = await self.operations.type_text(**base, text=text or "", replace=needs_replace,
-                                                  **self._filmed_point(at))
+            if private_type:
+                from jevdual.typed_input import private_insert
+
+                out = await private_insert(self.operations, **base, text=text or "", replace=needs_replace,
+                                           **self._filmed_point(at))
+            else:
+                out = await self.operations.type_text(**base, text=text or "", replace=needs_replace,
+                                                      **self._filmed_point(at))
         else:
             self._last_typed = None
             self.last = None
@@ -1284,7 +1373,7 @@ class BrowserBridge:
         self.last = None
         eff = self._after_approach(self._effect(out, operation, id, c.label), moved)
         eff = await self._after_delivery(eff, at, nm.menu.url)
-        if operation in ("type", "append") and eff.effect != "refused":
+        if operation in ("type", "append") and not private_type and eff.effect != "refused":
             self._last_typed = (nm, id, text or "", operation)
         else:
             self._last_typed = None
@@ -1435,8 +1524,12 @@ class BrowserBridge:
         self, ref: str, point: tuple[float, float] | None = None
     ) -> tuple[Rect | None, str, Any]:
         """The target's rectangle or why there is none (``located_rect``), and the driver's locate block."""
+        from jevdual.coordination import CoordinationError
+
         try:
             reply = await self.operations.locate(target_id=self.target_id, tab_id=self.tab_id, ref=ref, point=point)
+        except CoordinationError:
+            raise
         except Exception as exc:  # noqa: BLE001 - any failed read is a refusal: the caller withholds the action
             return None, f"the locate call failed ({type(exc).__name__}: {str(exc)[:100]})", None
         if reply.refused:
@@ -1451,13 +1544,17 @@ class BrowserBridge:
         with ``point`` (screen points), the page of that window is what lies at that point.
         ``delivered`` is the reading for after a page action: the frames and the point only
         (``jevdual.filmed.browser_scene_change``)."""
+        from jevdual.coordination import CoordinationError, checkpoint
         from jevdual.filmed import FilmedRefusal
 
+        checkpoint()
         if self.scene is None:
             raise FilmedRefusal("scene_changed", "this session has no way to check the filmed window")
         try:
             why = await asyncio.to_thread(self.scene, self.filmed, url, point,
                                           **({"delivered": True} if delivered else {}))
+        except CoordinationError:
+            raise
         except Exception as exc:  # noqa: BLE001 - a scene that cannot be read is not a scene that holds
             why = f"the filmed window could not be read ({type(exc).__name__}: {str(exc)[:100]})"
         if why:
@@ -1465,7 +1562,7 @@ class BrowserBridge:
 
     async def _filmed_approach(
         self, operation: str, id: int, c: Candidate, ref: str, url: str | None, *,
-        route: str | None = None, replacing: bool = False,
+        route: str | None = None, replacing: bool = False, focus_reads: list[Rect] | None = None,
     ) -> tuple[BrowserEffect | None, bool, tuple[float, float] | None]:
         """In a filmed take, put the real pointer on the target before the page action.
 
@@ -1518,10 +1615,20 @@ class BrowserBridge:
                 raise FilmedRefusal("target_unlocated", f"{c.label!r}: {why}")
             if typing and (gap := unfocused(block)):
                 raise FilmedRefusal("target_unfocused", f"{c.label!r}: {gap}")
+            if (focus_reads is not None and isinstance(block, dict) and block.get("focused") is False
+                    and block.get("page_focused") is True):
+                focus_reads.append(rect)
             centre = (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
             x, y = self.filmed.viewport(rect[0], rect[1])
-            await self.filmed.approach((x, y, rect[2], rect[3]), c.label)
-            # where the pointer is, not where it was sent: a start within a point of the centre posts nothing
+            from .caption import aim
+
+            inset = await aim(self, operation, c, ref, url, rect)
+            destination = {}
+            if inset is not None:
+                destination["at"] = self.filmed.viewport(*inset)
+                await self._scene(url, destination["at"])
+            await self.filmed.approach((x, y, rect[2], rect[3]), c.label, **destination)
+            # Read the pointer itself, including the no-movement path.
             here = await self.filmed.pointer()
             origin = self.filmed.viewport(0.0, 0.0)
             again, why, block = await self._locate(ref, (here[0] - origin[0], here[1] - origin[1]))
@@ -1530,8 +1637,13 @@ class BrowserBridge:
             drift = math.dist((again[0] + again[2] / 2, again[1] + again[3] / 2), centre)
             if drift > DRIFT_TOLERANCE_PX:
                 raise FilmedRefusal("target_moved", f"{c.label!r} moved {drift:.1f} px while the pointer travelled")
+            if inset is not None and (again != rect or await aim(self, operation, c, ref, url, again) != inset):
+                raise FilmedRefusal("target_moved", "button geometry changed during the approach")
             if typing and (gap := unfocused(block)):
                 raise FilmedRefusal("target_unfocused", f"{c.label!r} lost focus while the pointer travelled: {gap}")
+            if (focus_reads is not None and isinstance(block, dict) and block.get("focused") is False
+                    and block.get("page_focused") is True):
+                focus_reads.append(again)
             await self._scene(url, here)
             await self.filmed.held(here)
         except FilmedRefusal as refusal:

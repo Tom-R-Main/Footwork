@@ -1,0 +1,11 @@
+{
+    "image": "sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b",
+    "added_bytes": 719507456,
+    "mount_count": 0,
+    "network_count": 0,
+    "published_port_count": 0,
+    "privileged": false,
+    "nano_cpus": 2000000000,
+    "memory_bytes": 2147483648,
+    "pids_limit": 256
+}

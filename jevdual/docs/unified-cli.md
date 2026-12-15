@@ -7,6 +7,7 @@ footwork tools                         # brief catalog by default (--detail full
 footwork schema                        # envelope and command schemas (`schema do` lists all 12 do operations)
 footwork doctor                        # brief readiness by default (--detail full for paths & artifact pins)
 footwork --json look --session DIR     # structured observation data (elements, receipt, page_text)
+footwork --json mobile capabilities    # offline Android Emulator and iOS Simulator support
 footwork --json apps                   # running desktop apps grouped by PID (--all includes non-running/background)
 footwork --json glide X0 Y0 X1 Y1 --mode exclusive_desktop --app NAME  # smooth multi-waypoint pointer glide (no button)
 ```
@@ -89,9 +90,19 @@ ambiguity checks. Appearance proves neither task completion nor that an action i
 The deadline bounds cooperative observation and polling; driver shutdown still runs to completion.
 This option currently supports native sessions only; ordinary `look` is unchanged.
 
-On macOS, `footwork do type "Observed web field" "Text" --web-text-delivery foreground`
-explicitly uses the focus-guarded native web text route. It requires the exact
-`cua-driver==0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10` runtime (or an earlier qualified focus1 build) and a session started with
+On macOS, typing into a web field through a native app session requires
+the pinned `cua-driver` build ending in `.edge1.focus2` for background input.
+Footwork checks the installed version before selecting existing text or
+inserting anything. A web frame can acknowledge a focus request while the
+outer editor still owns keyboard input. If exact focus cannot be confirmed,
+inspect the intended field and its value before continuing. A refusal to type
+can follow an earlier selection. The receipt keeps that earlier input.
+
+`footwork do type "Observed web field" "Text" --web-text-delivery foreground`
+explicitly uses the focus-guarded native web text route. It accepts the
+current pin or an earlier explicitly qualified foreground build. Whole-field replacement
+of existing text needs the pinned `focus2` build because earlier drivers could send Select All
+to another field. Start a session with
 `--mode foreground_permitted` or `exclusive_desktop`. Shared foreground mode still requires three
 seconds without human input. Existing action and replacement authorization gates apply;
 `--no-judge`, browser mode, append and other operations refuse this option. A non-web target also
@@ -161,6 +172,25 @@ The route activates the exact bound window, freshly reobserves and rematches the
 then sends one SDK foreground click addressed by its fresh element token. Errors and refusals stop
 without retry or automatic fallback. The default remains background delivery. A click acknowledgement
 does not establish that the menu opened; reobserve its actual controls before continuing.
+
+The same option focuses a web text field inside a native window when AXFocused and AXPress are
+acknowledged but leave another control focused (a nested frame keeps the outer composer focused):
+`footwork do click "Editor note" --click-delivery foreground`. Only an unambiguous, visible, enabled
+web `AXTextArea` or `AXTextField` qualifies. Secure, search, combo-box and non-web controls
+cannot use this focus route. Controls that already offer click keep their ordinary click route.
+Give the field name alone. Trailing text and background posture are refused. If a release is
+uncertain, Footwork keeps the desktop claimed and skips app restoration. Check that the
+button is up and input is clean before running the reported recovery command. After the usual gates and exact-window activation,
+the route resolves the fresh exact field. It refuses before any input when its live frame differs, a
+system hit test at its centre does not return that same element, the bound window is not wholly on the
+main display, or that display's scale is not 1x or 2x. Footwork moves the pointer to the tested
+centre in absolute screen points. It checks the position, front app, key window, frames and hit
+again before one press and release. The route never accepts a caller-supplied point. The receipt is
+`confirmed` only when the pointer remains on target and the freshly rematched AX element keeps
+its value and has focus in the bound key window. A failure after the move can mean that the pointer
+moved without a press. Check `click_attempted` and `focus_confirmed` in the receipt. Stop on any
+unconfirmed outcome. Type afterwards as a separate step with `--web-text-delivery foreground`. The
+pointer stays on the field.
 
 To bind an observed untitled native panel, use `footwork start "Panel task" --app "Google Chrome"
 --pid PID --window-id CGWINDOWID`. Both IDs must be positive; the window ID must fit unsigned32 bits.
@@ -243,6 +273,35 @@ do not prove server persistence; a saved form needs a separate save-and-reload c
 `doctor` also includes `host_prerequisites`: OS, architecture, Python, available memory, visible Linux cgroup limits, executable presence and session indicators. The same probe runs before installation with `python3 python/jevdual/host_probe.py` from `jevdual/`, or after installation with `python -m jevdual.host_probe`. It does not launch programs, contact providers, or expose environment-variable values. A present executable or display variable does not qualify a working browser or desktop. Linux native workflows remain unqualified; see [Linux qualification](linux-support.md).
 
 The dedicated browser launcher recognizes installed Linux Chrome/Chromium binaries, including distro shell wrappers (such as `/usr/bin/chromium` or `/usr/bin/google-chrome-stable`) resolved to their underlying browser executable. Set `FOOTWORK_CHROME_EXECUTABLE` to the actual browser executable for a nonstandard installation such as Chrome for Testing. The running process must match the resolved executable, the exact owned profile and debugging port, and the current user; arbitrary unrelated wrapper targets do not qualify. These legacy launch checks do not supply missing desktop permissions or durable browser admission; the explicit CDP route above uses its own holder and authority protocol.
+
+## Recorded workflows and new apps
+
+Use the [operator guide](portable-workflows.md) to select a presentation profile,
+protect labels, wait for a result and retain the original evidence for a
+[DemoGeek import](demogeek-handoff.md). A [preflight](shot-preflight.md)
+checks the current screen. Repeat it after a scroll, navigation or layout change.
+
+For an unfamiliar control, start with [surface inspection](inspect-surface.md).
+A [recipe](recipes.md) can plan one authorized command at a time, then verify
+a newer observation. Inspect the route and grant before dispatch. A visual
+proposal is only a clue for the operator.
+
+## Mobile scratch apps
+
+Use [the mobile guide](mobile.md) to bind an already open, disposable test
+app on an Android Emulator or iOS Simulator. `mobile start` grants individual
+actions by accessibility ID. Each `mobile do` consumes a fresh `mobile look`
+generation and a distinct operation ID. Confirm the requested change in a
+new observation before advancing. Inspect uncertain delivery with
+`mobile status` and review it without replay.
+
+`mobile do scroll` accepts `--pan-duration-ms 100` through `5000`
+(default 450). This is a request to the driver. Both scroll and swipe
+accept a fixed contact lane, such as `--lane right` for vertical travel
+or `--lane bottom` for horizontal travel. `--wait-ms` includes settling
+and the first readback. The [private mobile export](mobile-interchange.md)
+contains host intervals and requested gestures. It cannot establish
+frame-accurate physical contact.
 
 ## Auxiliary families
 

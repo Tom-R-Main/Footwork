@@ -10,9 +10,9 @@ import subprocess
 import tarfile
 from pathlib import Path, PurePosixPath
 
-VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1"
+VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus2"
 SOURCE_COMMIT = "5486b6246e4c807c0d793216e52df283671d9362"
-SOURCE_SHA256 = "19ca3b1ccd7df267b73557719c92bee88147c2d8cf088887b11df816211cfb4d"
+SOURCE_SHA256 = "ca478eb646a414bcee66f9c80e3bc29dcfb978af25567414754286ac2b1f3c05"
 TOOLCHAIN = "1.97.1"
 
 

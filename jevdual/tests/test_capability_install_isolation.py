@@ -149,7 +149,8 @@ def test_runtime_audit_is_private_optional_and_not_a_receipt(tmp_path, monkeypat
     assert context["pid"] == os.getpid() and context["role"] == "server"
     assert "disposition" not in context and "text" not in context
     public = tmp_path / "public"
-    public.mkdir(mode=0o755)
+    public.mkdir()
+    public.chmod(0o755)  # mkdir applies the process umask, including the private 077 case.
     monkeypatch.setenv("FOOTWORK_RUNTIME_AUDIT_DIR", str(public))
     emit_runtime_audit("worker", "fixture")
     assert list(public.iterdir()) == []

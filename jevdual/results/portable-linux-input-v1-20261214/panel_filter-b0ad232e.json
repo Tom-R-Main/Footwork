@@ -1,0 +1,105 @@
+{
+  "scenario": "panel_filter",
+  "commit": "b0ad232ef7653848ed6e288e571438ad2ef2744e",
+  "host": [
+    "Ubuntu 24.04.5 LTS",
+    "7.0.14-linuxkit",
+    "aarch64"
+  ],
+  "driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+  "chromium": "160.0.8195.19",
+  "checks": {
+    "accessibility": true,
+    "start": true,
+    "holder": true,
+    "geometry": true,
+    "initial": true,
+    "wheel": false,
+    "done": true,
+    "released": true,
+    "cleanup": true,
+    "runtime": false
+  },
+  "errors": {
+    "wheel": "cli_action_failed",
+    "runtime": "cli_action_failed"
+  },
+  "calls": [
+    {
+      "step": "start",
+      "exit": 0
+    },
+    {
+      "step": "scroll",
+      "exit": 4,
+      "code": "wheel_recipient_unsafe",
+      "markers": [
+        "wheel_recipient_unsafe"
+      ],
+      "action_count": 1,
+      "receipt_count": 1,
+      "dispatched": false,
+      "driver_effect": "not sent",
+      "wheel_outcome": "refused",
+      "wheel_events": 0,
+      "receipt": "refused"
+    },
+    {
+      "step": "done",
+      "exit": 0
+    },
+    {
+      "step": "control",
+      "exit": 0
+    }
+  ],
+  "evidence": {
+    "IsEnabled": true,
+    "ScreenReaderEnabled": true,
+    "registry_active": true,
+    "viewport": [
+      1192,
+      696,
+      1
+    ],
+    "content": [
+      14.0,
+      210.0,
+      1192.0,
+      696.0
+    ],
+    "window": [
+      10.0,
+      10.0,
+      1200.0,
+      900.0
+    ],
+    "final_events": 0,
+    "verified": false,
+    "final_page_unchanged": true,
+    "unchanged": true,
+    "approaches": 0,
+    "posted_moves": 0,
+    "all_approaches_complete": false,
+    "ledger": {
+      "take_start": 1,
+      "action_start": 1,
+      "pointer_arrived": 0,
+      "gesture_unassessed": 0,
+      "scrolling": 0,
+      "scrolled": 0,
+      "typing": 0,
+      "typed": 0,
+      "action_end": 1,
+      "take_end": 1
+    },
+    "sites": [
+      475,
+      425,
+      232,
+      145
+    ]
+  },
+  "arm_passed": false,
+  "qualified": false
+}

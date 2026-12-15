@@ -1,0 +1,108 @@
+{
+  "run": {
+    "commit": "8312a6bdcedd8f8a529690143cd3bb0312290ee4",
+    "started_utc": "2026-12-15T03:34:55.182935+00:00",
+    "host": {
+      "system": "Darwin",
+      "release": "25.6.0",
+      "architecture": "arm64"
+    },
+    "python": "3.12.16",
+    "cua_driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+    "jevdual": "0.0.1",
+    "settings": {
+      "start_pt": [
+        100.0,
+        500.0
+      ],
+      "window_pt": [
+        0.0,
+        0.0,
+        1200.0,
+        1000.0
+      ],
+      "margin_pt": 4.0,
+      "profiles": [
+        "legacy",
+        "precise"
+      ],
+      "arcs_both_arms": [
+        0.05,
+        0.0
+      ],
+      "timing": "DELIBERATE",
+      "reduced_motion": false,
+      "seeds": [
+        11,
+        12,
+        13
+      ],
+      "seed_override": "replace filmed with decimal string at CUA request",
+      "widths_pt": [
+        12,
+        48
+      ],
+      "distances_pt": [
+        400,
+        600,
+        800
+      ],
+      "max_gap_s": 0.05,
+      "endpoint_limit_pt": 1.5,
+      "duration": "CursorTrajectory.duration in milliseconds including settle",
+      "resamples": 10000,
+      "bootstrap_seed": 1977
+    },
+    "model_calls": 0,
+    "spend_usd": 0,
+    "spend_per_model_call_usd": null,
+    "dispatches": 0,
+    "unavailable_checks": [
+      "recipient",
+      "duplicate_submission",
+      "app_outcome",
+      "host_input",
+      "capture"
+    ]
+  },
+  "analysis": {
+    "planned_requests": 36,
+    "observed_requests": 36,
+    "missing_or_excluded_slots": [],
+    "excluded_distance_seeds": [],
+    "complete_arm_pairs": 18,
+    "paired_repeats": 9,
+    "by_distance": [
+      {
+        "distance_pt": 400,
+        "paired_repeats": 3,
+        "legacy_small_minus_large_ms": 0.0,
+        "precise_small_minus_large_ms": 192.16413928174063,
+        "effect_ms": 192.16413928174063
+      },
+      {
+        "distance_pt": 600,
+        "paired_repeats": 3,
+        "legacy_small_minus_large_ms": 0.0,
+        "precise_small_minus_large_ms": 196.77120744363015,
+        "effect_ms": 196.77120744363015
+      },
+      {
+        "distance_pt": 800,
+        "paired_repeats": 3,
+        "legacy_small_minus_large_ms": 0.0,
+        "precise_small_minus_large_ms": 199.1565221813039,
+        "effect_ms": 199.1565221813039
+      }
+    ],
+    "mean_effect_ms": 196.03062296889155,
+    "interval_95_ms": [
+      192.16413928174063,
+      199.1565221813039
+    ],
+    "max_endpoint_error_pt": 0.0,
+    "endpoint_breaches": 0,
+    "crashes": 0,
+    "continue_opt_in": true
+  }
+}

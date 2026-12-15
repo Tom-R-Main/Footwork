@@ -1,0 +1,113 @@
+{
+  "app": "mousepad",
+  "commit": "094c3a46717bb167fd984eed2aebaabad4597066",
+  "host": [
+    "Ubuntu 24.04.5 LTS",
+    "7.0.14-linuxkit",
+    "aarch64"
+  ],
+  "packages": {
+    "openbox": "3.6.1-12build5",
+    "xvfb": "2:21.1.12-1ubuntu1.9",
+    "libreoffice-writer": "4:24.2.7-0ubuntu0.24.04.7",
+    "libreoffice-gtk3": "4:24.2.7-0ubuntu0.24.04.7",
+    "mousepad": "0.6.1-1build2",
+    "at-spi2-core": "2.52.0-1build1"
+  },
+  "python": "3.12.3",
+  "libraries": {
+    "jeepney": "0.9.0",
+    "psutil": "7.2.2"
+  },
+  "checks": {
+    "window": true,
+    "geometry": true,
+    "setup": true,
+    "wrong_pid": true,
+    "initial": true,
+    "precondition": true,
+    "append": true,
+    "fresh_readback": true,
+    "moved_scene": true,
+    "stale_element": true
+  },
+  "evidence": {
+    "authorized_attempts": 1,
+    "x11_client": [
+      81,
+      80,
+      1100,
+      760
+    ],
+    "x11_decorated": [
+      80,
+      60,
+      1102,
+      785
+    ],
+    "basis": "x11_isolated",
+    "content": [
+      81.0,
+      80.0,
+      1100.0,
+      760.0
+    ],
+    "window": [
+      80.0,
+      60.0,
+      1102.0,
+      785.0
+    ],
+    "displays": [
+      [
+        0.0,
+        0.0,
+        1440.0,
+        960.0
+      ]
+    ],
+    "initial": {
+      "sha256": "9d91f747ed2866eae37a6d3d892361dca9690181bf1c0793c2197b4b0e63c87f",
+      "characters": 20,
+      "frame": [
+        82,
+        108,
+        1098,
+        729
+      ]
+    },
+    "capabilities": {
+      "readable": true,
+      "writable": true,
+      "multiline": true
+    },
+    "after_refusal": {
+      "sha256": "9d91f747ed2866eae37a6d3d892361dca9690181bf1c0793c2197b4b0e63c87f",
+      "characters": 20,
+      "frame": [
+        82,
+        108,
+        1098,
+        729
+      ]
+    },
+    "after_attempt": {
+      "sha256": "c5b1b7ec8e1aab2703ac6e01c9297dbb250782d6d444f06f2c0bce484b6415b7",
+      "characters": 28,
+      "frame": [
+        82,
+        108,
+        1098,
+        729
+      ]
+    },
+    "moved_client": [
+      181,
+      135,
+      1100,
+      760
+    ]
+  },
+  "errors": {},
+  "qualified": true
+}

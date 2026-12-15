@@ -58,7 +58,10 @@ footwork doctor                        # see this machine's prerequisites
 | Read a JavaScript page without a desktop | [Read-only Lightpanda](jevdual/docs/lightpanda-readonly.md) |
 | Read pages and operate a dedicated browser | [CLI quickstart](jevdual/docs/quickstart.md#open-a-browser-session) |
 | Qualify guarded headless browser actions and restart recovery | [Owned CDP preview](jevdual/docs/owned-cdp.md) |
-| Work in a native app | [macOS operator example](#drive-it) or [Linux X11 guide](jevdual/docs/linux-support.md) |
+| Work in a native app | [macOS operator example](#drive-it) or [Linux guide](jevdual/docs/linux-support.md) |
+| Try a mobile app on an Android Emulator or iOS Simulator | [Scratch apps, controls and receipts](jevdual/docs/mobile.md) |
+| Record a walkthrough with readable motion and pauses | [Portable workflows](jevdual/docs/portable-workflows.md) and [DemoGeek handoff](jevdual/docs/demogeek-handoff.md) |
+| Adapt to a new app or a custom control | [Inspect the surface](jevdual/docs/inspect-surface.md) and [check a recipe](jevdual/docs/recipes.md) |
 | Give an agent one scoped browser-to-document job | [MCP installation](jevdual/docs/capability-packaging.md) and [agent-host recipe](jevdual/docs/installed-agent-host.md) |
 | Review OCR, inspect a target or explore the simulator | [Bundled tool families](jevdual/docs/unified-cli.md#auxiliary-families) |
 
@@ -67,11 +70,12 @@ text, with input and editable values withheld. It enables no input actions or ty
 geometry or visibility claims. The initial URL runs website code, and CSS-hidden DOM content can
 remain. The base light install omits CUA and browser-use; the external engine is pinned and prebuilt.
 
-macOS has the broader native-app qualification record. Linux desktop support is a preview of the
-X11/AT-SPI and Mousepad paths in the [Linux guide](jevdual/docs/linux-support.md). Repeated Linux desktop
-sessions still have known native teardown aborts and target-readiness timeouts. Wayland, shared Linux
-foreground control, and physical cameras haven't been qualified. The dated evidence below shows
-what was measured on each artifact.
+macOS has the broader native-app qualification record. Linux desktop support is a preview.
+The [Linux guide](jevdual/docs/linux-support.md) covers X11, the [tested Hyprland Writer route](jevdual/results/portable-linux-vm-v1-20261215/report.md)
+and the limits of [GNOME and KDE portal checks](jevdual/results/portable-linux-portal-v2-20261215/report.md).
+Use the [mobile results](jevdual/results/mobile-scratch-20261214/report.md) for the exact emulator,
+simulator and app combinations exercised. Shared Linux foreground control, physical cameras and
+physical phone control remain unqualified.
 
 ## Drive it
 

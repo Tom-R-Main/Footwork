@@ -1,0 +1,210 @@
+{
+  "schema": "footwork.held_recipe_proof/v1",
+  "source": "fee51627a66a4c50c5145d153903603e994ab0ef",
+  "chrome_major": 159,
+  "headless": true,
+  "loopback_only": true,
+  "external_judge": false,
+  "override_grants": false,
+  "real_desktop": false,
+  "complete": [
+    "status",
+    "east",
+    "textarea",
+    "blocks"
+  ],
+  "attempted": 5,
+  "direct_cdp": [
+    {
+      "case": "status",
+      "outcome": "confirmed",
+      "events": 1,
+      "session_effect": "confirmed",
+      "sends": 1
+    },
+    {
+      "case": "east",
+      "outcome": "confirmed",
+      "events": 1,
+      "session_effect": "confirmed",
+      "sends": 1
+    },
+    {
+      "case": "direct",
+      "outcome": "refused",
+      "events": 0,
+      "session_effect": "refused",
+      "sends": 0
+    }
+  ],
+  "simulated_cua_window": [
+    {
+      "case": "textarea",
+      "outcome": "confirmed",
+      "events": 8,
+      "session_effect": "partial",
+      "sends": 1,
+      "blanks": 3,
+      "replay": "proof_expired"
+    },
+    {
+      "case": "blocks",
+      "outcome": "confirmed",
+      "events": 8,
+      "session_effect": "partial",
+      "sends": 1,
+      "blanks": 3,
+      "replay": "proof_expired"
+    }
+  ],
+  "controls": [
+    {
+      "case": "status_inert",
+      "outcome": "mismatch",
+      "events": 1,
+      "session_effect": "suspected_noop",
+      "sends": 1
+    },
+    {
+      "case": "status_replaced",
+      "outcome": "proof_target_changed",
+      "events": 1,
+      "session_effect": "confirmed",
+      "sends": 1
+    },
+    {
+      "case": "status_hidden",
+      "outcome": "proof_target_unavailable",
+      "events": 0,
+      "session_effect": "none",
+      "sends": 0
+    },
+    {
+      "case": "status_duplicate",
+      "outcome": "proof_target_unavailable",
+      "events": 0,
+      "session_effect": "none",
+      "sends": 0
+    },
+    {
+      "case": "west",
+      "outcome": "mismatch",
+      "events": 1,
+      "session_effect": "confirmed",
+      "sends": 1
+    },
+    {
+      "case": "zoom_only",
+      "outcome": "mismatch",
+      "events": 1,
+      "session_effect": "confirmed",
+      "sends": 1
+    },
+    {
+      "case": "pan_inert",
+      "outcome": "mismatch",
+      "events": 1,
+      "session_effect": "suspected_noop",
+      "sends": 1
+    },
+    {
+      "case": "blank_loss",
+      "outcome": "mismatch",
+      "events": 8,
+      "session_effect": "partial",
+      "sends": 1,
+      "blanks": 1,
+      "replay": "proof_expired"
+    },
+    {
+      "case": "scroll",
+      "outcome": "target_missing",
+      "sends": 0,
+      "events": 0
+    },
+    {
+      "case": "input",
+      "outcome": "proof_expired",
+      "sends": 1,
+      "events": 1
+    },
+    {
+      "case": "plan",
+      "outcome": "proof_expired",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "receipt",
+      "outcome": "proof_record_invalid",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "receipt_effect",
+      "outcome": "proof_record_invalid",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "new_node",
+      "outcome": "proof_target_changed",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "new_document",
+      "outcome": "proof_document_changed",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "new_session",
+      "outcome": "proof_expired",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "private",
+      "outcome": "secret_withheld",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "new_origin",
+      "outcome": "proof_expired",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "new_ref",
+      "outcome": "proof_target_changed",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "private_grant",
+      "outcome": "proof_scope_unsupported",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "missing_send",
+      "outcome": "proof_record_invalid",
+      "events": 0,
+      "sends": 0
+    },
+    {
+      "case": "lost_focus",
+      "outcome": "proof_target_unavailable",
+      "sends": 1,
+      "events": 8
+    },
+    {
+      "case": "private_field",
+      "outcome": "proof_target_unavailable",
+      "sends": 1,
+      "events": 8
+    }
+  ]
+}

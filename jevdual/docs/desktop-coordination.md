@@ -1,5 +1,9 @@
 # Coordinating operators on a shared desktop
 
+For simultaneous recordings, use [independent guest desktops](recording-workers.md).
+A worker can grant a bounded step access to the desktop and app it already holds.
+On one desktop, use the coordination rules below.
+
 Use a separate explicit `--session DIR` (or `FOOTWORK_SESSION`) for each operator.
 The public CLI serializes every session command, including observations, before
 loading state. Atomic replacement of `session.json` alone is not a transaction.
@@ -88,6 +92,18 @@ async task cannot abandon a mutating worker thread: ownership remains until that
 thread has finished cleanup. Readback and driver shutdown remain possible after
 revocation, and conflicting work cannot start until the active command exits.
 This is cooperative cancellation, not interruption inside an opaque SDK RPC.
+Inside a thread that owns input, an ownership check waits at most 50 ms
+(`LIVE_CHECK_WAIT_S`, equal to the drag gap limit) for another process's registry
+write transaction. Past that it refuses as a revocation would, and the command
+admits no further input under that claim. A drag then sends Escape and releases its
+button. A press refused this way was never posted. The check still takes the write
+lock; only its wait is bounded. Every other check, and every registry write, still
+waits up to 5 s. A cancelled task fences its input thread immediately and makes
+the revocation write off the event loop. It keeps the claim until the write and
+worker cleanup have both finished, including after another cancellation. A failed
+revocation or uncertain button release leaves the desktop for explicit recovery.
+A holder also checks the request's kernel lock before acting on a client's behalf,
+so it refuses a stale active row even before the registry marks it orphaned.
 Motion records retain a refused playback interval separately from successful
 post gaps, plus the longest poster-call duration. These diagnostics do not change
 the motion gap limit or suppress a stalled-take refusal.

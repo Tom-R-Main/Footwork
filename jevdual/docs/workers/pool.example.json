@@ -1,0 +1,7 @@
+{
+  "schema": "footwork.worker.pool/1",
+  "guests": [
+    {"guest_id": "mac-a", "kind": "vm", "exchange": "/Users/operator/vm-exchange/mac-a"},
+    {"guest_id": "linux-a", "kind": "vm", "exchange": "/Users/operator/vm-exchange/linux-a"}
+  ]
+}

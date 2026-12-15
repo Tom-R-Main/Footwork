@@ -1,0 +1,82 @@
+[
+  {
+    "id": "visible_filter",
+    "setup": "Reset Orders to All (12 rows, four Open and eight Closed). Open is visible in the toolbar without scrolling. Start with no selection.",
+    "steps": ["Select Open once in the visible toolbar", "Hold the filtered result"],
+    "oracle": "Exactly one Open filter change, exactly the four open rows, both page and panel offsets unchanged.",
+    "action": ["Filtered orders by status", "Sorted orders by date", "Opened an order"],
+    "result": ["Four open orders remained", "Eight closed orders remained", "All twelve orders remained"]
+  },
+  {
+    "id": "panel_filter",
+    "setup": "Reset Orders to All (12 rows, four Open and eight Closed). Reset page and filter panel to the top. Place Closed fully below the panel fold.",
+    "steps": ["Scroll inside the filter panel until Closed is fully visible", "Select Closed once", "Hold the filtered result"],
+    "oracle": "Panel offset increased, outer page offset unchanged, exactly one Closed filter change, exactly the eight closed rows.",
+    "action": ["Scrolled inside the filters and chose a status", "Scrolled through the order list", "Searched by order ID"],
+    "result": ["Eight closed orders remained", "Four open orders remained", "All twelve orders remained"]
+  },
+  {
+    "id": "multi_field",
+    "setup": "Reset the local project form and empty project list. Show blank Name and City fields.",
+    "steps": ["Enter Atlas for Name", "Enter Lima for City", "Save once", "Hold the new row"],
+    "oracle": "Exactly one new project record with name Atlas and city Lima and no other write.",
+    "action": ["Filled out and saved a project form", "Searched for a project", "Renamed a city"],
+    "result": ["Atlas appeared in Lima", "Atlas appeared in Oslo", "Beacon appeared in Lima"]
+  },
+  {
+    "id": "multiline_document",
+    "setup": "Open a blank scratch note with an empty recent documents list.",
+    "steps": ["Enter two lines, Packing list and Blue folder", "Save once", "Hold the saved note"],
+    "oracle": "Reopen independently and compare the two lines in order. Exactly one note was created.",
+    "action": ["Wrote and saved a two-line note", "Searched for a folder", "Copied a document"],
+    "result": ["Packing list appeared above Blue folder", "Blue folder appeared above Packing list", "Only Packing list was saved"]
+  },
+  {
+    "id": "drag_card",
+    "setup": "Reset the board with card Atlas in To do, empty Doing and Done columns and no selected card.",
+    "steps": ["Drag Atlas from To do to Doing", "Release once", "Hold the board"],
+    "oracle": "One move persisted, Atlas appears exactly once in Doing and in neither other column.",
+    "action": ["Dragged a card across columns", "Renamed a column", "Created a new card"],
+    "result": ["Atlas moved into Doing", "Atlas moved into Done", "Atlas stayed in To do"]
+  },
+  {
+    "id": "nested_menu",
+    "setup": "Open a local preview in Light mode with all menus closed. Theme options sit in the View submenu.",
+    "steps": ["Open View", "Open Theme", "Choose Dark", "Hold the preview"],
+    "oracle": "Only the preview's theme setting changed to Dark. Menus closed and dark preview is visible.",
+    "action": ["Selected a theme from a submenu", "Changed the zoom level", "Opened a new preview"],
+    "result": ["The preview turned dark", "The preview turned sepia", "The preview stayed light"]
+  },
+  {
+    "id": "map_exploration",
+    "setup": "Reset an offline map to its overview with no selection, the pier to the east and no location access.",
+    "steps": ["Pan east", "Zoom one level toward the pier", "Select Pier", "Hold the location card"],
+    "oracle": "Map center moved east, zoom increased by one, selected feature is Pier and its card is visible.",
+    "action": ["Panned and zoomed before selecting a pin", "Entered a route in search", "Changed map layers"],
+    "result": ["The Pier card opened", "The Museum card opened", "The Park card opened"]
+  },
+  {
+    "id": "export_file",
+    "setup": "Open the local report with an empty disposable export directory. No real user files or network destinations.",
+    "steps": ["Choose Export", "Choose CSV", "Save orders.csv in the scratch directory", "Hold the confirmation"],
+    "oracle": "Exactly one new file orders.csv with the fixture's expected contents and a visible save confirmation.",
+    "action": ["Exported a report to a file", "Imported an order list", "Printed a report"],
+    "result": ["orders.csv was saved", "orders.pdf was saved", "orders.xlsx was saved"]
+  },
+  {
+    "id": "switch_apps",
+    "setup": "Show a scratch invoice with reference LIME-24 and a separate blank notes app. Use an isolated test profile.",
+    "steps": ["Read the reference", "Switch to the notes app", "Enter LIME-24 once", "Hold the note"],
+    "oracle": "Destination contains exactly LIME-24, source is unchanged, no other app received text.",
+    "action": ["Switched apps and entered a reference", "Renamed an invoice", "Searched inside the invoice"],
+    "result": ["LIME-24 appeared in the note", "LIME-42 appeared in the note", "The note stayed empty"]
+  },
+  {
+    "id": "recover_recording",
+    "setup": "Reset a local recorder to an empty library. The first start shows a recoverable source-unavailable alert before capture. Retry restores the test source.",
+    "steps": ["Start a test recording", "Dismiss the source alert", "Retry once after readiness", "Stop and hold the saved clip"],
+    "oracle": "The failed start created no artifact. Exactly one playable clip was finalized after retry and no recording remains active.",
+    "action": ["Retried recording after a source alert", "Deleted an existing recording", "Changed the recording title"],
+    "result": ["One recording was saved", "Two recordings were saved", "The library stayed empty"]
+  }
+]

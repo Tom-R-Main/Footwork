@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,21 @@ def mac_native_contract(monkeypatch):
 
     monkeypatch.setattr(native, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(posture, "sys", SimpleNamespace(platform="darwin"))
+
+
+@pytest.fixture
+def mac_filmed_contract(monkeypatch, mac_native_contract):
+    """Keep simulated AX scenes on Mac routes, preserving live stdio and the host clock."""
+    from jevdual import filmed, session
+
+    class MacSys:
+        platform = "darwin"
+
+        def __getattr__(self, name):
+            return getattr(sys, name)
+
+    monkeypatch.setattr(filmed, "sys", MacSys())
+    monkeypatch.setattr(session, "sys", MacSys())
 
 
 @pytest.fixture(autouse=True)

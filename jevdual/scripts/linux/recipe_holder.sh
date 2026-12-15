@@ -1,0 +1,27 @@
+#!/bin/sh
+# Only for a new, ordinary-user, detached container. No existing display, bus or profile.
+set -eu
+test -f /.dockerenv && test "$(id -u)" != 0 || exit 2
+test -z "${DISPLAY-}${WAYLAND_DISPLAY-}${DBUS_SESSION_BUS_ADDRESS-}" || exit 2
+test "$(wc -l </proc/net/route)" = 1 || exit 2
+test "$#" = 2 && test -x "$2" || exit 2
+umask 077
+ulimit -c 0
+home=$(mktemp -d /tmp/footwork-browser.XXXXXXXX)
+trap 'rm -rf -- "$home"' EXIT
+mkdir "$home/runtime"
+cd "$home"
+env -i HOME="$home" XDG_RUNTIME_DIR="$home/runtime" XDG_SESSION_TYPE=x11 \
+  LANG=C.UTF-8 PATH=/opt/runtime/bin:/usr/bin:/bin NO_AT_BRIDGE=0 GDK_BACKEND=x11 \
+  FOOTWORK_CHROME_PROFILE="$home/chrome" FOOTWORK_CHROME_EXECUTABLE="$2" FOOTWORK_CHROME_OZONE=x11 \
+  PYTHONFAULTHANDLER=1 PYTHONDONTWRITEBYTECODE=1 \
+  PYTHONPATH=/opt/footwork/python:/opt/footwork JEVDUAL_PURE_PY=1 \
+  timeout 150s xvfb-run --auto-servernum --server-args="-screen 0 1440x960x24 -nolisten tcp -noreset" \
+  dbus-run-session -- python /opt/footwork/scripts/linux/recipe_holder.py "$1" \
+  >"$home/startup.log" 2>&1 || {
+    code=$?
+    # Export no Chromium, AT-SPI, D-Bus, URL, user or Python diagnostic payload.
+    printf '{"qualified":false,"startup_exit":%s}\n' "$code"
+    exit "$code"
+  }
+cat "$home/receipt.json"

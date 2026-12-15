@@ -65,7 +65,7 @@ class Clock:
 
 
 @pytest.fixture
-def filmed(monkeypatch, world):
+def filmed(monkeypatch, world, mac_filmed_contract):
     from jevdual import ax, drag
 
     Poster.events, Poster.pointer = [], (600.0, 400.0)

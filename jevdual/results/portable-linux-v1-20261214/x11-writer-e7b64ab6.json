@@ -1,0 +1,104 @@
+{
+  "app": "writer",
+  "commit": "e7b64ab66d9281d7ef4cf5ee5d8341a51ff6004e",
+  "host": [
+    "Ubuntu 24.04.5 LTS",
+    "7.0.14-linuxkit",
+    "aarch64"
+  ],
+  "packages": {
+    "openbox": "3.6.1-12build5",
+    "xvfb": "2:21.1.12-1ubuntu1.9",
+    "libreoffice-writer": "4:24.2.7-0ubuntu0.24.04.7",
+    "libreoffice-gtk3": "4:24.2.7-0ubuntu0.24.04.7",
+    "mousepad": "0.6.1-1build2",
+    "at-spi2-core": "2.52.0-1build1"
+  },
+  "python": "3.12.3",
+  "libraries": {
+    "jeepney": "0.9.0",
+    "psutil": "7.2.2"
+  },
+  "checks": {
+    "window": true,
+    "geometry": true,
+    "setup": true,
+    "wrong_pid": true,
+    "no_browser_area": true,
+    "no_wayland_binding": true,
+    "initial": false,
+    "moved_scene": true
+  },
+  "evidence": {
+    "authorized_attempts": 0,
+    "x11_client": [
+      80,
+      60,
+      1100,
+      760
+    ],
+    "x11_decorated": [
+      79,
+      40,
+      1102,
+      785
+    ],
+    "title_convention": "em_dash",
+    "matches_legacy_title": false,
+    "active_xid_matches": true,
+    "basis": "x11_isolated",
+    "content": [
+      80.0,
+      60.0,
+      1100.0,
+      760.0
+    ],
+    "window": [
+      79.0,
+      40.0,
+      1102.0,
+      785.0
+    ],
+    "displays": [
+      [
+        0.0,
+        0.0,
+        1440.0,
+        960.0
+      ]
+    ],
+    "initial": {
+      "sha256": "9d91f747ed2866eae37a6d3d892361dca9690181bf1c0793c2197b4b0e63c87f",
+      "characters": 20,
+      "defunct_or_stale": false,
+      "focusable": true,
+      "focused": true,
+      "sensitive": false,
+      "editable": true,
+      "frame": [
+        197,
+        259,
+        793,
+        19
+      ],
+      "visited": 1954,
+      "defunct_or_stale_nodes": 0
+    },
+    "ax_sites": [
+      {
+        "function": "resolve",
+        "line": 448
+      }
+    ],
+    "moved_client": [
+      180,
+      115,
+      1100,
+      760
+    ]
+  },
+  "errors": {
+    "initial": "writer_identity_unqualified"
+  },
+  "qualified": false
+}

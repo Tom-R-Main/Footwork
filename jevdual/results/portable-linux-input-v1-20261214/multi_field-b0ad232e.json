@@ -1,0 +1,116 @@
+{
+  "scenario": "multi_field",
+  "commit": "b0ad232ef7653848ed6e288e571438ad2ef2744e",
+  "host": [
+    "Ubuntu 24.04.5 LTS",
+    "7.0.14-linuxkit",
+    "aarch64"
+  ],
+  "driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+  "chromium": "160.0.8195.19",
+  "checks": {
+    "accessibility": true,
+    "start": true,
+    "holder": true,
+    "geometry": true,
+    "initial": true,
+    "focus": true,
+    "typing": true,
+    "result": true,
+    "done": true,
+    "released": true,
+    "cleanup": true
+  },
+  "errors": {},
+  "calls": [
+    {
+      "step": "start",
+      "exit": 0
+    },
+    {
+      "step": "click",
+      "exit": 0,
+      "action_count": 1,
+      "receipt_count": 1,
+      "dispatched": true,
+      "driver_effect": "unverifiable",
+      "receipt": "suspected_noop"
+    },
+    {
+      "step": "type",
+      "exit": 0,
+      "action_count": 1,
+      "receipt_count": 1,
+      "dispatched": true,
+      "driver_effect": "confirmed",
+      "typing_outcome": "exact",
+      "typing_verified": 4,
+      "receipt": "confirmed"
+    },
+    {
+      "step": "done",
+      "exit": 0
+    },
+    {
+      "step": "control",
+      "exit": 0
+    }
+  ],
+  "evidence": {
+    "IsEnabled": true,
+    "ScreenReaderEnabled": true,
+    "registry_active": true,
+    "viewport": [
+      1192,
+      696,
+      1
+    ],
+    "content": [
+      14.0,
+      210.0,
+      1192.0,
+      696.0
+    ],
+    "window": [
+      10.0,
+      10.0,
+      1200.0,
+      900.0
+    ],
+    "typing": {
+      "acknowledged": 4,
+      "verified": 4,
+      "planned": 4,
+      "exact": true
+    },
+    "text": {
+      "sha256": "9dee1c0ed39ef4e2686f974b5d574531fa5091be91e7ea72875e763278293ad4",
+      "characters": 5,
+      "input_events": 4,
+      "sibling_unchanged": true,
+      "saved_rows": 0,
+      "form_verified": false
+    },
+    "final_events": 4,
+    "verified": false,
+    "final_page_unchanged": true,
+    "unchanged": false,
+    "approaches": 2,
+    "posted_moves": 68,
+    "all_approaches_complete": true,
+    "ledger": {
+      "take_start": 1,
+      "action_start": 2,
+      "pointer_arrived": 1,
+      "gesture_unassessed": 1,
+      "scrolling": 0,
+      "scrolled": 0,
+      "typing": 1,
+      "typed": 1,
+      "action_end": 2,
+      "take_end": 1
+    }
+  },
+  "arm_passed": true,
+  "qualified": true
+}

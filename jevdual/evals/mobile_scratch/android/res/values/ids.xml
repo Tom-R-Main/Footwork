@@ -1,0 +1,10 @@
+<resources>
+    <item type="id" name="scroll_panel"/>
+    <item type="id" name="apply_filter"/>
+    <item type="id" name="all_orders"/>
+    <item type="id" name="filter_applied"/>
+    <item type="id" name="project_name"/>
+    <item type="id" name="save_name"/>
+    <item type="id" name="name_saved"/>
+    <item type="id" name="below_fold"/>
+</resources>

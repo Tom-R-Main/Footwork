@@ -1,0 +1,107 @@
+{
+  "scenario": "journey_folio",
+  "commit": "1bdb30b363f181b876d75d33db5651d184eb9d86",
+  "host": [
+    "Ubuntu 24.04.5 LTS",
+    "7.0.14-linuxkit",
+    "aarch64"
+  ],
+  "driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+  "chromium": "160.0.8195.19",
+  "checks": {
+    "accessibility": true,
+    "start": true,
+    "holder": true,
+    "geometry": true,
+    "initial": false,
+    "done": true,
+    "released": true,
+    "cleanup": true,
+    "runtime": false
+  },
+  "errors": {
+    "initial": "Refused",
+    "runtime": "preflight_refused"
+  },
+  "calls": [
+    {
+      "step": "start",
+      "exit": 0
+    },
+    {
+      "step": "look",
+      "exit": 0
+    },
+    {
+      "step": "preflight",
+      "exit": 4,
+      "reasons": [
+        "caption_focus"
+      ]
+    },
+    {
+      "step": "done",
+      "exit": 0
+    },
+    {
+      "step": "control",
+      "exit": 0
+    }
+  ],
+  "evidence": {
+    "IsEnabled": true,
+    "ScreenReaderEnabled": true,
+    "registry_active": true,
+    "viewport": [
+      1192,
+      696,
+      1
+    ],
+    "content": [
+      14.0,
+      210.0,
+      1192.0,
+      696.0
+    ],
+    "window": [
+      10.0,
+      10.0,
+      1200.0,
+      900.0
+    ],
+    "journey": {
+      "steps": 0,
+      "phase": 0,
+      "arrived": 0,
+      "focus_observed": 0,
+      "confirmed": 0,
+      "matched_form": false,
+      "capture": "unassessed"
+    },
+    "final_events": 0,
+    "verified": false,
+    "final_page_unchanged": true,
+    "unchanged": true,
+    "approaches": 0,
+    "posted_moves": 0,
+    "all_approaches_complete": false,
+    "ledger": {
+      "take_start": 1,
+      "action_start": 0,
+      "pointer_arrived": 0,
+      "gesture_unassessed": 0,
+      "scrolling": 0,
+      "scrolled": 0,
+      "typing": 0,
+      "typed": 0,
+      "action_end": 0,
+      "take_end": 1
+    },
+    "sites": [
+      539,
+      455
+    ]
+  },
+  "arm_passed": false,
+  "qualified": false
+}

@@ -1,0 +1,10 @@
+{
+    "image": "sha256:75c7ca141ca386c9cd08ee381aa54292e60141be381e90105b545a4a2d181fd6",
+    "added_bytes": 989708288,
+    "mount_count": 0,
+    "network_count": 0,
+    "published_port_count": 0,
+    "privileged": false,
+    "nano_cpus": 2000000000,
+    "memory_bytes": 2147483648
+}

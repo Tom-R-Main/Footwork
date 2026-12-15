@@ -792,6 +792,7 @@ def build_parser() -> argparse.ArgumentParser:
     llm_probe.set_defaults(fn=cmd_llm_probe)
 
     from jevdual import session as S
+    from jevdual import target_wait
 
     def common(sp: argparse.ArgumentParser) -> None:
         sp.set_defaults(_session_command=True)
@@ -810,6 +811,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--browser", action="store_true", help="footwork's own Chrome through the Driver's DevTools route"
     )
     st.add_argument("--url")
+    st.add_argument("--private-grant", help="single authorized post-sign-in browser workspace")
     window_selector = st.add_mutually_exclusive_group()
     window_selector.add_argument("--window", help="native window title substring")
     window_selector.add_argument("--window-id", type=int, help="native exact positive CGWindowID; requires --pid and includes untitled windows")
@@ -847,12 +849,39 @@ def build_parser() -> argparse.ArgumentParser:
         default="off",
         help="filmed (exclusive_desktop; native or --browser): the real pointer travels to each target like a person's",
     )
-    st.add_argument("--keep-out", help="filmed: X,Y,W,H in viewport CSS px that no pointer path may enter")
+    from jevdual.performance import MAX_CAPTURE_FPS, MIN_CAPTURE_FPS, MINIMUM_DWELL_FRAMES, PROFILE_NAMES
+    from jevdual.take_events import cmd_take
+    from jevdual.take_export import add_arguments as add_export_arguments
+
+    st.add_argument("--timeline", action="store_true", help="write an action ledger from filmed session start")
+    tk = sub.add_parser("take", help="bound a private action ledger to an existing filmed session")
+    common(tk)
+    tk.add_argument("boundary", choices=("begin", "end", "export"))
+    add_export_arguments(tk)
+    tk.set_defaults(fn=cmd_take)
+    st.add_argument("--performance-profile", choices=PROFILE_NAMES,
+                    help="opt in to session motion, typing, wheel and reading pace with --pointer-motion filmed")
+    st.add_argument(
+        "--capture-fps", type=float, metavar="RATE",
+        help=f"declare {MIN_CAPTURE_FPS} to {MAX_CAPTURE_FPS} fps (fractional rates allowed) with "
+             "--mode exclusive_desktop, --pointer-motion filmed and an explicit non-legacy --performance-profile. "
+             f"Allow at least {MINIMUM_DWELL_FRAMES} frame periods after a moving approach. "
+             "This does not start or verify a recording.",
+    )
+    st.add_argument("--keep-out", action="append", metavar="X,Y,W,H",
+                    help="filmed: protected viewport rectangle in CSS px, repeatable")
+    st.add_argument("--rest-candidate", action="append", metavar="X,Y",
+                    help="filmed: extra resting point for park --reveal, repeatable")
+    st.add_argument("--cursor-footprint", metavar="DX,DY,W,H",
+                    help="cursor image bounds relative to the hotspot, in screen points")
     st.add_argument("--rest", help="filmed: X,Y in viewport CSS px where footwork park rests the pointer")
     st.add_argument("--type-delay-ms", type=int, default=65, help="filmed: milliseconds between typed characters")
     common(st)
     st.set_defaults(fn=S.cmd_start)
     pk = sub.add_parser("park", help="filmed take: move the pointer to the rest position, or to X Y (viewport CSS px)")
+    pk.add_argument("--reveal", metavar="X,Y,W,H",
+                    help="clear a result rectangle only if covered and a safe rest point exists")
+    pk.add_argument("--hover-dependent", action="store_true", help="preserve a result that requires hover")
     pk.add_argument("x", type=float, nargs="?")
     pk.add_argument("y", type=float, nargs="?")
     pk.add_argument("--place", action="store_true", help="setup only, off camera: one move, no path admission")
@@ -870,8 +899,11 @@ def build_parser() -> argparse.ArgumentParser:
     ko.set_defaults(fn=S.cmd_keep_out)
     lk = sub.add_parser("look", help="observe; prints the receipt for the last action")
     lk.add_argument("--menu-bar", action="store_true", help="native: also list the app's menu items")
-    lk.add_argument("--until", help="native: observe until this exact candidate label appears; sends no input")
-    lk.add_argument("--timeout", type=float, help="with --until: observation deadline in seconds (0.1-60; default 10)")
+    lk.add_argument(
+        "--no-screenshot", action="store_true",
+        help="skip optional PNG capture for this look, including every --until poll",
+    )
+    target_wait.arguments(lk)
     lk.add_argument("--format", choices=("text", "json"), default="text", help="output format (default text)")
     common(lk)
     lk.set_defaults(fn=S.cmd_look)
@@ -918,6 +950,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--authorize", default="", help="stand the boundary down for these labels, this action only"
     )
     do.add_argument("--settle", type=float, default=S.SETTLE_S)
+    target_wait.arguments(do, action=True)
     do.add_argument(
         "--no-judge",
         action="store_true",
@@ -934,7 +967,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     do.add_argument(
         "--click-delivery", choices=("foreground",),
-        help="explicit native macOS foreground click on a fresh qualified element; normal gates and idle policy apply",
+        help="explicit native macOS foreground click on a fresh qualified element, or one hit-tested pointer click that "
+             "focuses a visible non-secret web text field; normal gates and idle policy apply",
     )
     do.add_argument(
         "--route",
@@ -1013,10 +1047,29 @@ def build_parser() -> argparse.ArgumentParser:
     stt.add_argument("--operation", help="select one operation owned by this session")
     common(stt)
     stt.set_defaults(fn=S.cmd_status)
+    from jevdual import linux_dev_qualify
     from jevdual.coordination_cli import add_parser
     from jevdual.glide import add_parser as add_glide
+    from jevdual.linux_wayland_writer_cli import add_parser as add_writer
+    from jevdual.mobile import add_parser as add_mobile
     from jevdual.point_drag import add_parser as add_drag_points
+    from jevdual.preflight import cmd_preflight
+    from jevdual.private_browser import add_parser as add_private
+    from jevdual.recipes import add_parser as add_recipes
+    from jevdual.surface_inspect import add_parser as add_surface
+    from jevdual.workers import add_parser as add_workers
 
+    add_surface(sub)
+    add_workers(sub)
+    pf = sub.add_parser("preflight", help="check an intended shot without dispatch or permission changes")
+    common(pf)
+    pf.add_argument("--plan", required=True, help="bounded shot/1 JSON file")
+    pf.set_defaults(fn=cmd_preflight)
+    add_private(sub)
+    add_recipes(sub)
+    add_writer(sub)
+    linux_dev_qualify.add_parser(sub).set_defaults(fn=linux_dev_qualify.async_command)
+    add_mobile(sub)
     add_drag_points(sub)
     add_glide(sub)
     add_parser(sub)

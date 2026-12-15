@@ -2,6 +2,10 @@
 
 Design direction recorded November 11, 2026, following the user's Suno work. This is a proposed boundary, not an implemented extension loader or global learning store.
 
+For the implemented tools, start with [surface inspection](inspect-surface.md) and
+[data-only recipes](recipes.md). They use the current session and its existing authority.
+The wider design below includes proposals that remain open.
+
 Footwork should remain useful on an unfamiliar app, website or interaction. Learning an application should improve the route without requiring a new core branch for each product.
 
 | Layer | Responsibility | Example from the Suno work |

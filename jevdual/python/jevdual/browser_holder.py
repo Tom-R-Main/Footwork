@@ -36,7 +36,9 @@ SOCKET_FILE = "holder.sock"
 MAX_REQUEST = 64 * 1024
 MAX_RESPONSE = 1024 * 1024
 REQUEST_TIMEOUT = 30.0
-METHODS = frozenset({"look", "click", "status", "stop"})
+METHOD_FIELDS = {"look": set(), "click": {"token", "ref"}, "status": set(), "stop": set(),
+                 "preflight": {"ref"}}
+METHODS = frozenset(METHOD_FIELDS)
 
 
 class HolderRefused(RuntimeError):
@@ -228,8 +230,8 @@ class BrowserHolder:
                 raise HolderRefused("browser_session_mismatch", "the requested browser session does not match")
             method = request.get("method")
             if not isinstance(method, str) or method not in METHODS:
-                raise HolderRefused("browser_method_unavailable", "only look, click, status and stop are available")
-            expected = {"nonce", "session_id", "method"} | ({"token", "ref"} if method == "click" else set())
+                raise HolderRefused("browser_method_unavailable", "unsupported browser method")
+            expected = {"nonce", "session_id", "method"} | METHOD_FIELDS[method]
             if set(request) != expected:
                 raise HolderRefused("browser_request_invalid", "unexpected or missing browser request fields")
             async with self.lock:
@@ -243,6 +245,8 @@ class BrowserHolder:
                     return self._result(snapshot=self.snapshot)
                 if method == "click":
                     return await self._click(request)
+                if method == "preflight":
+                    return await self._preflight(request["ref"])
                 if method == "status":
                     from .browser_authority import operation_record
 
@@ -259,6 +263,33 @@ class BrowserHolder:
             return _error("browser_operation_unresolved", str(exc))
         except JournalError:
             return _error("browser_authority_unavailable", "browser authority could not admit this request")
+
+    async def _preflight(self, ref: str | None) -> dict[str, Any]:
+        """Validate a retained ref in place. Neither look (replaces refs) nor status (reconciles)."""
+        if ref is not None and (not isinstance(ref, str) or not 1 <= len(ref) <= 256):
+            raise HolderRefused("browser_request_invalid", "preflight needs one bounded ref or null")
+        self.authority.assert_available()
+        if self.operations._click_unknown:
+            raise HolderRefused("browser_operation_unresolved", "an earlier activation is unresolved")
+        if not self.chrome.alive():
+            raise HolderRefused("browser_identity_mismatch", "the owned browser is unavailable")
+        if self.snapshot is None or ref is None:
+            raise HolderRefused("browser_observation_required", "preflight requires a retained observation ref")
+        # validate() can attach when no tab session exists. A preflight has no such authority,
+        # including after a detach event naming only a session and no target ID.
+        self.operations._drain_events()
+        prior = self.operations._refs.get(ref)
+        if prior is None or self.operations._sessions.get(self.tab) != prior.session_id:
+            raise HolderRefused("stale_ref", "the original observation is no longer attached")
+        checked = await self.operations.validate(target_id=self.operations.browser_id, tab_id=self.tab, ref=ref)
+        if isinstance(checked, BrowserReply):
+            code = checked.refusal.code if checked.refusal else "browser_validation_unavailable"
+            raise HolderRefused(code, "the retained browser target could not be revalidated")
+        if not isinstance(checked, RefBinding):
+            raise HolderRefused("browser_validation_unavailable", "the retained ref is not a browser binding")
+        eligible = (checked.button is not None and checked.execution_context_id is not None
+                    and bool(checked.document_token))
+        return self._result(observed=True, button_eligible=eligible, dispatched=False)
 
     async def _click(self, request: dict[str, Any]) -> dict[str, Any]:
         from .browser_authority import guard_digest
@@ -385,7 +416,7 @@ async def request(directory: Path, method: str, **fields: Any) -> dict[str, Any]
         raise HolderRefused("browser_holder_unavailable", "the original browser holder is unavailable") from exc
     if any(descriptor[key] != current[key] for key in ("boot", "pid", "start")):
         raise HolderRefused("browser_holder_unavailable", "the browser holder process identity changed")
-    if method not in METHODS or set(fields) != ({"token", "ref"} if method == "click" else set()):
+    if method not in METHODS or set(fields) != METHOD_FIELDS[method]:
         raise HolderRefused("browser_request_invalid", "unsupported browser method or request fields")
     raw = json.dumps({"nonce": descriptor["nonce"], "session_id": config["session_id"],
                       "method": method, **fields}, separators=(",", ":")).encode() + b"\n"

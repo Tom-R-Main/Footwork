@@ -17,7 +17,7 @@ import pytest
 
 cd = pytest.importorskip("cua_driver")
 
-PINNED_VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1"
+PINNED_VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus2"
 
 
 def _params(cls) -> set[str]:
@@ -125,7 +125,7 @@ def test_routes_and_delivery_modes():
 def test_action_result_fields():
     # native.effect_from_action_result reads effect, route, delivery.mode and evidence[].kind
     assert {"effect", "route", "delivery", "evidence"} <= _params(cd.ActionResult)
-    assert "mode" in _params(cd.ActionDelivery)
+    assert {"mode", "delivered_count"} <= _params(cd.ActionDelivery)
 
 
 def test_evidence_carries_kind_and_optional_detail():
@@ -159,7 +159,10 @@ def test_mapping_reads_a_real_action_result():
 
 def test_tool_result_fields():
     # native.py: call_tool and invoke_menu return a ToolResult; refusals arrive as is_error + error_code
-    assert {"text", "is_error", "error_code", "action", "verification", "degraded"} <= _params(cd.ToolResult)
+    # A focus refusal carries explicit no-dispatch proof in structured_json.
+    assert {"text", "is_error", "error_code", "structured_json", "action", "verification", "degraded"} <= _params(
+        cd.ToolResult
+    )
 
 
 # --------------------------------------------------------------------------- the snapshot

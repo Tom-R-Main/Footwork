@@ -1,0 +1,3 @@
+{"mode": "direct", "observed": ["CBackend::create() failed!"]}
+{"mode": "nested", "observed": ["CBackend::create() failed!"]}
+{"mode": "nested-gl", "observed": ["CBackend::create() failed!", "No backend was able to open a seat", "invalid version for global wl_compositor (1): expected at most 5, got 6", "Wayland backend cannot start: Missing protocols", "Cannot open backend: no allocator available"]}

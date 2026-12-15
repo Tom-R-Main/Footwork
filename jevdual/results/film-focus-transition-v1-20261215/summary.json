@@ -1,0 +1,277 @@
+{
+  "diagnostic": {
+    "attempts": [
+      {
+        "app": "harbor",
+        "application_checked": true,
+        "cinema": {
+          "aligned_arrivals": 7,
+          "arrivals": 7,
+          "capture_gates": {
+            "G1": true,
+            "G5": true,
+            "G7": null,
+            "G8": true,
+            "G9": true
+          },
+          "capture_verified": false,
+          "decoded_lag_frames": 0,
+          "decoded_samples": 205,
+          "detected_shapes": {
+            "default": 61,
+            "pointer": 101,
+            "text": 43
+          },
+          "poster_gates": {
+            "G1": true,
+            "G2": true,
+            "G3": true,
+            "G4": true,
+            "G6": null
+          },
+          "poster_p99_gap_ms": 14.89,
+          "poster_samples": 553,
+          "proof_verdict": "unverifiable"
+        },
+        "closed_and_released": true,
+        "commands": "warm",
+        "commit": "9ef138d5af8cfeccdc7bca54ae4f5f89926a3c07",
+        "complete_export": true,
+        "focus_transitions": 2,
+        "frames": {
+          "lost": 0,
+          "repeated": 0,
+          "superseded": 0,
+          "written": 1707
+        },
+        "guest_checks": true,
+        "guest_receipt_sha256": "f682fb006880b068b53f3b6e30adceaaa477aec40675dd68a46a7718cc31cf22",
+        "inter_action_review": {
+          "after_actions": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ],
+          "complete_frames": 754,
+          "unchanged_source_timing": true
+        },
+        "journey": {
+          "arrived": 7,
+          "capture": "unassessed",
+          "confirmed": 9,
+          "focus_observed": 2,
+          "focus_transitions": 2,
+          "mandatory_arrivals": true,
+          "matched_form": true,
+          "phase": 9,
+          "steps": 9
+        },
+        "project": {
+          "recorder_sha256": {
+            "capture-helper": "75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83",
+            "capture-mcp": "119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f"
+          },
+          "rejected_edits": 3,
+          "reopened": true,
+          "sha256": {
+            "capture": "5ae34450910b00f3477536017c40afd6423fd8c2055416a9a49349ad84f10a4b",
+            "frames": "8fbc8d9cc2b9828bbafe21293bb6a4317562a273bd892aca8065a22cb848c6fc",
+            "pointer-gestures": "fffbc5bcde7110efabdb66d383eb3daadd1fd35919e7f37d03ebc129d21f06e4",
+            "proof-session": "077b91d96609f3edaf04defe4a6d820d1501c239047e00cad46aa522649bcb18",
+            "take": "9d69f11f6405f48ba8e86c255ac816507d5c3a4ea89d8cda67f6888a6a48d4d4",
+            "take-binding": "8f7b71f48a31d8ee45ae458f8eb9d4ae86f5687a741b8b7ddf33f5d142a70fd1",
+            "take-events": "972283bd3b253b333e6143b64f086f584d9aaf77495ec27b4c32fc73bf3e0d54",
+            "video": "54056f38ac246a0ce395a30a02fb83b8c784d691e71ed1c904112f1967d6bf40"
+          }
+        },
+        "single_save_verified_by_guest": true,
+        "timing": {
+          "after_ns": 1680611751,
+          "before_ns": 701672250,
+          "between_actions_ns": [
+            3512601252,
+            2642412210,
+            2889001418,
+            3892918919,
+            2714748001,
+            4102742586,
+            2744134210,
+            2854322710
+          ],
+          "inside_actions_ns": 27526173385,
+          "movement_posting_ns": 4542301501,
+          "reading_holds_ns": 5311223004,
+          "take_ns": 55261338692
+        },
+        "verified_by_project": 2,
+        "worker": {
+          "commands": 37,
+          "dispatches": 9,
+          "focus_probes": 2,
+          "preflights": 11,
+          "stamps_sha256": "afd39fd9eee794c3be8dda0455dc30597825499f9334f4ea7072859157dfe90e"
+        }
+      }
+    ]
+  },
+  "external_judge": false,
+  "primary": {
+    "attempts": [
+      {
+        "app": "harbor",
+        "application_checked": true,
+        "closed_and_released": true,
+        "commit": "078aabb44cba82eb26da41cde268e55e34c6fd76",
+        "complete_export": false,
+        "guest_receipt_sha256": "e7368e80ea47acf501e3ef0d92ecd4e14507276771863fd8b25177cd34926545",
+        "journey": {
+          "arrived": 6,
+          "capture": "unassessed",
+          "confirmed": 9,
+          "focus_observed": 2,
+          "focus_transitions": 2,
+          "mandatory_arrivals": false,
+          "matched_form": true,
+          "phase": 9,
+          "steps": 9
+        },
+        "reason": "journey_incomplete",
+        "uncertain_post": {
+          "last_post_ns": 3085792,
+          "mapping_ns": 667,
+          "posts": 79,
+          "status": "post_bracket",
+          "step": 1
+        },
+        "verified_by_project": 0
+      },
+      {
+        "app": "folio",
+        "application_checked": true,
+        "cinema": {
+          "aligned_arrivals": 7,
+          "arrivals": 7,
+          "capture_gates": {
+            "G1": true,
+            "G5": true,
+            "G7": null,
+            "G8": true,
+            "G9": true
+          },
+          "capture_verified": false,
+          "decoded_lag_frames": 0,
+          "decoded_samples": 217,
+          "detected_shapes": {
+            "default": 71,
+            "pointer": 98,
+            "text": 48
+          },
+          "poster_gates": {
+            "G1": true,
+            "G2": true,
+            "G3": true,
+            "G4": true,
+            "G6": null
+          },
+          "poster_p99_gap_ms": 14.03,
+          "poster_samples": 611,
+          "proof_verdict": "unverifiable"
+        },
+        "closed_and_released": true,
+        "commands": "warm",
+        "commit": "078aabb44cba82eb26da41cde268e55e34c6fd76",
+        "complete_export": true,
+        "focus_transitions": 2,
+        "frames": {
+          "lost": 0,
+          "repeated": 0,
+          "superseded": 0,
+          "written": 1602
+        },
+        "guest_checks": true,
+        "guest_receipt_sha256": "ea969785b29bfa06ca140447e027c301aa6d763dffeedc7df83f12a743e983a2",
+        "inter_action_review": {
+          "after_actions": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ],
+          "complete_frames": 681,
+          "unchanged_source_timing": true
+        },
+        "journey": {
+          "arrived": 7,
+          "capture": "unassessed",
+          "confirmed": 9,
+          "focus_observed": 2,
+          "focus_transitions": 2,
+          "mandatory_arrivals": true,
+          "matched_form": true,
+          "phase": 9,
+          "steps": 9
+        },
+        "project": {
+          "recorder_sha256": {
+            "capture-helper": "75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83",
+            "capture-mcp": "119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f"
+          },
+          "rejected_edits": 3,
+          "reopened": true,
+          "sha256": {
+            "capture": "40dc05497e05bca7f16a65557b3ad34eec681048e7ca0b503935ef3f2477aa07",
+            "frames": "311b1582d88096a76ebe3dc673cfa92b70d6d0f53800f6fe6da4bee886755b1b",
+            "pointer-gestures": "2bdedbf417c81bafd96974fc7ba8ad198199764bec8556f32a725f7886b9a9dd",
+            "proof-session": "435fe570b623b473c8151d0ca5de291e9bb352930f41aa841ffd621a8bdbcadb",
+            "take": "06b9845c5a60c1b0954cc56a02a25eaf114f5fc91913abe83c6cee41fa0696e8",
+            "take-binding": "741697e7e86f19dc6e57591bff418b6cd74cfe6d8d1bf364c96870d6bf872dc0",
+            "take-events": "dd4210b1af1789d02864b7ab74c8366e9c605114eb2b5a641827922bfc0097ef",
+            "video": "42de121b8b2d2a42b039210ccf289da94fd7da26ce364543520f11bbf81ff744"
+          }
+        },
+        "single_save_verified_by_guest": true,
+        "timing": {
+          "after_ns": 1559069251,
+          "before_ns": 606898917,
+          "between_actions_ns": [
+            3109850626,
+            2394935251,
+            2730822293,
+            3459088585,
+            2348809709,
+            3683344168,
+            2406985292,
+            2799770418
+          ],
+          "inside_actions_ns": 26777448846,
+          "movement_posting_ns": 5013346666,
+          "reading_holds_ns": 5308398044,
+          "take_ns": 51877023356
+        },
+        "verified_by_project": 2,
+        "worker": {
+          "commands": 37,
+          "dispatches": 9,
+          "focus_probes": 2,
+          "preflights": 11,
+          "stamps_sha256": "01b64b4dd0f25651c330e745c00db1395f689f6669e1388e400971174281aa04"
+        }
+      }
+    ],
+    "observed_by_guest": 4,
+    "passed": false,
+    "planned_field_clicks": 4,
+    "verified_by_project": 2
+  },
+  "schema": "film-focus-transition-v1",
+  "viewer_study": false
+}

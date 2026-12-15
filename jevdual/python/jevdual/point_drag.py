@@ -223,6 +223,8 @@ def _trace_context_from_state(state: Any | None, explicit_record: str | None) ->
         default_trace = str(state.path / "pointer-gestures.jsonl")
     return SimpleNamespace(
         trace_path=explicit_record or default_trace,
+        take_path=getattr(state, "path", None),
+        take_scope={"take": getattr(state, "take", {}), "filmed": filmed},
         window=window,
         content=content,
     )
@@ -257,6 +259,12 @@ def resolve_session_custody(
             ("session_path_mismatch", f"session directory binding changed for {directory}"),
             empty_trace,
         )
+    if state.take and explicit_record:
+        return (None, "", "", str(directory),
+                ("timeline_trace_required", "a take records coordinates only in its bound session"), empty_trace)
+    if state.browser_target.get("private_grant"):
+        return (None, "", "", str(directory),
+                ("private_grant_required", "coordinate gestures cannot pin a private document"), empty_trace)
     session_owner = str(directory)
     explicit_owner = getattr(args, "owner", None)
     reservation = state.coordination_token or ""
@@ -618,7 +626,9 @@ async def cmd_drag_points(args: Any) -> int:
             return refused("desktop_busy", f"another owner holds this desktop in footwork's registry ({exc})")
         if stopped():
             return refused("cancelled", f"told to stop ({stop['by']}) before anything was posted")
-        with activated(claim):
+        from .take_events import coordinate_action
+
+        with activated(claim), coordinate_action(trace_context, "drag-points"):
             poster, clock = d.default_poster(), d.MonotonicClock()
             if poster.left_button_down():
                 return refused("button_down", "the left button is already down; a press now would end "
@@ -669,6 +679,7 @@ async def cmd_drag_points(args: Any) -> int:
                 return not_pressed(*found_elsewhere[:1], report["approach_moves"], found_elsewhere[1])
 
             trace = GestureTrace(trace_context, "drag", "drag-points", start, end, plan)
+            report["gesture_id"] = trace.gesture_id
             recording = trace.poster(poster)
             result, failure = None, None
             kept = True

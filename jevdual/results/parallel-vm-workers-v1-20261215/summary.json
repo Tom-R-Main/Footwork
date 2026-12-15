@@ -1,0 +1,429 @@
+{
+  "distinct_guest_boots": 17,
+  "guest": {
+    "chromium": "159.0.8154.58-1",
+    "ffmpeg": "2:9.1-2",
+    "kernel": "7.3.8-2-aarch64-ARCH",
+    "openbox": "3.6.1-14",
+    "planner_wheel_sha256": "5f4b6b5f86fa1c06c842e7e0b8ff27a305dd4f33524edfbc03ae682fe565a27c",
+    "worker_disk_sha256": "3a927d978c2db10e34bc63d094bac8902600b2172fc86cee54a95e14bbd059a5",
+    "xvfb": "21.1.26-1"
+  },
+  "paired_attempts": [
+    {
+      "commit": "a87cfb2f57cae7044fb52c76d68bc8bef58fe2a6",
+      "guests": {
+        "folio": {
+          "reason": "wrong_fixture",
+          "shutdown": true,
+          "stage": "page",
+          "status": "unassessed"
+        },
+        "harbor": {
+          "reason": "dispatch_timeout",
+          "shutdown": true,
+          "stage": "agent",
+          "status": "unassessed"
+        }
+      },
+      "host": {
+        "passed": false,
+        "reason": "identity_timeout",
+        "schema": "footwork.vm-pair/1",
+        "stage": "identity"
+      },
+      "scripted": false
+    },
+    {
+      "commit": "5bf0cba8aadae5860455d5287d29e902eaeeb744",
+      "guests": {
+        "folio": {
+          "browser_moves": 46,
+          "bytes": 141402,
+          "custody_released": true,
+          "media_sha256": "74a346a1d496c8055cedb016a3a17fe31b69d6d5dbe7f244b693a7da6803548f",
+          "moves": 89,
+          "recorder_exit": 255,
+          "shutdown": true,
+          "stage": "released",
+          "status": "released",
+          "step_codes": [
+            0,
+            0,
+            0
+          ]
+        },
+        "harbor": {
+          "browser_moves": 42,
+          "bytes": 152296,
+          "custody_released": true,
+          "media_sha256": "d9efe3d3f807e9ef23911d674c8c6b07b4b88836c55af94e42a0b66e649890df",
+          "moves": 80,
+          "recorder_exit": 255,
+          "shutdown": true,
+          "stage": "released",
+          "status": "released",
+          "step_codes": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "host": {
+        "barrier": true,
+        "distinct_boots": true,
+        "duplicates_refused": true,
+        "folio": {
+          "browser_moves": 46,
+          "bundle_members": 5,
+          "decoded": {
+            "audio": false,
+            "codec": "h264",
+            "crossing_frames": [
+              59,
+              64
+            ],
+            "frames": 109
+          },
+          "posted_moves": 89,
+          "released": true,
+          "tamper_refused": true,
+          "verified": true
+        },
+        "harbor": {
+          "browser_moves": 42,
+          "bundle_members": 5,
+          "decoded": {
+            "audio": false,
+            "codec": "h264",
+            "crossing_frames": [
+              60,
+              63
+            ],
+            "frames": 109
+          },
+          "posted_moves": 80,
+          "released": true,
+          "tamper_refused": true,
+          "verified": true
+        },
+        "passed": true,
+        "schema": "footwork.vm-pair/1",
+        "stage": "verified"
+      },
+      "scripted": false
+    },
+    {
+      "commit": "c39a05b4659f39c6b46387d9da26e7807d24dbe0",
+      "guests": {
+        "folio": {
+          "browser_moves": 46,
+          "bytes": 133952,
+          "custody_released": true,
+          "media_sha256": "6a6a8cd9eaf18dcbca1807ad3b4c60b4058df34ed8b61dfda7efa7d537400f6d",
+          "moves": 89,
+          "recorder_exit": 255,
+          "shutdown": true,
+          "stage": "released",
+          "status": "released",
+          "step_codes": [
+            0,
+            0,
+            0
+          ]
+        },
+        "harbor": {
+          "browser_moves": 41,
+          "bytes": 146351,
+          "custody_released": true,
+          "media_sha256": "e8518647111392b9595111be03c5429df01f896677bfd519877151b1fafa5251",
+          "moves": 80,
+          "recorder_exit": 255,
+          "shutdown": true,
+          "stage": "released",
+          "status": "released",
+          "step_codes": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "host": {
+        "barrier": true,
+        "distinct_boots": true,
+        "duplicates_refused": true,
+        "folio": {
+          "browser_moves": 46,
+          "bundle_members": 5,
+          "decoded": {
+            "audio": false,
+            "codec": "h264",
+            "crossing_frames": [
+              58,
+              62
+            ],
+            "frames": 97
+          },
+          "posted_moves": 89,
+          "released": true,
+          "tamper_refused": true,
+          "verified": true
+        },
+        "harbor": {
+          "browser_moves": 41,
+          "bundle_members": 5,
+          "decoded": {
+            "audio": false,
+            "codec": "h264",
+            "crossing_frames": [
+              61,
+              65
+            ],
+            "frames": 97
+          },
+          "posted_moves": 80,
+          "released": true,
+          "tamper_refused": true,
+          "verified": true
+        },
+        "passed": true,
+        "schema": "footwork.vm-pair/1",
+        "stage": "verified"
+      },
+      "scripted": false
+    },
+    {
+      "commit": "d5ee59d95ad7dc268510fc284b47177f6b2ea8c3",
+      "guests": {
+        "folio": {
+          "reason": "dispatch_timeout",
+          "shutdown": true,
+          "stage": "agent",
+          "status": "unassessed"
+        },
+        "harbor": {
+          "reason": "startup_geometry",
+          "shutdown": true,
+          "stage": "page",
+          "status": "unassessed"
+        }
+      },
+      "host": {
+        "passed": false,
+        "reason": "identity_timeout",
+        "schema": "footwork.vm-pair/1",
+        "stage": "identity"
+      },
+      "scripted": true
+    },
+    {
+      "commit": "af4bd36d2145df1cc0baad09b570316978026c8f",
+      "guests": {
+        "folio": {
+          "browser_moves": 45,
+          "bytes": 141143,
+          "custody_released": true,
+          "media_sha256": "5cbfde4c68c560015b5370326f7ea3c5819ffdb80030b0bd0cb0a998da46a302",
+          "moves": 89,
+          "recorder_exit": 255,
+          "shutdown": true,
+          "stage": "released",
+          "status": "released",
+          "step_codes": [
+            0,
+            0,
+            0
+          ]
+        },
+        "harbor": {
+          "browser_moves": 41,
+          "bytes": 153124,
+          "custody_released": true,
+          "media_sha256": "135eef784e1a8fb3540d7ddebb968e8f4f41481580ffdbfeb0983959faae59e1",
+          "moves": 80,
+          "recorder_exit": 255,
+          "shutdown": true,
+          "stage": "released",
+          "status": "released",
+          "step_codes": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "host": {
+        "barrier": true,
+        "distinct_boots": true,
+        "duplicates_refused": true,
+        "folio": {
+          "browser_moves": 45,
+          "bundle_members": 5,
+          "decoded": {
+            "audio": false,
+            "codec": "h264",
+            "crossing_frames": [
+              63,
+              67
+            ],
+            "frames": 109
+          },
+          "posted_moves": 89,
+          "released": true,
+          "tamper_refused": true,
+          "verified": true
+        },
+        "harbor": {
+          "browser_moves": 41,
+          "bundle_members": 5,
+          "decoded": {
+            "audio": false,
+            "codec": "h264",
+            "crossing_frames": [
+              63,
+              67
+            ],
+            "frames": 109
+          },
+          "posted_moves": 80,
+          "released": true,
+          "tamper_refused": true,
+          "verified": true
+        },
+        "passed": true,
+        "schema": "footwork.vm-pair/1",
+        "stage": "verified"
+      },
+      "scripted": true
+    },
+    {
+      "commit": "8dbd9493c38a68e50362f54bddc059a5a4ecf4c5",
+      "guests": {
+        "folio": {
+          "browser_moves": 46,
+          "bytes": 140800,
+          "custody_released": true,
+          "media_sha256": "08bf85b84aedc62c1cfc3cee5d2d25fcb6af09c7bac35cf59ccf01e4d5615c78",
+          "moves": 89,
+          "recorder_exit": 255,
+          "shutdown": true,
+          "stage": "released",
+          "status": "released",
+          "step_codes": [
+            0,
+            0,
+            0
+          ]
+        },
+        "harbor": {
+          "browser_moves": 41,
+          "bytes": 152734,
+          "custody_released": true,
+          "media_sha256": "6a19eb0a24ca7dc9a2325c57354b323778b86e7fb6cf427217a24557ce69339a",
+          "moves": 80,
+          "recorder_exit": 255,
+          "shutdown": true,
+          "stage": "released",
+          "status": "released",
+          "step_codes": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "host": {
+        "barrier": true,
+        "distinct_boots": true,
+        "duplicates_refused": true,
+        "folio": {
+          "browser_moves": 46,
+          "bundle_members": 5,
+          "decoded": {
+            "audio": false,
+            "codec": "h264",
+            "crossing_frames": [
+              62,
+              66
+            ],
+            "frames": 109
+          },
+          "posted_moves": 89,
+          "released": true,
+          "tamper_refused": true,
+          "verified": true
+        },
+        "harbor": {
+          "browser_moves": 41,
+          "bundle_members": 5,
+          "decoded": {
+            "audio": false,
+            "codec": "h264",
+            "crossing_frames": [
+              61,
+              65
+            ],
+            "frames": 109
+          },
+          "posted_moves": 80,
+          "released": true,
+          "tamper_refused": true,
+          "verified": true
+        },
+        "passed": true,
+        "schema": "footwork.vm-pair/1",
+        "stage": "verified"
+      },
+      "scripted": true
+    }
+  ],
+  "preparation": [
+    {
+      "commit": "1f321b2169cdb92ec93d3d26bc5f9212cf7312c7",
+      "shutdown": true,
+      "status": "published"
+    },
+    {
+      "commit": "735fe3bd0f0a7c5b8d67f73540a18dd61d50fea4",
+      "reason": "CalledProcessError",
+      "shutdown": true,
+      "stage": "prerequisites",
+      "status": "unassessed"
+    },
+    {
+      "commit": "f9c34445909d9dd53975dc77453bda62f31c19ff",
+      "reason": "step_failed",
+      "shutdown": true,
+      "stage": "verify",
+      "status": "unassessed",
+      "step_codes": [
+        4
+      ]
+    },
+    {
+      "commit": "3f6f30947e6c2953a720b1f9ab7a8c88fe60a79d",
+      "reason": "step_failed",
+      "shutdown": true,
+      "stage": "verify",
+      "status": "unassessed",
+      "step_codes": [
+        7
+      ]
+    },
+    {
+      "browser_moves": 41,
+      "commit": "a90e163191b05eee0fa38f582ea60443eddce5b9",
+      "custody_released": true,
+      "moves": 80,
+      "shutdown": true,
+      "stage": "released",
+      "status": "released",
+      "step_codes": [
+        0
+      ]
+    }
+  ],
+  "schema": "footwork.vm-workers-study/1"
+}

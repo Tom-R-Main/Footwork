@@ -13,6 +13,15 @@ from pathlib import Path
 from typing import Any
 
 LEGACY = (
+    "mobile",
+    "wayland-writer",
+    "linux-dev-qualify",
+    "private-browser",
+    "recipe",
+    "worker",
+    "inspect-surface",
+    "preflight",
+    "take",
     "control",
     "park",
     "point",
@@ -38,7 +47,10 @@ LEGACY = (
     "glide",
     "llm",
 )
+DESKTOP_COMMANDS = tuple(item for item in LEGACY if item != "mobile")
 SESSION = {
+    "take",
+    "preflight",
     "look",
     "inspect-target",
     "visual-check",
@@ -125,7 +137,11 @@ def catalog() -> dict:
                 "cdp": discovery(),
                 "lightpanda": lightpanda_discovery(),
             },
-            "desktop": {"commands": list(LEGACY), "route": desktop_route},
+            "desktop": {"commands": list(DESKTOP_COMMANDS), "route": desktop_route},
+            "mobile": {
+                "commands": ["capabilities", "start", "look", "do", "status", "cancel", "export"],
+                "route": "App-scoped Android Emulator and iOS Simulator scratch sessions",
+            },
         },
         "capability": {
             "commands": ["doctor", "config", "server", "report"],
@@ -207,6 +223,7 @@ def brief_catalog(full: dict) -> dict:
                 },
             },
             "desktop": full["surfaces"]["desktop"],
+            "mobile": full["surfaces"]["mobile"],
         },
         "capability": full["capability"],
         "tools": brief_tools,
@@ -329,6 +346,7 @@ def _help() -> None:
         "Owned headless browser: browser cdp {start,look,click,status,recover,stop,guide}; typing disabled\n"
         "Read-only Lightpanda: browser lightpanda {read,guide,artifact}; no input mutation\n"
         "Desktop: desktop start TASK --app APP --session DIR; desktop look/do/read/done/status ...\n"
+        "Use mobile capabilities for Android Emulator and iOS Simulator scratch sessions.\n"
         "Scoped MCP: capability {config,server,report,doctor}; mcp --scope FILE --journal FILE\n"
         "Auxiliary tools: tool FAMILY COMMAND ... (or FAMILY COMMAND ...)\n"
         "Use footwork tools to discover families and prerequisites; schema COMMAND for arguments.\n"
@@ -340,7 +358,7 @@ def _help() -> None:
 def _surface_help(surface: str) -> str:
     from .session import DO_OPERATIONS
 
-    commands = list(LEGACY) if surface == "desktop" else ["start", *sorted(SESSION), "cdp", "lightpanda"]
+    commands = list(DESKTOP_COMMANDS) if surface == "desktop" else ["start", *sorted(SESSION), "cdp", "lightpanda"]
     ops = (
         DO_OPERATIONS
         if surface == "desktop"
@@ -361,7 +379,7 @@ def _surface_args(surface: str, args: list[str]) -> list[str]:
         print(_surface_help(surface))
         return []
     command = args[0]
-    permitted = set(LEGACY) if surface == "desktop" else SESSION | {"start"}
+    permitted = set(DESKTOP_COMMANDS) if surface == "desktop" else SESSION | {"start"}
     if command not in permitted:
         raise RoutingError(
             f"{command!r} is not supported by the {surface} route",
@@ -566,7 +584,17 @@ def _schema(args: list[str]) -> dict:
         "arguments": options,
         "subcommands": sorted(children[0].choices) if children else [],
     }
-    if not cdp_schema and not lightpanda_schema and selected and selected[-1] in ("do", "grant"):
+    if not cdp_schema and not lightpanda_schema and selected == ["start"]:
+        from . import performance
+
+        result["performance_profiles"] = performance.describe()
+        result["capture_fps"] = {
+            "type": "number", "minimum": performance.MIN_CAPTURE_FPS, "maximum": performance.MAX_CAPTURE_FPS,
+            "minimum_frames": performance.MINIMUM_DWELL_FRAMES,
+            "requires": {"mode": "exclusive_desktop", "pointer_motion": "filmed",
+                         "performance_profile": list(performance.PROFILE_NAMES[1:])},
+        }
+    if not cdp_schema and not lightpanda_schema and selected in (["do"], ["grant"]):
         from .session import DO_OPERATIONS
 
         result["grammar"] = "OPERATION [ARGS...]"

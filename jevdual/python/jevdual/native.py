@@ -26,6 +26,7 @@ items are reachable through ``invoke_menu`` when we add a ``menu`` operation.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -118,12 +119,14 @@ FOREGROUND_CONNECTED_CUA_VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.hel
 #: with clipping, document visibility and an optional point to hit-test)
 FOREGROUND_LOCATE_CUA_VERSION = FOREGROUND_CONNECTED_CUA_VERSION + ".locate10"
 FOREGROUND_EDGE_CUA_VERSION = FOREGROUND_LOCATE_CUA_VERSION + ".row4.trace2.parent1.edge1"
+BACKGROUND_WEB_TEXT_CUA_VERSION = FOREGROUND_EDGE_CUA_VERSION + ".focus2"
 FOREGROUND_WEB_TEXT_CUA_VERSIONS = frozenset({
     FOREGROUND_WEB_TEXT_CUA_VERSION,
     FOREGROUND_HELPTAG_CUA_VERSION,
     FOREGROUND_CONNECTED_CUA_VERSION,
     FOREGROUND_LOCATE_CUA_VERSION,
     FOREGROUND_EDGE_CUA_VERSION,
+    BACKGROUND_WEB_TEXT_CUA_VERSION,
 })
 _PRE_DISPATCH_REFUSAL_CODES = frozenset({
     "select_menu_would_raise_window",
@@ -301,6 +304,7 @@ class NativeMenu:
     text_scope_signature: str | None = None
     #: Values independently supplemented by direct macOS AX reads, not the SDK's trimmed fallback.
     exact_ax_values: frozenset[int] = frozenset()
+    control_states: dict[int, dict[str, bool]] = field(default_factory=dict)
 
     def token(self, id: int) -> str | None:
         return self.tokens.get(id)
@@ -361,6 +365,8 @@ def _offscreen(frame: Any, bounds: Any) -> bool:
 
 
 _TEXT_AX_ROLES = frozenset({"AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"})
+#: Web text roles an explicit foreground pointer click may focus. Secure, search and combo fields are excluded.
+_WEB_FIELD_FOCUS_ROLES = frozenset({"AXTextArea", "AXTextField"})
 
 
 def _page_text(tree_markdown: str | None, elements: list[Any], cap: int) -> str:
@@ -905,6 +911,11 @@ def menu_from_snapshot(
         frames=frames,
         values=values,
         exact_ax_values=frozenset(exact_ax_values & kept),
+        control_states={
+            idx: {key: value for key in ("enabled", "focused")
+                  if isinstance(value := _get(by_index[idx], key), bool)}
+            for idx in kept if idx in by_index
+        },
         ax_roles=ax_roles,
         web=frozenset(i for i in web if i in kept),
         scope_address_bars=scope_address_bars,
@@ -1064,6 +1075,8 @@ class NativeEffect:
     field_readback: dict[str, Any] | None = None
     #: Source-qualified non-text UI predicates, never task-correctness claims.
     native_readback: dict[str, Any] | None = None
+    #: Text-free phrase timing and independently verified prefix counts.
+    typing: dict[str, Any] | None = None
 
     @property
     def ok(self) -> bool:
@@ -1091,6 +1104,8 @@ class NativeEffect:
             rec["field_readback"] = dict(self.field_readback)
         if self.native_readback is not None:
             rec["native_readback"] = dict(self.native_readback)
+        if self.typing is not None:
+            rec["typing"] = self.typing
         return rec
 
 
@@ -1512,6 +1527,7 @@ class NativeBridge:
         self.observation_guard = observation_guard
         #: filmed pointer mode (``jevdual.filmed``): the pointer travels to each target before an action
         self.filmed: Any = None
+        self.interrupted_typing: dict[str, Any] | None = None
         self.finder_scope = finder_scope
         self._foreground_inputs = 0
         self._ax = ax
@@ -1539,6 +1555,7 @@ class NativeBridge:
         include_menu_bar: bool = False,
         budget: MenuBudget | None = None,
         screenshot_path: str | None = None,
+        read_only: bool = False,
     ) -> NativeMenu:
         from jevdual.effectors import require_available
 
@@ -1556,7 +1573,9 @@ class NativeBridge:
         capture_path = screenshot_path if self.observation_guard is None else None
         from jevdual.row_trace import configuration, retain
 
-        trace = configuration(self.pid, self.window_id) if self.window_controls else None
+        if read_only and screenshot_path is not None:
+            raise ValueError("a read-only planning observation cannot retain a screenshot")
+        trace = configuration(self.pid, self.window_id) if self.window_controls and not read_only else None
         snap = await self.driver.get_window_state(
             window_state_input(
                 pid=self.pid,
@@ -1577,7 +1596,7 @@ class NativeBridge:
             )
         )
         electron_ax_asleep = False
-        if sys.platform == "darwin":
+        if sys.platform == "darwin" and not read_only:
             raw_els = list(_get(snap, "elements") or [])
             app_label = str(_get(snap, "app_name") or "")
             has_web = any(_get(el, "in_web_content") for el in raw_els)
@@ -2254,10 +2273,17 @@ class NativeBridge:
                 return self._not_sent(operation, target, label, "foreground_unavailable",
                                       str(outcome.text), "foreground")
             return self._effect(operation, target, label, outcome, "foreground")
+        from jevdual.drag import ButtonMayBeDown
+
         before = self.policy.before_foreground()
         prior_inputs = self._foreground_inputs
         try:
             outcome = await call()
+        except ButtonMayBeDown:
+            # Stop observing without activating anything while the button may be held.
+            with contextlib.suppress(Exception):
+                self.policy.after_foreground(before)
+            raise
         except Exception as exc:  # noqa: BLE001 - delivery may be uncertain
             outcome = exc
         # Give the front back when our window still holds it (bring_to_front leaves it there, and
@@ -2282,6 +2308,50 @@ class NativeBridge:
             )
         note = "front app restored" if rec.get("restored") else "front app changed"
         return dataclasses.replace(eff, foreground=rec, summary=f"foreground ({note}); {eff.summary}"[:200])
+
+    def _web_focus_stop(
+        self, target: int, label: str, result: Any, delivery: str, *, selection: bool = False
+    ) -> NativeEffect | None:
+        """Distinguish a proven pre-dispatch focus refusal from uncertain input."""
+        try:
+            proof = json.loads(getattr(result, "structured_json", None) or "{}")
+        except (TypeError, ValueError):
+            proof = {}
+        if not isinstance(proof, dict):
+            proof = {}
+        code = "target_focus_unconfirmed"
+        action = getattr(result, "action", None)
+        codes = (proof.get("code"), getattr(result, "error_code", None),
+                 getattr(getattr(action, "error", None), "code", None))
+        if code not in codes:
+            return None
+        dispatch = getattr(action, "delivery", None)
+        delivered = getattr(dispatch, "delivered_count", None)
+        count = "delivered_keys" if selection else "delivered_chars"
+        if not (
+            getattr(result, "is_error", False) is True
+            and proof.get("code") == code and all(c in (None, code) for c in codes)
+            and proof.get("effect") == "refused" and proof.get("dispatched") is False
+            and type(proof.get(count)) is int and proof[count] == 0
+            and ("delivered_chars" if selection else "delivered_keys") not in proof
+            and proof.get("delivery_mode", "foreground") == delivery
+            and _enum_name(getattr(action, "effect", None)) in (None, "refused")
+            and _enum_name(getattr(dispatch, "mode", None)) in (None, delivery)
+            and (delivered is None or type(delivered) is int and delivered == 0)
+        ):
+            return NativeEffect(
+                "type", target, label, "unverifiable", error_code=code, delivery=delivery,
+                summary="the focus failure did not establish whether input was sent",
+            )
+        step = "selection" if selection else "text"
+        return dataclasses.replace(
+            self._not_sent("type", target, label, code,
+                           f"the driver could not confirm focus on the exact web field before {step}", delivery),
+            native_readback={
+                "producer": "cua_driver", "kind": f"{delivery}_web_text_delivery",
+                f"{step}_dispatch": {key: proof[key] for key in ("code", "effect", "dispatched", count)},
+            },
+        )
 
     async def _key_route(
         self, operation: str, target: int, label: str, key: str, mods: list[str], token: str | None
@@ -2331,6 +2401,10 @@ class NativeBridge:
             outcome = await self.driver.call_tool("press_key", json.dumps(args))
         except Exception as exc:  # noqa: BLE001 - delivery may be uncertain
             outcome = exc
+        if operation == "type":
+            stop = self._web_focus_stop(target, label, outcome, "background", selection=True)
+            if stop is not None:
+                return stop
         background = self._effect(operation, target, label, outcome, "background")
         # Only the SDK's structured no-send refusal authorizes another input.
         # Prose, exceptions and contradictory positive delivery stay uncertain.
@@ -2341,7 +2415,12 @@ class NativeBridge:
         async def foreground_call() -> Any:
             if self.observation_guard is not None:
                 await self.observe()
-            return await self.driver.call_tool("press_key", json.dumps(fg))
+            key_result = await self.driver.call_tool("press_key", json.dumps(fg))
+            if operation == "type":
+                stop = self._web_focus_stop(target, label, key_result, "foreground", selection=True)
+                if stop is not None:
+                    return stop
+            return key_result
 
         eff = await self._foreground(
             operation,
@@ -2361,6 +2440,8 @@ class NativeBridge:
         cand: Candidate,
         text: str,
         precondition: AppendPrecondition | None = None,
+        *,
+        delivery_check: Callable[[], None] | None = None,
     ) -> NativeEffect:
         """Insert at the end of the exact value through AX and require ``after == before + inserted``.
         Nothing is rebuilt from a preview; a value that no longer matches the decision is refused before
@@ -2449,6 +2530,8 @@ class NativeBridge:
                         "background",
                     )
             sep = "" if exact == "" or exact.endswith("\n") else "\n"
+            if delivery_check is not None:
+                delivery_check()
             insertion_started = True
             before, after = ax.insert_at_end(el, sep + text, expect=exact)
         except ax.AXError as exc:
@@ -2544,7 +2627,10 @@ class NativeBridge:
         linux_documents.revalidate(binding)
         return binding.path
 
-    def _type_linux(self, nm: NativeMenu, id: int, cand: Candidate, text: str) -> NativeEffect:
+    def _type_linux(
+        self, nm: NativeMenu, id: int, cand: Candidate, text: str, *,
+        delivery_check: Callable[[], None] | None = None,
+    ) -> NativeEffect:
         """Replace through the qualified object once, then compare complete exact text."""
         started = False
         try:
@@ -2556,6 +2642,8 @@ class NativeBridge:
             if self.ax.value(target) != nm.values[id] or not self.ax.can_set_value(target):
                 return self._not_sent("type", id, cand.label, "precondition_changed",
                                       "the original editable value changed", "background")
+            if delivery_check is not None:
+                delivery_check()
             started = True
             self.ax.set_value_ack(target, text)
             after = self.ax.value(target)
@@ -2580,6 +2668,13 @@ class NativeBridge:
         selected first with Command-A on that element, through the key route and so through the posture.
         The field is read back: ``confirmed`` only when it holds the text."""
         label = cand.label
+        # Older builds may synthesize input into a different web frame after
+        # an acknowledged focus request. Check the pin before even Select All.
+        if sys.platform == "darwin" and _foreground_web_text_version() != BACKGROUND_WEB_TEXT_CUA_VERSION:
+            return self._not_sent(
+                "type", id, label, "background_web_text_runtime_unqualified",
+                "background web text requires the pinned driver with exact focus checks", "background",
+            )
         selected = False
         if nm.values.get(id, "").strip():
             sel = await self._key_route("type", id, label, "a", ["ctrl" if sys.platform == "linux" else "cmd"], token)
@@ -2614,7 +2709,8 @@ class NativeBridge:
             outcome: Any = await self.driver.call_tool("type_text", json.dumps(args))
         except Exception as exc:  # noqa: BLE001 - delivery may be uncertain
             outcome = exc
-        eff = self._effect("type", id, label, outcome, "background")
+        stop = self._web_focus_stop(id, label, outcome, "background")
+        eff = stop if stop is not None else self._effect("type", id, label, outcome, "background")
         typing_refused = not eff.dispatched
         if selected and not eff.dispatched:
             eff = dataclasses.replace(
@@ -2658,12 +2754,11 @@ class NativeBridge:
     ) -> NativeEffect:
         """Explicit foreground type, never a fallback from an uncertain background operation."""
         selection_attempted = False
-        text_refusal = None
         focus_preparation = None
         text_attempted = False
 
         async def call() -> Any:
-            nonlocal selection_attempted, text_refusal, focus_preparation, text_attempted
+            nonlocal selection_attempted, focus_preparation, text_attempted
             await self._front_and_key()
             current, target_id = await self._live(nm, id, "type")
             target, token = self._require_fresh(current, target_id)
@@ -2723,12 +2818,18 @@ class NativeBridge:
                 if not selection_matches:
                     raise NativeBridgeError("selection_unqualified", "the exact selected range/text does not match the request")
             elif before:
+                if _foreground_web_text_version() != BACKGROUND_WEB_TEXT_CUA_VERSION:
+                    return self._not_sent("type", id, cand.label, "foreground_selection_runtime_unqualified",
+                                          "Replacing web text requires the pinned focus2 driver before Select All.",
+                                          "foreground")
                 selection_attempted = True
                 outcome = await self.driver.call_tool("press_key", json.dumps({
                     "pid": self.pid, "window_id": self.window_id, "element_token": token,
                     "key": "a", "modifiers": ["cmd"], "delivery_mode": "foreground", "session": self.session,
                 }))
-                selected = self._effect("type", target_id, target.label, outcome, "foreground")
+                selected = self._web_focus_stop(target_id, target.label, outcome, "foreground", selection=True)
+                if selected is None:
+                    selected = self._effect("type", target_id, target.label, outcome, "foreground")
                 if not selected.dispatched or selected.error_code or getattr(outcome, "is_error", False):
                     selection_attempted = selected.dispatched
                     return selected
@@ -2749,21 +2850,9 @@ class NativeBridge:
                 # including when web ancestry becomes unreadable during delivery.
                 "text": text, "delay_ms": 1, "delivery_mode": "foreground", "session": self.session,
             }))
-            try:
-                proof = json.loads(getattr(outcome, "structured_json", None) or "{}")
-            except (TypeError, ValueError):
-                proof = {}
-            action = getattr(outcome, "action", None)
-            action_effect = _enum_name(getattr(action, "effect", None))
-            delivered = getattr(getattr(action, "delivery", None), "delivered_count", None)
-            if (isinstance(proof, dict) and proof.get("code") == "target_focus_unconfirmed"
-                    and proof.get("effect") == "refused" and proof.get("dispatched") is False
-                    and type(proof.get("delivered_chars")) is int and proof["delivered_chars"] == 0
-                    and action_effect in (None, "refused") and delivered in (None, 0)
-                    and getattr(outcome, "is_error", False) is True):
-                text_refusal = {key: proof[key] for key in ("code", "effect", "dispatched", "delivered_chars")}
-                return self._not_sent("type", target_id, target.label, "target_focus_unconfirmed",
-                                      "the SDK refused text before synthesis; zero text characters dispatched", "foreground")
+            stop = self._web_focus_stop(target_id, target.label, outcome, "foreground")
+            if stop is not None:
+                return stop
             if text_range is None:
                 return outcome
             sent = self._effect("type", target_id, target.label, outcome, "foreground")
@@ -2806,10 +2895,6 @@ class NativeBridge:
                 effect, effect="unverifiable", dispatched=True, delivery_basis="unknown", delivered_count=None,
                 evidence=(*effect.evidence, "selection was attempted; subsequent typing was withheld"),
             )
-        if text_refusal is not None:
-            effect = dataclasses.replace(effect, native_readback={
-                "producer": "cua_driver", "kind": "foreground_web_text_delivery", "text_dispatch": text_refusal,
-            }, evidence=(*effect.evidence, "SDK text-dispatch refusal: zero characters; preparation may have occurred"))
         if focus_preparation is not None:
             proof = effect.native_readback or {"producer": "footwork.native", "kind": "foreground_web_text_selection"}
             proof = {**proof, "focus_preparation": focus_preparation}
@@ -2903,6 +2988,204 @@ class NativeBridge:
             return await self._click_token(token, foreground=True, target_point=target_point)
 
         return await self._foreground("click", id, cand.label, call, why=f"explicit foreground click {cand.label!r}")
+
+    async def _focus_web_field_foreground(self, nm: NativeMenu, id: int, cand: Candidate) -> NativeEffect:
+        """One explicit real pointer click that moves AX focus to a qualified web text field.
+
+        AXFocused and AXPress can leave the outer composer focused. Use only the
+        tested screen point. SDK screenshot coordinates depend on a separate resize ratio.
+        Never type or retry a click here.
+        """
+        from jevdual import drag
+
+        role, frame = nm.ax_roles.get(id), nm.frames.get(id)
+        if (role not in _WEB_FIELD_FOCUS_ROLES or cand.role != "textbox" or "type" not in cand.operations
+                or cand.offscreen or frame is None or frame[2] <= 0 or frame[3] <= 0
+                or nm.control_states.get(id, {}).get("enabled") is False):
+            hint = ("secure fields are never pointer-focused by this route" if role == "AXSecureTextField"
+                    else "to enter text use `do type <field> <text> --web-text-delivery foreground`")
+            return self._not_sent(
+                "click", id, cand.label, "foreground_click_unsupported",
+                "foreground click focuses only a visible, enabled, non-secret web AXTextArea or AXTextField; "
+                + hint, "foreground")
+        if self.filmed is not None:
+            return self._not_sent("click", id, cand.label, "web_field_focus_filmed_unsupported",
+                                  "web field focus is not part of a filmed take; prepare it before filming", "foreground")
+        self._require_unambiguous(nm, id)
+        attempted = False
+        readback: dict[str, Any] = {
+            "schema_version": 1, "producer": "footwork.ax.web_field_focus",
+            "predicate": "focused_element_equals", "decision_snapshot_id": nm.snapshot_id,
+            "decision_target_id": id, "role": role, "click_attempted": False, "click_acknowledged": False,
+            "focus_confirmed": False, "identity_retained": False, "value_retained": False,
+        }
+
+        async def main_display() -> tuple[float, float, float]:
+            outcome = await self.driver.call_tool("get_screen_size", json.dumps({"session": self.session}))
+            scale = pointer.main_display_scale(outcome)
+            try:
+                record = json.loads(getattr(outcome, "structured_json", None) or "{}")
+                width, height = record["width"], record["height"]
+            except (TypeError, ValueError, KeyError) as exc:
+                raise NativeBridgeError("scale_unknown", "the main display geometry is unreadable") from exc
+            if (scale not in (1.0, 2.0) or isinstance(width, bool) or isinstance(height, bool)
+                    or not isinstance(width, (int, float)) or not isinstance(height, (int, float))
+                    or not (math.isfinite(width) and math.isfinite(height)) or width <= 0 or height <= 0):
+                raise NativeBridgeError("scale_unknown", "the main display geometry is not a qualified 1x/2x display")
+            return float(width), float(height), scale
+
+        async def dispatch() -> NativeEffect:
+            nonlocal attempted
+            await self._front_and_key()
+            current, target_id = await self._live(nm, id, "click")
+            target, _ = self._require_fresh(current, target_id)
+            fresh_role, fresh_frame = current.ax_roles.get(target_id), current.frames.get(target_id)
+            if (fresh_role != role or target_id not in current.web or target.role != "textbox"
+                    or "type" not in target.operations or target.offscreen or fresh_frame is None
+                    or current.control_states.get(target_id, {}).get("enabled") is False):
+                raise NativeBridgeError("web_field_changed", "the target is no longer a qualified web text field")
+            element = self.ax.resolve(self.pid, self.window_id, fresh_role, self.ax.Frame(*fresh_frame))
+            live = self.ax.frame_of(element)
+            if live is None or live.w <= 0 or live.h <= 0 or not live.near(self.ax.Frame(*fresh_frame)):
+                raise NativeBridgeError("target_changed", "the exact field's live frame differs from the observation")
+            window = self.ax.frame_of(self.ax.window_element(self.pid, self.window_id))
+            width, height, scale = await main_display()
+            x, y = live.x + live.w / 2, live.y + live.h / 2
+            if (window is None or window.w <= 0 or window.h <= 0 or window.x < 0 or window.y < 0
+                    or window.x + window.w > width or window.y + window.h > height
+                    or not (window.x <= x < window.x + window.w and window.y <= y < window.y + window.h)):
+                raise NativeBridgeError(
+                    "web_field_focus_geometry_unqualified",
+                    "the bound window must lie wholly on the main display with the field centre inside it")
+            if not self.ax.same_element(self.ax.element_at(x, y), element):
+                raise NativeBridgeError("target_covered", "a hit test at the field centre does not find the exact field")
+            from jevdual.coordination import CoordinationError, abandon_current
+
+            readback.update(target_id=target_id, frame=[live.x, live.y, live.w, live.h],
+                            screen_point=[x, y], scale=scale, pointer_confirmed=False)
+
+            def post() -> None:
+                import time
+
+                nonlocal attempted
+                poster = drag.QuartzPoster()
+
+                def clear() -> None:
+                    checkpoint()
+                    if (self.policy._activity().frontmost_pid() != self.pid
+                            or self.ax.focused_window_id(self.pid) != self.window_id):
+                        raise NativeBridgeError("not_key", "the bound window lost front/key before the click")
+                    if (self.ax.frame_of(element) != live
+                            or self.ax.frame_of(self.ax.window_element(self.pid, self.window_id)) != window):
+                        raise NativeBridgeError("target_changed", "the field or window moved before the click")
+                    if not self.ax.same_element(self.ax.element_at(x, y), element):
+                        raise NativeBridgeError("target_covered", "the exact field is no longer under the point")
+                    if poster.foreign_input() or poster.left_button_down():
+                        raise NativeBridgeError("foreign_input", "another input or a held button blocks the click")
+
+                def on_point() -> bool:
+                    at = poster.location()
+                    return (math.dist(at, (x, y)) <= 1.0
+                            and self.ax.same_element(self.ax.element_at(*at), element))
+
+                clear()
+                self.last = None
+                self.dispatches += 1
+                attempted = True
+                readback["move_attempted"] = True
+                poster.move(x, y)
+                deadline = time.monotonic() + 0.15
+                while not on_point():
+                    if time.monotonic() >= deadline:
+                        raise NativeBridgeError("pointer_unconfirmed", "pointer missed the exact field")
+                    time.sleep(0.005)
+                clear()
+                if not on_point():
+                    raise NativeBridgeError("pointer_unconfirmed", "pointer left the exact field")
+                readback["click_attempted"] = True
+                release = True
+                try:
+                    try:
+                        poster.down(x, y)
+                    except CoordinationError:
+                        release = False
+                        readback["click_attempted"] = False
+                        raise
+                    time.sleep(0.03)
+                finally:
+                    if release:
+                        try:
+                            poster.up(x, y)
+                            deadline = time.monotonic() + 0.15
+                            while poster.left_button_down() is not False:
+                                if time.monotonic() >= deadline:
+                                    raise TimeoutError("left button still held")
+                                time.sleep(0.005)
+                        except BaseException as exc:
+                            token = abandon_current()
+                            warning = "left button may be down"
+                            if token:
+                                warning += f". After checking input run footwork control recover {token} --input-cleaned"
+                            raise drag.ButtonMayBeDown(warning, type(exc).__name__) from exc
+                readback["click_acknowledged"] = True
+                readback["pointer_confirmed"] = on_point() and not poster.foreign_input()
+
+            await owned_thread(post)
+            sent = NativeEffect("click", target_id, target.label, "unverifiable", route="global_input",
+                                delivery="foreground", dispatched=True, delivered_count=1)
+            deadline = asyncio.get_running_loop().time() + 0.5
+            while not self.ax.focused_element_matches(self.pid, self.window_id, element):
+                if asyncio.get_running_loop().time() >= deadline:
+                    break
+                await asyncio.sleep(0.02)
+            try:
+                after = await self.observe()
+                after_id = self._rematch(current, after, target_id, "readback")
+                after_role, after_frame = after.ax_roles.get(after_id), after.frames.get(after_id)
+                if after_role != role or after_frame is None:
+                    raise NativeBridgeError("readback_unqualified", "the focused field's role or frame is unavailable")
+                after_element = self.ax.resolve(self.pid, self.window_id, after_role, self.ax.Frame(*after_frame))
+                readback["identity_retained"] = self.ax.same_element(after_element, element)
+                readback["value_retained"] = (target_id in current.values and after_id in after.values
+                                              and after.values[after_id] == current.values[target_id])
+                readback["focus_confirmed"] = (readback["identity_retained"]
+                                               and self.ax.focused_element_matches(self.pid, self.window_id,
+                                                                                   after_element))
+                readback["snapshot_id"] = after.snapshot_id
+            except Exception as exc:  # noqa: BLE001 - input happened; report it, never retry
+                readback["error"] = str(exc)[:160]
+            finally:
+                self.last = None
+            confirmed = (readback["focus_confirmed"] and readback["value_retained"]
+                         and readback["pointer_confirmed"])
+            return dataclasses.replace(
+                sent, effect="confirmed" if confirmed else "unverifiable",
+                delivery_basis="ax_focused_element_readback" if confirmed else "unknown",
+                error_code=None if confirmed else "focus_unconfirmed",
+                summary=("one foreground pointer click; the exact web field holds AX focus" if confirmed
+                         else "one foreground pointer click sent; exact field focus not proven, do not retry"),
+            )
+
+        async def call() -> NativeEffect:
+            try:
+                return await dispatch()
+            except drag.ButtonMayBeDown:
+                raise
+            except Exception as exc:  # noqa: BLE001 - distinguish a pre-input refusal from a lost reply
+                if not attempted:
+                    return self._not_sent("click", id, cand.label, getattr(exc, "reason", "web_field_focus_refused"),
+                                          str(exc)[:160], "foreground")
+                return NativeEffect("click", id, cand.label, "unverifiable", dispatched=True, delivery="foreground",
+                                    delivery_basis="unknown", delivered_count=None,
+                                    error_code=getattr(exc, "reason", "focus_outcome_unknown"),
+                                    summary="web field pointer input attempted, outcome unknown, do not retry")
+
+        effect = await self._foreground("click", id, cand.label, call,
+                                        why=f"explicit foreground pointer focus {cand.label!r}")
+        if attempted and not effect.dispatched:
+            effect = dataclasses.replace(effect, effect="unverifiable", dispatched=True, delivery_basis="unknown",
+                                         delivered_count=None)
+        return dataclasses.replace(effect, native_readback=readback)
 
     async def _click_fullscreen(self, nm: NativeMenu, id: int, cand: Candidate) -> NativeEffect:
         expected = cand.native_window_control
@@ -3674,6 +3957,11 @@ class NativeBridge:
         from jevdual.filmed import FilmedRefusal
 
         try:
+            if sys.platform == "linux":
+                # Target-bound Linux actions have a separate qualified path in act().
+                # Untargeted keys and menu actions have no pointer recipient proof.
+                self.filmed.check()
+                raise FilmedRefusal("linux_filmed_unsupported", "no qualified Linux filmed delivery for this action")
             if approach:
                 if frame is None or frame[2] <= 0 or frame[3] <= 0:
                     raise FilmedRefusal("frame_unavailable", f"{label!r} has no frame to travel to")
@@ -3697,6 +3985,10 @@ class NativeBridge:
         if any(c.native_window_control is not None or c.native_infobar_control is not None for c in (src, dst)):
             raise NativeBridgeError("fullscreen_operator_only", "native window controls cannot be drag endpoints")
         label = f"{src.label} -> {dst.label}"
+        if sys.platform == "linux" and self.filmed is not None:
+            # A pair of preflight checks cannot protect an entire drag under button custody.
+            return self._not_sent("drag", source, label, "linux_filmed_unsupported",
+                                  "native Linux filmed drag lacks a continuous window guard", "desktop")
         if source == destination:
             raise NativeBridgeError("drag_same_target", f"[{source}] {src.label!r} is both ends of the drag")
         if any(nm.menu.candidate(i) is not None and nm.menu.candidate(i).native_row_control is not None for i in (source, destination)):
@@ -3866,6 +4158,7 @@ class NativeBridge:
         text: str | None = None,
         *,
         append_precondition: AppendPrecondition | None = None,
+        secret: bool = False,
         web_text_delivery: str | None = None,
         web_text_range: tuple[int, int] | None = None,
         click_delivery: str | None = None,
@@ -3948,6 +4241,15 @@ class NativeBridge:
                 "background",
             )
         cand, token = self._require_fresh(nm, id)
+        linux_filmed = sys.platform == "linux" and self.filmed is not None
+        if linux_filmed and (
+            operation not in ("click", "type", "append")
+            or click_delivery is not None or web_text_delivery is not None or web_text_range is not None
+            or cand.native_row_control is not None or cand.native_window_control is not None
+            or cand.native_infobar_control is not None or id in nm.web
+        ):
+            return self._not_sent(operation, id, cand.label, "linux_filmed_unsupported",
+                                  "Linux filmed delivery requires a qualified native token", "desktop")
         if cand.native_row_control is not None:
             if (not self.window_controls or not operator_window_control or operation != "click"
                     or web_text_delivery is not None or web_text_range is not None or click_delivery is not None):
@@ -3968,10 +4270,14 @@ class NativeBridge:
             return await self._click_infobar(nm, id, cand)
         if click_delivery is not None:
             require_foreground_click_runtime()
+            if (click_delivery == "foreground" and operation == "click" and "click" not in cand.operations
+                    and id in nm.web and web_text_delivery is None and web_text_range is None):
+                return await self._focus_web_field_foreground(nm, id, cand)
             if (click_delivery != "foreground" or operation != "click" or "click" not in cand.operations
                     or web_text_delivery is not None or web_text_range is not None):
                 return self._not_sent(operation, id, cand.label, "foreground_click_unsupported",
-                                      "explicit foreground delivery supports only native click", "foreground")
+                                      "explicit foreground delivery supports native click controls and visible, "
+                                      "enabled, non-secret web text fields only", "foreground")
             self._require_unambiguous(nm, id)
             return await self._click_foreground(nm, id, cand)
         if web_text_range is not None and (
@@ -3980,6 +4286,9 @@ class NativeBridge:
         ):
             raise NativeBridgeError("web_text_range_invalid", "a bounded UTF-16 range requires foreground web type")
         if web_text_delivery is not None:
+            if operation in ("type", "append") and getattr(self.filmed, "profile", "legacy") != "legacy":
+                return self._not_sent(operation, id, cand.label, "typing_unsupported",
+                                      "Profiled native typing requires a plain native field.", "desktop")
             require_foreground_web_text_runtime()
             if (web_text_delivery != "foreground" or operation != "type" or id not in nm.web
                     or "type" not in cand.operations):
@@ -3996,6 +4305,15 @@ class NativeBridge:
         if operation in ("type", "append") and text is None:
             raise NativeBridgeError("text_required", f"{operation} on [{id}] needs a value")
         self._require_unambiguous(nm, id)
+        if linux_filmed:
+            from .linux_delivery import act_native
+
+            return await act_native(self, nm, operation, id, text, secret=secret, precondition=append_precondition)
+        if operation in ("type", "append") and getattr(self.filmed, "profile", "legacy") != "legacy":
+            from .native_typing import type_filmed
+
+            return await type_filmed(self, nm, operation, cand, text or "", secret=secret,
+                                     precondition=append_precondition)
         decision_snapshot, decision_target = nm.snapshot_id, id
         if self.live_check or self.observation_guard is not None:
             decided_values = nm.values

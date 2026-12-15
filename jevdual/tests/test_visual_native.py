@@ -245,7 +245,9 @@ def test_duplicate_manifest_keys_are_rejected_before_capture(operator):
 def test_preexisting_broad_readable_capture_directory_refuses(operator):
     world, path, run = operator
     manifest, _ = spec(path)
-    (path / "visual").mkdir(mode=0o755)
+    # The fixture must actually be broad even under an inherited umask of 077.
+    (path / "visual").mkdir()
+    (path / "visual").chmod(0o755)
     before = world.capture_calls
     code, _, error = run("visual-check", "--request", str(manifest))
     assert code == 4 and "visual_path_unsafe" in error and before == world.capture_calls

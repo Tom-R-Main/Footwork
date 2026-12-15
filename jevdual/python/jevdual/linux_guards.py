@@ -15,7 +15,6 @@ import re
 import socket
 import stat
 import sys
-import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,9 +25,7 @@ from jevdual.linux_pointer import (
     hyprland_ipc_query,
     hyprland_socket_path,
 )
-
-_X_LOCK = threading.Lock()
-_IS_VIEWABLE = 2
+from jevdual.linux_x11 import _IS_VIEWABLE, _X_LOCK, _read_x11_class, _XClassHint, _XWindowAttributes
 
 
 @dataclass(frozen=True)
@@ -878,6 +875,47 @@ def parse_hyprland_overlay_layers(
     return overlays
 
 
+def resolve_hyprland_hit_at(
+    point: tuple[float, float],
+    clients: Sequence[HyprClient],
+    *,
+    active_workspaces: dict[int, int] | None = None,
+    overlay_layers: Sequence[HyprLayerSurface] | None = None,
+) -> tuple[str, HyprClient | HyprLayerSurface]:
+    """Resolve the topmost blocking overlay or active-workspace ``HyprClient`` covering logical ``point``.
+
+    Returns ``("overlay", HyprLayerSurface)`` or ``("client", HyprClient)``, or raises ``LookupError``
+    when no active mapped window covers ``point``.
+    """
+    x, y = point
+    if overlay_layers:
+        ignored = ignored_overlay_namespaces()
+        for layer in overlay_layers:
+            if layer.namespace.strip().casefold() in ignored:
+                continue
+            if layer.contains(x, y):
+                return ("overlay", layer)
+    candidates: list[HyprClient] = []
+    for client in clients:
+        if not client.mapped or client.hidden:
+            continue
+        if (
+            active_workspaces
+            and client.workspace_id is not None
+            and (
+                client.monitor not in active_workspaces
+                or client.workspace_id != active_workspaces[client.monitor]
+            )
+        ):
+            continue
+        if client.contains(x, y):
+            candidates.append(client)
+    if not candidates:
+        raise LookupError(f"no active Hyprland window covers logical point {x:g},{y:g}")
+    candidates.sort(key=lambda c: (not c.fullscreen, not c.floating, c.focus_history_id))
+    return ("client", candidates[0])
+
+
 def resolve_hyprland_app_at(
     point: tuple[float, float],
     clients: list[HyprClient],
@@ -886,31 +924,18 @@ def resolve_hyprland_app_at(
     overlay_layers: list[HyprLayerSurface] | None = None,
 ) -> str:
     """Resolve the topmost application or blocking overlay covering logical ``point``."""
-    x, y = point
-    if overlay_layers:
-        ignored = ignored_overlay_namespaces()
-        for layer in overlay_layers:
-            if layer.namespace.strip().casefold() in ignored:
-                continue
-            if layer.contains(x, y):
-                return f"overlay:{layer.namespace}"
-    candidates: list[HyprClient] = []
-    for client in clients:
-        if not client.mapped or client.hidden or not client.app_class:
-            continue
-        if (
-            active_workspaces
-            and client.workspace_id is not None
-            and client.monitor in active_workspaces
-            and client.workspace_id != active_workspaces[client.monitor]
-        ):
-            continue
-        if client.contains(x, y):
-            candidates.append(client)
-    if not candidates:
-        raise LookupError(f"no active Hyprland window covers logical point {x:g},{y:g}")
-    candidates.sort(key=lambda c: (not c.fullscreen, not c.floating, c.focus_history_id))
-    return normalize_linux_app_name(candidates[0].app_class)
+    kind, target = resolve_hyprland_hit_at(
+        point, clients, active_workspaces=active_workspaces, overlay_layers=overlay_layers
+    )
+    if kind == "overlay":
+        assert isinstance(target, HyprLayerSurface)
+        return f"overlay:{target.namespace}"
+    assert isinstance(target, HyprClient)
+    if not target.app_class:
+        raise LookupError(
+            f"topmost Hyprland window {target.address} at {point[0]:g},{point[1]:g} has no application class"
+        )
+    return normalize_linux_app_name(target.app_class)
 
 
 def hyprland_app_at(point: tuple[float, float], *, socket_path: Path | None = None) -> str:
@@ -934,27 +959,50 @@ def hyprland_app_at(point: tuple[float, float], *, socket_path: Path | None = No
 def hyprland_window_bounds(
     pid: int, window_id: int, *, socket_path: Path | None = None
 ) -> tuple[float, float, float, float]:
-    """Return logical ``(x, y, w, h)`` for a mapped Hyprland client matching ``pid`` and ``window_id``."""
+    """Return logical ``(x, y, w, h)`` for a unique visible Hyprland client matching ``pid`` and ``window_id``."""
     sock = socket_path if socket_path is not None else hyprland_socket_path()
     if sock is None:
         raise LookupError("Hyprland IPC socket unavailable for window bounds")
     clients = parse_hyprland_clients(hyprland_ipc_query("j/clients", socket_path=sock))
-    for client in clients:
-        if client.mapped and not client.hidden and client.pid == pid and client.numeric_window_id() == window_id:
-            return client.bounds
-    raise LookupError(f"Hyprland window {window_id} for pid {pid} not found or not mapped")
+    active_ws: dict[int, int] = {}
+    try:
+        active_ws = active_workspace_ids_by_monitor(hyprland_ipc_query("j/monitors", socket_path=sock))
+    except (OSError, ValueError, TypeError, LinuxPointerUnavailable):
+        active_ws = {}
+    matches = [
+        client
+        for client in clients
+        if client.mapped and not client.hidden and client.pid == pid and client.numeric_window_id() == window_id
+    ]
+    if len(matches) > 1:
+        raise LookupError(f"multiple Hyprland windows match window_id={window_id} for pid {pid}")
+    if not matches:
+        raise LookupError(f"Hyprland window {window_id} for pid {pid} not found or not mapped")
+    chosen = matches[0]
+    if (
+        active_ws
+        and chosen.workspace_id is not None
+        and (chosen.monitor not in active_ws or active_ws[chosen.monitor] != chosen.workspace_id)
+    ):
+        raise LookupError(
+            f"Hyprland window {window_id} for pid {pid} is on inactive workspace {chosen.workspace_id}"
+        )
+    return chosen.bounds
 
 
 class HyprlandInputGuard:
-    """Mid-gesture focus-change and overlay-prompt detector backed by Hyprland IPC."""
+    """Mid-gesture focus, workspace, monitor-layout, and overlay-prompt detector backed by Hyprland IPC."""
 
     def __init__(self, *, socket_path: Path | None = None) -> None:
         self._socket_path = socket_path if socket_path is not None else hyprland_socket_path()
         self._initial_active_address: str | None = None
         self._initial_overlays: set[str] = set()
+        self._initial_active_workspaces: dict[int, int] = {}
+        self._initial_monitor_layout: tuple[tuple[Any, ...], ...] = ()
         if self._socket_path is not None:
             self._initial_active_address = self._read_active_address()
             self._initial_overlays = self._read_overlay_namespaces()
+            self._initial_active_workspaces, self._initial_monitor_layout = self._read_monitors_state()
 
     def _read_active_address(self) -> str | None:
         if self._socket_path is None:
@@ -964,9 +1012,38 @@ class HyprlandInputGuard:
             data = json.loads(raw)
         except (OSError, ValueError, LinuxPointerUnavailable):
             return None
-        if isinstance(data, dict) and data.get("address"):
-            return str(data["address"])
-        return None
+        if not isinstance(data, dict):
+            return None
+        addr = data.get("address")
+        return str(addr) if addr else ""
+
+    def _read_monitors_state(self) -> tuple[dict[int, int], tuple[tuple[Any, ...], ...]]:
+        if self._socket_path is None:
+            return {}, ()
+        try:
+            raw = hyprland_ipc_query("j/monitors", socket_path=self._socket_path)
+            active_ws = active_workspace_ids_by_monitor(raw)
+            from jevdual.linux_pointer import parse_hyprland_monitors
+
+            displays = parse_hyprland_monitors(raw)
+        except (OSError, ValueError, TypeError, LinuxPointerUnavailable):
+            return {}, ()
+        layout = tuple(
+            sorted(
+                (
+                    d.id,
+                    d.name,
+                    round(d.x, 3),
+                    round(d.y, 3),
+                    round(d.logical_width, 3),
+                    round(d.logical_height, 3),
+                    round(d.backing_scale, 4),
+                    d.transform,
+                )
+                for d in displays
+            )
+        )
+        return active_ws, layout
 
     def _read_overlay_namespaces(self) -> set[str]:
         if self._socket_path is None:
@@ -978,15 +1055,23 @@ class HyprlandInputGuard:
         return {layer.namespace for layer in layers}
 
     def foreign_input(self) -> str | None:
-        """Return a contention cause if a new overlay appeared or the active window unexpectedly changed."""
+        """Return a contention cause if a new overlay appeared, focus/workspace/layout changed."""
         if self._socket_path is None:
             return None
         current_overlays = self._read_overlay_namespaces()
         new_overlays = current_overlays - self._initial_overlays
         if new_overlays:
             return f"overlay_appeared:{min(new_overlays)}"
-        if self._initial_active_address is not None:
+        if self._initial_active_workspaces or self._initial_monitor_layout:
+            current_ws, current_layout = self._read_monitors_state()
+            if self._initial_monitor_layout and current_layout != self._initial_monitor_layout:
+                return "monitor_layout_changed"
+            if self._initial_active_workspaces and current_ws != self._initial_active_workspaces:
+                return "workspace_changed"
+        if self._initial_active_address:
             current_active = self._read_active_address()
+            if current_active == "":
+                return "focus_lost"
             if current_active is not None and current_active != self._initial_active_address:
                 return f"focus_changed:{current_active}"
         return None
@@ -995,36 +1080,14 @@ class HyprlandInputGuard:
 # ---- X11 Recipient Hit-Test Fallback ------------------------------------------------------------
 
 
-class _XWindowAttributes(ctypes.Structure):
-    _fields_ = [
-        ("x", ctypes.c_int),
-        ("y", ctypes.c_int),
-        ("width", ctypes.c_int),
-        ("height", ctypes.c_int),
-        ("border_width", ctypes.c_int),
-        ("depth", ctypes.c_int),
-        ("visual", ctypes.c_void_p),
-        ("root", ctypes.c_ulong),
-        ("c_class", ctypes.c_int),
-        ("bit_gravity", ctypes.c_int),
-        ("win_gravity", ctypes.c_int),
-        ("backing_store", ctypes.c_int),
-        ("backing_planes", ctypes.c_ulong),
-        ("backing_pixel", ctypes.c_ulong),
-        ("save_under", ctypes.c_int),
-        ("colormap", ctypes.c_ulong),
-        ("map_installed", ctypes.c_int),
-        ("map_state", ctypes.c_int),
-        ("all_event_masks", ctypes.c_long),
-        ("your_event_mask", ctypes.c_long),
-        ("do_not_propagate_mask", ctypes.c_long),
-        ("override_redirect", ctypes.c_int),
-        ("screen", ctypes.c_void_p),
-    ]
+def x11_window_at(point: tuple[float, float]) -> dict[str, Any]:
+    """Return the topmost viewable X11 window owner/class covering ``point``, or raise ``LookupError``."""
+    from jevdual import linux_x11
 
-
-class _XClassHint(ctypes.Structure):
-    _fields_ = [("res_name", ctypes.c_char_p), ("res_class", ctypes.c_char_p)]
+    try:
+        return linux_x11.window_at(point)
+    except linux_x11.ProbeError as exc:
+        raise LookupError(str(exc)) from exc
 
 
 def x11_app_at(point: tuple[float, float]) -> str:
@@ -1068,18 +1131,8 @@ def x11_app_at(point: tuple[float, float]) -> str:
 
 
 def _x11_read_class(x11: Any, dpy: Any, win: int) -> str | None:
-    hint = _XClassHint()
-    if x11.XGetClassHint(dpy, win, ctypes.byref(hint)):
-        try:
-            raw = hint.res_class or hint.res_name
-            if raw:
-                return raw.decode("utf-8", errors="replace").strip() or None
-        finally:
-            if hint.res_name:
-                x11.XFree(ctypes.cast(hint.res_name, ctypes.c_void_p))
-            if hint.res_class:
-                x11.XFree(ctypes.cast(hint.res_class, ctypes.c_void_p))
-    return None
+    # Share the scene reader's original Xlib allocations and class/name fallback.
+    return _read_x11_class(x11, dpy, win) or None
 
 
 def _x11_topmost_class(x11: Any, dpy: Any, parent: int, px: float, py: float, depth: int = 0) -> str | None:

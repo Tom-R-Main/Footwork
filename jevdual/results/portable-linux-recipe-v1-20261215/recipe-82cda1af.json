@@ -1,0 +1,65 @@
+{
+  "schema": "footwork.recipe_holder/v1",
+  "source": "82cda1af87fa4e20008139c32fe775f0daae5b3c",
+  "driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+  "checks": {
+    "accessibility": true,
+    "start": true,
+    "holder": true,
+    "plan": true,
+    "send": true,
+    "compare": true,
+    "done": true,
+    "released": true,
+    "cleanup": true
+  },
+  "errors": {},
+  "calls": [
+    {
+      "step": "start",
+      "exit": 0
+    },
+    {
+      "step": "look",
+      "exit": 0
+    },
+    {
+      "step": "plan",
+      "exit": 0
+    },
+    {
+      "step": "check",
+      "exit": 0
+    },
+    {
+      "step": "type",
+      "exit": 0
+    },
+    {
+      "step": "look",
+      "exit": 0
+    },
+    {
+      "step": "verify",
+      "exit": 0
+    },
+    {
+      "step": "done",
+      "exit": 0
+    }
+  ],
+  "evidence": {
+    "IsEnabled": true,
+    "ScreenReaderEnabled": true,
+    "registry_active": true,
+    "events": 8,
+    "exact": true,
+    "actions": 1,
+    "receipts": 1,
+    "session_effect": "partial",
+    "dispatched": true,
+    "comparison": "confirmed",
+    "registry_empty": true
+  },
+  "qualified": true
+}

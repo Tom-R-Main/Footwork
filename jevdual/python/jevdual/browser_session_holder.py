@@ -37,9 +37,10 @@ import secrets
 import signal
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Mapping
-from dataclasses import asdict, fields
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -58,11 +59,19 @@ OPERATIONS: dict[str, frozenset[str]] = {
     "prepare": frozenset({"pid", "window_id"}),
     "bind": frozenset({"pid", "window_id"}),
     "snapshot": frozenset({"target_id", "tab_id"}),
+    "inspect_recipe": frozenset({"phase", "run_id", "digest"}),
+    "inspect_surface": frozenset(),  # the active claim's saved session supplies every binding
     "click": frozenset({"target_id", "tab_id", "ref", "input_route"}),
     "locate": frozenset({"target_id", "tab_id", "ref", "point"}),
+    "inspect_fields": frozenset({"target_id", "tab_id", "fields", "pin", "url"}),
+    "inspect_caption": frozenset({"target_id", "tab_id", "ref", "pin", "url", "rect"}),
+    "inspect_typing": frozenset({"target_id", "tab_id", "ref", "pin", "url", "filmed_point",
+                                 "expected", "units", "multiline", "preserve"}),
     "type_text": frozenset({"target_id", "tab_id", "ref", "text", "replace"}),
     "navigate": frozenset({"target_id", "tab_id", "url"}),
     "scroll": frozenset({"target_id", "tab_id", "direction", "amount"}),
+    "filmed_wheel": frozenset({"pin", "url", "point", "viewport", "window", "content",
+                                "direction", "amount", "profile", "expected"}),
 }
 #: fields a request may carry beyond its operation's own. A request without them is the request an
 #: older holder already serves; one with them is rejected by a holder started before they existed.
@@ -72,7 +81,7 @@ OPTIONAL: dict[str, frozenset[str]] = {
     "scroll": frozenset({"ref", "page_target_id"}),
 }
 #: operations that may have reached the page; a lost response to one of these is unknown, not unsent
-SENDING = frozenset({"click", "type_text", "navigate", "scroll"})
+SENDING = frozenset({"click", "type_text", "navigate", "scroll", "filmed_wheel"})
 CONTROL = frozenset({"status", "stop"})
 #: the coordination claim fields a sending request carries (coordination.Claim)
 CLAIM_FIELDS = frozenset({"token", "owner", "reservation", "desktop"})
@@ -105,6 +114,25 @@ def ownership_refusal(claim: Mapping[str, Any]) -> BrowserReply | None:
                             refusal=BrowserRefusal(code="ownership_revoked", message=message,
                                                    detail={"delivery": "not_sent", "retryable": False}))
     return None
+
+
+def _linux_wheel_bound(holder: Any, claim: dict, args: dict) -> bool:
+    """Match the caller's scene to the reserved session, never to a caller-selected path."""
+    from jevdual.linux_delivery import valid_scene
+    from jevdual.surface_inspect import Refused
+    from jevdual.surface_inspect_browser import _owned_session
+
+    try:
+        state = _owned_session(holder, claim)
+        film = state.filmed
+        return bool(
+            state.posture == "exclusive_desktop" and state.browser_target == args["pin"]
+            and state.last_url == args["url"] and film and not film.get("take_ended")
+            and valid_scene(film.get("linux_scene"), browser=True)
+            and all(film.get(key) == args.get(key) for key in ("window", "content", "profile", "linux_scene"))
+        )
+    except (Refused, KeyError, TypeError, ValueError, OSError):
+        return False
 
 
 #: how long a holder sent SIGTERM gets to exit before retirement reports it still running
@@ -168,7 +196,11 @@ def _plain(value: Any) -> Any:
 
 def reply_to_wire(reply: BrowserReply) -> dict[str, Any]:
     row = {f.name: _plain(getattr(reply, f.name)) for f in fields(BrowserReply) if f.name != "refusal"}
-    row["refusal"] = None if reply.refusal is None else _plain(asdict(reply.refusal))
+    # asdict deep-copies MappingProxyType details from both adapters and raises
+    # TypeError, changing a known refusal into an unknown delivery on the wire.
+    row["refusal"] = None if reply.refusal is None else {
+        f.name: _plain(getattr(reply.refusal, f.name)) for f in fields(BrowserRefusal)
+    }
     return row
 
 
@@ -224,19 +256,27 @@ def _linux_proc_devtools_clients(
         return None
     sources: list[tuple[list[str], frozenset[str]]] = [(tcp_lines, _LINUX_LOOPBACK_IPV4)]
     tcp6_path = proc_root / "net" / "tcp6"
-    with contextlib.suppress(OSError):
+    try:
         sources.append((tcp6_path.read_text(errors="replace").splitlines(), _LINUX_LOOPBACK_IPV6))
+    except FileNotFoundError:  # Some kernels have no IPv6 support.
+        pass
+    except OSError:
+        return None
 
     for lines, loopback_ips in sources:
+        if not lines:
+            return None
         for line in lines[1:]:
             parts = line.split()
             if len(parts) < 10:
-                continue
+                return None
             rem_addr, state, inode = parts[2], parts[3], parts[9]
-            if state != "01" or inode == "0":
+            if state != "01":
                 continue
             rem_ip, sep, rem_port = rem_addr.partition(":")
             if sep and rem_port.upper() == port_hex and rem_ip.upper() in loopback_ips:
+                if not inode.isdecimal() or int(inode) == 0:
+                    return None
                 target_inodes.add(inode)
 
     if not target_inodes:
@@ -244,7 +284,6 @@ def _linux_proc_devtools_clients(
 
     clients: dict[int, dict[str, Any]] = {}
     matched_inodes: set[str] = set()
-    permission_denied = False
     try:
         entries = list(proc_root.iterdir())
     except OSError:
@@ -256,9 +295,6 @@ def _linux_proc_devtools_clients(
         fd_dir = entry / "fd"
         try:
             fds = list(fd_dir.iterdir())
-        except PermissionError:
-            permission_denied = True
-            continue
         except OSError:
             continue
         seen_for_pid: set[str] = set()
@@ -280,7 +316,9 @@ def _linux_proc_devtools_clients(
                         clients[pid] = {"pid": pid, "command": comm, "connections": 0}
                     clients[pid]["connections"] += 1
 
-    if (target_inodes - matched_inodes) and permission_denied:
+    # A short-lived socket can vanish after the TCP snapshot without a
+    # permission error. A matching holder alone never accounts for that peer.
+    if target_inodes != matched_inodes:
         return None
     return list(clients.values())
 
@@ -293,7 +331,7 @@ def devtools_clients(port: int) -> list[dict[str, Any]] | None:
 
     if sys.platform.startswith("linux"):
         proc_clients = _linux_proc_devtools_clients(port)
-        if proc_clients is not None:
+        if proc_clients is not None or os.environ.get("FOOTWORK_X11_CATALOG_GUARD"):
             return proc_clients
 
     cmd = ["lsof", "-nP"]
@@ -350,6 +388,47 @@ def second_client_refusal(clients: list[dict[str, Any]] | None) -> BrowserReply 
                                                        "clients": clients}))
 
 
+def _page_digest(target: str, url: str) -> str:
+    return hashlib.sha256(json.dumps([target, url], separators=(",", ":")).encode()).hexdigest()
+
+
+def _exclusive_catalog(identity, expected):
+    """A single fixed read in the holder, independent of its serialized input queue."""
+    from http.client import HTTPConnection
+
+    from . import browser_driver as driver
+
+    pid = identity["chrome_pid"]
+    port = identity["port"]
+
+    def original():
+        return (port == driver.PORT and driver.chrome_pid() == pid
+                and repr(driver._incarnation(pid)) == identity["chrome_incarnation"])
+
+    if not original():
+        return False
+    conn = HTTPConnection("127.0.0.1", port, timeout=0.8)
+    try:
+        conn.request("GET", "/json/list")
+        response = conn.getresponse()
+        if response.status != 200:
+            return False
+        raw = response.read(4_194_305)
+        if len(raw) > 4_194_304:
+            return False
+        rows = json.loads(raw)
+    finally:
+        conn.close()
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("type"), str) for r in rows):
+        return False
+    pages = [row for row in rows if row["type"] == "page"]
+    if len(pages) != 1:
+        return False
+    target, url = pages[0].get("id"), pages[0].get("url")
+    return (isinstance(target, str) and isinstance(url, str)
+            and secrets.compare_digest(_page_digest(target, url), expected) and original())
+
+
 class PrepareOnce:
     """Driver operations whose successful ``prepare`` is kept and answered again for the same window.
 
@@ -380,7 +459,15 @@ class Holder:
     def __init__(self, *, driver: Any, operations: PrepareOnce, identity: dict[str, Any], idle_s: float,
                  clients: Any = None):
         #: lists the DevTools clients before each sending operation (B2); None skips the check
-        self.clients = clients
+        # A short watcher GET must never supply the scan's positive evidence
+        # that this holder has a long-lived driver connection of its own.
+        self._client_scan = threading.Lock()
+
+        def scan():
+            with self._client_scan:
+                return clients()
+
+        self.clients = scan if clients is not None else None
         self.refused_second_client = 0
         self.driver = driver
         self.operations = operations
@@ -390,6 +477,16 @@ class Holder:
         self.served: dict[str, int] = {}
         self.lock = asyncio.Lock()
         self.stopping = asyncio.Event()
+        self.private = None
+        self.recipe_watch = None
+        if identity.get("private_pin"):
+            from .private_browser import PrivateGuard
+
+            self.private = PrivateGuard(identity)
+
+    def _exclusive_page(self, digest: str) -> bool:
+        with self._client_scan:
+            return _exclusive_catalog(self.identity, digest)
 
     async def handle(self, request: Mapping[str, Any]) -> dict[str, Any]:
         if request.get("nonce") != self.identity["nonce"]:
@@ -399,27 +496,123 @@ class Holder:
         claim = request.get("claim")
         if claim is not None and (not isinstance(claim, dict) or set(claim) != CLAIM_FIELDS):
             return {"ok": False, "code": "holder_request_invalid"}
+        if method == "exclusive_page":
+            # The recorder must continue watching during long wheel/typing operations. Do
+            # not wait on the input lock or let the observer keep an idle holder alive.
+            if (self.private or self.clients is None or self.stopping.is_set() or claim is not None
+                    or not isinstance(args, dict) or set(args) != {"digest"}
+                    or not isinstance(args["digest"], str) or not re.fullmatch("[a-f0-9]{64}", args["digest"])
+                    or (self.identity.get("launch_identity") or {}).get("new_process") is not True):
+                return {"ok": False, "code": "holder_request_invalid"}
+            try:
+                match = await asyncio.to_thread(self._exclusive_page, args["digest"])
+            except Exception:  # noqa: BLE001 - keep all catalog and process details in the holder
+                match = False
+            return {"ok": True, "exclusive": match is True and not self.stopping.is_set()}
         if method in CONTROL:
             if method == "stop":
                 self.stopping.set()
             return {"ok": True, "status": self.status()}
+        optional = (frozenset({"linux_scene"}) if method == "filmed_wheel" and sys.platform == "linux"
+                    else OPTIONAL.get(method, frozenset()))
         if method not in OPERATIONS or not isinstance(args, dict) or not (
-                OPERATIONS[method] <= set(args) <= OPERATIONS[method] | OPTIONAL.get(method, frozenset())):
+                OPERATIONS[method] <= set(args) <= OPERATIONS[method] | optional):
             return {"ok": False, "code": "holder_request_invalid"}
         self.last_request = time.monotonic()
         async with self.lock:
+            if method in ("inspect_recipe", "inspect_fields") and self.private:
+                return {"ok": False, "code": "holder_request_invalid"}
+            watch = None
+            if method in SENDING or method == "snapshot":
+                watch, self.recipe_watch = self.recipe_watch, None
             refusal = None
-            if method in SENDING and self.clients is not None:
+            guarded = method in SENDING or method in ("inspect_typing", "inspect_surface", "inspect_caption", "inspect_recipe", "inspect_fields")
+            if guarded and self.clients is not None:
                 refusal = second_client_refusal(await asyncio.to_thread(self.clients))
             # last before dispatch: a claim revoked while the scan ran must not be acted for
-            if refusal is None and method in SENDING and claim is not None:
+            if refusal is None and self.private:
+                refusal = await self.private.before(method, args, claim=claim, clients=self.clients)
+            if refusal is None and guarded and claim is not None:
                 refusal = await asyncio.to_thread(ownership_refusal, claim)
             if refusal is not None:
-                if refusal.refusal and refusal.refusal.code != "ownership_revoked":
+                if refusal.refusal and refusal.refusal.code in {"browser_second_client", "browser_client_check_unavailable"}:
                     self.refused_second_client += 1
+                    if self.private:
+                        refusal = self.private.end()
                 reply = refusal
+            elif method == "inspect_recipe":
+                from .recipe_observer import inspect_recipe
+
+                reply = await inspect_recipe(self, claim, args)
+            elif method == "inspect_fields":
+                from .effectors.field_identity import inspect_fields
+                from .effectors.typed_input import refused
+
+                pin = args["pin"]
+                if (self.private or self.clients is None or not claim or not claim["reservation"]
+                        or not isinstance(pin, dict) or pin.get("pid") != self.identity.get("chrome_pid")
+                        or pin.get("port") != self.identity.get("port")
+                        or repr(pin.get("incarnation")) != self.identity.get("chrome_incarnation")):
+                    reply = refused("typing_ownership_required")
+                else:
+                    reply = await inspect_fields(self.operations, **args)
+            elif method == "inspect_caption":
+                from .caption import inspect_caption, refused
+
+                pin = args["pin"]
+                if (self.private or self.clients is None or not isinstance(pin, dict)
+                        or pin.get("pid") != self.identity.get("chrome_pid")
+                        or pin.get("port") != self.identity.get("port")
+                        or repr(pin.get("incarnation")) != self.identity.get("chrome_incarnation")):
+                    reply = refused("caption_binding")
+                else:
+                    reply = await inspect_caption(self.operations, **args)
+            elif method == "inspect_typing":
+                from jevdual.effectors.typed_input import inspect_typing, refused
+
+                pin = args["pin"]
+                if self.private and pin != self.private.pin:
+                    reply = self.private.end()
+                elif not claim or not claim["reservation"] or self.clients is None:
+                    reply = refused("typing_ownership_required")
+                elif (not isinstance(pin, dict) or pin.get("pid") != self.identity.get("chrome_pid")
+                      or pin.get("port") != self.identity.get("port")
+                      or repr(pin.get("incarnation")) != self.identity.get("chrome_incarnation")):
+                    reply = refused("target_changed")
+                else:
+                    reply = await inspect_typing(self.operations, **args)
+                    if self.private:
+                        reply = await self.private.after(method, reply)
+            elif method == "inspect_surface":
+                from jevdual.surface_inspect_browser import inspect_held
+
+                reply = await inspect_held(self, claim)
             else:
-                if method == "scroll" and not callable(getattr(self.operations, "scroll", None)):
+                if method == "filmed_wheel":
+                    from jevdual.coordination import Coordinator
+                    from jevdual.filmed_scroll import wheel_request
+
+                    reservation = (Coordinator().reservation_record(claim["reservation"])
+                                   if claim and claim.get("reservation") else None)
+                    if not reservation or "desktop" not in reservation["resources"] or self.clients is None:
+                        message = "filmed wheel requires a reserved desktop and client check"
+                        refusal = BrowserRefusal("wheel_unavailable", message, {"delivery": "not_sent"})
+                        reply = BrowserReply("refused", message, True, refusal=refusal, dispatched=False)
+                        return {"ok": True, "reply": reply_to_wire(reply)}
+
+                    def still_owned() -> bool:
+                        return (not self.stopping.is_set() and ownership_refusal(claim) is None
+                                and (sys.platform != "linux" or _linux_wheel_bound(self, claim, args)))
+
+                    def client_check() -> str | None:
+                        denial = second_client_refusal(self.clients())
+                        if denial and denial.refusal:
+                            self.refused_second_client += 1
+                            return denial.refusal.code
+                        return None
+
+                    reply = await wheel_request(self.identity, args, still_owned, client_check=client_check)
+                elif method == "scroll" and not callable(getattr(self.operations, "scroll", None)):
                     if args.get("ref") is not None:
                         msg = (
                             "explicit element scroll is not supported on this browser adapter; "
@@ -469,6 +662,12 @@ class Holder:
                             )
                 else:
                     reply = await getattr(self.operations, method)(**args)
+                if self.private:
+                    reply = await self.private.after(method, reply)
+            if watch:
+                # Never alter delivery or its receipt on account of an optional readback.
+                with contextlib.suppress(Exception):
+                    self.recipe_watch = watch.track(method, args, reply, claim)
         self.served[method] = self.served.get(method, 0) + 1
         self.last_request = time.monotonic()
         return {"ok": True, "reply": reply_to_wire(reply)}
@@ -506,8 +705,12 @@ class Holder:
             try:
                 result = await asyncio.wait_for(self.handle(request), REQUEST_TIMEOUT)
             except Exception as exc:  # noqa: BLE001 - an operation that raised may still have reached the page
-                result = {"ok": False, "code": "holder_response_unknown",
-                          "error": f"{type(exc).__name__}: {exc}"[:300]}
+                if self.private:
+                    refusal = self.private.end(uncertain=request.get("method") in SENDING)
+                    result = {"ok": True, "reply": reply_to_wire(refusal)}
+                else:
+                    result = {"ok": False, "code": "holder_response_unknown",
+                              "error": f"{type(exc).__name__}: {exc}"[:300]}
         try:
             encoded = json.dumps(result, separators=(",", ":"), default=str).encode() + b"\n"
             if len(encoded) > MAX_RESPONSE:
@@ -582,7 +785,8 @@ async def serve(
     return reason
 
 
-async def run(runtime: Path, *, url: str | None, idle_s: float, page_accessibility: bool = False) -> int:
+async def run(runtime: Path, *, url: str | None, idle_s: float, page_accessibility: bool = False,
+              private_grant: str | None = None) -> int:
     from jevdual.browser_driver import _incarnation, bind_footwork_chrome, chrome_pid
 
     wrapped: list[PrepareOnce] = []
@@ -591,7 +795,14 @@ async def run(runtime: Path, *, url: str | None, idle_s: float, page_accessibili
         wrapped.append(PrepareOnce(inner))
         return wrapped[-1]
 
-    driver, bridge = await bind_footwork_chrome(url, wrap_operations=wrap, page_accessibility=page_accessibility)
+    if private_grant is not None:
+        from . import private_browser
+
+        if url is not None:
+            raise private_browser.PrivateRefusal()
+        driver, bridge = await private_browser.bind_holder(private_grant, wrap)
+    else:
+        driver, bridge = await bind_footwork_chrome(url, wrap_operations=wrap, page_accessibility=page_accessibility)
     pid = bridge.pid
     incarnation = _incarnation(pid)
     binding = {
@@ -601,9 +812,15 @@ async def run(runtime: Path, *, url: str | None, idle_s: float, page_accessibili
     }
     from jevdual.browser_driver import PORT
 
-    await serve(runtime, driver=driver, operations=wrapped[-1], binding={**binding, "port": PORT},
-                idle_s=idle_s, chrome_alive=lambda: chrome_pid() == pid and _incarnation(pid) == incarnation,
-                clients=lambda: devtools_clients(PORT))
+    if private_grant is not None:
+        binding["private_pin"] = bridge.target_pin
+    try:
+        await serve(runtime, driver=driver, operations=wrapped[-1], binding={**binding, "port": PORT},
+                    idle_s=idle_s, chrome_alive=lambda: chrome_pid() == pid and _incarnation(pid) == incarnation,
+                    clients=lambda: devtools_clients(PORT))
+    finally:
+        if private_grant is not None:
+            private_browser.revoke(private_grant)
     return 0
 
 
@@ -611,12 +828,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="hold one browser driver for a footwork session")
     parser.add_argument("--runtime", required=True, help="this holder's private runtime directory")
     parser.add_argument("--url")
+    parser.add_argument("--private-grant")
     parser.add_argument("--idle", type=float, default=float(os.environ.get("FOOTWORK_BROWSER_HOLDER_IDLE_S", DEFAULT_IDLE_S)))
     parser.add_argument("--page-accessibility", action="store_true",
                         help="launch the browser with page accessibility forced (a filmed start)")
     args = parser.parse_args(argv)
     return asyncio.run(run(Path(args.runtime), url=args.url, idle_s=args.idle,
-                           page_accessibility=args.page_accessibility))
+                           page_accessibility=args.page_accessibility, private_grant=args.private_grant))
 
 
 # ---------------------------------------------------------------- client side
@@ -643,12 +861,15 @@ def _check_alive(identity: Mapping[str, Any]) -> None:
 
 
 async def call(runtime: Path, method: str, args: Mapping[str, Any] | None = None, *,
-               claim: Mapping[str, Any] | None = None) -> dict[str, Any]:
+               claim: Mapping[str, Any] | None = None,
+               expected: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """One request to a holder. Raises HolderUnavailable only when nothing was sent."""
     from jevdual.browser_holder import _peer_credentials
 
     identity = _read_identity(runtime)
     _check_alive(identity)
+    if expected is not None and identity != expected:
+        raise HolderUnavailable("the session's browser holder changed")
     request: dict[str, Any] = {"nonce": identity["nonce"], "method": method, "args": dict(args or {})}
     if claim is not None:
         request["claim"] = dict(claim)
@@ -681,6 +902,31 @@ async def call(runtime: Path, method: str, args: Mapping[str, Any] | None = None
             await writer.wait_closed()
 
 
+def exclusive_page(runtime: Path, record: Mapping[str, Any], target: str, url: str) -> bool:
+    """Check only the held browser's page membership. No observer DevTools connection."""
+    async def read():
+        args = {"digest": _page_digest(target, url)}
+        response = await asyncio.wait_for(call(runtime, "exclusive_page", args, expected=record), 1.5)
+        return (response.get("ok") is True and response.get("exclusive") is True
+                and set(response) == {"ok", "exclusive"} and holder_live(runtime) == record)
+
+    def run():
+        return asyncio.run(read())
+
+    try:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return run()
+        # Preparation also runs its synchronous scene checks inside an async desktop claim.
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(run).result()
+    except (HolderUnavailable, OSError, ValueError, TypeError, TimeoutError):
+        return False
+
+
 class RemoteBrowserOperations:
     """``BrowserOperations`` served by a session's holder, under the calling command's ownership."""
 
@@ -691,7 +937,7 @@ class RemoteBrowserOperations:
         from jevdual import coordination
 
         claim = None
-        if name in SENDING:
+        if name in SENDING or name in ("inspect_typing", "inspect_surface", "inspect_caption", "inspect_recipe", "inspect_fields"):
             coordination.checkpoint()  # as GuardedDriver does before a command's own non-read-only call
             claim = current_claim()
         task = asyncio.ensure_future(call(self.runtime, name, args, claim=claim))
@@ -767,6 +1013,16 @@ class RemoteBrowserOperations:
         # an older holder knows no locate, or one without a point
         return self._older_holder(reply, "locate")
 
+    async def inspect_fields(self, **args: Any) -> BrowserReply:
+        return self._older_holder(await self._op("inspect_fields", **args), "field identity check")
+
+    async def inspect_caption(self, **args: Any) -> BrowserReply:
+        return self._older_holder(await self._op("inspect_caption", **args), "button caption check")
+
+    async def inspect_typing(self, **args: Any) -> BrowserReply:
+        """A read-only prefix and caret comparison, made by the holder that owns the driver."""
+        return self._older_holder(await self._op("inspect_typing", **args), "filmed typing check")
+
     async def type_text(
         self, *, target_id: str, tab_id: str | None, ref: str, text: str, replace: bool, filmed_point: Any = None
     ) -> BrowserReply:
@@ -776,6 +1032,9 @@ class RemoteBrowserOperations:
 
     async def navigate(self, *, target_id: str, tab_id: str | None, url: str) -> BrowserReply:
         return await self._op("navigate", target_id=target_id, tab_id=tab_id, url=url)
+
+    async def filmed_wheel(self, **request: Any) -> BrowserReply:
+        return self._older_holder(await self._op("filmed_wheel", **request), "filmed wheel")
 
     async def scroll(
         self,
@@ -853,7 +1112,7 @@ def _failure_line(log_text: str) -> str:
     return lines[-1].strip()[:240]
 
 
-def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any]:
+def spawn(*, url: str | None, page_accessibility: bool = False, private_grant: str | None = None) -> dict[str, Any]:
     """Start a holder in a new runtime directory and wait until it has bound the browser.
 
     Returns its identity record, which names its runtime. Raises when it does not become ready, after
@@ -861,6 +1120,13 @@ def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any
     browser (a filmed start); without it the holder's command is as it was."""
     import subprocess
 
+    env = os.environ.copy()
+    if private_grant is not None:
+        from . import private_browser
+
+        if url is not None:
+            raise private_browser.PrivateRefusal()
+        env.update(private_browser.holder_environment(private_grant))
     runtime = new_runtime()
     # the release launcher runs isolated (-I); the holder runs the same way from the same interpreter
     command = [sys.executable, *(["-I"] if sys.flags.isolated else []), "-m", "jevdual.browser_session_holder",
@@ -869,9 +1135,12 @@ def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any
         command += ["--url", url]
     if page_accessibility:
         command += ["--page-accessibility"]
-    log = (runtime / LOG_FILE).open("ab")
+    if private_grant is not None:
+        command += ["--private-grant", private_grant]
+    log_path = Path(os.devnull) if private_grant is not None else runtime / LOG_FILE
+    log = log_path.open("ab")
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                               start_new_session=True, env=os.environ.copy())
+                               start_new_session=True, env=env)
     deadline = time.monotonic() + READY_TIMEOUT_S
     poll_s = 0.02
     try:
@@ -889,6 +1158,8 @@ def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any
         process.terminate()
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=10)
+    if private_grant is not None:
+        raise HolderUnavailable("private browser holder could not attach to the approved workspace")
     raw_log = (runtime / LOG_FILE).read_text(errors="replace")[-4096:]
     summary = _failure_line(raw_log)
     err = HolderUnavailable(f"the browser holder did not become ready: {summary} (log: {runtime / LOG_FILE})")
@@ -908,10 +1179,12 @@ async def _settle(task: asyncio.Future[Any]) -> None:
             break
 
 
-async def spawn_owned(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any]:
+async def spawn_owned(*, url: str | None, page_accessibility: bool = False,
+                      private_grant: str | None = None) -> dict[str, Any]:
     """``spawn`` that a cancelled caller cannot abandon: on cancellation, however repeated, it
     waits for the spawn to finish and for the holder it produced to be retired, then re-raises."""
-    task = asyncio.ensure_future(asyncio.to_thread(spawn, url=url, page_accessibility=page_accessibility))
+    options = {"private_grant": private_grant} if private_grant is not None else {}
+    task = asyncio.ensure_future(asyncio.to_thread(spawn, url=url, page_accessibility=page_accessibility, **options))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:

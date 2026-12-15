@@ -72,6 +72,8 @@ class DragPlan:
     samples: tuple[Sample, ...]
     seed: str
     max_step_pt: float
+    #: how the plan was made (planner, timing, arc, target rect, reduced motion); None for hand-built plans
+    provenance: dict[str, Any] | None = None
 
 
 @dataclass
@@ -197,9 +199,16 @@ def plan_path(
     seed: str = "drag",
     planner: Any = None,
     timing: str | None = None,
+    target: tuple[float, float, float, float] | None = None,
+    reduced_motion: bool = False,
 ) -> DragPlan:
     """CUA's planned path from ``start`` to ``end``, repeats dropped, ending exactly on ``end``.
-    ``timing`` names a ``CursorMotionTiming`` member (for example ``DELIBERATE``); default is CUA's."""
+    ``timing`` names a ``CursorMotionTiming`` member (for example ``DELIBERATE``); default is CUA's.
+
+    ``target`` (x, y, w, h in the same space) hands the planner the real bounds of what the pointer is
+    travelling to, which it uses to shape the approach; ``reduced_motion`` asks for its reduced-motion
+    path. Neither moves the end: the last sample is ``end`` exactly, whatever the planner returns. The
+    defaults are the request this function made before either existed."""
     if planner is None:
         from jevdual.effectors.cua import cursor_planner
 
@@ -208,6 +217,12 @@ def plan_path(
     params.arc_size = settings.arc_size
     if timing is not None:
         params.timing = getattr(planner.CursorMotionTiming, timing)
+    rect = None
+    if target is not None:
+        tx, ty, tw, th = (float(v) for v in target)
+        if not all(math.isfinite(v) for v in (tx, ty, tw, th)) or tw <= 0 or th <= 0:
+            raise DragRefused("target_rect_invalid", f"target bounds {target!r} are not a finite, non-empty rect")
+        rect = planner.CursorMotionRect(x=tx, y=ty, width=tw, height=th)
     trajectory = planner.plan_cursor_move(
         params,
         planner.CursorMoveRequest(
@@ -215,9 +230,9 @@ def plan_path(
             to_point=planner.CursorMotionPoint(x=end[0], y=end[1]),
             from_heading=None,
             end_heading=None,
-            target=None,
+            target=rect,
             seed=seed,
-            reduced_motion=False,
+            reduced_motion=bool(reduced_motion),
         ),
     )
     samples: list[Sample] = []
@@ -231,7 +246,35 @@ def plan_path(
     gaps = [b.t - a.t for a, b in itertools.pairwise(samples)]
     if gaps and max(gaps) > settings.max_gap_s:
         raise DragRefused("schedule_exceeds_gap", f"a scheduled interval of {max(gaps) * 1000:.1f} ms")
-    return DragPlan(start, end, tuple(samples), seed, max(steps, default=0.0))
+    provenance: dict[str, Any] = {
+        "planner": "cua_driver.plan_cursor_move",
+        "planner_version": _planner_version(planner),
+        "timing": getattr(params.timing, "name", str(params.timing)),
+        "arc": settings.arc_size,
+        "seed": seed,
+        "target_rect": [float(v) for v in target] if target is not None else None,
+        "effective_width_pt": max(4.0, min(target[2:])) if target is not None else None,
+        "reduced_motion": bool(reduced_motion),
+        "planned_duration_s": samples[-1].t,
+    }
+    for key in ("target_known", "arrival_t", "duration"):
+        try:
+            value = getattr(trajectory, key)
+            value = value() if callable(value) else value
+        except Exception:  # noqa: BLE001, S112 - provenance only; a missing attribute is left out
+            continue
+        if isinstance(value, bool) or (isinstance(value, (int, float)) and math.isfinite(value)):
+            provenance[f"planner_{key}"] = value
+    return DragPlan(start, end, tuple(samples), seed, max(steps, default=0.0), provenance)
+
+
+def _planner_version(planner: Any) -> str | None:
+    try:
+        from importlib.metadata import version
+
+        return version(getattr(planner, "__name__", "cua_driver").split(".")[0].replace("_", "-"))
+    except Exception:  # noqa: BLE001 - a fake or vendored planner has no distribution
+        return None
 
 
 class _Abort(Exception):

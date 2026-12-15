@@ -1,0 +1,79 @@
+{
+  "arm": "cdp-filmed",
+  "commit": "949d9325110ab252c043dc845267f310a80938bb",
+  "host": [
+    "Ubuntu 24.04.5 LTS",
+    "7.0.14-linuxkit",
+    "aarch64"
+  ],
+  "packages": {
+    "openbox": "3.6.1-12build5",
+    "xvfb": "2:21.1.12-1ubuntu1.9",
+    "at-spi2-core": "2.52.0-1build1",
+    "libxtst6": "2:1.2.3-1.1ubuntu0.1"
+  },
+  "python": "3.12.3",
+  "libraries": {
+    "jeepney": "0.9.0",
+    "psutil": "7.2.2",
+    "websockets": "15.0.1",
+    "playwright": "1.66.0",
+    "cua-driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1"
+  },
+  "checks": {
+    "launch": true,
+    "window": true,
+    "wrong_pid": true,
+    "geometry": false,
+    "runtime": false
+  },
+  "errors": {
+    "geometry": "linux_web_area_unavailable",
+    "runtime": "linux_web_area_unavailable"
+  },
+  "evidence": {
+    "x11_client": [
+      10,
+      10,
+      1200,
+      900
+    ],
+    "x11_decorated": [
+      10,
+      10,
+      1200,
+      900
+    ],
+    "client_matches": true,
+    "sites": [
+      [
+        "portable_browser",
+        "run",
+        457
+      ],
+      [
+        "portable_browser",
+        "probe",
+        388
+      ],
+      [
+        "portable_browser",
+        "setup",
+        264
+      ],
+      [
+        "linux_filmed",
+        "resolve_linux_filmed_geometry",
+        757
+      ],
+      [
+        "linux_filmed",
+        "_read_web_area_atspi",
+        699
+      ]
+    ]
+  },
+  "chromium": "160.0.8195.19",
+  "qualified": false,
+  "arm_passed": false
+}
