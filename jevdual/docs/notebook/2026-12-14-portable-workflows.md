@@ -454,3 +454,31 @@ Test: Reproduce the attached-launch refusal in the simulated CLI suite first. Re
 Predicts: No observer connection overlaps an input. Mismatches refuse. The document focus check runs or the report narrows a distinct setup failure.
 Against: Opening a second control channel during delivery, relaxing recorder membership or bypassing a failed identity or scene check.
 Refs: FWPWU32, scripts/linux/portable_input.py, docs/experiments/film-journey-linux-v1.md
+
+## FWPWU33 · update · 2026-12-15 00:49
+Resolves: FWPW34 = held
+Observed: The simulated Mac stopped before the type, as the real journey did. On the saved geometry the pinned planner produced a 75 ms gap for exactly zero displacement. With 3d82f7f3 the no-post guard and both endpoint checks held. The new live Harbor operation confirmed one save, matched both fields, and exported the original recording and proof. The two stationary gestures remain unassessed. The two focus commands have separate positive focus evidence. Independent cleanup found no remaining claim, process or profile.
+Inferred: This is the first complete application journey on the Mac. Both simultaneous offline verification processes reached DemoGeek's media deadline. Neither reported an accepted import. A finished capture is not sufficient.
+Next: FWPW37. Keep the original bytes and exercise the decoder without further input.
+Refs: 48af6a08, 3d82f7f3, tests/test_session_scenarios.py, tests/test_motion_profiles.py, docs/experiments/film-journey-local-v1.md
+
+## FWPWU34 · update · 2026-12-15 00:49
+Resolves: FWPW35 = failed
+Observed: The guest-owned launch case failed in the simulated suite before the change and passed after it. On a real detached Folio startup at dac37d73, document_binding still refused before focus had been attempted. No page events, inputs or pointer posts were recorded.
+Inferred: The new predicate equates a CUA target handle with the Chrome page ID. These belong to different interfaces. Exact CDP membership is available independently of that handle.
+Next: FWPW36. Keep the original holder identity and use only the pinned Chrome ID in the page catalog. Split diagnostics by the failed check without showing browser data.
+Refs: dac37d73, python/jevdual/browser_target.py, python/jevdual/browser_driver.py, scripts/linux/portable_journey.py
+
+## FWPW36 · prediction · 2026-12-15 00:49
+Hypothesis: A CUA binding and a persistent CDP page pin can coexist with unequal identifiers. Binding the single-page catalog to the actual CDP pin while requiring the original live holder, launch and window permits exact document checks without equating the two.
+Test: Reproduce the mismatch in the simulated guest first. Require an exact catalog, release of the read socket and unchanged owner and claim. Retain all mismatch controls. Use a fresh detached Folio guest with the normal preflight, scene and application guards.
+Predicts: Unequal connection and page identifiers by themselves no longer prevent checking document focus. An unrelated page or holder still refuses and never launches a second attempt.
+Against: Authorizing an imprecise catalog, trusting a connection handle as a page pin, an unguarded request or failing to reach a specific document check.
+Refs: FWPWU34, tests/test_session_scenarios.py, docs/experiments/film-journey-linux-v1.md
+
+## FWPW37 · prediction · 2026-12-15 00:49
+Hypothesis: The existing nonblocking reader sleeps for a fixed interval whenever the decoded pixel pipe briefly empties. With several GiB of original frames, this can exceed the same deadline even if the decoder is fast. Waiting for pipe readiness should preserve the existing limit and full media coverage.
+Test: Time a single untouched Harbor import in isolation. Reproduce the pump bottleneck with bounded output on the same reader and compare readiness waiting. Run the reader's timeout, bad-exit, stderr, cancellation, cleanup, pin and size tests. Recheck the real bytes serially with separate workspaces. Preserve both initial deadline failures.
+Predicts: Readiness wakeups remove fixed empty-read pauses. The exact pinned verifier either completes both checks under its original deadline or names an independent blocker. All frames, silence, digests and original safety limits remain mandatory.
+Against: Skipping any media check, unbounded I/O, raising a budget, accepting a timeout as success, or an unconfirmed process cleanup.
+Refs: FWPWU33, DemoGeek app/src/media_verifier.rs, app/src/proof_bundle/recording.rs, docs/experiments/film-journey-local-v1.md
