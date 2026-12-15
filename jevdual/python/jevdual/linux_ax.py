@@ -240,6 +240,14 @@ _ACTIVE_FOCUSED_SHOWING_VISIBLE = (1 << 1) | (1 << 12) | (1 << 25) | (1 << 30)
 
 
 @dataclass(frozen=True)
+class _ToolbarNode:
+    ref: tuple[str, str]
+    role: str
+    flags: int
+    index: int
+
+
+@dataclass(frozen=True)
 class _WriterRead:
     """GTK exports an additional, unlisted Writer frame. Pin both edges for reads only."""
 
@@ -248,6 +256,7 @@ class _WriterRead:
     document_digest: str
     children: tuple[tuple[tuple[str, str], ...], ...]
     inactive_panels: frozenset[tuple[tuple[str, str], int]]
+    hidden_toolbars: tuple[tuple[_ToolbarNode, ...], ...]
 
 
 @dataclass(frozen=True)
@@ -275,6 +284,52 @@ def _writer_executable(pid: int) -> bool:
         return Path(psutil.Process(pid).exe()).name == "soffice.bin"
     except (psutil.Error, OSError):
         return False
+
+
+def _hidden_toolbar(bus: _Bus, element: Element, slot: tuple[str, str], toggle: tuple[str, str],
+                    root_children: tuple[tuple[str, str], ...]) -> tuple[_ToolbarNode, ...]:
+    """Check an inactive GTK popover's control back to the exact Writer root.
+
+    Only the two hidden endpoints lack a forward index. The offscreen panel
+    has index -1 relative to its toggle. The unshown scroll pane reports
+    the first index beyond the root's listed children. Every intermediate
+    link must agree in both directions, including its unique index.
+    """
+    def require(condition: bool) -> None:
+        if not condition:
+            raise AXError("writer_toolbar_unqualified", "the hidden Writer toolbar cannot be verified")
+
+    root = element.chain[_WRITER_PANE]
+    base = (1 << 8) | (1 << 24)  # enabled and sensitive
+    visible, focusable = 1 << 30, 1 << 11
+    require(_state(bus, slot) == base | _MODAL and _frame(bus, slot) == Frame(-(2**31), -(2**31), 1, 1)
+            and bus.prop(slot, _ACCESSIBLE, "Name") == ""
+            and bus.call(slot, _ACCESSIBLE, "GetIndexInParent") == (-1,))
+    current, path = toggle, []
+    seen = set(element.chain) | {slot}
+    while len(path) + _WRITER_PANE < _MAX_DEPTH:
+        require(current[0] == root[0] and current not in seen)
+        seen.add(current)
+        role, flags = _role(bus, current).replace(" ", "-"), _state(bus, current)
+        index = bus.call(current, _ACCESSIBLE, "GetIndexInParent")[0]
+        require(type(index) is int and index >= 0)
+        parent = bus.unique(bus.prop(current, _ACCESSIBLE, "Parent"), element.pid)
+        path.append(_ToolbarNode(current, role, flags, index))
+        if parent == root:
+            require(role == "scroll-pane" and flags == base | focusable and index == len(root_children)
+                    and current not in root_children and sum(n.role == "tool-bar" for n in path) == 1)
+            return tuple(path)
+        if current == toggle:
+            require(role == "toggle-button" and flags == base | visible | focusable and not bus.children(current))
+        else:
+            require(role in {"filler", "panel", "tool-bar", "viewport", "scroll-pane"}
+                    and flags & (base | visible) == base | visible
+                    and not flags & (_MODAL | (1 << 1) | (1 << 12) | (1 << 25)))
+        require(parent[0] == root[0] and parent not in seen)
+        siblings = [bus.unique(child, element.pid) for child in bus.children(parent)]
+        require(index < len(siblings) and siblings[index] == current and siblings.count(current) == 1)
+        current = parent
+    raise AXError("observation_incomplete", "the hidden Writer toolbar exceeds the ancestry bound")
 
 
 def _writer_read(bus: _Bus, element: Element, parent: tuple[str, str]) -> _WriterRead:
@@ -306,6 +361,7 @@ def _writer_read(bus: _Bus, element: Element, parent: tuple[str, str]) -> _Write
     require(children[app] == (win,) and children[inner] == children[parent] == (root,)
             and children[doc] == (paragraph,) and not children[paragraph])
     inactive = set()
+    toolbars = []
     for container, siblings in children.items():
         for sibling in siblings:
             if sibling not in chain:
@@ -317,9 +373,15 @@ def _writer_read(bus: _Bus, element: Element, parent: tuple[str, str]) -> _Write
                     # flags. A panel which opens, moves or gains a child blocks.
                     require(container == win and role == "panel" and sibling[0] == app[0]
                             and not state & _ACTIVE_FOCUSED_SHOWING_VISIBLE and bool(state & (1 << 8))
-                            and not bus.children(sibling) and siblings.count(sibling) == 1
-                            and bus.unique(bus.prop(sibling, _ACCESSIBLE, "Parent"), pid) == win)
+                            and not bus.children(sibling) and siblings.count(sibling) == 1)
+                    owner = bus.unique(bus.prop(sibling, _ACCESSIBLE, "Parent"), pid)
+                    if owner != win:
+                        checkpoint()
+                        path = _hidden_toolbar(bus, element, sibling, owner, children[root])
+                        require(all(path[0].ref != prior[0].ref and path[-1] == prior[-1] for prior in toolbars))
+                        toolbars.append(path)
                     inactive.add((sibling, state))
+    require(not toolbars or len(toolbars) == len(inactive))
     require(bus.unique(bus.prop(parent, _ACCESSIBLE, "Parent"), pid) == (app[0], "/org/a11y/atspi/null"))
     require(bus.call(parent, _ACCESSIBLE, "GetIndexInParent") == (-1,)
             and bus.call(root, _ACCESSIBLE, "GetIndexInParent") == (0,))
@@ -352,7 +414,7 @@ def _writer_read(bus: _Bus, element: Element, parent: tuple[str, str]) -> _Write
                 and child.x + child.w <= container.x + container.w
                 and child.y + child.h <= container.y + container.h)
     checkpoint()
-    return _WriterRead(parent, frames, digest(doc), tuple(children.values()), frozenset(inactive))
+    return _WriterRead(parent, frames, digest(doc), tuple(children.values()), frozenset(inactive), tuple(toolbars))
 
 
 def _validate(bus: _Bus, element: Element) -> None:
@@ -472,7 +534,8 @@ def resolve(pid: int, window_id: int, role: str, frame: Frame | None) -> Element
                     raise AXError("lost_identity", "the original X11 window geometry changed")
                 hit = replace(hit, window_geometry=current)
                 read = _writer_read(bus, hit, parent)
-                if read.inactive_panels != modal_panels:
+                if (read.inactive_panels != modal_panels
+                        or any(node.ref in seen for path in read.hidden_toolbars for node in path)):
                     raise AXError("lost_identity", "the Writer window's modal panels changed")
                 hit = replace(hit, writer_read=read)
         _validate(bus, hit)

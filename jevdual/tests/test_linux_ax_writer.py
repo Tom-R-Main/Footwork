@@ -58,7 +58,7 @@ class WriterBus(FakeBus):
         if method == "Get" and body == (ax._APPLICATION, "ToolkitName"):
             return (("s", self.toolkit),)
         if method == "GetIndexInParent":
-            return (-1,) if path == "/internal" else (0,)
+            return (self.nodes[path].get("index", -1 if path == "/internal" else 0),)
         if method == "Get" and body == (ax._ACCESSIBLE, "Name"):
             return (("s", self.nodes[path]["name"]),)
         if method == "GetState":
@@ -335,3 +335,114 @@ def test_hidden_panel_changes_between_reads_cannot_yield_an_exact_result(monkeyp
     with pytest.raises(ax.AXError):
         ax.value(target)
     assert not bus.writes
+
+def add_hidden_toolbar(bus):
+    """Hidden GTK toggle paths converge on one unlisted, inactive scroll pane."""
+    add_hidden_panels(bus)
+    hidden = (1 << 8) | (1 << 24)
+    visible = hidden | (1 << 30)
+    root = bus.nodes["/root"]
+    bus.nodes["/tabs"] = {"role": "scroll pane", "state": hidden | (1 << 11), "parent": "/root",
+                          "index": len(root["children"]), "name": "", "children": []}
+    for i in range(9):
+        panel = bus.nodes[f"/placeholder{i}"]
+        panel.update(parent=f"/toggle{i}", state=hidden | (1 << 16), name="", index=-1,
+                     frame=(-(2**31), -(2**31), 1, 1))
+        parent = "/tabs"
+        for role in ("viewport", "panel", "tool bar", "panel", "filler", "toggle button"):
+            path = f"/toggle{i}" if role == "toggle button" else f"{parent}/{role}{i}"
+            peer = bus.nodes[parent]
+            bus.nodes[path] = {"role": role, "state": visible, "name": "", "parent": parent,
+                               "index": len(peer["children"]), "children": []}
+            peer["children"].append(path)
+            parent = path
+        bus.nodes[parent]["state"] |= 1 << 11
+        bus.nodes[parent]["name"] = "Hidden option"
+
+
+@pytest.mark.parametrize("change", [
+    "slot_geometry", "slot_index", "slot_name", "role", "toggle_children", "pressed", "checked", "focus",
+    "showing", "parent", "in_tree", "wrong_slot", "wrong_index", "duplicate", "missing", "modal", "foreign",
+    "cycle", "no_toolbar", "scroll_visible", "scroll_index", "different_root", "different_scroll",
+])
+def test_detached_or_active_toolbar_cannot_qualify_a_read(monkeypatch, change):
+    bus = install_writer(monkeypatch)
+    add_hidden_toolbar(bus)
+    target = resolve()
+    nodes = bus.nodes
+    panel, toggle = nodes["/placeholder0"], nodes["/toggle0"]
+    wrapper = nodes[toggle["parent"]]
+    if change == "slot_geometry":
+        panel["frame"] = (0, 0, 1, 1)
+    elif change == "slot_index":
+        panel["index"] = 0
+    elif change == "slot_name":
+        panel["name"] = "Visible popup"
+    elif change == "role":
+        toggle["role"] = "push button"
+    elif change == "toggle_children":
+        toggle["children"] = ["/placeholder0"]
+    elif change in ("pressed", "checked", "focus", "showing"):
+        toggle["state"] |= 1 << {"pressed": 20, "checked": 4, "focus": 12, "showing": 25}[change]
+    elif change == "parent":
+        panel["parent"] = "/window"
+    elif change == "in_tree":
+        nodes["/outer"]["children"].append("/tabs")
+    elif change == "wrong_slot":
+        panel["parent"] = "/toggle1"
+    elif change == "wrong_index":
+        toggle["index"] = 1
+    elif change == "duplicate":
+        wrapper["children"].append("/toggle0")
+    elif change == "missing":
+        wrapper["children"] = []
+    elif change == "modal":
+        wrapper["state"] |= 1 << 16
+    elif change == "foreign":
+        real = bus.unique
+
+        def foreign(ref, pid=None):
+            name, path = real(ref, pid)
+            return (":1.3", path) if path == "/tabs" else (name, path)
+
+        monkeypatch.setattr(bus, "unique", foreign)
+    elif change == "cycle":
+        wrapper["parent"] = "/toggle0"
+    elif change == "no_toolbar":
+        for node in nodes.values():
+            if node["role"] == "tool bar":
+                node["role"] = "panel"
+    elif change == "scroll_visible":
+        nodes["/tabs"]["state"] |= 1 << 30
+    elif change == "scroll_index":
+        nodes["/tabs"]["index"] += 1
+    elif change == "different_root":
+        nodes["/tabs"]["parent"] = "/inner"
+    elif change == "different_scroll":
+        nodes["/tabs2"] = dict(nodes["/tabs"])
+        nodes[nodes["/tabs"]["children"][0]]["parent"] = "/tabs2"
+    for action in (resolve, lambda: ax.value(target)):
+        with pytest.raises(ax.AXError):
+            action()
+    assert not bus.writes
+
+
+@pytest.mark.parametrize("count", [1, 3, 9])
+def test_toolbar_identity_is_repeated_and_independent_of_slot_count(monkeypatch, count):
+    bus = install_writer(monkeypatch)
+    add_hidden_toolbar(bus)
+    del bus.nodes["/window"]["children"][count + 1:]
+    target = resolve()
+    assert ax.value(target) == bus.text
+    assert not ax.can_insert(target)
+    with pytest.raises(ax.AXError) as denied:
+        ax.insert_at_end(target, "!", expect=bus.text)
+    assert denied.value.reason == "not_writable"
+    # A fresh same-shaped button is still a different identity.
+    button = bus.nodes["/toggle0"]
+    bus.nodes["/replacement"] = dict(button)
+    bus.nodes["/placeholder0"]["parent"] = "/replacement"
+    bus.nodes[button["parent"]]["children"] = ["/replacement"]
+    with pytest.raises(ax.AXError) as stale:
+        ax.value(target)
+    assert stale.value.reason == "lost_identity" and not bus.writes

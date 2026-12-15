@@ -5219,14 +5219,21 @@ def test_linux_x11_scene_frees_the_original_class_hint_buffers(monkeypatch, name
     assert released == [address for address in addresses if address]
 
 
-def test_linux_writer_hidden_gtk_panels_leave_a_read_only_paragraph(world, fw, monkeypatch):
+@pytest.mark.parametrize("hidden_toolbar", [False, True])
+def test_linux_writer_hidden_gtk_panels_leave_a_read_only_paragraph(world, fw, monkeypatch, hidden_toolbar):
     """The Writer frame publishes inactive modal panel leaves even on an ordinary empty workspace."""
     from jevdual import native
 
-    from tests.test_linux_ax_writer import PARAGRAPH, TITLE, add_hidden_panels, install_writer
+    from tests.test_linux_ax_writer import (
+        PARAGRAPH,
+        TITLE,
+        add_hidden_panels,
+        add_hidden_toolbar,
+        install_writer,
+    )
 
     bus = install_writer(monkeypatch)
-    add_hidden_panels(bus)
+    (add_hidden_toolbar if hidden_toolbar else add_hidden_panels)(bus)
     monkeypatch.setattr(native, "sys", SimpleNamespace(platform="linux"))
     world.apps = [("LibreOffice Writer", 77, True)]
     world.base.update(app_name="LibreOffice Writer", window_title=TITLE, pid=77, tree_markdown="",
