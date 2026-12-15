@@ -62,3 +62,20 @@ def test_owner_check_is_independent_of_filename(monkeypatch):
     monkeypatch.setattr(probe, "command", lambda *_: "0x100000 0 1234 host Scratch.txt")
     with pytest.raises(probe.Blocked, match="wrong_owner"):
         probe.top_window("Scratch.txt", "mousepad", 1)
+
+
+def test_independent_reader_uses_text_interface_not_accessible_getter():
+    class Accessible:
+        def get_character_count(self):
+            return 4
+
+        def get_text(self):
+            raise AssertionError("the interface getter cannot read a range")
+
+    class Text:
+        @staticmethod
+        def get_text(node, start, end):
+            assert isinstance(node, Accessible) and (start, end) == (0, 4)
+            return "demo"
+
+    assert probe.read_text(Accessible(), Text) == {"sha256": probe.digest("demo"), "characters": 4}

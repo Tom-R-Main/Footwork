@@ -151,6 +151,15 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def read_text(node, text_interface):
+    # Accessible.get_text() obtains an interface. Only Text.get_text accepts a range.
+    count = node.get_character_count()
+    require(0 <= count <= 65536, "observer_text_bound")
+    value = text_interface.get_text(node, 0, count)
+    require(len(value) == count == node.get_character_count(), "observer_incomplete")
+    return {"sha256": digest(value), "characters": count}
+
+
 def observe_native(pid, role):
     """Read the only visible target through libatspi in a fresh process, independent of Jeepney."""
     import gi
@@ -176,14 +185,9 @@ def observe_native(pid, role):
         if node.get_role_name() == role:
             frame = node.get_extents(Atspi.CoordType.SCREEN)
             if min(frame.width, frame.height) > 0 and frame.x >= 0 and frame.y >= 0:
-                count = node.get_character_count()
-                require(0 <= count <= 65536, "observer_text_bound")
-                value = node.get_text(0, count)
-                require(len(value) == count == node.get_character_count(), "observer_incomplete")
                 targets.append(
                     {
-                        "sha256": digest(value),
-                        "characters": count,
+                        **read_text(node, Atspi.Text),
                         "frame": [frame.x, frame.y, frame.width, frame.height],
                     }
                 )
