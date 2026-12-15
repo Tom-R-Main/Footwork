@@ -1230,3 +1230,10 @@ Observed: After teaching the test recorder to model the declared rate and actual
 Inferred: The 30 fps efficient route has support on both layouts. Two stationary typing steps remain unassessed per take. The independent full proof stays unjudged. Both layouts still have substantial reviewable time between actions.
 Next: Keep the raw timing and the opt-in profile. Do not draw viewer conclusions.
 Refs: FWPW85, results/film-journey-frame-dwell-v1-20261215/report.md, docs/linux-warm-capture.md
+
+## FWPW86 · prediction · 2026-12-15 04:06
+Hypothesis: The integrated browser, gesture, proof, mobile, Linux and worker changes can coexist in the main checkout with the pinned browser and native dependencies installed, including under a private default umask.
+Test: Run the full non-live Footwork suite, disposable Chromium suite, Ruff, notebook, contract, diff and package checks. Exercise DemoGeek library, agent and independent video tests offline with operator-takes enabled and compatibility without the feature.
+Predicts: All applicable tests pass at an integrated revision. The changed file set is clean of whitespace errors. Default offline workflows and the unchanged three-member legacy proof remain supported.
+Against: A regression, an undisclosed skipped prerequisite represented as coverage, a contract drift or a working tree mixed with unrelated project changes.
+Refs: CONTRIBUTING.md, tests/contract/test_recorded_take.py, tests/test_notebook.py, docs/take-export.md
