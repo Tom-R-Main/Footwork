@@ -510,3 +510,62 @@ def test_exclusive_reservation_is_rechecked_after_a_success(rehearsal, monkeypat
     assert len(w.sent) == 1 and not (w.root / "export").exists() and w.pid is w.live is None
     assert w.one_shots == ["start", "take begin", "take end"]
     assert not coordination.Coordinator().status()["requests"]
+
+
+@pytest.mark.parametrize("fault", [None, "lost", "between"])
+def test_host_and_real_worker_share_only_registered_evidence(rehearsal, monkeypatch, fault):
+    """Exercise actual pipes, CLI and SQLite claims. Relay only the simulated page observer packets."""
+    from evals.film_take import _command_pipe as transport
+
+    w = rehearsal()
+    home = w.tmp_path / "simulated-worker"
+    home.mkdir(mode=0o700)
+    if fault == "lost":
+        (home / "lose-reply").touch()
+    launch = transport.subprocess.Popen
+    evidence = []
+
+    def spawn(args, **kwargs):
+        assert args[4] == "evals.film_take._warm_worker"
+        args[4] = "tests._film_warm_peer"
+        kwargs["cwd"] = home
+        kwargs["env"]["HOME"] = str(home)
+        return launch(args, **kwargs)
+
+    class Child(transport.CommandPipe):
+        def __init__(self, env):
+            super().__init__(env)
+            w.workers.append(self)
+
+        def exchange(self, request):
+            try:
+                result = super().exchange(request)
+            finally:
+                path = home / f"command-{len(evidence) + 1}.json"
+                if path.exists():
+                    sample = read(path)
+                    evidence.append(sample)
+                    for packet in sample["packets"]:
+                        w.page.current.accept(packet)
+            if fault == "between" and evidence[-1]["inputs"]:
+                self.process.kill()
+                self.process.wait(timeout=5)
+            return result
+
+    monkeypatch.setattr(transport.subprocess, "Popen", spawn)
+    monkeypatch.setattr(warm, "CommandPipe", Child)
+    code = main.main(w.args_for_take)
+    assert len(w.workers) == 1 and w.workers[0].process.poll() is not None
+    assert len({e["claim_sha256"] for e in evidence}) == len(evidence)
+    report = read(w.root / "report.json")
+    assert report["warm_commands"]["reaped"] and report["returned"] and all(report["cleanup"].values())
+    assert read(w.root / "session" / "session.json")["take"]["end_ns"]
+    if fault:
+        assert code == 1 and [e["inputs"] for e in evidence] == [0, 0, 1]
+        assert not (w.root / "export").exists() and not report["exported"]
+        assert w.one_shots == ["start", "take begin", "take end"]
+    else:
+        assert code == 0 and evidence[-1]["inputs"] == 9 and report["fixture_verified"] and report["exported"]
+        assert len(evidence) == len(read(w.root / warm.STAMPS)["commands"]) - 4
+        assert warm.verify_stamps(w.root)
+        assert w.one_shots == ["start", "take begin", "take end", "done"]
