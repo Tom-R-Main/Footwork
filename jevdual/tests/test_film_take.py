@@ -345,6 +345,9 @@ def rehearsal_world(tmp_path, monkeypatch):
     monkeypatch.setattr(holders, "spawn_owned", w.spawn)
     monkeypatch.setattr(holders, "retire_settled", w.retire)
     monkeypatch.setattr(holders, "holder_live", lambda _: w.live)
+    monkeypatch.setattr(holders, "exclusive_page", lambda runtime, record, target, url: (
+        record == w.live and str(runtime) == w.live["runtime"] and target == TARGET and url == w.page.info()["url"]
+    ))
     monkeypatch.setattr(holders, "devtools_clients", lambda _: [{"pid": 82}])
     monkeypatch.setattr(browser_target, "resolve", w.resolve)
     monkeypatch.setattr(session, "_filmed_setup", w.film)

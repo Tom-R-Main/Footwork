@@ -97,3 +97,14 @@ Offline checks use synthetic pipe responses without starting the helper or touch
 uv run --no-sync pytest -q tests/test_film_recorder.py tests/test_notebook.py
 uv run --no-sync ruff check evals/film_recorder tests/test_film_recorder.py
 ```
+
+## Watching an owned browser without competing for input
+
+A held session checks its one permitted page through the original holder's private
+socket. The observer sends a digest of the expected target and URL. The holder
+uses its own fixed loopback catalog and returns a membership bit. This read runs
+outside the driver's action queue. Catalog reads and client scans exclude each
+other so a short inspection connection cannot satisfy the scan's requirement
+for a live driver. The recorder still checks ownership, window geometry, the
+active app and live fixture evidence. A stale or unsupported holder stops
+capture. An observer never attaches a second controller or exempts another PID.

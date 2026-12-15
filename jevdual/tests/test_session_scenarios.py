@@ -5691,3 +5691,66 @@ def test_held_editor_proof_requires_delivery_before_resolving_a_partial_preview(
     else:
         assert accepted is None
     assert (tmp_path / "session.jsonl").read_bytes() == before_log
+
+
+@pytest.mark.parametrize("fault", ["watch", "foreign", "extra_page"])
+def test_filmed_observer_does_not_collide_with_a_guarded_send(tmp_path, monkeypatch, capsys, fault):
+    """Interleave the socket scan with the observer's page check just before input."""
+    import os
+
+    from jevdual import browser_driver, session
+    from jevdual import browser_session_holder as holder
+
+    from evals.film_recorder import scope
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import PORT, TARGET, rehearsal_world
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+    original = browser_driver.BrowserBridge.act
+    sent, refused, outside = [], [], []
+    acting = False
+
+    def scan(watched_pid):
+        clients = [{"pid": os.getpid(), "command": "holder", "connections": 1},
+                   {"pid": watched_pid, "command": "observer", "connections": 1}]
+        if fault == "foreign":
+            clients.append({"pid": os.getpid() + 2, "command": "other", "connections": 1})
+        refusal = holder.second_client_refusal(clients)
+        if refusal:
+            refused.append(refusal.refusal.code)
+
+    def observer(port, path):
+        if port == PORT:
+            outside.append(path)
+            if acting:
+                scan(os.getpid() + 1)
+        return w.get(port, path)
+
+    def exclusive(runtime, record, target, url):
+        assert str(runtime) == record["runtime"] and record["pid"] == 82
+        assert target == TARGET and url == w.page.info()["url"]
+        if acting:
+            scan(os.getpid())
+        return fault != "extra_page"
+
+    async def act(self, *args, **kwargs):
+        nonlocal acting
+        acting = True
+        scope._browser(session.SessionState.load(w.root / "session"), w.page.info()["url"])
+        acting = False
+        if refused:
+            return browser_driver.BrowserEffect("click", 2, "Open", "refused", dispatched=False,
+                                                error_code=refused[-1])
+        sent.append(True)
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(scope, "_get", observer)
+    monkeypatch.setattr(holder, "exclusive_page", exclusive, raising=False)
+    monkeypatch.setattr(browser_driver.BrowserBridge, "act", act)
+    code = rehearsal.main(w.args())
+    report = json.loads(capsys.readouterr().out)
+    assert all(report["cleanup"].values())
+    assert code == int(fault != "watch"), (report, refused)
+    assert not outside and bool(sent) == (fault == "watch")
+    assert report["exported"] == (fault == "watch")
+    assert refused == (["browser_second_client"] if fault == "foreign" else [])

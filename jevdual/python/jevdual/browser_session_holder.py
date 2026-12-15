@@ -37,6 +37,7 @@ import secrets
 import signal
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Mapping
 from dataclasses import fields
@@ -380,6 +381,47 @@ def second_client_refusal(clients: list[dict[str, Any]] | None) -> BrowserReply 
                                                        "clients": clients}))
 
 
+def _page_digest(target: str, url: str) -> str:
+    return hashlib.sha256(json.dumps([target, url], separators=(",", ":")).encode()).hexdigest()
+
+
+def _exclusive_catalog(identity, expected):
+    """A single fixed read in the holder, independent of its serialized input queue."""
+    from http.client import HTTPConnection
+
+    from . import browser_driver as driver
+
+    pid = identity["chrome_pid"]
+    port = identity["port"]
+
+    def original():
+        return (port == driver.PORT and driver.chrome_pid() == pid
+                and repr(driver._incarnation(pid)) == identity["chrome_incarnation"])
+
+    if not original():
+        return False
+    conn = HTTPConnection("127.0.0.1", port, timeout=0.8)
+    try:
+        conn.request("GET", "/json/list")
+        response = conn.getresponse()
+        if response.status != 200:
+            return False
+        raw = response.read(4_194_305)
+        if len(raw) > 4_194_304:
+            return False
+        rows = json.loads(raw)
+    finally:
+        conn.close()
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("type"), str) for r in rows):
+        return False
+    pages = [row for row in rows if row["type"] == "page"]
+    if len(pages) != 1:
+        return False
+    target, url = pages[0].get("id"), pages[0].get("url")
+    return (isinstance(target, str) and isinstance(url, str)
+            and secrets.compare_digest(_page_digest(target, url), expected) and original())
+
+
 class PrepareOnce:
     """Driver operations whose successful ``prepare`` is kept and answered again for the same window.
 
@@ -410,7 +452,15 @@ class Holder:
     def __init__(self, *, driver: Any, operations: PrepareOnce, identity: dict[str, Any], idle_s: float,
                  clients: Any = None):
         #: lists the DevTools clients before each sending operation (B2); None skips the check
-        self.clients = clients
+        # A short watcher GET must never supply the scan's positive evidence
+        # that this holder has a long-lived driver connection of its own.
+        self._client_scan = threading.Lock()
+
+        def scan():
+            with self._client_scan:
+                return clients()
+
+        self.clients = scan if clients is not None else None
         self.refused_second_client = 0
         self.driver = driver
         self.operations = operations
@@ -427,6 +477,10 @@ class Holder:
 
             self.private = PrivateGuard(identity)
 
+    def _exclusive_page(self, digest: str) -> bool:
+        with self._client_scan:
+            return _exclusive_catalog(self.identity, digest)
+
     async def handle(self, request: Mapping[str, Any]) -> dict[str, Any]:
         if request.get("nonce") != self.identity["nonce"]:
             return {"ok": False, "code": "holder_nonce_mismatch"}
@@ -435,6 +489,19 @@ class Holder:
         claim = request.get("claim")
         if claim is not None and (not isinstance(claim, dict) or set(claim) != CLAIM_FIELDS):
             return {"ok": False, "code": "holder_request_invalid"}
+        if method == "exclusive_page":
+            # The recorder must continue watching during long wheel/typing operations. Do
+            # not wait on the input lock or let the observer keep an idle holder alive.
+            if (self.private or self.clients is None or self.stopping.is_set() or claim is not None
+                    or not isinstance(args, dict) or set(args) != {"digest"}
+                    or not isinstance(args["digest"], str) or not re.fullmatch("[a-f0-9]{64}", args["digest"])
+                    or (self.identity.get("launch_identity") or {}).get("new_process") is not True):
+                return {"ok": False, "code": "holder_request_invalid"}
+            try:
+                match = await asyncio.to_thread(self._exclusive_page, args["digest"])
+            except Exception:  # noqa: BLE001 - keep all catalog and process details in the holder
+                match = False
+            return {"ok": True, "exclusive": match is True and not self.stopping.is_set()}
         if method in CONTROL:
             if method == "stop":
                 self.stopping.set()
@@ -775,12 +842,15 @@ def _check_alive(identity: Mapping[str, Any]) -> None:
 
 
 async def call(runtime: Path, method: str, args: Mapping[str, Any] | None = None, *,
-               claim: Mapping[str, Any] | None = None) -> dict[str, Any]:
+               claim: Mapping[str, Any] | None = None,
+               expected: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """One request to a holder. Raises HolderUnavailable only when nothing was sent."""
     from jevdual.browser_holder import _peer_credentials
 
     identity = _read_identity(runtime)
     _check_alive(identity)
+    if expected is not None and identity != expected:
+        raise HolderUnavailable("the session's browser holder changed")
     request: dict[str, Any] = {"nonce": identity["nonce"], "method": method, "args": dict(args or {})}
     if claim is not None:
         request["claim"] = dict(claim)
@@ -811,6 +881,31 @@ async def call(runtime: Path, method: str, args: Mapping[str, Any] | None = None
         writer.close()
         with contextlib.suppress(OSError):
             await writer.wait_closed()
+
+
+def exclusive_page(runtime: Path, record: Mapping[str, Any], target: str, url: str) -> bool:
+    """Check only the held browser's page membership. No observer DevTools connection."""
+    async def read():
+        args = {"digest": _page_digest(target, url)}
+        response = await asyncio.wait_for(call(runtime, "exclusive_page", args, expected=record), 1.5)
+        return (response.get("ok") is True and response.get("exclusive") is True
+                and set(response) == {"ok", "exclusive"} and holder_live(runtime) == record)
+
+    def run():
+        return asyncio.run(read())
+
+    try:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return run()
+        # Preparation also runs its synchronous scene checks inside an async desktop claim.
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(run).result()
+    except (HolderUnavailable, OSError, ValueError, TypeError, TimeoutError):
+        return False
 
 
 class RemoteBrowserOperations:

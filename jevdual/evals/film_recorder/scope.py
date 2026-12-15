@@ -121,7 +121,8 @@ def _browser(state, url):
         "scratch_launch_required",
     )
     if state.browser_holder:
-        live = holder.holder_live(holder.recorded_runtime(state.browser_holder, state.path))
+        runtime = holder.recorded_runtime(state.browser_holder, state.path)
+        live = holder.holder_live(runtime)
         require(
             live
             and not live.get("private_pin")
@@ -137,6 +138,12 @@ def _browser(state, url):
         return driver.chrome_pid() == state.pid and driver._incarnation(state.pid) == pin["incarnation"]
 
     require(still_same(), "browser_replaced")
+    if state.browser_holder:
+        # A watchdog GET on the parent process is indistinguishable from another
+        # DevTools client at a send. Keep the sole connection owner intact.
+        require(holder.exclusive_page(runtime, live, pin["target"], url), "tab_not_exclusive")
+        require(still_same(), "browser_replaced")
+        return
     rows = _get(driver.PORT, "/json/list")
     require(isinstance(rows, list) and still_same(), "browser_replaced")
     pages = [row for row in rows if row["type"] == "page"]
