@@ -1056,3 +1056,9 @@ Test: Rerun full simulated operator workflows for both schedules on both layouts
 Predicts: Every foreground timestamp falls in the original command gaps. Re-hashing a file with a deleted check still fails. Earlier Linux results remain byte reproducible.
 Against: Any changed timestamp needs an offset, overlaps a command, or makes missing evidence look complete.
 Refs: FWPWU80, scripts/linux/portable_check_timing.py
+
+## FWPWU81 · update · 2026-12-15 03:23
+Observed: After selecting the explicit clock, all timestamps joined. The exact call-count assertion still failed. Replaying the comparator on the original Harbor Linux stamps found all 68 expected calls in their expected intervals. The list of candidate intervals also included one zero-count look to preflight before take begin.
+Inferred: A structurally present pre-take interval has no recording. Its mandatory count is zero, which differs from omitting it when comparing dictionaries. The interval must still reject any inserted measurement.
+Next: Include an explicit zero in the expected schedule for the initial preparation and run both layouts.
+Refs: FWPW73, FWPW74, scripts/linux/portable_check_timing.py, tests/test_portable_linux_warm.py
