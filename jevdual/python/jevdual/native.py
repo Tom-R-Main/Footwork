@@ -1070,6 +1070,8 @@ class NativeEffect:
     field_readback: dict[str, Any] | None = None
     #: Source-qualified non-text UI predicates, never task-correctness claims.
     native_readback: dict[str, Any] | None = None
+    #: Text-free phrase timing and independently verified prefix counts.
+    typing: dict[str, Any] | None = None
 
     @property
     def ok(self) -> bool:
@@ -1097,6 +1099,8 @@ class NativeEffect:
             rec["field_readback"] = dict(self.field_readback)
         if self.native_readback is not None:
             rec["native_readback"] = dict(self.native_readback)
+        if self.typing is not None:
+            rec["typing"] = self.typing
         return rec
 
 
@@ -1518,6 +1522,7 @@ class NativeBridge:
         self.observation_guard = observation_guard
         #: filmed pointer mode (``jevdual.filmed``): the pointer travels to each target before an action
         self.filmed: Any = None
+        self.interrupted_typing: dict[str, Any] | None = None
         self.finder_scope = finder_scope
         self._foreground_inputs = 0
         self._ax = ax
@@ -3875,6 +3880,7 @@ class NativeBridge:
         text: str | None = None,
         *,
         append_precondition: AppendPrecondition | None = None,
+        secret: bool = False,
         web_text_delivery: str | None = None,
         web_text_range: tuple[int, int] | None = None,
         click_delivery: str | None = None,
@@ -3989,6 +3995,9 @@ class NativeBridge:
         ):
             raise NativeBridgeError("web_text_range_invalid", "a bounded UTF-16 range requires foreground web type")
         if web_text_delivery is not None:
+            if operation in ("type", "append") and getattr(self.filmed, "profile", "legacy") != "legacy":
+                return self._not_sent(operation, id, cand.label, "typing_unsupported",
+                                      "Profiled native typing requires a plain native field.", "desktop")
             require_foreground_web_text_runtime()
             if (web_text_delivery != "foreground" or operation != "type" or id not in nm.web
                     or "type" not in cand.operations):
@@ -4005,6 +4014,11 @@ class NativeBridge:
         if operation in ("type", "append") and text is None:
             raise NativeBridgeError("text_required", f"{operation} on [{id}] needs a value")
         self._require_unambiguous(nm, id)
+        if operation in ("type", "append") and getattr(self.filmed, "profile", "legacy") != "legacy":
+            from .native_typing import type_filmed
+
+            return await type_filmed(self, nm, operation, cand, text or "", secret=secret,
+                                     precondition=append_precondition)
         decision_snapshot, decision_target = nm.snapshot_id, id
         if self.live_check or self.observation_guard is not None:
             decided_values = nm.values
