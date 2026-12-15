@@ -90,3 +90,10 @@ Test: Use a distinct battery boot mode and retain the original worker and Waylan
 Predicts: Two new battery boots power off cleanly. Any missing stop, kernel fault or truncated log is rejected even if the application succeeded.
 Against: Another guest kernel fault, recurring ownership or timing refusal or a false pass. A clean pair alone cannot establish a kernel fault's cause.
 Refs: ac2e2510, FWDBU4, scripts/linux/arm_vm/Boot.swift
+
+## FWDB10 · prediction · 2026-12-15 05:24
+Hypothesis: The focus transition already measured for small labelled forms can qualify an explicitly named empty multiline contenteditable textbox on the main document, without admitting an existing rich document or treating a successful press by itself as proof.
+Test: Use the existing missing-plain-field CLI scenario from the note diagnosis, the isolated Chromium reader and a real fresh note guest. Check exact label, empty root, document, visible bounds, node continuity and before/after focus. Reject inherited editing hosts, changed labels, secret controls, disabled, filled or nested structures.
+Predicts: The empty labelled textbox gains the same narrow identity proof before and after focus, and only the actual focus transition earns a confirmed click. Other cases remain unassessed or refused. A type still needs separate exact readback.
+Against: An ineligible field gains evidence, a reader mutates focus or a real note click stays unconfirmed.
+Refs: FWDBU4, tests/test_session_scenarios.py::test_filmed_focus_only_click_proves_same_field_transition, tests/test_film_field_identity.py
