@@ -1,0 +1,71 @@
+# Registry checks and poster cadence, offline comparison
+
+Registered 2026-12-15. The question is whether the ownership checks made for
+every filmed pointer sample add enough delay to poster timestamps to explain
+the G2 misses in `results/film-filter-local-v1-20261214`. A second question is
+whether a read-only check transaction removes that delay without weakening a
+fence. This is an engineering comparison. It runs no desktop, recorder, app,
+device or network.
+
+## Hypothesis and alternatives
+
+Each sample in `play_move` runs at least three registry transactions:
+`_check_pointer` before the post, `QuartzPoster.move`'s checkpoint, and one or
+more in `_acknowledge`. Each opens a fresh SQLite connection and starts
+`BEGIN IMMEDIATE`, which takes the write lock even for a read. The first two
+lie between a sample's due time and its poster timestamp. When another process
+writes to the registry, for example a queued conflicting claim polling every
+25 ms, a check waits in SQLite's busy handler. That handler sleeps for 1 ms,
+then 2 ms, then 5 ms. The hypothesis is that this adds millisecond-scale tails
+to poster gaps. A deferred (read) transaction should not wait for another
+process's reserved lock, so it should remove most of that tail.
+
+Alternatives: WindowServer acknowledgement lag, scheduler preemption,
+garbage collection or recorder load produce the live gaps, and registry cost
+is negligible. None of these can be measured offline except as simulated
+acknowledgement lag.
+
+## Design
+
+`python -m evals.g2_cadence` drives the real `drag.play_move` with the real
+`MonotonicClock`, a pinned `cua_driver` planner, a real disposable registry
+in a temporary directory, and a simulated poster without a desktop. Like
+`QuartzPoster`, its `move` calls `checkpoint()` and then records the poster
+timestamp through `GestureTrace.post`. Its `location` returns the last posted
+point after a configured acknowledgement lag.
+
+Factors: ownership `none`, `claim` (a direct desktop claim) or `grant` (a
+stage process in its own session holding inherited custody from a parent
+claim); contention `idle` or `waiter` (another process holding a queued
+conflicting claim, polling as `Claim.__aenter__` does, plus
+`Coordinator.status()` at 10 Hz); acknowledgement lag 0 or 2 ms; timing
+`DELIBERATE` (legacy, no target) or `STEADY` (natural, with a target
+rectangle). Fixed start and end points on a 1920x1080 layout, seeds 1 to 15
+per cell. Run the baseline at the commit that holds this file and the
+diagnostic. Run the candidate at the commit that changes the check
+transaction. The process runs under `nice`.
+
+## Primary metric and decision rule
+
+Primary metric: the pooled nearest-rank p99 of post lateness, the poster
+timestamp minus the sample's due time, in contended `claim` and `grant`
+cells, candidate minus baseline. Secondary: G2 pass fraction from the
+unchanged `motion_telemetry`, maximum excess gap over planned gap, and check
+transaction counts.
+
+Adopt the candidate only if (1) it lowers the contended p99 post lateness by
+at least half of the baseline's contended-minus-idle increase, (2) idle cells
+are no worse by more than 0.2 ms, and (3) every safety test passes: revocation
+from another process is refused at the next check, a grant that expires, is
+ended or whose parent dies is refused, a replaced registry file refuses, and
+cleanup and orphaning are unchanged. Otherwise keep the diagnostic and
+results and change no production code.
+
+## Guardrails
+
+No threshold, timestamp basis, gate, timing limit, cancellation check, rights
+check or single-attempt rule changes. The G2 computation is the unchanged
+`pointer_trace.motion_telemetry`. No live desktop, app, device, network,
+recorder, judge or agent. Offline results describe this host's registry and
+scheduler only. They cannot establish the live cause of a miss or a physical
+press time.
