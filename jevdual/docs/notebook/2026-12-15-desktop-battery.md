@@ -97,3 +97,17 @@ Test: Use the existing missing-plain-field CLI scenario from the note diagnosis,
 Predicts: The empty labelled textbox gains the same narrow identity proof before and after focus, and only the actual focus transition earns a confirmed click. Other cases remain unassessed or refused. A type still needs separate exact readback.
 Against: An ineligible field gains evidence, a reader mutates focus or a real note click stays unconfirmed.
 Refs: FWDBU4, tests/test_session_scenarios.py::test_filmed_focus_only_click_proves_same_field_transition, tests/test_film_field_identity.py
+
+## FWDBU5 · update · 2026-12-15 05:26
+Resolves: FWDB6 = failed
+Observed: The checksum passed. The staging pipeline then ended without a source disk, launch, exchange or input. In the isolated read-only container the extracted binary had mode 0644. Executability cannot be checked by attempting execution on a noexec scratch mount. The raw ext4 builder itself worked.
+Inferred: The archive reader omitted the wheel's Unix executable mode. Keep the builder's noexec policy and verify the executable's stored mode instead.
+Next: Restore the expected mode on just the verified binary before packing the disk. Exercise host checks at the corrected revision.
+Refs: a110ef42, scripts/linux/arm_vm/run_battery.sh
+
+## FWDB11 · prediction · 2026-12-15 05:26
+Hypothesis: Setting the verified binary's disk mode explicitly while keeping the ephemeral builder non-executable is enough to launch the isolated guest and retain inspectable inputs for a host verifier.
+Test: Repeat FWDB6 from a new directory and revision. Verify the binary mode, failed source controls, one-boot limit, and projected application, movement, custody, video and shutdown evidence independently. Mutate copies of the evidence, including the manifest and guest shutdown record.
+Predicts: Both affected scenarios can launch. An existing directory, unverified binary or wrong request stops before boot. Changed evidence cannot yield an accepted host projection.
+Against: The source cannot be staged correctly, a failure is discarded, or an invalid projection is credited.
+Refs: FWDBU5, FWDB6, FWDB9
