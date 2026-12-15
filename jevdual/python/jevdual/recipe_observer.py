@@ -194,6 +194,7 @@ class Watch:
     sent: bool = False
     snapshots: int = 0
     binding: tuple | None = None
+    log_digest: str | None = None
 
     def track(self, method, args, reply, claim):
         """Observe the actual returned snapshot/ref and delivery. Never influence the operation."""
@@ -211,6 +212,10 @@ class Watch:
                 return None
             self.binding = (args["target_id"], args["tab_id"], fp["ref"])
             self.snapshots += 1
+            if self.sent and self.snapshots == 3:
+                # The explicit look follows the operation and its producer receipt. Pin
+                # the bytes here, not at verify when a rewritten log might be supplied.
+                self.log_digest = digest(_bound_file(Path(self.owner) / "session.jsonl", offset=self.log_start))
         elif method in holder.SENDING:
             if (self.sent or self.snapshots != 1 or not claim or claim["owner"] != self.owner
                     or self.binding != (args.get("target_id"), args.get("tab_id"), args.get("ref"))
@@ -233,6 +238,8 @@ class Watch:
                 and self.binding[1] == state.browser_tab and self.binding[2] ==
                 state.last_browser_fingerprints[str(self.target)]["ref"], "proof_delivery_unverified")
         raw = _bound_file(state.path / "session.jsonl", offset=self.log_start)
+        if self.log_digest is not None:
+            require(self.log_digest == digest(raw), "proof_record_invalid")
         rows = [json.loads(row) for row in raw.splitlines()]
         require(len(rows) == 2 and [r.get("kind") for r in rows] == ["do", "receipt"]
                 and all(r["step"] == state.step for r in rows), "proof_record_invalid")
@@ -246,6 +253,9 @@ class Watch:
                 and (self.kind != "editor" or action["intended"] == value)
                 and receipt["effect"] in ("confirmed", "suspected_noop", "unverifiable", "partial"),
                 "proof_record_invalid")
+        if self.kind == "editor" and receipt["effect"] == "confirmed":
+            field = state.last_menu().candidate(self.target)
+            require(field and (field.value or "").rstrip() == value.rstrip(), "proof_record_invalid")
         if receipt["effect"] == "partial":
             # This is a secondary comparison after a proven full send. Preserve the
             # producer's partial verdict when the preview only differs by normalization.
@@ -280,7 +290,8 @@ async def _observe(server, claim, request):
     recipe, chosen, fp, value = _field(plan, obs)
     kind = "editor" if recipe.id == EDITOR else "status"
     if before:
-        require(plan["generation"] != obs.generation and digest(value.encode()) == before.text_digest
+        require(before.log_digest and plan["generation"] != obs.generation
+                and digest(value.encode()) == before.text_digest
                 and fp.get("backend_node_id") == before.target_backend, "proof_record_invalid")
         before.receipt(state, value)
     else:

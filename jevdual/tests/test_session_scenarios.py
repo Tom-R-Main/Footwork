@@ -5754,3 +5754,46 @@ def test_filmed_observer_does_not_collide_with_a_guarded_send(tmp_path, monkeypa
     assert not outside and bool(sent) == (fault == "watch")
     assert report["exported"] == (fault == "watch")
     assert refused == (["browser_second_client"] if fault == "foreign" else [])
+
+
+def test_held_editor_rejects_receipt_rewritten_after_fresh_look(tmp_path):
+    """A trusted send cannot turn an edited journal into a producer confirmation."""
+    import json
+
+    from jevdual import recipe_observer as proof
+    from jevdual import session
+    from jevdual.browser_driver import menu_from_semantic
+    from jevdual.effectors.base import BrowserReply
+
+    url, text = "http://127.0.0.1/editor", "A\n\nB"
+    state = session.SessionState(str(tmp_path), "Google Chrome (footwork)", 42, 7, "editor",
+                                 mode="browser", browser_tab="tab", step=1, last_url=url)
+
+    def snapshot(name, value):
+        return {"snapshot": {"id": name}, "page": {"url": url}, "refs": [
+            {"ref": name + ":1", "role": "textbox", "name": "Draft", "actions": ["type"],
+             "backend_node_id": 9, "value": value},
+        ]}
+
+    state.remember(menu_from_semantic(snapshot("before", "")))
+    state.pending = {
+        "op": "type", "mode": "browser", "target_id": 1, "target_label": "Draft", "intended": text,
+        "target_identity": session._target_identity(state.last_menu().candidate(1)), "line": "type",
+        "app": state.app, "secret": False, "error": None, "dispatched": True, "driver_effect": "unverifiable",
+    }
+    state.log({"kind": "do", **state.pending})
+    _, receipt = session.finish_observation(state, menu_from_semantic(snapshot("post", "A B")))
+    assert receipt["effect"] == "partial"
+    witness = proof.Watch("plan", str(tmp_path), "scope", url, 0, float("inf"), "loader", 9, "editor",
+                          1, "Draft", proof.digest(text.encode()), True, 0, 9, sent=True, snapshots=2)
+    final = snapshot("fresh", "A B")
+    reply = BrowserReply("ok", "", False, final)
+    assert witness.track("snapshot", {"target_id": "target", "tab_id": "tab"}, reply, None) is witness
+    state.remember(menu_from_semantic(final))
+    assert witness.receipt(state, text) == "partial"
+    log = tmp_path / "session.jsonl"
+    rows = [json.loads(row) for row in log.read_text().splitlines()]
+    rows[-1]["effect"] = "confirmed"
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    with pytest.raises(proof.RecipeError, match="proof_record_invalid"):
+        witness.receipt(state, text)

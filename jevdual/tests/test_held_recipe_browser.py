@@ -127,7 +127,10 @@ async def test_held_status(app, case, record_property):
         changed = case != "status_inert"
         assert await app.page.evaluate("view()") == [6 if changed else 5, 1, 0, 1, changed]
     assert await app.page.evaluate("location.hash") == ""
-    record_property("held", {"case": case, "outcome": outcome, "events": await app.page.evaluate("inputs")})
+    receipts = journal(app, "receipt")
+    record_property("held", {"case": case, "outcome": outcome, "events": await app.page.evaluate("inputs"),
+                             "session_effect": receipts[0]["effect"] if receipts else "none",
+                             "sends": len(receipts)})
 
 
 @pytest.mark.parametrize("case", ["east", "west", "zoom_only", "pan_inert"])
@@ -152,7 +155,8 @@ async def test_held_pan_button(app, case, record_property):
     assert await app.page.evaluate("panState()") == [*expected[case], 1, 0, 1, case != "east"]
     assert code == int(case != "east")
     assert result["after"]["lon"] == expected[case][0] and result["after"]["zoom"] == expected[case][1]
-    record_property("held", {"case": case, "outcome": result["status"], "events": await app.page.evaluate("inputs")})
+    record_property("held", {"case": case, "outcome": result["status"], "events": await app.page.evaluate("inputs"),
+                             "session_effect": journal(app, "receipt")[0]["effect"], "sends": 1})
 
 
 async def prove_pan(app, plan):
@@ -199,29 +203,44 @@ async def test_held_direct_refusal(app, record_property):
     code, result = await run(*verify)
     assert code == 4 and "basis" not in result
     assert await app.page.evaluate("[field.value,eventsSeen.length]") == ["", 0]
-    record_property("held", {"case": "direct", "outcome": "refused", "events": 0})
+    record_property("held", {"case": "direct", "outcome": "refused", "events": 0,
+                             "session_effect": "refused", "sends": 0})
 
 
-@pytest.mark.parametrize("case", ["input", "plan", "receipt", "new_node", "new_document", "new_session", "private"])
+@pytest.mark.parametrize("case", [
+    "input", "plan", "receipt", "receipt_effect", "new_node", "new_document", "new_session", "private",
+    "new_origin", "new_ref", "private_grant", "missing_send", "lost_focus", "private_field",
+])
 async def test_held_no_oracle(app, case, record_property):
     async with focused(app):
         code, plan = await editor_plan(app)
         assert code == 0, plan.get("code")
         action, look, verify = await checked_commands(app, plan)
+        if case == "missing_send":
+            code, refused = await run(*verify)
+            assert code == 4 and "basis" not in refused and "status" not in refused
+            assert not app.page.attempts
+            record_property("held", {"case": case, "outcome": refused["code"], "events": 0, "sends": 0})
+            return
         if case == "input":
             action[-1] = "Different"
         assert await run(*action) == (0, None)
         assert await run(*look) == (0, None)
+        events = await app.page.evaluate("eventsSeen.length")
         if case == "plan":
             path = Path(plan["path"])
             record = json.loads(path.read_bytes())
             record["inputs"]["text"] = "Different"
             path.write_text(json.dumps(record))
-        elif case == "receipt":
+        elif case in {"receipt", "receipt_effect"}:
             path = app.directory / "session.jsonl"
             rows = [json.loads(r) for r in path.read_text().splitlines()]
-            for row in rows:
-                row.get("action", row)["intended"] = "Different"
+            if case == "receipt_effect":
+                assert rows[-1]["effect"] == "partial"
+                rows[-1]["effect"] = "confirmed"
+            else:
+                for row in rows:
+                    row.get("action", row)["intended"] = "Different"
             path.write_text("".join(json.dumps(r) + "\n" for r in rows))
         elif case == "new_node":
             await app.page.evaluate("const next = field.cloneNode(true); field.replaceWith(next); next.focus()")
@@ -229,10 +248,20 @@ async def test_held_no_oracle(app, case, record_property):
             loaded = app.page.cdp.listen("Page.loadEventFired", session_id=app.page.session)
             await app.page.send("Page.reload")
             await asyncio.wait_for(loaded.get(), 5)
-        elif case in {"private", "new_session"}:
+        elif case == "lost_focus":
+            await app.page.evaluate("field.blur()")
+        elif case == "private_field":
+            await app.page.evaluate("field.setAttribute('data-private', '')")
+        elif case in {"private", "new_session", "new_origin", "new_ref", "private_grant"}:
             state = session.SessionState.load(app.directory)
             if case == "private":
                 state.secret_names = ["PRIVATE"]
+            elif case == "private_grant":
+                state.browser_target["private_grant"] = {"id": "invalid"}
+            elif case == "new_origin":
+                state.last_url = "http://127.0.0.1:1/changed"
+            elif case == "new_ref":
+                state.last_browser_fingerprints["1"]["ref"] = "different:1"
             else:
                 state.session_id = "other"
             state.save()
@@ -240,4 +269,17 @@ async def test_held_no_oracle(app, case, record_property):
         assert code == 4 and "basis" not in refused and "status" not in refused
         assert not any(x in json.dumps(refused) for x in ("Draft", "First", "Different"))
         assert len(app.page.attempts) == 1
-        record_property("held", {"case": case, "outcome": refused["code"], "events": len(app.page.attempts)})
+        record_property("held", {"case": case, "outcome": refused["code"], "sends": len(app.page.attempts),
+                                 "events": events})
+
+
+async def test_held_scroll_unaddressable(app, record_property):
+    await app.page.evaluate('''
+        window.region = document.querySelector('[role=region]');
+        region.style = 'width:130px;overflow:auto';
+    ''')
+    assert await app.page.evaluate('region.scrollWidth > region.clientWidth')
+    code, result = await observe_and_plan(app, "footwork.map.pan-scroll")
+    assert code == 4 and result["code"] == "target_missing"
+    assert not journal(app, "do") and await app.page.evaluate("[region.scrollLeft,inputs]") == [0, 0]
+    record_property("held", {"case": "scroll", "outcome": result["code"], "sends": 0, "events": 0})
