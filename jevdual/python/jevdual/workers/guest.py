@@ -407,6 +407,9 @@ class GuestAgent:
                 if record["outcome"] == "stopped":
                     status, reason = "stopped", "stop_requested"
                     break
+                if record["outcome"] == "timeout" and record.get("kind") == "wait":
+                    status, reason = "failed", "job_deadline"
+                    break
                 if record["outcome"] != "exited" or record.get("exit_code") != 0:
                     status, reason = "failed", f"step_{record['outcome']}"
                     break
@@ -416,8 +419,15 @@ class GuestAgent:
                 summary = await self._stop_recorder(recorder, journal, artifacts)
         for index in range(len(steps), len(job["steps"])):
             steps.append({"index": index, "outcome": "not_run"})
-        if status == "completed" and summary is not None and not summary.get("output_bytes"):
-            status, reason = "failed", "recorder_no_output"
+        if status == "completed" and summary is not None:
+            if summary["forced"]:
+                status, reason = "failed", "recorder_forced"
+            elif not summary["stop_requested"]:
+                status, reason = "failed", "recorder_exited"
+            elif not summary["expected_exit"]:
+                status, reason = "failed", "recorder_stop_failed"
+            elif not summary.get("output_bytes"):
+                status, reason = "failed", "recorder_no_output"
         return {"status": status, "reason": reason, "steps": steps, "recorder": summary,
                 **({"abandon_custody": True} if abandon else {})}
 
@@ -466,10 +476,11 @@ class GuestAgent:
         rec = self.m.recorder
         assert rec is not None
         proc: subprocess.Popen = recorder["proc"]
-        forced = False
+        forced = requested = False
         if proc.poll() is None:
             with contextlib.suppress(OSError):
                 os.killpg(proc.pid, getattr(signal, rec.stop_signal))
+                requested = True
             deadline = time.monotonic() + rec.stop_timeout_s
             while proc.poll() is None and time.monotonic() < deadline:
                 await asyncio.sleep(_POLL)
@@ -478,13 +489,15 @@ class GuestAgent:
                 with contextlib.suppress(OSError):
                     os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
-        stopped = journal.append("recorder_stopped", exit_code=proc.returncode, forced=forced)
+        expected = requested and not forced and proc.returncode in rec.stop_exit_codes
+        stopped = journal.append("recorder_stopped", exit_code=proc.returncode, forced=forced,
+                                 stop_requested=requested, expected_exit=expected)
         size = None
         with contextlib.suppress(OSError):
             if recorder["output"].is_file() and not recorder["output"].is_symlink():
                 size = recorder["output"].stat().st_size
         recorder.update(stopped_mono_ns=stopped["mono_ns"], exit_code=proc.returncode, forced=forced,
-                        output_bytes=size)
+                        output_bytes=size, stop_requested=requested, expected_exit=expected)
         return self._recorder_summary(recorder)
 
     @staticmethod
@@ -503,8 +516,10 @@ class GuestAgent:
                     journal.append("step_finished", index=index, outcome="stopped")
                     return {"index": index, "kind": "wait", "outcome": "stopped", "started_mono_ns": start["mono_ns"]}
                 await asyncio.sleep(_POLL)
-            end = journal.append("step_finished", index=index, outcome="exited")
-            return {"index": index, "kind": "wait", "outcome": "exited", "exit_code": 0,
+            outcome = "timeout" if end_at > deadline else "exited"
+            end = journal.append("step_finished", index=index, outcome=outcome)
+            return {"index": index, "kind": "wait", "outcome": outcome,
+                    "exit_code": 0 if outcome == "exited" else None,
                     "started_mono_ns": start["mono_ns"], "ended_mono_ns": end["mono_ns"]}
         tool = self.m.tools[step["tool"]]
         values = {"artifact_dir": str(artifacts), "job_id": job_id, "app": job.get("app") or "",
@@ -620,6 +635,8 @@ class GuestAgent:
                              boot=self.boot, max_files=self.m.limits["max_files"],
                              max_file_bytes=self.m.limits["max_file_bytes"],
                              max_total_bytes=self.m.limits["max_artifact_bytes"])
+        # Sealing can discover that the recording was omitted. Publish its final verdict everywhere.
+        status, reason = result["status"], result["reason"]
         os.rename(staging, self.outbox / job_id)
         journal.append("sealed", status=status, binding=bundle["binding"])
         with contextlib.suppress(OSError):

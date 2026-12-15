@@ -156,6 +156,7 @@ class Recorder:
     stop_signal: str
     settle_ms: int
     stop_timeout_s: int
+    stop_exit_codes: tuple[int, ...] = (0,)
 
 
 @dataclass(frozen=True)
@@ -281,16 +282,21 @@ def parse_manifest(raw: Any, *, check_paths: bool = True) -> GuestManifest:
     recorder = None
     if raw.get("recorder") is not None:
         rec = _exact_keys(raw["recorder"], {"argv", "output", "stop_signal", "settle_ms", "stop_timeout_s",
-                                            "notes"}, {"argv", "output"}, "recorder")
+                                            "stop_exit_codes", "notes"}, {"argv", "output"}, "recorder")
         if not safe_name(rec["output"]):
             raise SpecError("invalid_name", "recorder.output must be a plain file name")
         if rec.get("stop_signal", "SIGINT") not in {"SIGINT", "SIGTERM"}:
             raise SpecError("invalid_signal", "recorder.stop_signal must be SIGINT or SIGTERM")
+        codes = rec.get("stop_exit_codes", [0])
+        if (not isinstance(codes, list) or not 1 <= len(codes) <= 8
+                or any(type(n) is not int or not 0 <= n <= 255 for n in codes)
+                or len(set(codes)) != len(codes)):
+            raise SpecError("invalid_stop_codes", "recorder.stop_exit_codes requires 1 to 8 distinct exit codes")
         names = BUILTIN_PLACEHOLDERS
         argv = _argv(rec["argv"], "recorder.argv", set(names)) if check_paths else tuple(rec["argv"])
         recorder = Recorder(argv, rec["output"], rec.get("stop_signal", "SIGINT"),
                             _int(rec.get("settle_ms", 500), 0, 10_000, "recorder.settle_ms"),
-                            _int(rec.get("stop_timeout_s", 10), 1, 120, "recorder.stop_timeout_s"))
+                            _int(rec.get("stop_timeout_s", 10), 1, 120, "recorder.stop_timeout_s"), tuple(codes))
     return GuestManifest(raw["guest_id"], raw["isolation"], exchange, state, tuple(apps), dict(env), limits,
                          tools, recorder, digest(raw), raw)
 

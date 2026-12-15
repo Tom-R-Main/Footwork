@@ -6987,3 +6987,61 @@ def test_wayland_writer_requires_custody_before_edit(world, monkeypatch, capsys,
         assert result["outcome"] == "refused" and result["dispatched"] is False
     finally:
         claim.close()
+
+
+@pytest.mark.parametrize(("mode", "expected"), [
+    ("stop-error", "recorder_stop_failed"),
+    ("dies", "recorder_exited"),
+    ("unresponsive", "recorder_forced"),
+    ("omitted", "recorder_unsealed"),
+    ("wait-deadline", "job_deadline"),
+    ("ok", None),
+])
+def test_worker_final_step_requires_completed_wait_and_sealed_capture(tmp_path, capsys, mode, expected):
+    """Exercise a real local worker process and recorder under a disposable registry."""
+    from tests.test_workers import _script, job, manifest_dict
+
+    recorder = _script(tmp_path / "local-recorder", """#!{py}
+import signal, sys, time
+out, mode = sys.argv[1:]
+def stop(*_):
+    if mode != "unresponsive":
+        sys.exit(3 if mode == "stop-error" else 0)
+signal.signal(signal.SIGINT, stop)
+with open(out, "x") as stream:
+    stream.write("test recording")
+time.sleep(0.5 if mode == "dies" else 12)
+""")
+    shared = tmp_path / "g-check" / "exchange"
+    registry = tmp_path / "disposable.sqlite"
+    spec = manifest_dict({"root": tmp_path, "tool": recorder, "recorder": recorder,
+                          "log": tmp_path / "actions.log"}, "g-check")
+    spec["recorder"].update(argv=[str(recorder), "{output}", mode], settle_ms=200, stop_timeout_s=1)
+    if mode == "omitted":
+        spec["limits"]["max_file_bytes"] = 4
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(spec))
+    key = "fixture-recording"
+    action = job(key, [{"wait_ms": {"dies": 800, "wait-deadline": 2000}.get(mode, 80)}],
+                 record=mode != "wait-deadline", max_seconds=1 if mode == "wait-deadline" else 7)
+    (shared / "inbox").mkdir(parents=True)
+    (shared / "inbox" / (key + ".json")).write_text(json.dumps(action))
+    args = ["worker", "guest", "serve", "--once", "--manifest", str(path), "--registry", str(registry)]
+    assert cli.main(args) == 0
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [row["event"] for row in rows] == ["ready", "sealed"]
+    result = json.loads((shared / "outbox" / key / "result.json").read_bytes())
+    job_dir = tmp_path / "g-check" / "state" / "jobs" / key
+    journal = [json.loads(line) for line in (job_dir / "journal.jsonl").read_bytes().splitlines()]
+    assert journal[-1]["stage"] == "sealed"
+    status = "failed" if expected else "completed"
+    assert rows[-1]["status"] == journal[-1]["status"] == result["status"] == status
+    assert result["reason"] == rows[-1]["reason"] == expected
+    assert any(event["stage"] == "custody_released" for event in journal)
+    if mode == "omitted":
+        assert "recording.txt" not in result["files"] and result["omitted"]
+        assert (job_dir / "artifacts" / "recording.txt").read_text() == "test recording"
+    if mode == "wait-deadline":
+        assert result["steps"][0]["outcome"] == "timeout"
+    assert cli.main(args) == 0
+    assert [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()] == ["ready"]

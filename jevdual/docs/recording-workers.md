@@ -195,11 +195,18 @@ mixed.
 
 | Status | Meaning |
 |---|---|
-| `completed` | Every step ran and exited 0, and the recorder produced output. |
-| `failed` | A step exited nonzero, a step timed out (its `effect` is `uncertain`), the recorder exited early or produced nothing, or the job hit its deadline. |
+| `completed` | Every step finished successfully. Any requested recorder responded to the stop signal with an expected exit and its nonempty file was sealed. |
+| `failed` | A step failed or ran out of time, the job missed its deadline, or a requested recording failed to finish or was omitted. Timed-out tools have an `uncertain` effect. |
 | `refused` | The job never took custody: it was invalid, not allowlisted, or the guest was busy. |
 | `stopped` | A stop request or revoked custody ended the job at a safe point. |
 | `interrupted` | The agent died during the job. The job was sealed on the next start. |
+
+The guest recorder’s `stop_exit_codes` defaults to `[0]`. Supply an explicit list of up to
+eight distinct integer exit codes from 0 to 255 only when the recorder's contract requires it.
+The Linux FFmpeg example uses `[0, 255]` for a requested SIGINT. The worker records the signal
+request, exit code and whether it matched. Early termination and forced shutdown always fail.
+A completed job attests to command and file handling. Decode the file to verify playback and
+check application state separately to verify the outcome.
 
 `bundle.json` binds the job id and digest, the guest id, the boot identity, the SHA-256 of
 `result.json` and the size and SHA-256 of every artifact. Artifacts are copied only if they are

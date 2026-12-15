@@ -649,3 +649,34 @@ def test_documented_examples_parse(tmp_path):
     out = prepare(examples / "job.example.json", tmp_path)
     mac = parse_manifest(json.loads((examples / "guest-macos.example.json").read_text()), check_paths=False)
     parse_job(json.loads(Path(out["path"]).read_text()), mac)
+
+
+@pytest.mark.parametrize("codes", [0, "255", None, [], [True], [-1], [256], [1.0], [1, 1], list(range(9))])
+def test_recorder_exit_contract_is_explicit_and_bounded(fixtures, codes):
+    raw = manifest_dict(fixtures, "g-codes")
+    assert parse_manifest(raw).recorder.stop_exit_codes == (0,)
+    raw["recorder"]["stop_exit_codes"] = codes
+    with pytest.raises(SpecError, match="invalid_stop_codes"):
+        parse_manifest(raw)
+
+
+@pytest.mark.parametrize(("codes", "accepted"), [([0], False), ([0, 255], True)])
+async def test_recorder_only_accepts_declared_stop_status(fixtures, codes, accepted):
+    _script(fixtures["recorder"], RECORDER + "\nsys.exit(255)\n")
+    manifest = manifest_dict(fixtures, "g-signal")
+    manifest["recorder"].update(stop_exit_codes=codes, settle_ms=250)
+    agent = agent_for(fixtures, "g-signal", recorder=manifest["recorder"])
+    agent.open()
+    try:
+        key = "job-sigint"
+        put_inbox(agent, job(key, [{"wait_ms": 100}], record=True))
+        [sealed] = await agent.run_once()
+        result = result_of(agent, key)
+        assert sealed["status"] == result["status"] == ("completed" if accepted else "failed")
+        assert result["recorder"]["stop_requested"] is True
+        assert result["recorder"]["expected_exit"] is accepted
+        assert result["recorder"]["exit_code"] == 255
+        assert "recording.txt" in result["files"]
+        assert not await agent.run_once()
+    finally:
+        agent.close()

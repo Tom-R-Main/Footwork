@@ -18,6 +18,7 @@
              "-i", ":0", "-c:v", "libx264", "-preset", "veryfast", "{output}"],
     "output": "recording.mp4",
     "stop_signal": "SIGINT",
+    "stop_exit_codes": [0, 255],
     "settle_ms": 1000,
     "stop_timeout_s": 15,
     "notes": "unqualified example: confirm ffmpeg finalizes the file on SIGINT inside your guest"

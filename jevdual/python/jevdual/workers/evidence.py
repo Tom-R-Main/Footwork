@@ -99,7 +99,8 @@ def seal_bundle(*, staging: Path, artifacts: Path, result: dict, job_digest: str
     """Copy artifact files into ``staging`` and write result.json and bundle.json there.
 
     Files that are not regular, have unsafe names, exceed limits or change during the copy are
-    left out and named in ``result['omitted']``; nothing outside ``artifacts`` is read."""
+    left out and named in ``result['omitted']``; nothing outside ``artifacts`` is read.
+    Update the caller's result to reflect the files and verdict actually sealed."""
     staging.mkdir(mode=0o700)
     files, omitted, total = [], [], 0
     try:
@@ -129,7 +130,12 @@ def seal_bundle(*, staging: Path, artifacts: Path, result: dict, job_digest: str
             continue
         total += size
         files.append({"name": name, "bytes": size, "sha256": sha})
-    result = dict(result, omitted=omitted, files=[f["name"] for f in files])
+    result.update(omitted=omitted, files=[f["name"] for f in files])
+    recorder = result.get("recorder")
+    if (result.get("status") == "completed" and recorder is not None
+            and not any(f["name"] == recorder["output"] and f["bytes"] == recorder["output_bytes"]
+                        for f in files)):
+        result.update(status="failed", reason="recorder_unsealed")
     write_json_atomic(staging / "result.json", result)
     _, result_sha = hash_regular(staging / "result.json", limit=16 * 1024 * 1024)
     bundle = {"schema": BUNDLE_SCHEMA, "job_id": result["job_id"], "job_digest": job_digest,

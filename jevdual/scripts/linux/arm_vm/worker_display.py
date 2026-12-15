@@ -93,6 +93,7 @@ def capture_spec(pid, xid):
         ],
         "output": "recording.mp4",
         "stop_signal": "SIGINT",
+        "stop_exit_codes": [0, 255],
         "settle_ms": 1200,
         "stop_timeout_s": 10,
     }
