@@ -116,3 +116,17 @@ Observed: The first integrated timeline run found schema drift. Fifteen native b
 Inferred: Absolute host bounds belong to the take. They should not change the preexisting burst record or make the trace disagree with its matching session gesture.
 Next: Keep first-burst times in the active action and write identical dwell records in both projections. Repeat this integration matrix before resolving FWPW3.
 Refs: tests/test_native_typing.py, tests/test_motion_profiles.py, tests/test_take_events.py
+
+## FWPW10 · prediction · 2026-12-14 22:51
+Hypothesis: A local, disposable browser and a window-scoped native recorder can demonstrate the complete producer-to-consumer route without recording the operator's desktop, a different application or a secret field.
+Test: Use the Harbor and Folio engineering fixtures under isolated owned Chrome profiles with an explicit desktop reservation, single-window capture, scoped preflight and fresh result checks. Record the raw take and the redacted ledger in private directories, stop before leaving the fixture, then check a media-bound import. Exercise unsafe scope and contradictory binding in simulations.
+Predicts: Filter and panel operations are measured on the application, independent of the timeline and capture checks. Missing captures and incomplete gestures remain visible and unverified.
+Against: Unrelated pixels enter a take, more than one action is sent for a step, results depend on a controller acknowledgment, or an incomplete recording is silently promoted.
+Refs: evals/film_battery/, evals/film_recorder/, docs/shot-preflight.md
+
+## FWPW11 · prediction · 2026-12-14 22:51
+Hypothesis: A small allowlisted export and the original media, capture and frame SHA-256 bindings will keep raw session text out of the editor while rejecting stale evidence.
+Test: Attempt a normal export and test malformed or missing records, different media and frame bytes, swapped windows, unclosed or repeated sessions, secret-bearing actions, stale geometry and incomplete telemetry. Compare the event times with the posts and independently measured frames. Check the existing consumer against the new sidecars and legacy fixtures.
+Predicts: The binding matches exactly the sanitized bytes it covers. Neither the public artifact nor the report requires field contents, page text, screenshots or credentials.
+Against: A raw string appears in an exported field, contradictory bytes verify, or a purported capture is inferred from the input log alone.
+Refs: python/jevdual/take_events.py, tests/test_take_events.py
