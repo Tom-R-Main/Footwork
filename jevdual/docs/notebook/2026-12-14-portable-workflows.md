@@ -1097,3 +1097,10 @@ Observed: Before the fix both discovery and shutdown triggered client_scan_unava
 Inferred: Discovery and final close must be serialized with a detached recording census, while the field read stays inspectable. Any established socket left unattributed invalidates this scan. The synthetic fault is a plausible mechanism, without proof of the cause of the two previous refusals.
 Next: Reopen and independently inspect both new operator attempts.
 Refs: FWPW75, tests/test_session_scenarios.py, tests/test_portable_linux_capture.py, python/jevdual/effectors/typed_input.py
+
+## FWPW77 · prediction · 2026-12-15 03:37
+Hypothesis: The short discovery surface lost mobile when the full catalog added it. The scratch swipe example and iOS operator handoff currently invite refused actions. Clear surface discovery and platform-specific examples can match the actual parser and the existing delivery boundary without changing permissions or action outcomes.
+Test: Exercise ordinary help, default tools, default schema, explicit full catalog and mobile discovery without a connected device. Parse the documented action examples against the CLI and cross-check their directional and keyboard claims with the public scratch receipts. Preserve the brief byte limits and uncertainty cases.
+Predicts: A user can find the scratch-only surface without full detail. The examples use a 15 percent upward finger gesture, distinct input and observation scopes, a total wait budget and a separately authorized direct iOS exception. No live request serves as a test.
+Against: Missing or contradictory commands, an example outside the existing grant grammar, unbounded wait, excessive catalog size or an unsupported qualification claim.
+Refs: docs/mobile.md, docs/mobile-reference-patterns.md, python/jevdual/agent_cli.py, results/mobile-scratch-20261214/summary.json
