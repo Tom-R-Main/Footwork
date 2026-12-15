@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
+import time
 from dataclasses import dataclass, field
+from typing import Any
 
 from wcwidth import iter_graphemes
+
+from . import coordination
+from .browser_driver import BrowserBridge, BrowserEffect, WebMenu
+from .effectors.base import BrowserRefusal, BrowserReply
+from .effectors.typed_input import MAX_UNITS, valid_identity
+from .filmed import FilmedRefusal
+from .menu import Candidate
 
 
 @dataclass(frozen=True)
@@ -79,3 +90,242 @@ def plan_typing(text: str, profile: str) -> tuple[Burst, ...]:
         bursts.append(Burst("".join(clusters[start:end]), pause, boundary))
         start = end
     return tuple(bursts)
+
+
+@dataclass
+class TypingEffect(BrowserEffect):
+    """The typing member is a text-free record for the session's exact-readback receipt."""
+
+    typing: dict[str, Any] = field(default_factory=dict)
+
+
+class _Stopped(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def _acknowledged(reply: BrowserReply, count: int) -> bool:
+    # The pinned CUA ActionResult reports delivered Unicode scalars separately from its effect.
+    # A transport acknowledgement alone (or prose saying "typed") cannot authorize another send.
+    delivery = reply.payload.get("delivery")
+    return (not reply.refused and reply.status in (None, "ok") and reply.refusal is None
+            and reply.dispatched is not False
+            and reply.effect in ("unverifiable", "confirmed")
+            and isinstance(delivery, dict) and delivery.get("mode") == "background"
+            and type(delivery.get("delivered_count")) is int and delivery["delivered_count"] == count)
+
+
+async def private_insert(operations: Any, **args: Any) -> BrowserReply:
+    """One plain driver invocation, with no fragment-bearing diagnostics or retry suggestions."""
+    try:
+        reply = await operations.type_text(**args)
+        if _acknowledged(reply, len(args["text"])):
+            return BrowserReply(None, "Private field content withheld.", False, effect="unverifiable")
+        unsent = reply.dispatched is False and reply.refusal is not None and reply.refusal.delivery == "not_sent"
+    except Exception:  # noqa: BLE001 - even a partial driver error may contain a fragment of the input
+        unsent = False
+    code = "private_input_refused" if unsent else "private_input_unknown"
+    message = "Private input was refused." if unsent else "Private input outcome unknown. Do not retype."
+    return BrowserReply("refused", message, True, dispatched=False if unsent else None,
+                        refusal=BrowserRefusal(code, message, {"retryable": False,
+                                                               "delivery": "not_sent" if unsent else "unknown"}))
+
+
+def _compare(previous: dict, current: dict, *, inserted: str, first: bool) -> None:
+    if any(previous[k] != current[k] for k in ("frame", "loader", "node", "kind")):
+        raise _Stopped("typing_recipient_changed")
+    if previous["block"] != current["block"]:
+        # A leading LF in a bare empty host creates *both* the first and second empty DIV. Only
+        # this first exact LF can lack the old terminal block as the new penultimate block.
+        initial_split = (first and previous["kind"] in ("contenteditable", "plaintext-only")
+                         and previous["block"] == previous["node"]
+                         and current["previous"] not in (current["node"], current["block"]))
+        if inserted != "\n" or not (initial_split or current["previous"] == previous["block"]):
+            raise _Stopped("typing_block_changed")
+    elif previous["previous"] != current["previous"]:
+        raise _Stopped("typing_block_changed")
+    if not inserted and previous["caret"] != current["caret"]:
+        raise _Stopped("typing_caret_changed")
+
+
+# Only fixed reason codes may enter pacing evidence. Driver diagnostics can contain field text.
+_CODES = frozenset({
+    "target_changed", "target_unfocused", "target_moved", "typing_sensitive", "typing_unsupported",
+    "typing_caret_changed", "typing_prefix_changed", "typing_would_transform", "typing_unavailable",
+    "typing_ownership_required", "browser_second_client", "browser_client_check_unavailable",
+    "ownership_revoked", "holder_request_invalid", "browser_holder_unavailable",
+    "scene_changed", "pointer_moved_idle", "take_ended", "screen_locked", "requires_desktop",
+    "typing_block_changed", "typing_recipient_changed",
+})
+
+
+def _reason(code: str | None) -> str:
+    return code if code in _CODES else "typing_unavailable"
+
+
+async def type_filmed(
+    bridge: BrowserBridge, nm: WebMenu, operation: str, candidate: Candidate, ref: str, text: str, profile: str,
+) -> BrowserEffect:
+    """Pace one already admitted operation. Each subsequent insertion must earn a fresh guard.
+
+    The approach is shared with ordinary filmed typing. Every write still goes through the original
+    CUA ref, loader, authorization, same-turn focused-point check and holder input fence. Checks on
+    either side of the write bracket it; they cannot exclude an edit during the driver RPC.
+    """
+    filmed = bridge.filmed
+    owner = coordination._CURRENT.get()
+    pin = dict(bridge.target_pin)
+    target, tab, url = bridge.target_id, bridge.tab_id, nm.menu.url
+    cid, label = candidate.id, candidate.label
+    prefix = (candidate.value or "") if operation == "append" else ""
+    final = prefix + text
+    started = time.monotonic_ns()
+    moved = sending = False
+    verified = acknowledged = 0
+    record: dict[str, Any] = {
+        "producer": "footwork.browser.typed_input", "version": 1, "profile": profile,
+        "operation": operation, "target_id": cid, "planned": 0, "events": [],
+    }
+    bridge._last_typed = None
+
+    def result(code: str | None = None) -> BrowserEffect:
+        dispatched = sending or acknowledged > 0
+        if code is None:
+            outcome, effect, delivery = "exact", "confirmed", "sent"
+            summary = "The full field and caret matched the exact intended text after the final burst."
+        elif not dispatched:
+            outcome, effect, delivery = "not_sent", "refused", "not_sent"
+            summary = f"Filmed typing stopped before text input ({code})."
+        else:
+            partial = not sending and 0 < verified == acknowledged < record["planned"]
+            outcome, effect = ("partial", "partial") if partial else ("unknown", "unverifiable")
+            delivery = "unknown"
+            summary = (f"Typing stopped ({code}) after {verified} verified bursts. "
+                       "Input may have landed. Observe before continuing and do not retype automatically.")
+        record.update(outcome=outcome, acknowledged=acknowledged, verified=verified, exact=code is None,
+                      reason=code)
+        eff = TypingEffect(operation, cid, label, effect, route="cdp", error_code=code,
+                           dispatched=dispatched, delivery=delivery, retryable=False,
+                           evidence=("filmed_typing", f"typing_{outcome}"), summary=summary, typing=record)
+        return bridge._after_approach(eff, moved)
+
+    def check() -> None:
+        filmed.check()
+        if (not owner or owner is not coordination._CURRENT.get() or not owner.reservation
+                or "desktop" not in owner.resources):
+            raise _Stopped("typing_ownership_required")
+        coordination.checkpoint()
+        if denied := bridge.policy.permits("desktop"):
+            raise _Stopped(_reason(denied.code))
+        if (not target or not tab or not pin or pin.get("pid") != bridge.pid or not url
+                or (target, tab, pin) != (bridge.target_id, bridge.tab_id, bridge.target_pin)
+                or bridge.filmed is not filmed or getattr(filmed, "profile", "legacy") != profile
+                or nm.menu.url != url or nm.refs.get(cid) != ref
+                or bridge._validate_target(nm, operation, cid)[2] is not None):
+            raise _Stopped("target_changed")
+
+    async def inspect(*, inserted: str = "") -> None:
+        nonlocal identity
+        check()
+        reply = await bridge.operations.inspect_typing(
+            **base, pin=pin, url=url, expected=prefix, units=units, multiline="\n" in final,
+            preserve=preserve,
+        )
+        current = reply.payload.get("identity")
+        if reply.refused or reply.refusal is not None or reply.status != "ok" or not valid_identity(current):
+            raise _Stopped(_reason(reply.refusal.code if reply.refusal else None))
+        if backend is not None and current["node"] != backend:
+            raise _Stopped("typing_recipient_changed")
+        if identity is not None:
+            _compare(identity, current, inserted=inserted, first=prefix == inserted)
+        identity = current
+        record["field"] = current["kind"]
+
+    try:
+        check()
+        try:
+            await bridge._validate_pin(url)
+        except coordination.CoordinationError:
+            return result("target_changed")
+        if not callable(getattr(bridge.operations, "inspect_typing", None)):
+            return result("typing_unavailable")
+        if "type" not in candidate.operations or cid in nm.value_truncated:
+            return result("typing_unsupported")
+        if operation == "type" and candidate.value:
+            return result("replace_unfilmed")
+        if not text or "\r" in final or "\x00" in final or len(final) > MAX_UNITS:
+            return result("typing_unsupported")
+        units = len(final.encode("utf-16-le")) // 2
+        if units > MAX_UNITS:
+            return result("typing_unsupported")
+        preserve = bool(re.search(r"(?m)^ | $| {2}|\t", final))
+        backend = (nm.fingerprints.get(cid) or {}).get("backend_node_id")
+        identity = None
+        refused, moved, at = await bridge._filmed_approach(operation, cid, candidate, ref, url)
+        if refused is not None:
+            return refused
+        if at is None:
+            return result("typing_unavailable")
+        base = {"target_id": target, "tab_id": tab, "ref": ref, **bridge._filmed_point(at)}
+        await inspect()  # Qualify the editing host and sensitivity before planning.
+        plan = plan_typing(text, profile)
+        record["planned"] = len(plan)
+        if len(plan) > 1024:
+            return result("typing_too_long")
+        for i, burst in enumerate(plan):
+            if i:
+                await asyncio.sleep(burst.pause_ms / 1000)
+                await bridge._scene(url, at)
+                await inspect()  # Re-read after the pause, even if the preceding burst verified.
+            await filmed.held(at)
+            check()
+            event = {"index": i, "pause_ms": burst.pause_ms, "boundary": burst.boundary,
+                     "start_ns": time.monotonic_ns() - started, "status": "unknown"}
+            record["events"].append(event)
+            sending = True
+            try:
+                reply = await bridge.operations.type_text(**base, text=burst.text, replace=False)
+            finally:
+                event["end_ns"] = time.monotonic_ns() - started
+            if reply.refused and reply.dispatched is False and reply.refusal and reply.refusal.delivery == "not_sent":
+                sending = False
+                event["status"] = "not_sent"
+                return result(_reason(reply.refusal.code))
+            if not _acknowledged(reply, len(burst.text)):
+                return result("typing_delivery_unknown")
+            acknowledged += 1
+            sending = False
+            event["status"] = "acknowledged"
+            prefix += burst.text
+            await filmed.held(at)
+            await bridge._scene(url, at, delivered=True)
+            await inspect(inserted=burst.text)
+            verified += 1
+            event["status"] = "verified"
+        # A separate settled read catches deferred handlers even after the very last input event.
+        await asyncio.sleep(0.05)
+        await inspect()
+        await bridge._scene(url, at)
+        await filmed.held(at)
+        check()
+        if prefix != final:
+            return result("typing_prefix_changed")
+        bridge._last_typed = (nm, cid, text, operation)
+        return result()
+    except asyncio.CancelledError:
+        result("typing_interrupted")
+        bridge.interrupted_typing = record
+        if sending or acknowledged:
+            filmed.end_take("typing_interrupted")
+        raise
+    except _Stopped as stop:
+        return result(stop.code)
+    except FilmedRefusal as stop:
+        return result(_reason(stop.code))
+    except coordination.CoordinationError:
+        return result("ownership_revoked")
+    except Exception:  # noqa: BLE001 - a failed read or lost write must never trigger a second insertion
+        return result("typing_delivery_unknown" if sending else "typing_unavailable")
+    finally:
+        bridge.last = None
