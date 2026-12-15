@@ -275,6 +275,12 @@ class BrowserHolder:
             raise HolderRefused("browser_identity_mismatch", "the owned browser is unavailable")
         if self.snapshot is None or ref is None:
             raise HolderRefused("browser_observation_required", "preflight requires a retained observation ref")
+        # validate() can attach when no tab session exists. A preflight has no such authority,
+        # including after a detach event naming only a session and no target ID.
+        self.operations._drain_events()
+        prior = self.operations._refs.get(ref)
+        if prior is None or self.operations._sessions.get(self.tab) != prior.session_id:
+            raise HolderRefused("stale_ref", "the original observation is no longer attached")
         checked = await self.operations.validate(target_id=self.operations.browser_id, tab_id=self.tab, ref=ref)
         if isinstance(checked, BrowserReply):
             code = checked.refusal.code if checked.refusal else "browser_validation_unavailable"

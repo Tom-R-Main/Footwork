@@ -68,7 +68,41 @@ async def test_owned_loopback_preflight_can_recheck_the_same_ref_without_input(w
             reply = await browser_holder.request(session, "preflight", ref=selected)
             assert reply["observed"] and reply["button_eligible"] and reply["dispatched"] is False
             assert selected not in json.dumps(reply) and "Commit fixture" not in json.dumps(reply)
+        plan = root / "shot.json"
+        shot = {"steps": [{"op": "click", "ref": selected}], "film": False}
+        plan.write_text(json.dumps(shot))
+        report = cli_cases.cli("preflight", "--session", str(session), "--plan", str(plan), success=False)
+        assert not report["ready"] and report["first_blocker"]["code"] == "completion_unavailable"
+        (row,) = report["steps"]
+        assert row["interact"] == "available" and row["film"] == "blocked"
+        assert selected not in json.dumps(report)
         assert before == {p.name: p.read_bytes() for p in session.glob("*.json")}
         assert not records and not arrived.is_set()
     finally:
         cli_cases.cli("browser", "cdp", "stop", "--session", str(session))
+
+
+async def test_socket_descriptor_cannot_select_another_root(workspace, monkeypatch):
+    from jevdual import preflight
+
+    directory = workspace / "session"
+    directory.mkdir(mode=0o700)
+    browser_holder._write_private(directory / browser_holder.CONFIG_FILE, {"version": 1})
+    browser_holder._write_private(
+        directory / browser_holder.HOLDER_FILE, {"socket": str(workspace / browser_holder.SOCKET_FILE)}
+    )
+    monkeypatch.setattr(
+        browser_holder, "request", lambda *_a, **_kw: pytest.fail("contacted foreign endpoint")
+    )
+    plan = preflight.Plan((preflight.Step("click", ref="snap:1"),), False, None)
+    report = await preflight.inspect_plan(directory, plan)
+    assert report["first_blocker"]["code"] == "browser_holder_unavailable"
+
+
+async def test_detached_session_is_not_recreated_for_a_read_only_check(runtime):
+    holder, authority, connection, guards = runtime
+    await holder_cases.call(holder, "look")
+    holder.operations._record_detach({"sessionId": "session"})
+    assert (await holder_cases.call(holder, "preflight", ref="snap:1"))["code"] == "stale_ref"
+    assert not connection.sent and not guards and not authority.status()
+    assert "snap:1" in holder.operations._refs and not holder.operations._sessions
