@@ -140,12 +140,18 @@ def _readout(recipe: Recipe, obs: Observation, sections: dict[str, str]):
 
 
 def make_plan(recipe: Recipe, source: str, directory: Path, *, inputs: dict[str, str] | None = None,
-              sections: dict[str, str] | None = None, after: Path | None = None) -> dict[str, Any]:
+              sections: dict[str, str] | None = None, after: Path | None = None,
+              held_proof: bool = False) -> dict[str, Any]:
     """Plan the next stage from the session's current observation and write it privately."""
     obs = load_observation(directory)
     obs.require_open()
     obs.require_observed()
     check_match(recipe, obs)
+    if held_proof:
+        require(source == "builtin" and recipe.id in ("footwork.block-editor.replace-text",
+                "footwork.map.zoom-in-readout") and obs.mode == "browser" and not sections and after is None
+                and not obs.secret and not obs.raw.get("browser_target", {}).get("private_grant"),
+                "proof_scope_unsupported")
     sections = dict(sections or {})
     unknown = sorted(set(sections) - set(recipe.targets))
     require(not unknown, "undeclared_target", ",".join(unknown))
@@ -179,7 +185,7 @@ def make_plan(recipe: Recipe, source: str, directory: Path, *, inputs: dict[str,
         shown[name] = {"id": chosen["id"], "role": chosen.get("role"), "label": chosen.get("label"),
                        "section": chosen.get("section")}
     post = recipe.postcondition
-    if stage_index == 0 and post["kind"] == "viewport_change":
+    if stage_index == 0 and post["kind"] == "viewport_change" and not held_proof:
         before = _readout(recipe, obs, sections)
         require(before is not None, "viewport_unreadable", "the baseline must be readable before acting")
         baseline = before.as_dict()
@@ -196,9 +202,12 @@ def make_plan(recipe: Recipe, source: str, directory: Path, *, inputs: dict[str,
               ["footwork", "recipe", "plan", recipe.id, "--after", str(path), "--session", str(obs.directory)])
     if source.startswith("file:"):
         follow += ["--file", source[5:]]
+    if held_proof:
+        follow.append("--held-proof")
     commands.append(follow)
     record = {
         "plan_schema": PLAN_SCHEMA,
+        **({"held_proof": True} if held_proof else {}),
         "run_id": run_id,
         "created_at": time.time(),
         "recipe": {"id": recipe.id, "version": recipe.version, "sha256": recipe.sha256, "source": source,
@@ -247,6 +256,7 @@ def verify_plan(recipe: Recipe, plan: dict[str, Any], directory: Path) -> dict[s
     obs = load_observation(directory)
     require(plan["recipe"]["sha256"] == recipe.sha256, "recipe_version_changed")
     require(plan["scope_sha256"] == obs.scope_sha256, "scope_changed")
+    require(not plan.get("held_proof"), "held_proof_required")
     require(plan["stage"] == len(recipe.stages) - 1, "stages_remaining")
     obs.require_open()
     obs.require_observed()

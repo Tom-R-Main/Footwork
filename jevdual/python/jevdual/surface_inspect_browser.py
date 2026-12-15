@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import socket
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -162,7 +163,8 @@ def _verify_endpoint(pin, client_address) -> None:
         raise Refused("browser_pin_changed") from exc
 
 
-async def _read_page(pin, url, check) -> dict:
+@asynccontextmanager
+async def verified_page(pin, url, check):
     """Connect to the validated page only. No endpoint URL from a catalogue or caller."""
     from websockets.asyncio.client import connect
 
@@ -200,6 +202,15 @@ async def _read_page(pin, url, check) -> dict:
         context = world.get("executionContextId")
         require(positive(context), "browser_unavailable")
         check()
+        yield connection, context, loader
+        check()
+        require(loader == await _document(connection, target, url), "browser_pin_changed")
+    finally:
+        await connection.close()
+
+
+async def _read_page(pin, url, check) -> dict:
+    async with verified_page(pin, url, check) as (connection, context, _):
         result = await connection.send(
             "Runtime.callFunctionOn",
             {
@@ -213,12 +224,8 @@ async def _read_page(pin, url, check) -> dict:
         )
         require(not result.get("exceptionDetails"), "browser_unavailable")
         tree = result["result"].get("value")
-        require(
-            tree is not None and loader == await _document(connection, target, url), "browser_pin_changed"
-        )
+        require(tree is not None, "browser_pin_changed")
         return validate(tree)
-    finally:
-        await connection.close()
 
 
 async def _inspect(holder, claim) -> dict:

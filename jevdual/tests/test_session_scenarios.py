@@ -5646,3 +5646,48 @@ def test_filmed_starting_mark_checks_the_document_before_recording(tmp_path, mon
         assert report["stage"] == "starting_mark" and code == 1
         assert not w.inputs and not poster.moves() and "helper-start" not in w.events
         assert writes == ([area] if focus in ("lost", "denied") else [])
+
+
+@pytest.mark.parametrize("delivered", [4, 3, None])
+def test_held_editor_proof_requires_delivery_before_resolving_a_partial_preview(tmp_path, delivered):
+    """The semantic preview loses blank lines. The producer's receipt must remain partial."""
+    from jevdual import recipe_observer as proof
+    from jevdual import session
+    from jevdual.browser_driver import menu_from_semantic
+    from jevdual.effectors.base import BrowserReply
+
+    value = "A\n\nB"
+    scope = "http://127.0.0.1/editor"
+    state = session.SessionState(str(tmp_path), "Google Chrome (footwork)", 42, 7, "editor",
+                                 mode="browser", browser_tab="tab", step=1, last_url=scope)
+
+    def observe(name, current):
+        return menu_from_semantic({"snapshot": {"id": name}, "page": {"url": scope},
+                                   "refs": [{"ref": name + ":1", "role": "textbox", "name": "Draft",
+                                             "actions": ["type"], "backend_node_id": 9, "value": current}]})
+
+    state.remember(observe("before", ""))
+    state.pending = {
+        "op": "type", "mode": "browser", "target_id": 1, "target_label": "Draft", "intended": value,
+        "target_identity": session._target_identity(state.last_menu().candidate(1)), "line": "type",
+        "app": state.app, "secret": False, "error": None, "dispatched": True, "driver_effect": "unverifiable",
+    }
+    state.log({"kind": "do", **state.pending})
+    _, receipt = session.finish_observation(state, observe("later", "A B"))
+    assert receipt["effect"] == "partial"
+    before_log = (tmp_path / "session.jsonl").read_bytes()
+
+    witness = proof.Watch("plan", str(tmp_path), "scope", scope, 0, float("inf"), "loader", 9, "editor",
+                          1, "Draft", proof.digest(value.encode()), True, 0, 9, snapshots=1,
+                          binding=("target", "tab", "before:1"))
+    reply = BrowserReply(None, "", False, {"delivery": {"mode": "background", "delivered_count": delivered}},
+                         effect="unverifiable")
+    args = {"target_id": "target", "tab_id": "tab", "ref": "before:1", "text": value, "replace": False}
+    accepted = witness.track("type_text", args, reply, {"owner": str(tmp_path)})
+    if delivered == len(value):
+        assert accepted is witness
+        witness.snapshots, witness.binding = 3, ("target", "tab", "later:1")
+        assert witness.receipt(state, value) == "partial"
+    else:
+        assert accepted is None
+    assert (tmp_path / "session.jsonl").read_bytes() == before_log

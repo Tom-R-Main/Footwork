@@ -147,6 +147,10 @@ def verify_viewport(before: Viewport | None, after: Viewport | None, expect: dic
     center_expect = expect["center"]
     if center_expect == "moved" and not moved:
         failures.append("center_not_moved")
+    if center_expect == "east":
+        east = (after.lon - before.lon) % 360
+        if not max(minimum, 1e-9) < east < 180 or abs(after.lat - before.lat) > 1e-9:
+            failures.append("eastward_pan_not_observed")
     if center_expect == "unchanged" and shift > 1e-9:
         failures.append("center_moved")
     if failures:

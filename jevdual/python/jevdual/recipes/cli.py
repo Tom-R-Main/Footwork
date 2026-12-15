@@ -66,6 +66,8 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
     pl.add_argument("--section", action="append", metavar="TARGET=SECTION",
                     help="narrow a target to one section of the observation")
     pl.add_argument("--after", help="the previous stage's plan, for a multi-stage recipe")
+    pl.add_argument("--held-proof", action="store_true",
+                    help="opt in to one scoped editor or map status check on an ordinary held browser")
     pl.set_defaults(fn=cmd_recipe)
 
     ck = rs.add_parser("check", help="refuse unless the plan's recipe, scope and observation are unchanged")
@@ -78,6 +80,8 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
     vf.add_argument("--plan", required=True)
     vf.add_argument("--session")
     vf.add_argument("--file")
+    vf.add_argument("--held-proof", action="store_true",
+                    help="consume the scoped result of a matching held plan")
     vf.set_defaults(fn=cmd_recipe)
 
     pr = rs.add_parser("propose", help="advisory text/icon regions in one allowed session PNG; never targets")
@@ -144,7 +148,8 @@ def run(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             inputs[name] = _read_input_file(directory, value)
         after = Path(args.after) if args.after else None
         record = P.make_plan(recipe, source, directory, inputs=inputs,
-                             sections=_pairs(args.section, "--section"), after=after)
+                             sections=_pairs(args.section, "--section"), after=after,
+                             held_proof=args.held_proof)
         record.pop("inputs", None)  # the caller has them; stdout does not echo typed text twice
         return EXIT_OK, record
     if cmd in ("check", "verify"):
@@ -168,7 +173,11 @@ def run(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
 async def cmd_recipe(args: argparse.Namespace) -> int:
     try:
-        code, payload = run(args)
+        if getattr(args, "held_proof", False):
+            from ..recipe_observer import run_held
+            code, payload = await run_held(args)
+        else:
+            code, payload = run(args)
     except RecipeError as exc:
         print(json.dumps({"refused": True, "code": exc.code, "detail": exc.detail}), file=sys.stdout)
         return EXIT_REFUSED

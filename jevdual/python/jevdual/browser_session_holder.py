@@ -58,6 +58,7 @@ OPERATIONS: dict[str, frozenset[str]] = {
     "prepare": frozenset({"pid", "window_id"}),
     "bind": frozenset({"pid", "window_id"}),
     "snapshot": frozenset({"target_id", "tab_id"}),
+    "inspect_recipe": frozenset({"phase", "run_id", "digest"}),
     "inspect_surface": frozenset(),  # the active claim's saved session supplies every binding
     "click": frozenset({"target_id", "tab_id", "ref", "input_route"}),
     "locate": frozenset({"target_id", "tab_id", "ref", "point"}),
@@ -420,6 +421,7 @@ class Holder:
         self.lock = asyncio.Lock()
         self.stopping = asyncio.Event()
         self.private = None
+        self.recipe_watch = None
         if identity.get("private_pin"):
             from .private_browser import PrivateGuard
 
@@ -444,8 +446,13 @@ class Holder:
             return {"ok": False, "code": "holder_request_invalid"}
         self.last_request = time.monotonic()
         async with self.lock:
+            if method == "inspect_recipe" and self.private:
+                return {"ok": False, "code": "holder_request_invalid"}
+            watch = None
+            if method in SENDING or method == "snapshot":
+                watch, self.recipe_watch = self.recipe_watch, None
             refusal = None
-            guarded = method in SENDING or method in ("inspect_typing", "inspect_surface", "inspect_caption")
+            guarded = method in SENDING or method in ("inspect_typing", "inspect_surface", "inspect_caption", "inspect_recipe")
             if guarded and self.clients is not None:
                 refusal = second_client_refusal(await asyncio.to_thread(self.clients))
             # last before dispatch: a claim revoked while the scan ran must not be acted for
@@ -459,6 +466,10 @@ class Holder:
                     if self.private:
                         refusal = self.private.end()
                 reply = refusal
+            elif method == "inspect_recipe":
+                from .recipe_observer import inspect_recipe
+
+                reply = await inspect_recipe(self, claim, args)
             elif method == "inspect_caption":
                 from .caption import inspect_caption, refused
 
@@ -567,6 +578,10 @@ class Holder:
                     reply = await getattr(self.operations, method)(**args)
                 if self.private:
                     reply = await self.private.after(method, reply)
+            if watch:
+                # Never alter delivery or its receipt on account of an optional readback.
+                with contextlib.suppress(Exception):
+                    self.recipe_watch = watch.track(method, args, reply, claim)
         self.served[method] = self.served.get(method, 0) + 1
         self.last_request = time.monotonic()
         return {"ok": True, "reply": reply_to_wire(reply)}
@@ -808,7 +823,7 @@ class RemoteBrowserOperations:
         from jevdual import coordination
 
         claim = None
-        if name in SENDING or name in ("inspect_typing", "inspect_surface", "inspect_caption"):
+        if name in SENDING or name in ("inspect_typing", "inspect_surface", "inspect_caption", "inspect_recipe"):
             coordination.checkpoint()  # as GuardedDriver does before a command's own non-read-only call
             claim = current_claim()
         task = asyncio.ensure_future(call(self.runtime, name, args, claim=claim))

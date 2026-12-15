@@ -125,4 +125,34 @@ MAP_ZOOM_IN_READOUT: dict[str, Any] = {
     ],
 }
 
-BUILTIN: tuple[dict[str, Any], ...] = (BLOCK_EDITOR_REPLACE, MAP_ZOOM_IN, MAP_PAN_SCROLL, MAP_ZOOM_IN_READOUT)
+MAP_PAN_RIGHT: dict[str, Any] = {
+    "schema": 1,
+    "id": "footwork.map.pan-right",
+    "version": "1.0.0",
+    "title": "Pan east with an explicit map control and check the new longitude",
+    "provenance": {
+        "author": _FIRST_PARTY,
+        "basis": "Use a dedicated directional button only when the application provides it.",
+        "qualification": "candidate",
+        "evidence": ["jevdual/tests/test_recipes.py"],
+    },
+    "match": {"modes": ["browser"], "surface": "map with Pan right button and a #map=ZOOM/LAT/LON URL"},
+    "targets": {
+        "east": {"role": ["button"], "label": {"match": "equals", "text": "Pan right"}, "operation": "click"},
+    },
+    "stages": [{"op": "click", "target": "east"}],
+    "postcondition": {
+        "kind": "viewport_change",
+        "readout": {"source": "url"},
+        "format": "hash_zoom_lat_lon",
+        "expect": {"zoom": "unchanged", "center": "east", "min_center_shift": 0.0001},
+    },
+    "limitations": [
+        "Requires unchanged latitude and zoom. An ambiguous half-turn or an unreported center cannot confirm.",
+        "Only the named button is used. This recipe does not test scrolling.",
+    ],
+}
+
+BUILTIN: tuple[dict[str, Any], ...] = (
+    BLOCK_EDITOR_REPLACE, MAP_ZOOM_IN, MAP_PAN_SCROLL, MAP_ZOOM_IN_READOUT, MAP_PAN_RIGHT,
+)
