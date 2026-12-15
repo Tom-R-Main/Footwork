@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .driver import Refusal, decode, require
-from .gestures import ACTIONS, DIRECTIONS
+from .gestures import ACTIONS, DIRECTIONS, PAN_DURATION_MS
 from .journal import check_name
 
 SCHEMA = "footwork.mobile.timeline/1"
@@ -95,10 +95,20 @@ def _intent(action: str, details: dict) -> dict | None:
         return None
     if (details.get("platform"), details.get("unit")) not in (("android", "pixels"), ("ios", "points")):
         return None
-    if action == "swipe" and len(plan) == 5 and plan[0] == "swipe":
+    declared = details.get("pan_duration_ms")
+    if action == "swipe" and len(plan) == 5 and plan[0] == "swipe" and "pan_duration_ms" not in details:
         args = plan[1:]
-    elif action == "scroll" and len(plan) == 7 and plan[:2] == ["gesture", "pan"] and plan[-1] == "450":
+    elif action == "scroll" and len(plan) == 7 and plan[:2] == ["gesture", "pan"]:
         args = plan[2:6]
+        # A legacy receipt has the literal 450 and no declaration. Any other value must equal a
+        # declared request inside the admitted range, recorded beside the plan.
+        if "pan_duration_ms" in details:
+            if not (type(declared) is int
+                    and PAN_DURATION_MS["minimum"] <= declared <= PAN_DURATION_MS["maximum"]
+                    and plan[-1] == str(declared)):
+                return None
+        elif plan[-1] != str(PAN_DURATION_MS["default"]):
+            return None
     else:
         return None
     direction = details.get("direction")
@@ -114,8 +124,12 @@ def _intent(action: str, details: dict) -> dict | None:
     if not (0 < x < w and 0 < y < h and 0 < x2 < w and 0 < y2 < h
             and (x2 - x) * dx + (y2 - y) * dy > 0 and (x2 - x) * dy == (y2 - y) * dx):
         return None
-    return {"basis": "requested_driver_endpoints", "direction": direction,
-            "start": [x / w, y / h], "end": [x2 / w, y2 / h]}
+    intent = {"basis": "requested_driver_endpoints", "direction": direction,
+              "start": [x / w, y / h], "end": [x2 / w, y2 / h]}
+    if declared is not None:
+        # The driver argument as requested. Contact timing on the device is never measured.
+        intent["requested_duration_ms"] = declared
+    return intent
 
 
 def _event(index: int, row, mapping: dict | None) -> dict:

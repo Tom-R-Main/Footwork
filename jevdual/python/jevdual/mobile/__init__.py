@@ -24,7 +24,7 @@ from .driver import (
 )
 from .export import add_options as add_export_options
 from .export import export_session
-from .gestures import ACTIONS, DIRECTIONS, EXPECT, Request, Screen, grants
+from .gestures import ACTIONS, DIRECTIONS, EXPECT, LANES, PAN_DURATION_MS, Request, Screen, grants
 from .journal import GENERATION_TTL_S, Journal
 
 MAX_WAIT_MS = 10000
@@ -44,6 +44,9 @@ def capabilities() -> dict:
                     "scroll": "content_direction_pan"},
         "readback": list(EXPECT), "generation_ttl_s": GENERATION_TTL_S, "max_wait_ms": MAX_WAIT_MS,
         "distance_percent": {"minimum": 10, "maximum": 50, "default": 50},
+        "pan_duration_ms": dict(PAN_DURATION_MS, actions=["scroll"], basis="requested_not_measured"),
+        "lanes": {"vertical": ["left", "center", "right"], "horizontal": ["top", "center", "bottom"],
+                  "default": "center", "actions": ["scroll", "swipe"], "selection": "explicit_only"},
         "scope": "explicit_scratch_app_and_controls",
         "unsupported": ["physical_devices", "desktop_pointer", "filmed_cursor", "background_input",
                         "secure_fields", "unbound_coordinates", "app_launch", "automatic_retry"],
@@ -81,6 +84,12 @@ def add_parser(sub):
     do.add_argument("--generation", required=True, help="single-use token from look")
     do.add_argument("--direction", choices=DIRECTIONS, help="finger for swipe, content for scroll")
     do.add_argument("--distance-percent", type=int, help="scroll/swipe fraction of panel axis, 10–50 (default 50)")
+    do.add_argument("--pan-duration-ms", type=int,
+                    help=f"scroll pan duration request, {PAN_DURATION_MS['minimum']}–{PAN_DURATION_MS['maximum']} ms "
+                         f"(default {PAN_DURATION_MS['default']}), not a measured contact time")
+    do.add_argument("--lane", choices=tuple(LANES),
+                    help="scroll/swipe start across the panel: left|center|right when vertical, "
+                         "top|center|bottom when horizontal (default center)")
     do.add_argument("--expect-id", help="read-granted ID or the same target, required except for text")
     do.add_argument("--expect-state", choices=EXPECT, help="required except for text, must change")
     do.add_argument("--text-stdin", action="store_true", help="single line for text or exact label/value")
@@ -101,7 +110,7 @@ def _request(args) -> Request:
         except UnicodeError as exc:
             raise Refusal("invalid_text") from exc
     return Request(args.action, args.target, args.direction, args.expect_id, args.expect_state, text,
-                   args.distance_percent)
+                   args.distance_percent, args.pan_duration_ms, args.lane)
 
 
 async def _screen(driver: AgentDevice, row) -> Screen:
@@ -173,6 +182,11 @@ async def _perform(journal: Journal, driver: AgentDevice, args) -> dict:
                    "unit": capabilities()["platforms"][driver.binding.platform]["unit"], "plan": plan}
         if req.action in ("swipe", "scroll"):
             details["distance_percent"] = req.distance_percent or 50
+            # Record only explicit choices, so default receipts and exports keep their legacy shape.
+            if req.lane is not None:
+                details["lane"] = req.lane
+            if req.pan_duration_ms is not None:
+                details["pan_duration_ms"] = req.pan_duration_ms
         journal.record(op, req.action, generation=args.generation, details=details)
     except Refusal as exc:
         if isinstance(exc, DriverRecovery):

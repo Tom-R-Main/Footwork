@@ -17,6 +17,14 @@ _ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,191}")
 _SENSITIVE = re.compile(r"password|passcode|securetext|one.?time|credit.?card|\b(pin|otp|cvv)\b", re.IGNORECASE)
 _SYSTEM_DESCRIPTIONS = ("com.android.systemui:id/clock", "com.android.systemui:id/mobile_combo")
 _ROTATIONS = ("portrait", "portrait-upside-down", "landscape-left", "landscape-right")
+# agent-device 0.22.0 `gesture pan` takes an integer durationMs from 16 to 10000. Footwork admits a
+# narrower, human-paced subset for scroll only. 450 is the default and the legacy literal.
+PAN_DURATION_MS = {"minimum": 100, "maximum": 5000, "default": 450}
+# Cross-axis position of a scroll or swipe within the granted panel, as a fraction of its extent.
+# Vertical motion takes left/center/right and horizontal motion takes top/center/bottom.
+LANES = {"left": 0.25, "top": 0.25, "center": 0.5, "right": 0.75, "bottom": 0.75}
+_VERTICAL_LANES = ("left", "center", "right")
+_HORIZONTAL_LANES = ("top", "center", "bottom")
 
 
 def grants(options: list[str]) -> dict[str, list[str]]:
@@ -320,15 +328,26 @@ class Request:
     predicate: str | None = None
     text: str | None = field(default=None, repr=False)
     distance_percent: int | None = None
+    pan_duration_ms: int | None = None
+    lane: str | None = None
 
     def validate(self, allowed: dict) -> None:
         require(self.action in ACTIONS and self.action in allowed.get(self.target, ()), "action_not_granted")
         if self.action in ("swipe", "scroll"):
             require(self.direction in DIRECTIONS, "direction_required")
             require(self.distance_percent is None or 10 <= self.distance_percent <= 50, "invalid_distance")
+            vertical = DIRECTIONS[self.direction][0] == 0
+            require(self.lane is None or self.lane in (_VERTICAL_LANES if vertical else _HORIZONTAL_LANES),
+                    "invalid_lane")
         else:
             require(self.direction is None, "invalid_direction")
             require(self.distance_percent is None, "invalid_distance")
+            require(self.lane is None, "invalid_lane")
+        # Only the pan command carries a duration. A fifth swipe argument is retired upstream.
+        require(self.pan_duration_ms is None or (
+            self.action == "scroll" and type(self.pan_duration_ms) is int
+            and PAN_DURATION_MS["minimum"] <= self.pan_duration_ms <= PAN_DURATION_MS["maximum"]),
+            "invalid_pan_duration")
         if self.action == "text":
             require(self.observer is None and self.predicate is None, "text_requires_field_readback")
         elif self.predicate == "moved":
@@ -475,7 +494,10 @@ class Request:
                     "not_scrollable")
         dx, dy = self.finger()
         r = n["rect"]
-        x, y = r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+        # An explicit lane only moves the cross-axis position. Nothing searches for a clear lane.
+        across = LANES[self.lane or "center"]
+        x = r["x"] + r["width"] * (across if dx == 0 else 0.5)
+        y = r["y"] + r["height"] * (across if dy == 0 else 0.5)
         ax, ay = dx * r["width"] / 4, dy * r["height"] / 4
         # Keep the admitted start fixed at one quarter from the near edge. Shorter
         # contacts reduce commanded travel only, independent of application inertia.
@@ -486,5 +508,6 @@ class Request:
                 "unsafe_path")
         screen.check_contact(n, x1, y1)
         if self.action == "scroll":
-            return "gesture", "pan", str(x1), str(y1), str(x2 - x1), str(y2 - y1), "450"
+            duration = self.pan_duration_ms or PAN_DURATION_MS["default"]
+            return "gesture", "pan", str(x1), str(y1), str(x2 - x1), str(y2 - y1), str(duration)
         return "swipe", str(x1), str(y1), str(x2), str(y2)
