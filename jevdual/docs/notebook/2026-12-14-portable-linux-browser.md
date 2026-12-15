@@ -49,3 +49,18 @@ Test: Attach a bounded, text-free observer of frame and web roles through GI on 
 Predicts: A stable in-process document is independently observable with viewport-matching bounds and the failure site identifies one rejected accessibility method or node.
 Against: Missing document, absent matching frame, no consistent owner, a timeout or a healthy production pass.
 Refs: 949d9325, python/jevdual/linux_filmed.py, docs/experiments/portable-linux-browser-v1.md
+
+## FWLBU3 · update · 2026-12-14 23:18
+Resolves: FWLB5 = failed
+Observed: The DBus error originates in GetNameOwner on the registry itself, before the first app traversal. The independent observer exited without a document projection. Chromium supplied a valid unit-scale fixture viewport.
+Inferred: A bare Openbox session can open a private accessibility bus without an active registry or enabled screen reader. The renderer switch alone does not establish a functioning desktop accessibility service.
+Next: Enable the private session's AT-SPI status properties, activate the registry and verify ownership before launching Chromium.
+Refs: 11664592, results/portable-linux-browser-v1-20261214/cdp-filmed-11664592.json
+
+## FWLB6 · prediction · 2026-12-14 23:18
+Revises: FWLB5
+Hypothesis: Explicit initialization of AT-SPI in the fresh non-user session can supply a real registry owner and Chromium document on the isolated X server.
+Test: Through the container session bus, enable toolkit and screen-reader status, verify each property, start the accessibility registry through its registered service and verify the root owner before Chromium. Keep all original scene, geometry, action and motion requirements. Project any observer exception to a code only.
+Predicts: GetNameOwner succeeds on the registry, the browser application is present and one visible document has the exact fixture viewport.
+Against: No service owner, no Chromium AT-SPI client, mismatched geometry, refusal or ambiguity in the document tree.
+Refs: 11664592, docs/experiments/portable-linux-browser-v1.md
