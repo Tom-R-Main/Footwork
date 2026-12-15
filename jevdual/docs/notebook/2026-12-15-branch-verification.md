@@ -49,3 +49,18 @@ Observed: With a 1.1 s startup the original child logged grant expired before ac
 Inferred: The expiry test now observes a real held grant ending after one second, independently of interpreter startup.
 Next: Rerun the installed suite with the updated CUA patch.
 Refs: 642cb6ea, tests/test_worker_custody_handoff.py, tests/test_workers.py
+
+## FWV5 · prediction · 2026-12-15 10:32
+Question: Can an operator export a closed take after yielding the desktop, including a guarded reveal?
+Hypothesis: An offline export unnecessarily claims the desktop, voluntary park rows have no consumer projection, and runtimes lacking no-follow chmod can fail before writing. Earlier isolated Linux recordings did export, so an unconditional Linux failure is unlikely.
+Test: Exercise real CLI scenarios on simulated window and recorder data, including a revoked reservation, moved and suppressed reveals and an ordinary take with no-follow chmod unavailable. Exercise mismatched action IDs, failures partway through output and swapped directory entries. Compare the guest runtime's chmod behavior separately.
+Predicts: The unmodified code refuses at least a released reservation and an unrecognized park kind. A session-locked offline export and an action-bound park projection produce the same four private files. Descriptor-relative writes leave no output on ordinary failure and cannot be redirected into a replacement directory.
+Against: An existing export already works for both cases, an unbound action is accepted, a live action escapes coordination, a marker authorizes unrelated input, or a symlink redirects output.
+Refs: 5f396d5a, tests/test_take_export.py, tests/test_session_scenarios.py, python/jevdual/take_export.py
+
+## FWV6 · prediction · 2026-12-15 10:32
+Hypothesis: An in-flight job for a guest missing from the selected pool causes a lookup exception, including during unrelated collection, because multiple pools share the default ledger.
+Test: Place sending and sent rows from one guest in the same ledger as a second active pool. Reconcile and collect the selected pool and request a stop for the excluded guest. Test mixed and disjoint rows without real guest machines.
+Predicts: The old dispatcher raises StopIteration or RuntimeError. The corrected dispatcher leaves unselected rows untouched, completes selected jobs, and refuses cross-pool stop with a typed code and no side effects.
+Against: No prior lookup error, changing another pool's ledger entries or files, an unexpected send, or silently treating an unselected guest as eligible.
+Refs: tests/test_workers.py, python/jevdual/workers/host.py
