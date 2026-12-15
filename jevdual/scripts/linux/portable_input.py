@@ -31,7 +31,7 @@ from scripts.linux.portable_browser import (
 )
 from scripts.linux.portable_desktop import Blocked, command, digest, owned_process, require, until
 
-SCENARIOS = ("panel_filter", "multi_field", "panel_row")
+SCENARIOS = ("panel_filter", "multi_field", "panel_row", "caption_check")
 FIELD = "Atlas"
 ROOT = Path("session")
 COMMON = ("accessibility", "start", "holder", "geometry", "initial", "result", "done", "released", "cleanup")
@@ -39,6 +39,7 @@ SPECIAL = {"panel_filter": ("wheel", "settled", "selection"), "multi_field": ("f
 
 
 SPECIAL["panel_row"] = SPECIAL["panel_filter"]
+SPECIAL["caption_check"] = ("caption",)
 
 
 def qualifies(scenario, checks):
@@ -356,6 +357,32 @@ def summarize_session(result, url):
     }
 
 
+def startup_kinds(sample):
+    return [e["kind"] if e.get("kind") in {"resize", "visibility"} else "other"
+            for e in sample["events"]]
+
+
+def check_caption(result, url, sample):
+    """An inspection of an untouched held page, separate from any measured input arm."""
+    with stage(result, "initial"):
+        kinds = startup_kinds(sample)
+        result["evidence"]["startup"] = kinds
+        require("other" not in kinds and sample["after"]["targets"]["Open"]["visible"], "initial_shift")
+        point = independent_pointer()
+        actions = journal("session.jsonl")
+    with stage(result, "caption"):
+        plan = Path("caption.json")
+        plan.write_text(json.dumps({"schema": "shot/1", "steps": [{"op": "click", "target": "Open"}]}))
+        code = cli(result, "preflight", "--plan", str(plan))
+    with stage(result, "result"):
+        after = fixture(url)
+        require(after["last_received_ns"] > sample["last_received_ns"] and sample["after"] == after["after"]
+                and sample["events"] == after["events"] and point == independent_pointer()
+                and not journal("pointer-gestures.jsonl") and actions == journal("session.jsonl"),
+                "probe_changed_state")
+        require(code == 0 and result["calls"][-1]["ready"], "preflight_refused")
+
+
 def measure(result, chrome, url):
     scenario = result["scenario"]
     evidence = result["evidence"]
@@ -415,7 +442,10 @@ def measure(result, chrome, url):
             )
             scene_guard(chrome.pid, xid, film, url, None)
             evidence.update(viewport=[width, height, scale], content=film.content, window=film.window)
+        if scenario == "caption_check":
+            return check_caption(result, url, sample)
         with stage(result, "initial"):
+            evidence["startup"] = startup_kinds(sample)
             initial = sample["after"]
             require(initial == sample["before"] and not sample["events"], "initial_shift")
             if scenario == "multi_field":
@@ -481,7 +511,8 @@ def run(scenario, commit):
             )
             with stage(result, "accessibility"):
                 start_accessibility(result["evidence"])
-            with serving("multi_field" if scenario == "multi_field" else "panel_filter") as server:
+            fixture_name = {"multi_field": "multi_field", "caption_check": "visible_filter"}
+            with serving(fixture_name.get(scenario, "panel_filter")) as server:
                 url = server.info()["url"]
                 try:
                     with chrome_process(url) as chrome:
@@ -500,7 +531,7 @@ def run(scenario, commit):
             tb = tb.tb_next
         result["evidence"]["sites"] = lines
     result["arm_passed"] = qualifies(scenario, result["checks"])
-    result["qualified"] = result["arm_passed"] and scenario != "panel_row"
+    result["qualified"] = result["arm_passed"] and scenario not in {"panel_row", "caption_check"}
     Path("receipt.json").write_text(json.dumps(result, indent=2) + "\n")
 
 

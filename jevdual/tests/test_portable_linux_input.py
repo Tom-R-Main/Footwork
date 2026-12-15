@@ -62,3 +62,42 @@ def test_text_requires_increasing_exact_prefixes_and_untouched_sibling():
         changed["after"]["data"][key] = value
         with pytest.raises(probe.Blocked):
             probe.exact_text(changed)
+
+
+def test_startup_reports_geometry_only_and_never_dismisses_an_app_event():
+    assert probe.startup_kinds({"events": [
+        {"kind": "visibility"}, {"kind": "resize"}, {"kind": "filter"}, {"kind": "not-safe"}, {},
+    ]}) == ["visibility", "resize", "other", "other", "other"]
+
+
+@pytest.mark.parametrize("fault", ["state", "input", "gesture", "journal", "refused", "frozen", "clean"])
+def test_read_only_caption_check_demands_an_independent_unchanged_result(tmp_path, monkeypatch, fault):
+    monkeypatch.chdir(tmp_path)
+    result = {"checks": {}, "calls": [], "evidence": {}, "errors": {}}
+    sample = {"events": [{"kind": "resize"}], "last_received_ns": 10,
+              "after": {"targets": {"Open": {"visible": True}}}}
+    after = copy.deepcopy(sample)
+    if fault != "frozen":
+        after["last_received_ns"] += 1
+    if fault == "state":
+        after["events"].append({"kind": "filter"})
+    points = iter([(1, 2), (1 if fault != "input" else 4, 2)])
+    monkeypatch.setattr(probe, "fixture", lambda url: after)
+    monkeypatch.setattr(probe, "independent_pointer", lambda: next(points))
+    monkeypatch.setattr(probe, "journal", lambda name: [1] if (
+        fault == "gesture" and name.startswith("pointer") or fault == "journal" and result["calls"]
+    ) else [])
+
+    def cli(log, *args):
+        assert args == ("preflight", "--plan", "caption.json")
+        log["calls"].append({"ready": fault != "refused"})
+        return 0
+
+    monkeypatch.setattr(probe, "cli", cli)
+    if fault != "clean":
+        with pytest.raises(probe.Blocked):
+            probe.check_caption(result, "fixture", sample)
+    else:
+        probe.check_caption(result, "fixture", sample)
+        assert result["checks"]["result"]
+    assert len(result["calls"]) == 1

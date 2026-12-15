@@ -6,7 +6,7 @@ test -z "${DISPLAY-}${WAYLAND_DISPLAY-}${DBUS_SESSION_BUS_ADDRESS-}" || exit 2
 test "$(wc -l </proc/net/route)" = 1 || exit 2
 case "$1" in
   cdp-filmed|cdp-control|motion|cua-filmed) runner=portable_browser.py ;;
-  panel_filter|multi_field|panel_row) runner=portable_input.py ;;
+  panel_filter|multi_field|panel_row|caption_check) runner=portable_input.py ;;
   *) exit 2 ;;
 esac
 test -x "$3" || exit 2
