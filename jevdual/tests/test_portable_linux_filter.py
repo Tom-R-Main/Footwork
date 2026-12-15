@@ -101,7 +101,8 @@ def test_filter_must_survive_close_and_late_readback(monkeypatch, tmp_path, faul
     report["checks"].clear()
     report["evidence"].pop("filter")
     order = []
-    browser = SimpleNamespace(result=report, check=lambda: None, ledger=contextlib.nullcontext)
+    browser = SimpleNamespace(result=report, check=lambda: None, ledger=contextlib.nullcontext,
+                              check_recorder=lambda: browser.recorder.check())
     held = {
         "after": {"data": {"panel": 400, "filter": "Closed"}},
         "events": [{"kind": "panel"}, {"kind": "panel"}, {"kind": "filter"}],

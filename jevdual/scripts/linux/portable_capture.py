@@ -133,7 +133,12 @@ class _Window:
             raise RecordingRefused("x11_check_unavailable") from None
 
     def _snapshot(self, opening):
+        timing = getattr(getattr(self, "browser", None), "timing", None)
+        if timing:
+            timing.mark("before_guard")
         require(_display() == self.display, "xvfb_changed")
+        if timing:
+            timing.mark("display")
         browser = self.browser
         state = load_session(browser.session)
         require(state.dir == str(browser.session) and state.mode == "browser" and state.status == "open"
@@ -152,6 +157,8 @@ class _Window:
                 and live["chrome_pid"] == state.pid == pin["pid"] and live["window_id"] == state.window_id
                 and live["chrome_incarnation"] == repr(pin["incarnation"]) and not live.get("private_pin"),
                 "holder_not_live")
+        if timing:
+            timing.mark("binding")
         # The attached holder already enforces the recipient during each command.
         # An observer CDP request must never look like a second controller to that holder.
         if browser.channel.acquire(blocking=False):
@@ -161,19 +168,27 @@ class _Window:
                 browser.channel.release()
         else:
             _only_controller(pin["port"], record["pid"])
+        if timing:
+            timing.mark("catalog")
         data = scope._get(self.port, f"/{self.token}/evidence")
         setup, viewport, seen = scope._fixture(data, self.token, self.assets, opening)
         require(data["setup"]["app"] == self.app and data["setup"]["journey"] is (not self.standalone)
                 and data["setup"]["scenario"] == "panel_filter" and seen >= self.seen,
                 "wrong_fixture")
         film = Filmed.from_record(state.filmed)
+        if timing:
+            timing.mark("fixture")
         scene_guard(state.pid, state.window_id, film, self.url, None)
+        if timing:
+            timing.mark("scene")
         name = _client_window(state.pid, state.window_id, film)
         window, content = tuple(film.window), tuple(film.content)
         require(viewport == (*content[2:], 1) and scope._contains(window, content), "bad_geometry")
         scene = operator._X11Scene(state.pid, state.window_id, window, content, 1, viewport, name)
         require(self.pin is None or self.pin == (scene, setup), "target_changed")
         self.pin, self.seen = (scene, setup), seen
+        if timing:
+            timing.mark("window")
         return scene
 
 
@@ -187,6 +202,18 @@ class _Browser(local.Guest):
             self.profile = "efficient"
         self.channel = threading.Lock()
         self.recorder = None
+        self.timing = None
+        if os.environ.get("FOOTWORK_X11_MEASURE_CHECKS") == "1":
+            from scripts.linux.portable_check_timing import Checks
+
+            require(result.get("record_mode") in WARM_MODES, "measurement_scope")
+            self.timing = Checks()
+
+    def check_recorder(self):
+        if self.timing is None:
+            self.recorder.check()
+        else:
+            self.timing.check(self.recorder.check)
 
     def bind(self, state, warm, root):
         require(self.owner is None and not state["take"] and warm.browser is self, "warm_binding_invalid")
@@ -200,7 +227,7 @@ class _Browser(local.Guest):
     def command(self, name, *args):
         require(self.take_id or name in ("look", "preflight"), "outside_take")
         if self.recorder:
-            self.recorder.check()
+            self.check_recorder()
         with self.channel:
             return super().command(name, *args)
 
@@ -301,7 +328,7 @@ def _record(browser, observer, first, report, guard, root, probe):
         else:
             def check():
                 browser.check()
-                recording.check()
+                browser.check_recorder()
 
             with browser.ledger():
                 if standalone:
@@ -366,6 +393,8 @@ def rehearse(result, state, server, app, *, warm=None):
     try:
         with stage(result, "operator"):
             seal = _record(browser, observer, first, report, guard, root, probe)
+            if browser.timing:
+                result["evidence"]["guard_stamps_sha256"] = browser.timing.publish(root)
             marker = json.loads(seal.marker)
             _, hashes = seal.files(root / "capture")
             result["evidence"]["recording"] = {

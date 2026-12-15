@@ -102,10 +102,22 @@ def _command_stamps(base, guest, events, *, gaps=False):
         require(all(re.fullmatch("[a-f0-9]{64}", row["preflight_sha256"]) for row in probes), "warm_stamps_invalid")
         summary = {"commands": len(commands), "preflights": len(probes), "dispatches": len(actions),
                    "focus_probes": sum(row["exit_code"] == 4 for row in probes), "stamps_sha256": digest}
+        from scripts.linux import portable_check_timing
+
+        timing_digest = guest["evidence"].get("guard_stamps_sha256")
+        path = base / portable_check_timing.NAME
+        if timing_digest is not None:
+            measured = portable_check_timing.project(base, timing_digest, commands)
+        else:
+            require(not path.exists() and not path.is_symlink(), "unexpected_guard_timing")
         if gaps:
             from scripts.linux.portable_gaps import split_verified
 
             summary["accounting"] = split_verified(commands, actions)
+            if timing_digest is not None:
+                require(summary["accounting"]["totals"]["host_ns"] == measured["host_ns"],
+                        "guard_accounting_error")
+                summary["guard_checks"] = measured
         return summary
     except (KeyError, TypeError, IndexError, ValueError, OSError, AttributeError):
         raise Refused("warm_stamps_invalid") from None

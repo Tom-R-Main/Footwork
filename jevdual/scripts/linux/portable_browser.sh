@@ -11,6 +11,11 @@ case "$1" in
   *) exit 2 ;;
 esac
 test -x "$3" || exit 2
+measure_checks=0
+if [ "$#" != 3 ]; then
+  test "$#" = 4 && test "$4" = --measure-checks || exit 2
+  case "$1" in capture_warm_harbor|capture_warm_folio) measure_checks=1 ;; *) exit 2 ;; esac
+fi
 umask 077
 ulimit -c 0
 home=$(mktemp -d /tmp/footwork-browser.XXXXXXXX)
@@ -27,7 +32,7 @@ esac
 env -i HOME="$home" XDG_RUNTIME_DIR="$home/runtime" XDG_SESSION_TYPE=x11 \
   LANG=C.UTF-8 PATH=/opt/runtime/bin:/usr/bin:/bin NO_AT_BRIDGE=0 GDK_BACKEND=x11 \
   FOOTWORK_CHROME_PROFILE="$home/chrome" FOOTWORK_CHROME_EXECUTABLE="$chrome" FOOTWORK_CHROME_OZONE=x11 \
-  PYTHONFAULTHANDLER=1 PYTHONDONTWRITEBYTECODE=1 \
+  FOOTWORK_X11_MEASURE_CHECKS="$measure_checks" PYTHONFAULTHANDLER=1 PYTHONDONTWRITEBYTECODE=1 \
   PYTHONPATH=/opt/footwork/python:/opt/footwork JEVDUAL_PURE_PY=1 \
   "$@" >"$home/startup.log" 2>&1 || {
     code=$?
