@@ -364,3 +364,42 @@ async def test_anchor_drift_or_holder_response_lost(monkeypatch, tmp_path, drift
         assert result.effect == "unverifiable" and result.delivery == "unknown"
         assert result.dispatched is None and result.retryable is False
         assert result.wheel_timeline["events"] is None
+
+
+@pytest.mark.parametrize("profile", ["efficient", "natural", "presenter", "precise", "reduced-motion", "legacy"])
+@pytest.mark.parametrize("targeted", [True, False])
+async def test_scroll_anchor_passes_real_screen_bounds_without_moving_the_hit(monkeypatch, tmp_path, profile, targeted):
+    remote = bsh.RemoteBrowserOperations(tmp_path)
+    bridge = bound_bridge(monkeypatch, {"pid": 42}, (320, 240), remote)
+    film = bridge.filmed
+    film.window = film.content = (-205.25, 60.5, 320, 240)
+    film.profile = profile
+    original = film.approach
+    approaches, probes = [], []
+
+    async def capture(frame, label):
+        approaches.append(frame)
+        await original(frame, label)
+
+    async def stable(url):
+        pass
+
+    async def wheel(**kw):
+        probes.append(kw["point"])
+        assert kw["viewport"] is (not targeted)
+        if kw["expected"] is None:
+            return bsh.BrowserReply("ok", "", False, {"binding": {"geometry": [320, 240, 0, 0, 320, 240]}})
+        return bsh.unknown_reply("filmed_wheel", "lost")
+
+    monkeypatch.setattr(film, "approach", capture)
+    monkeypatch.setattr(bridge, "_validate_pin", stable)
+    monkeypatch.setattr(remote, "filmed_wheel", wheel)
+    result = await bridge.scroll(bridge.last, "down", id=1 if targeted else None)
+    if profile == "legacy":
+        assert result.error_code == "filmed_scroll_unsupported" and result.dispatched is False
+        assert not probes and not approaches
+        return
+    assert result.dispatched is None and result.retryable is False
+    assert [tuple(point) for point in probes] == [PANEL, PANEL]
+    assert film.last_pointer == (-45.25, 180.5)
+    assert approaches == [(-85.25, 160.5, 80, 40) if targeted else (-45.75, 180, 1, 1)]

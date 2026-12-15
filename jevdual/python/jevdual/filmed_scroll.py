@@ -393,7 +393,10 @@ async def filmed_scroll(bridge: Any, url: str, target: int, ref: str | None, lab
         if probe_only:
             return BrowserEffect("scroll", target, label, "ready", dispatched=False,
                                  summary="the visible scroll recipient has room in the requested direction")
-        await film.approach((screen[0] - .5, screen[1] - .5, 1, 1), label)
+        # An anchored scroll has an admitted control. A viewport point has no measured bounds.
+        frame = ((*film.viewport(*rect[:2]), *rect[2:]) if ref is not None
+                 else (screen[0] - .5, screen[1] - .5, 1, 1))
+        await film.approach(frame, label)
         here = await film.pointer()
         point = (here[0] - film.content[0], here[1] - film.content[1])
         if math.dist(point, (x, y)) > 1:
