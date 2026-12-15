@@ -34,3 +34,17 @@ Test: Repeat FWVM2 in a fresh guest with the supported setup. Keep both wrong-pr
 Predicts: IsEnabled and registry identity are confirmed. A native, focused, process-owned document has one independently readable paragraph. Any unproven document or action stops the run without a second attempt.
 Against: A bus setup failure, no native client, failed independent read, false confirmation or a second dispatch after uncertain delivery.
 Refs: FWVM2, scripts/linux/arm_vm/writer.py
+
+## FWVMU3 · update · 2026-12-15 04:19
+Resolves: FWVM3 = held
+Observed: At 49bb1ca7 one native, foreground Writer client in the owned group had the expected title, tagged geometry, process start and a single libatspi paragraph with the expected digest. The observer visited 2110 nodes. The production bind refused at atspi_tree_incomplete, before any edit. Writer and Hyprland released. Seven offline controls pass.
+Inferred: The native client and independent read are available. The production traversal bound is 2048, and that refusal can also indicate a cycle or excess depth. Other preconditions are untested.
+Next: Inspect the unmodified Writer tree independently and without dispatch before deciding on a change.
+Refs: 49bb1ca7, tests/test_portable_arm_vm.py, python/jevdual/linux_wayland_writer.py
+
+## FWVM4 · prediction · 2026-12-15 04:19
+Hypothesis: LibreOffice 26.8 exports a large, acyclic tree and a single text document. GTK may expose the same asymmetric accessibility edge and missing paragraph write flags observed on X11.
+Test: Start a new isolated desktop. Read the full owned tree under the independent observer limit of 4096, retaining only shape, state flags and interface checks. Compare forward and reverse links. Exercise no input or edit.
+Predicts: The walk reaches over 2048 distinct nodes, with one document and one paragraph. Any repeated nodes or divergent parents are accounted for explicitly.
+Against: A shallow or cyclic tree, hidden additional document, incomplete traversal, or failed independent read.
+Refs: FWVM3, scripts/linux/portable_desktop.py, python/jevdual/linux_ax.py
