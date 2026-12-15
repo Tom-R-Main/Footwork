@@ -107,3 +107,16 @@ Observed: The path is the canonical AT-SPI null sentinel but the bus name was no
 Inferred: Testing for an empty name alone would misclassify this frame. A successful read would leave the existing write policy binding.
 Next: Preserve strict edit policy and re-run when a narrowly qualified read path is available.
 Refs: 958df13a, results/portable-linux-v1-20261214/x11-writer-958df13a.json
+
+## FWLQU8 · update · 2026-12-14 22:54
+Observed: Ubuntu 24.04 and Fedora 45 package metadata had no compositor. Arch Linux ARM provided Hyprland and Mesa. Direct launch as an ordinary user in a disconnected container with no DRM devices exited during CBackend creation. No output was observed.
+Inferred: A packaged binary and software OpenGL alone did not supply a usable display backend.
+Next: Try the preregistered nested alternative with a real Weston headless parent, retaining all isolation requirements.
+Refs: a813c3e8, results/portable-linux-v1-20261214/hyprland-direct-a813c3e8.json
+
+## FWLQ9 · prediction · 2026-12-14 22:54
+Hypothesis: Weston can serve a software-rendered Wayland socket, but the nested Hyprland backend may still require a graphics device.
+Test: Launch the same archived probe in nested mode with a 1440 by 960 Weston headless pixman output. Require at least one real monitor from Hyprland IPC before running any Writer action.
+Predicts: The parent starts and Hyprland remains unassessed if it cannot initialize a renderer or output.
+Against: Hyprland advertises a usable monitor, or the parent itself fails.
+Refs: scripts/linux/portable_hyprland.py, docs/experiments/portable-linux-v1.md
