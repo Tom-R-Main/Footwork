@@ -111,3 +111,16 @@ stopped on a changed pre-action screen. The cause did not reproduce on
 the subsequent instrumented build. These single attempts on successive
 revisions cannot estimate a success rate, film quality or performance on
 other applications and compositors.
+
+### Direct CDP recheck at a133aaad
+
+After the direct locate and exact-point implementation in `5e16569a`
+was integrated, the [same direct filmed arm](../../results/portable-linux-browser-v1-20261214/cdp-filmed-a133aaad.json)
+qualified **one of one** on `a133aaad`. The existing script and fixture
+were unchanged. The trace contained 70 XTest move posts, and the page
+recorded 48 trusted pointer movements. X11 measured (425, 404). The
+bridge dispatched and reported an **unverifiable** effect. The fixture
+independently verified exactly one ordered filter change with the correct
+four rows. The original scene was rejected after the window moved.
+This is evidence for `CdpBrowserOperations` through `BrowserBridge`.
+It does not establish a new CLI mode, a physical click or visual quality.

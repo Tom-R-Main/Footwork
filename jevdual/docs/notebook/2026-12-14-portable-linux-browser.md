@@ -106,3 +106,16 @@ Test: On a new named production revision with both capabilities available, run a
 Predicts: Direct filmed activation produces a complete XTest approach, one filter effect with four correct rows and rejection of the stale scene.
 Against: Any missing capability or readback, a repeated effect, incomplete motion, changed pre-action screen, failed guard or a claimed effect without matching independent evidence.
 Refs: cb6c516e, docs/experiments/portable-linux-browser-v1.md
+
+## FWLBU8 · update · 2026-12-14 23:28
+Resolves: FWLB8 = held
+Observed: The same direct bridge script on a133aaad provided locate, completed the XTest approach and dispatched a single CDP action. The driver reported unverifiable. The independent fixture verified the one ordered action, its exact four rows and the unchanged viewport. The stale scene was refused.
+Inferred: Direct filmed delivery now qualifies against the registered external readback criterion. The driver alone cannot assert this app's effect.
+Next: Keep the earlier refusal and external verification distinct from a CLI guarantee.
+Refs: a133aaad, 5e16569a, results/portable-linux-browser-v1-20261214/cdp-filmed-a133aaad.json
+
+## FWLBS1 · summary · 2026-12-14 23:28
+Established: The recorded Linux arm64 software stack supplied real X11 and AT-SPI geometry, an owned Chromium menu, guarded XTest pointer motion and one externally verified effect on direct and pinned adapters. The earlier unqualified direct adapter and startup refusals remain visible in the run directory.
+Uncertain: The first CUA profile's changed initial screen was not reproduced. Direct CDP activation lacks an app-specific driver postcondition. Real video, physical click effects and a general success rate remain unassessed.
+Decision: Keep the capability bounded to this surface and profile. Require independent consumer readback for a direct click. Keep coordinated CLI and worker experiments separate.
+Refs: docs/experiments/portable-linux-browser-v1.md, docs/experiments/portable-linux-input-v1.md, results/portable-linux-browser-v1-20261214/
