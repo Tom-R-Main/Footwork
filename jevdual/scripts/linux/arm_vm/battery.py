@@ -104,8 +104,6 @@ def record(report, chrome, xid):
     target = EXCHANGE / "take.mp4"
     require(not target.exists(), "existing_media")
     argv = [str(target) if field == "{output}" else field for field in args["argv"]]
-    # Keep input and its observation runnable on the one-CPU battery guest.
-    argv = ["/usr/bin/nice", "-n", "10", *argv]
     with subprocess.Popen(
         argv,
         stdin=subprocess.DEVNULL,

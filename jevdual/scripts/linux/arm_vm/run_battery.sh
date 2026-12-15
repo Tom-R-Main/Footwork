@@ -26,6 +26,9 @@ for file in Image worker.raw launch-battery "$wheel"; do
 done
 [[ -x launch-battery && $wheel == /*.whl ]] || refuse "need launcher and absolute wheel path"
 codesign -v launch-battery
+# This series uses a different kernel from the first (single-vCPU) batch.
+kernel=4789bdd6b4ef934b5ece2d828b3b682dca74da399aabdbffa0b726a68bec3c52
+[[ $(shasum -a 256 Image | cut -d' ' -f1) == "$kernel" ]] || refuse "unexpected battery kernel"
 pin=$(git -C "$repo" show "$rev:jevdual/results/cua-linux-arm64-build-20261214/verification.json" |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["wheel_sha256"])')
 [[ $(shasum -a 256 "$wheel" | cut -d' ' -f1) == "$pin" ]] || refuse "unverified wheel"

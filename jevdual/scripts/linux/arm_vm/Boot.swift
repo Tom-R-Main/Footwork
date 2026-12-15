@@ -47,7 +47,7 @@ private enum Boot {
         ].joined(separator: " ")
         let configuration = VZVirtualMachineConfiguration()
         configuration.bootLoader = loader
-        configuration.cpuCount = battery ? 1 : 2
+        configuration.cpuCount = 2
         configuration.memorySize = 4 * 1024 * 1024 * 1024
         configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
         let disk = try VZDiskImageStorageDeviceAttachment(url: trusted("guest.raw"), readOnly: false)
