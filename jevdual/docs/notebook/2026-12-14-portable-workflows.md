@@ -344,3 +344,23 @@ Test: Reproduce a focus-driven reference change in the simulated Mac first. Chec
 Predicts: A verified node and document can survive the change. Replacement, an unavailable previous identity, an overlay, a changed loader or conflicting identities never authorize insertion. No recorded field value leaves the browser via the identity reader. A new run either reaches verified typing or identifies a separate boundary without replay.
 Against: Accepting a weaker label-only match, authorizing a different page or field, granting new input authority, exposing field values or repeating a prior operation.
 Refs: FWPWU22, tests/test_session_scenarios.py, python/jevdual/browser_session_holder.py, python/jevdual/effectors/typed_input.py, evals/film_take/journey.py
+
+## FWPWU23 · update · 2026-12-15 00:31
+Observed: The changed-number scenario failed at the same focus readback before a8b19d9e. It now passes with independent node and document identity, refusing missing evidence, a different loader and a replaced field. Disposable Chromium rejected covered, sensitive or replaced controls. The second fresh Harbor operator attempt stopped at Orders with pointer_moved_idle, no dispatch and zero fixture events. The browser, holder, scratch directory and desktop reservation were released.
+Inferred: The pointer continuity guard worked as intended. The new field reader was never exercised in this attempt. A user or some other process may have moved the pointer. This observation cannot establish which.
+Next: Exercise the complete shared journey in a detached guest, then only consider fresh Mac input after a quiet period and the normal cancellable notice. Keep the earlier refusal, do not change any continuity threshold, and do not reuse the interrupted session.
+Refs: a8b19d9e, tests/test_session_scenarios.py, tests/test_film_field_identity.py, docs/experiments/film-journey-local-v1.md
+
+## FWPW30 · prediction · 2026-12-15 00:31
+Hypothesis: The same registered multi-step script can qualify interactions in a detached Ubuntu guest using production browser and X11 routes, independent of access to the Mac pointer.
+Test: Bind the pre-existing isolated browser launcher and its checks to the shared journey. Exercise the wrapper offline with incomplete and successful evidence. Run the two registered layouts from a named revision in the guest. Require fresh plans, no repeated dispatch, independent readback, complete timing joins and verified teardown.
+Predicts: The registered steps complete or the guest returns an actionable, bounded category with all prior partial evidence intact. Late refusal cannot yield a successful result.
+Against: A different window, duplicate or unobserved input, ambiguous receipt attributed as success, skipped save, leaked browser, claim or profile, or private fields in output.
+Refs: docs/experiments/film-journey-linux-v1.md, scripts/linux/portable_input.py, evals/film_take/journey.py
+
+## FWPW31 · prediction · 2026-12-15 00:31
+Hypothesis: After the independent field checks and a quiet interval on the host, a fresh operator rehearsal should either exercise the original workflow from start to finish or stop without retry at a measured boundary.
+Test: First check the host is idle and session resources have been released. Use the normal explicit notice, exactly the approved isolated Chrome window, no audio and natural pacing. Inspect release independently and inspect the recorder journal, fixture and member digests on any completed take. Preserve intervention and refusal counts.
+Predicts: Changing a numeric field reference alone no longer aborts if the measured node and document match. Unexpected pointer movement, scene or identity loss still ends the run. Missing proof is never promoted.
+Against: Input on a busy desktop, continuation after observed interference, a changed recipient, false proof or overwriting earlier evidence.
+Refs: FWPWU23, FWPW29, docs/experiments/film-journey-local-v1.md
