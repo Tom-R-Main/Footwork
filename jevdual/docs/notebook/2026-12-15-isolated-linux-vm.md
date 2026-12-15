@@ -20,3 +20,17 @@ Test: In a new offline boot of the registered VM, launch one synthetic Writer do
 Predicts: A native client binds, unchanged text survives the refused request and exactly one authorized append is independently confirmed. The private process group and compositor release.
 Against: Missing editable or identity evidence, text mismatch, uncertain delivery, leftover processes, or a non-native window.
 Refs: FWVM1, docs/experiments/portable-linux-vm-v1.md, python/jevdual/linux_wayland_writer.py, scripts/linux/portable_desktop.py
+
+## FWVMU2 · update · 2026-12-15 04:18
+Resolves: FWVM2 = inconclusive
+Observed: At e05446c0, the accessibility service set and returned IsEnabled. The container browser helper's next Set call for ScreenReaderEnabled raised DBusErrorResponse before a client started. The installed at-spi2-core 2.62.2-1 launcher contains IsEnabled but no ScreenReaderEnabled string.
+Inferred: The newer VM accessibility service needs a Writer-specific setup. The failed operation tested an extra browser setting without reaching Writer.
+Next: Set and verify IsEnabled and the registry for GTK, leaving the container browser implementation alone.
+Refs: e05446c0, scripts/linux/portable_browser.py, scripts/linux/arm_vm/writer.py
+
+## FWVM3 · prediction · 2026-12-15 04:18
+Hypothesis: Enabling accessibility through the supported service property and activating the AT-SPI registry permits GTK3 Writer and libatspi to expose a native paragraph.
+Test: Repeat FWVM2 in a fresh guest with the supported setup. Keep both wrong-precondition and independent final-read controls. Simulate stale refusal, ambiguous or unreadable results and exact readback offline.
+Predicts: IsEnabled and registry identity are confirmed. A native, focused, process-owned document has one independently readable paragraph. Any unproven document or action stops the run without a second attempt.
+Against: A bus setup failure, no native client, failed independent read, false confirmation or a second dispatch after uncertain delivery.
+Refs: FWVM2, scripts/linux/arm_vm/writer.py
