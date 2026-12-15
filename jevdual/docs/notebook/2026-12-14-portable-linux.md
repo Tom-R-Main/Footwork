@@ -228,3 +228,17 @@ Test: Retry the Sway probe on a byte-identical user-owned executable with no fil
 Predicts: The parent advertises wl_compositor v6 or later and an output, while Hyprland fails without the required graphics capabilities.
 Against: An unavailable parent, v5 protocol, or working child output.
 Refs: 152a9245, docs/experiments/portable-linux-v1.md
+
+## FWLQU16 · update · 2026-12-14 23:01
+Resolves: FWLQ16 = failed
+Observed: The new gate reached the split-frame verifier but halted on the inactive-panel predicate at linux_ax._writer_read lines 318–321. Geometry and all Mousepad checks passed. Writer remained unchanged before append.
+Inferred: A panel property is distinct from the assumed ordinary frame child.
+Next: Inspect the inert slots' reverse links, owner and indices with the same bounded projection.
+Refs: 942d30bf, results/portable-linux-v1-20261214/x11-writer-942d30bf.json, results/portable-linux-v1-20261214/x11-mousepad-942d30bf.json
+
+## FWLQ18 · prediction · 2026-12-14 23:01
+Hypothesis: Hidden modal panel slots may be unparented in the reverse direction despite unique membership in the frame, similar to the internal Writer frame.
+Test: Add private-data-free panel owner, focused and state flags, geometry, reverse index, duplicate counts, parent and null-link comparisons on a fresh refused Writer verification. Keep production checks unchanged.
+Predicts: At least one otherwise inactive slot has an absent or different Parent, while remaining a unique same-owner frame child.
+Against: All slot links are symmetric, a live visible blocker exists, a slot belongs to another owner or a duplicate slot is present.
+Refs: 942d30bf, scripts/linux/portable_desktop.py
