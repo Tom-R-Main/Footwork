@@ -891,3 +891,31 @@ Test: In the combined suite the patch command failed after 750 passing tests wit
 Predicts: The guest uses its own three values during execution only. The caller retains absent, empty, and populated settings. Native-source extraction runs without the leaked path.
 Against: Any leaked value, the guest failing to use its own environment, or another failure of extraction after restoration.
 Refs: tests/test_session_scenarios.py, tests/test_filmed_click_invariant.py, scripts/linux/portable_input.py
+
+## FWPWU67 · update · 2026-12-15 02:41
+Resolves: FWPW64 = held
+Observed: The simulated launcher ran under its scratch settings and restored the caller on return and on exception. All 22 launch and subsequent source extraction checks passed together. The combined run with local Chromium then passed all 1459 checks.
+Inferred: The patch failure came from test process environment leakage. The source patch and native driver did not need changing.
+Next: Keep the failed-run regression in the cross-suite run.
+Refs: b4c6b442, scripts/linux/portable_input.py, tests/test_session_scenarios.py, tests/test_filmed_click_invariant.py
+
+## FWPWU68 · update · 2026-12-15 02:41
+Resolves: FWPW62 = held
+Observed: The CLI reproduction initially returned suspected_noop. With the two pre-click reads and the same-field post-click observation it confirmed the focus change. Both a status-based acknowledgement and the pinned action result with a typed effect passed. Relabelled, replaced, ambiguous, stale, private, already active and unsuccessful cases did not earn this proof. The combined run with isolated Chromium passed all 1459 checks. The separate Linux proof and journey selection passed 261 checks and the five earlier private reports reproduced unchanged.
+Inferred: A menu comparison can miss a focus-only change. The isolated before and after reads supply independent evidence when the click and identity also match. This is a claim about observed field focus only.
+Next: Check against the production recorder and reopened projects in FWPW63.
+Refs: 1b245066, 078aabb4, tests/test_session_scenarios.py, tests/test_portable_linux_proof.py, docs/experiments/film-focus-transition-v1.md
+
+## FWPWU69 · update · 2026-12-15 02:44
+Resolves: FWPW63 = failed
+Observed: Both original guests returned nine confirmed actions, two new focus codes and a verified application result. Harbor's first approach had an end post bracket of 3085792 ns. Its ledger counted six moving arrivals and three unassessed gestures. The recorder closed on EOF without accepting it. The worker exited and the guest released custody. Folio met all guest checks with seven eligible arrivals and two stationary approaches.
+Inferred: All four focus changes were independently observed by the application harness. The registered first-attempt criterion includes reopening both projects. It failed because Harbor lacks an eligible recording. The measured duration includes the X11 synchronization call and does not isolate what caused the wait.
+Next: Check Folio's project and one separately registered fresh Harbor diagnostic. Preserve the failure and the two millisecond cap.
+Refs: 078aabb4, python/jevdual/take_events.py, python/jevdual/linux_x11_pointer.py, docs/experiments/film-focus-transition-v1.md
+
+## FWPW65 · prediction · 2026-12-15 02:44
+Hypothesis: The excess final post duration is intermittent. The same code can independently verify focused fields, reported actions, cursor pixels and project identities on both layouts.
+Test: Reconcile the first Folio export. Perform exactly the registered fresh Harbor diagnostic. Compare the unopened originals with the reopened projects, tamper controls and recorded command brackets. Independently enumerate complete review intervals around confirmed receipts from the original timebases.
+Predicts: Both usable takes show two confirmed focus changes and one save each. Seven moving arrivals align to the measured cursor, the two stationary actions produce no invented arrivals, and all eight intervening gaps have conservative review intervals. A local unjudged completion remains unverifiable.
+Against: Disputed identity, another missing mandatory arrival, lost custody, failed project check, any automatic promotion to a verified demonstration or overlap with an action.
+Refs: FWPW63, docs/experiments/film-focus-transition-v1.md, scripts/linux/portable_proof.py

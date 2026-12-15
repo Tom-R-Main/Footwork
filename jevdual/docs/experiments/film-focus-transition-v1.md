@@ -44,3 +44,20 @@ reopened members. Refuse a claimed verified overall proof while the done
 line carries `not_judged`. Report the independent capture gates separately.
 Keep stopped attempts and any diagnostic recovery separate. Stop on
 unexpected input, scope drift or lost custody. Never replay uncertain input.
+
+## Diagnostic amendment, 2026-12-15
+
+At `078aabb4`, Harbor returned both field codes and confirmed all nine
+application actions, but its first move ended with a 3,085,792 ns posting
+interval. The recorder correctly declined the incomplete journey. The
+first-attempt decision has failed. Folio completed on the same revision.
+The original Harbor session is closed and will not be resumed.
+
+Run one additional independent Harbor take on a new disposable display.
+The only changes since the original run will be this registration and
+notebook entries. Use the same warm mode, timing, checks, input and stop
+rules. A transient posting delay predicts seven eligible arrivals, two
+confirmed field transitions and an intact project on this one diagnostic.
+Another missing arrival, disputed transition or failed import counts against
+that expectation. Report it separately, even if it works. This does not
+identify the source of a delay or change the first-attempt denominator.
