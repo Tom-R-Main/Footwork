@@ -22,7 +22,7 @@ from scripts.linux.arm_vm.worker import EXCHANGE, ROOT
 from scripts.linux.portable_browser import active_window, fixture, near, rect, screen_bounds
 from scripts.linux.portable_desktop import Blocked, command, owned_process, require, until
 
-APP = "Chromium"
+APP = "Chromium-browser"
 TRACE = "glide.jsonl"
 LAYOUTS = ("harbor", "folio")
 
@@ -134,6 +134,7 @@ def validate_trace(line, before, here, target):
 
 def window(pid, xid, url, layout):
     require(active_window(pid) == xid and len(command("wmctrl", "-lp").splitlines()) == 1, "wrong_window")
+    require(command("xprop", "-id", str(xid), "WM_CLASS").strip().endswith(f', "{APP}"'), "wrong_class")
     client, _ = screen_bounds(xid)
     page = fixture(url)
     screen = page["after"]
@@ -177,7 +178,7 @@ def verify_worker(result, spec):
     from jevdual.point_drag import app_claim_resources
 
     resources = set(app_claim_resources(APP))
-    require({"desktop", "app/google%20chrome"} <= resources, "missing_resources")
+    require({"desktop", "app/chromium-browser"} <= resources, "missing_resources")
     require(
         set(custody[1]["resources"]) == resources
         and set(custody[0]["resources"]) == resources | {"worker/guest/" + spec["guest"], "worker/recorder"},
