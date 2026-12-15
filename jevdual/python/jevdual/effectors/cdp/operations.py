@@ -457,10 +457,13 @@ class CdpBrowserOperations:
                                           session_id=session, tab_id=tab_id, timeout=20)
         metrics = await self._send_guarded("Page.getLayoutMetrics", session_id=session, tab_id=tab_id)
         after, _ = await self._main_frame(session, tab_id=tab_id)
-        if after.get("loaderId") != loader or after.get("id") != frame.get("id"):
-            return _refused("document_changed", "the page loaded a new document while it was being observed")
+        # Page.getFrameTree splits the fragment from the URL used by the target
+        # catalogue. A same-document navigation can change either without a new loader.
+        if any(after.get(k) != frame.get(k) for k in ("loaderId", "id", "url", "urlFragment")):
+            return _refused("document_changed", "the document or URL changed while it was being observed")
+        url = str(frame.get("url") or "") + str(frame.get("urlFragment") or "")
         snapshot_id = secrets.token_hex(6)
-        composed = compose(snapshot_id=snapshot_id, url=str(frame.get("url") or ""), ax=ax, document=document,
+        composed = compose(snapshot_id=snapshot_id, url=url, ax=ax, document=document,
                            dom_snapshot=layout, metrics=metrics, child_frames=child_frames)
         refs_list = composed.semantic.get("refs") or []
         buttons = button_targets(document, refs_list, composed.backend)

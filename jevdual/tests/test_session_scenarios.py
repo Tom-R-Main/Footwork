@@ -5429,3 +5429,49 @@ def test_filmed_preflight_keeps_a_measured_button_caption_clear(tmp_path, monkey
         assert y - 4 > top + height / 2 + 9 and left + 5 < x < left + width - 5
     assert probes == ([] if profile == "legacy" else [[60, 70, 100, 45]])
 
+
+
+@pytest.mark.parametrize("drift", [False, True])
+def test_cdp_look_preserves_map_fragment_and_refuses_mid_snapshot_drift(tmp_path, fw, monkeypatch, drift):
+    """The catalogue includes the fragment. Page.getFrameTree sends it separately."""
+    from jevdual import browser_target, session
+
+    from tests.test_cdp_click_contract import Connection, operations
+
+    page = "https://example.invalid/maps"
+    fragment = "#map=5/40/-3"
+    url = page + fragment
+
+    class MapConnection(Connection):
+        frame_reads = 0
+
+        async def send(self, method, params=None, **kwargs):
+            reply = await super().send(method, params, **kwargs)
+            if method == "Target.getTargets":
+                reply["targetInfos"][0]["url"] = url
+            elif method == "Page.createIsolatedWorld":
+                reply["executionContextId"] = 99
+            elif method == "Page.getFrameTree":
+                self.frame_reads += 1
+                current = "#map=6/40/-3" if drift and self.frame_reads > 1 else fragment
+                reply["frameTree"]["frame"].update(url=page, urlFragment=current)
+            return reply
+
+    connection = MapConnection()
+    ops = operations(connection)
+    identity = {"pid": 42, "incarnation": 7.0, "port": 5000, "profile": "/temporary"}
+    monkeypatch.setattr(browser_target, "_catalog", lambda pid: (identity, [{"id": "tab", "url": url}]))
+    monkeypatch.setattr(session, "_held_operations", lambda state: ops)
+    path = (tmp_path / "session").resolve()
+    path.mkdir()
+    state = session.SessionState(str(path), "Google Chrome (footwork)", 42, 7, "map", mode="browser",
+                                 browser_target={**identity, "target": "tab"}, last_url=url)
+    state.save()
+    code, _, err = fw("look")
+    observed = session.SessionState.load(path)
+    assert connection.frame_reads == 2
+    if drift:
+        assert code != 0 and "snapshot refused" in err and "#map=" not in err
+        assert not observed.last_snapshot and not ops._refs
+    else:
+        assert code == 0 and observed.last_snapshot and observed.last_url == url
