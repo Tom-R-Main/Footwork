@@ -79,3 +79,19 @@ def test_independent_reader_uses_text_interface_not_accessible_getter():
             return "demo"
 
     assert probe.read_text(Accessible(), Text) == {"sha256": probe.digest("demo"), "characters": 4}
+
+
+def test_writer_fixture_is_an_odt_with_one_paragraph(tmp_path, monkeypatch):
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    monkeypatch.chdir(tmp_path)
+    doc, args = probe.app_command(True)
+    assert args[-1] == str(doc) and doc.suffix == ".odt"
+    with zipfile.ZipFile(doc) as archive:
+        assert archive.namelist()[0] == "mimetype"
+        assert archive.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
+        assert archive.read("mimetype") == b"application/vnd.oasis.opendocument.text"
+        assert "META-INF/manifest.xml" in archive.namelist()
+        xml = ET.fromstring(archive.read("content.xml"))
+        assert [p.text for p in xml.findall(".//{*}p")] == [probe.INITIAL]

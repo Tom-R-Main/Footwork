@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+import zipfile
 from contextlib import contextmanager
 from importlib.metadata import version
 from pathlib import Path
@@ -92,13 +93,25 @@ def app_command(writer):
         path = Path.cwd() / "Scratch.txt"
         path.write_text(INITIAL)
         return path, ("mousepad", "--disable-server", str(path))
-    path = Path.cwd() / "Scratch.fodt"
-    path.write_text(
-        '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
-        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
-        'office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3">'
-        f"<office:body><office:text><text:p>{INITIAL}</text:p></office:text></office:body></office:document>"
-    )
+    path = Path.cwd() / "Scratch.odt"
+    mime = "application/vnd.oasis.opendocument.text"
+    with zipfile.ZipFile(path, "x") as archive:
+        archive.writestr("mimetype", mime, compress_type=zipfile.ZIP_STORED)
+        archive.writestr(
+            "META-INF/manifest.xml",
+            '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" '
+            'manifest:version="1.3">'
+            f'<manifest:file-entry manifest:media-type="{mime}" manifest:full-path="/"/>'
+            '<manifest:file-entry manifest:media-type="text/xml" manifest:full-path="content.xml"/>'
+            "</manifest:manifest>",
+        )
+        archive.writestr(
+            "content.xml",
+            '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+            'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">'
+            f"<office:body><office:text><text:p>{INITIAL}</text:p></office:text></office:body>"
+            "</office:document-content>",
+        )
     profile = Path.cwd() / "writer"
     (profile / "user").mkdir(parents=True)
     (profile / "user/registrymodifications.xcu").write_text(
