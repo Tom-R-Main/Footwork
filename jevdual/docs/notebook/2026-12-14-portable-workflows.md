@@ -538,3 +538,17 @@ Test: Check one new private local project per successful operation and retain th
 Predicts: Counts for input, app effects, media, registration, motion and unresolved evidence remain independent. Failed predecessors are kept. No new operation is needed to retry a media read.
 Against: Replacing a failed predecessor, promoting stationary gestures, treating the output as a viewer judgment, or including private identifiers, field contents, URLs or recordings in the published summary.
 Refs: FWPW28, FWPW37, docs/experiments/film-journey-local-v1.md, evals/film_take/filter_summary.py
+
+## FWPWU39 · update · 2026-12-15 01:01
+Resolves: FWPW37 = held
+Observed: The original pinned registration also timed out on its own at 60 seconds. A bounded 512 MiB stream delivered 99,680,256 bytes in three seconds and failed. With readiness waiting the same test consumed every byte in 0.21 seconds and twelve ordinary reader checks passed. The unchanged Harbor capture registered, reopened, matched all eight files and rejected three altered stored members in 28.12 seconds. The independent verifier then completed on the same media. Five of seven arrivals aligned and the measured capture did not qualify.
+Inferred: Per-read sleeps were an infrastructure bottleneck. The new full decode exposes genuine unresolved evidence. It does not reverse any earlier failure.
+Next: FWPW42. Examine the missing text-field cursor poses while preserving the actual output, media, clock and motion gates.
+Refs: FWPWU33, DemoGeek app/src/media_verifier.rs, mission/project_tests.rs, docs/experiments/film-journey-local-v1.md
+
+## FWPW42 · prediction · 2026-12-15 01:01
+Hypothesis: Text fields can display a system I-beam that neither the arrow nor the pointing hand can locate. A new detector is only admissible if the same isolated calibration and negative controls establish its hotspot. Two distinct plausible positions must withhold an ambiguous match.
+Test: Inspect the original local journey at the measured field and button arrivals. Check the immutable media against the native system cursor loaded by the same verifier on the main thread. Exercise the real fit and unsupported scales, shifted, repeated, conflicting, low-evidence and blank controls. Recheck the same take with unchanged geometry and time thresholds. Retain the initial result.
+Predicts: A measured hotspot at the expected time may recover a supported shape. Otherwise the positions remain unassessed. No endpoint prediction alone becomes evidence. A credible competing location or unsupported scale yields no evidence.
+Against: Tuning a detector threshold to a take, relabeling a negative control as an arrival, substituting a timestamp for pixel evidence, treating a wide call as an observed press, or allowing a test to change the original recording.
+Refs: FWPW15, FWPW18, DemoGeek app/src/proof_bundle/recording/shapes.rs, capture/crates/verify-media/src/cursor.rs
