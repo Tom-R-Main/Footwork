@@ -940,3 +940,9 @@ Test: Exercise the isolated browser bridge with a shifted window, a valid anchor
 Predicts: A measured 80 by 40 control now reaches the planner at that size on named profiles. Both axes match the old endpoint. Legacy and unanchored scroll keep the original one-point marker. A changed control still refuses before wheel delivery.
 Against: A changed dispatch point or recipient, accepting a moved field, resizing the synthetic viewport anchor or recording a width unrelated to the control.
 Refs: python/jevdual/filmed_scroll.py, tests/test_filmed_scroll.py, docs/experiments/film-filter-linux-efficient-v1.md
+
+## FWPWU71 · update · 2026-12-15 02:52
+Observed: The early legacy return in the outer wheel driver refuses before computing an anchor. The preceding prediction incorrectly grouped legacy with unanchored input.
+Inferred: Preserve the existing legacy refusal with no approach. Only an admitted viewport request retains the one-point marker.
+Next: Check all three paths against the corrected contract before the live registration.
+Refs: FWPW67, python/jevdual/filmed_scroll.py
