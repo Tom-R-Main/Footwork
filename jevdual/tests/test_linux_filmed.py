@@ -59,7 +59,7 @@ class _FakeAtspiBus(linux_ax._Bus):
         if method == "GetExtents":
             return (node["frame"],)
         if method == "GetState":
-            return ([node.get("state", (1 << 25) | (1 << 28)), 0],)
+            return ([node.get("state", (1 << 25) | (1 << 30)), 0],)
         raise AssertionError((ref, interface, method, signature, body))
 
 

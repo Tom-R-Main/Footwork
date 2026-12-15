@@ -1469,8 +1469,12 @@ class BrowserBridge:
         self, ref: str, point: tuple[float, float] | None = None
     ) -> tuple[Rect | None, str, Any]:
         """The target's rectangle or why there is none (``located_rect``), and the driver's locate block."""
+        from jevdual.coordination import CoordinationError
+
         try:
             reply = await self.operations.locate(target_id=self.target_id, tab_id=self.tab_id, ref=ref, point=point)
+        except CoordinationError:
+            raise
         except Exception as exc:  # noqa: BLE001 - any failed read is a refusal: the caller withholds the action
             return None, f"the locate call failed ({type(exc).__name__}: {str(exc)[:100]})", None
         if reply.refused:
@@ -1485,13 +1489,17 @@ class BrowserBridge:
         with ``point`` (screen points), the page of that window is what lies at that point.
         ``delivered`` is the reading for after a page action: the frames and the point only
         (``jevdual.filmed.browser_scene_change``)."""
+        from jevdual.coordination import CoordinationError, checkpoint
         from jevdual.filmed import FilmedRefusal
 
+        checkpoint()
         if self.scene is None:
             raise FilmedRefusal("scene_changed", "this session has no way to check the filmed window")
         try:
             why = await asyncio.to_thread(self.scene, self.filmed, url, point,
                                           **({"delivered": True} if delivered else {}))
+        except CoordinationError:
+            raise
         except Exception as exc:  # noqa: BLE001 - a scene that cannot be read is not a scene that holds
             why = f"the filmed window could not be read ({type(exc).__name__}: {str(exc)[:100]})"
         if why:

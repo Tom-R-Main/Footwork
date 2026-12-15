@@ -126,7 +126,7 @@ class _FakeWriterBus(linux_ax._Bus):
         if method == "GetExtents":
             return (node["frame"],)
         if method == "GetState":
-            bits = ((1 << 7) | (1 << 8) | (1 << 24) | (1 << 11)) if self.writable else ((1 << 8) | (1 << 24))
+            bits = ((1 << 7) | (1 << 8) | (1 << 24) | (1 << 11) | (1 << 12)) if self.writable else ((1 << 8) | (1 << 24))
             return ([node.get("state", bits), 0],)
         if method == "GetInterfaces":
             ifaces = [linux_ax._ACCESSIBLE, linux_ax._COMPONENT, linux_ax._TEXT]
@@ -664,3 +664,113 @@ def test_writer_identity_drift_and_partial_readback_mismatch() -> None:
     assert res_partial.dispatched is True
     assert res_partial.readback_matches is False
     assert len(bus.writes) == 1
+
+
+def test_atspi_252_state_bits_no_false_focus_when_only_focusable() -> None:
+    assert linux_wayland_writer._STATE_ACTIVE == (1 << 1)
+    assert linux_wayland_writer._STATE_FOCUSABLE == (1 << 11)
+    assert linux_wayland_writer._STATE_FOCUSED == (1 << 12)
+
+    writer = _writer_client()
+    snap = _snapshot([writer])
+    bus = _FakeWriterBus(paragraphs=["Focusable only", "Actually focused"])
+    writable_base = (1 << 7) | (1 << 8) | (1 << 24)
+    # Paragraph 0 has FOCUSABLE (11) without FOCUSED (12); paragraph 1 has both FOCUSABLE (11) and FOCUSED (12).
+    bus.nodes["/p0"]["state"] = writable_base | (1 << 11)
+    bus.nodes["/p1"]["state"] = writable_base | (1 << 11) | (1 << 12)
+
+    binding = bind_writer(
+        hypr_snapshot_fn=lambda: snap,
+        process_identity_fn=_proc_identity,
+        bus_factory=lambda: bus,
+        desktop_dirs=[],
+    )
+    readback = read_writer(
+        binding,
+        hypr_snapshot_fn=lambda: snap,
+        process_identity_fn=_proc_identity,
+        bus_factory=lambda: bus,
+        desktop_dirs=[],
+    )
+    assert readback.paragraphs[0].focused is False
+    assert readback.paragraphs[1].focused is True
+
+
+def test_writer_em_dash_title_allowed_without_weakening_identity_or_ancestry() -> None:
+    em_title = "Scratch.odt \u2014 LibreOffice Writer"
+    writer = _writer_client(title=em_title)
+    snap = _snapshot([writer])
+    bus = _FakeWriterBus(frame_title=em_title, paragraphs=["Initial"])
+
+    binding = bind_writer(
+        document_name="Scratch.odt",
+        hypr_snapshot_fn=lambda: snap,
+        process_identity_fn=_proc_identity,
+        bus_factory=lambda: bus,
+        desktop_dirs=[],
+    )
+    assert binding.handle.title == em_title
+
+    res = guarded_scratch_edit(
+        binding,
+        " appended",
+        WriterScratchAuthorization(
+            authorized=True,
+            scratch_document_name="Scratch.odt",
+            expect_text="Initial",
+        ),
+        hypr_snapshot_fn=lambda: snap,
+        process_identity_fn=_proc_identity,
+        bus_factory=lambda: bus,
+        desktop_dirs=[],
+    )
+    assert res.outcome == "confirmed"
+    assert res.after_text == "Initial appended"
+
+    # Modified marker '*' with em dash U+2014 is also accepted
+    mod_em_title = "*Scratch.odt \u2014 LibreOffice Writer"
+    mod_writer = _writer_client(title=mod_em_title)
+    mod_snap = _snapshot([mod_writer])
+    mod_bus = _FakeWriterBus(frame_title=mod_em_title, paragraphs=["Modified"])
+    mod_binding = bind_writer(
+        document_name="Scratch.odt",
+        hypr_snapshot_fn=lambda: mod_snap,
+        process_identity_fn=_proc_identity,
+        bus_factory=lambda: mod_bus,
+        desktop_dirs=[],
+    )
+    assert mod_binding.handle.title == mod_em_title
+
+    # En dash (U+2013) or arbitrary separator must NOT match
+    for bad_title in ("Scratch.odt \u2013 LibreOffice Writer", "Scratch.odt : LibreOffice Writer"):
+        bad_writer = _writer_client(title=bad_title)
+        bad_snap = _snapshot([bad_writer])
+        bad_bus = _FakeWriterBus(frame_title=bad_title, paragraphs=["Nope"])
+        with pytest.raises(WaylandWriterRefusal) as exc_bad:
+            bind_writer(
+                document_name="Scratch.odt",
+                hypr_snapshot_fn=lambda s=bad_snap: s,
+                process_identity_fn=_proc_identity,
+                bus_factory=lambda b=bad_bus: b,
+                desktop_dirs=[],
+            )
+        assert exc_bad.value.code == "no_writer_window"
+
+    # Strict AT-SPI parent ancestry is NOT relaxed for asymmetric parent edges
+    bus.nodes["/doc"]["parent"] = "/other_frame"
+    bus.nodes["/other_frame"] = {
+        "role": "frame",
+        "name": "Other.odt \u2014 LibreOffice Writer",
+        "children": [],
+        "parent": "/app",
+        "frame": (2000, 120, 1200, 800),
+    }
+    with pytest.raises(WaylandWriterRefusal) as exc_ancestry:
+        read_writer(
+            binding,
+            hypr_snapshot_fn=lambda: snap,
+            process_identity_fn=_proc_identity,
+            bus_factory=lambda: bus,
+            desktop_dirs=[],
+        )
+    assert exc_ancestry.value.code == "atspi_identity_lost"
