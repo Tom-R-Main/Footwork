@@ -90,3 +90,18 @@ use the working tree, whose write paths the candidate does not change.
 The primary metric and decision rule are unchanged, now computed within this
 one run. The baseline's contended-minus-idle rise comes from its own arm in
 the same run.
+
+## Result
+
+Interleaved run `results/g2-cadence-offline-interleaved-20261215` (da55177b,
+480 gestures, every stage import verified): pooled claim and grant p99 post
+lateness was 5.18 ms idle and 8.83 ms contended in the baseline (rise
+3.65 ms). The candidate had 5.93 and 12.18 ms. The contended gain was
+-3.35 ms against a required +1.83 ms. The idle delta was +0.76 ms against an
+allowed 0.2 ms. The candidate is not adopted. Secondary: contended G2 passed
+97/120 (candidate) and 84/120 (baseline), and the median per-gesture check
+p99 was 1.41 and 1.74 ms. Load average rose from 8.9 to 14.1 on 12 cores,
+and single checks reached 82 ms in both arms' tails. The two sequential runs
+(`results/g2-cadence-offline-baseline-20261215`,
+`results/g2-cadence-offline-candidate-20261215`) are confounded by drift in
+their control cells and are not used for the decision.
