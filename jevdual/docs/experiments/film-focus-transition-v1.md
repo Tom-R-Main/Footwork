@@ -61,3 +61,12 @@ confirmed field transitions and an intact project on this one diagnostic.
 Another missing arrival, disputed transition or failed import counts against
 that expectation. Report it separately, even if it works. This does not
 identify the source of a delay or change the first-attempt denominator.
+
+## Result
+
+The registered first attempts failed the decision rule. The local application
+checks saw all four focus transitions. The two in Folio had matching reopened
+project evidence. Harbor had a 3.086 ms posting interval on its first approach.
+Its separately registered diagnostic passed on identical code with a fresh
+display. Both complete projects retained the unjudged verdict.
+See the [attempts and controls](../../results/film-focus-transition-v1-20261215/report.md).

@@ -919,3 +919,10 @@ Test: Reconcile the first Folio export. Perform exactly the registered fresh Har
 Predicts: Both usable takes show two confirmed focus changes and one save each. Seven moving arrivals align to the measured cursor, the two stationary actions produce no invented arrivals, and all eight intervening gaps have conservative review intervals. A local unjudged completion remains unverifiable.
 Against: Disputed identity, another missing mandatory arrival, lost custody, failed project check, any automatic promotion to a verified demonstration or overlap with an action.
 Refs: FWPW63, docs/experiments/film-focus-transition-v1.md, scripts/linux/portable_proof.py
+
+## FWPWU70 · update · 2026-12-15 02:47
+Resolves: FWPW65 = held
+Observed: Both accepted takes reopened each of the eight original members, rejected all three edits and independently verified 37 command brackets. Each had nine confirmed effects, two focus transitions, seven of seven moving arrivals aligned at zero frames and two stationary gestures. Independent enumeration agreed on all eight gaps for each take. The session verdict remained unverifiable and capture verification remained incomplete.
+Inferred: The prior overrun was intermittent. Its cause is unknown. A real focus transition can be proven even when a later or unrelated recording fails. Complete review intervals preserve all intended holds but may contain useful activity.
+Next: Keep the original failed first-attempt decision. Evaluate an independent movement-only example under a profile whose timing registers G7.
+Refs: 078aabb4, 9ef138d5, results/film-focus-transition-v1-20261215, docs/experiments/film-focus-transition-v1.md
