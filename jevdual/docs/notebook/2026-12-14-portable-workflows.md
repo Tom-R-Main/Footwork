@@ -157,3 +157,16 @@ Test: Exercise an exact disposable scene and reservation under a simulated point
 Predicts: One off-camera move is recorded separately, before the timeline. After any uncertainty the session cannot produce a take. Captured actions have no startup gesture.
 Against: The mark is placed in an unverified or private window, mutates the fixture or silently loses evidence of an attempted move.
 Refs: evals/film_recorder/scope.py, python/jevdual/filmed.py, python/jevdual/take_events.py
+
+## FWPWU11 · update · 2026-12-14 23:17
+Observed: The shared fixture passed the Rust structural, timing and substitution checks. The first controlled RGB run found the correct arrival and G8 lag but rejected dwell. G5 adds the two localization uncertainty radii to measured drift. Giving every sample an arbitrary 1 px radius makes even a stationary 2 px/pt cursor fail.
+Inferred: The uncertainty needs evidence. The decoder already tests a specific reference arrow in H.264 at 1x and 2x. Those examples do not bound all window fits, backgrounds or pointer shapes.
+Next: Check an independently specified conservative localization envelope and retain a refusal for unqualified fits. Preserve the original dwell threshold.
+Refs: d1c793a7, tests/contract/test_recorded_take.py, DemoGeek verify-media cursor tests
+
+## FWPW15 · prediction · 2026-12-14 23:17
+Hypothesis: The existing native arrow detector at explicitly exercised window scales has at most 0.20 pixel radial error on a controlled, stationary high-contrast reference cursor and can reject absent and displaced cursors.
+Test: Use the existing detector's real H.264 round trip at 1 and 2 px/pt, plus independent fractional fits at 1.2 and 1.5 px/pt on known generated poses. Run the full pinned video and frame verifier with a two-second synthetic clip and contrast its claims with a shifted and absent cursor. Report unknown for uncovered scale and template conditions and test stale identity and digest cases independently.
+Predicts: Each supported scale stays within 0.20 px for the registered stationary reference positions. The active receipt and app proof never supply the decoded samples. G5 retains the 0.5 pt cap and G8 retains the one-frame cap.
+Against: A centered reference clip cannot produce a measured arrival, a held pose exceeds the assumed bound, or a missing, shifted or unsuitable template verifies the take.
+Refs: tests/contract/recorded-take-v1.json, DemoGeek verify-media and proof_bundle/recording
