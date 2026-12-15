@@ -19,6 +19,7 @@ and pointer location); the tagged event tap of the pointer-motion plan replaces 
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
@@ -142,21 +143,27 @@ class Filmed:
     cursor_footprint: Rect | None = None
     #: rest points a voluntary park may choose from, besides ``rest``
     rest_candidates: tuple[Point, ...] = ()
+    #: Linux-only recorded scene identity (process start, compositor address, workspace, monitor, layout);
+    #: omitted from ``to_record()`` when None so non-Linux records stay unchanged
+    linux_scene: dict[str, Any] | None = None
 
     # ---- persistence
 
     def to_record(self) -> dict[str, Any]:
         out = asdict(self)
         out["gestures"] = self.gestures[-50:]
+        if out.get("linux_scene") is None:
+            out.pop("linux_scene", None)
         return out
 
     @classmethod
     def from_record(cls, rec: dict[str, Any]) -> Filmed:
         nested = ("protected", "rest_candidates")
+        keep_list = ("gestures", "linux_scene")
         fields = {
             k: (
                 tuple(tuple(i) for i in v) if k in nested and isinstance(v, list)
-                else tuple(v) if isinstance(v, list) and k not in ("gestures",)
+                else tuple(v) if isinstance(v, list) and k not in keep_list
                 else v
             )
             for k, v in rec.items()
@@ -633,6 +640,19 @@ def browser_scene_change(
     and they do not say where the page was when the action went. Something that is not the page under
     the pointer is reported even though the action itself may have put it there: the reader cannot
     tell that from a surface that was over the pointer when the action went."""
+    if sys.platform == "linux":
+        from jevdual.linux_filmed import linux_filmed_scene_change
+
+        return linux_filmed_scene_change(
+            pid,
+            window_id,
+            filmed,
+            mode="browser",
+            url=url,
+            point=point,
+            delivered=delivered,
+        )
+
     from jevdual import ax, posture
 
     if not delivered and (front := posture.frontmost_pid()) != pid:

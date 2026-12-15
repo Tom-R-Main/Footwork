@@ -1,23 +1,26 @@
-"""Real Linux filmed window geometry without macOS accessibility APIs.
+"""Real Linux filmed window geometry and scene verification without macOS accessibility APIs.
 
 Resolves fresh scene-window and browser web-area bounds on Linux using Hyprland IPC,
 isolated X11 queries, and bounded AT-SPI inspection. Fails closed with typed refusal
 codes whenever window or browser web-area geometry is unknown, ambiguous, inactive,
-unstable, or outside active display bounds.
+unstable, stale across workspace/monitor/layout changes, unfocused, occluded, or
+unproved at the target owner and hit point.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jevdual import linux_ax, linux_guards, linux_pointer
+from jevdual import linux_ax, linux_guards, linux_pointer, linux_x11
 from jevdual.ax import AXError, Frame
+from jevdual.coordination import checkpoint
 
 Rect = tuple[float, float, float, float]
 Point = tuple[float, float]
@@ -28,18 +31,32 @@ DEFAULT_STABILITY_WAIT_S = 1.0
 DEFAULT_STABILITY_POLL_S = 0.05
 
 _WEB_AREA_ROLES = frozenset({"document web", "web area"})
-# AT-SPI StateType bits: VISIBLE=28, SHOWING=25 (or non-defunct checked by linux_ax._state)
+# AT-SPI StateType bits: SHOWING=25, VISIBLE=28 (defunct/stale checked by linux_ax._state)
 _STATE_SHOWING = 1 << 25
 _STATE_VISIBLE = 1 << 28
+_LOCK_OVERLAY_TOKENS = ("hyprlock", "swaylock", "gtklock", "lock")
+_DOCUMENT_IFACE = "org.a11y.atspi.Document"
 
 
 class LinuxFilmedRefusal(ValueError):
-    """Typed refusal raised when Linux filmed geometry cannot be freshly verified."""
+    """Typed refusal raised when Linux filmed geometry or scene invariants fail."""
 
     def __init__(self, code: str, reason: str) -> None:
         self.code = code
         self.reason = reason
         super().__init__(f"{code}: {reason}")
+
+
+@dataclass(frozen=True)
+class HyprlandSceneSnapshot:
+    """Fresh Hyprland IPC snapshot across clients, monitors, active window, and overlays."""
+
+    clients: tuple[linux_guards.HyprClient, ...]
+    active_workspaces: dict[int, int]
+    displays: tuple[linux_pointer.LogicalDisplay, ...]
+    active_address: str | None = None
+    active_pid: int | None = None
+    overlays: tuple[linux_guards.HyprLayerSurface, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -54,6 +71,10 @@ class LinuxFilmedGeometry:
     web_basis: str | None = None
     window_address: str | None = None
     workspace_id: int | None = None
+    monitor_id: int | None = None
+    display_layout: tuple[tuple[Any, ...], ...] = ()
+    x11_desktop: int | None = None
+    app_class: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -65,6 +86,10 @@ class LinuxFilmedGeometry:
             "web_basis": self.web_basis,
             "window_address": self.window_address,
             "workspace_id": self.workspace_id,
+            "monitor_id": self.monitor_id,
+            "display_layout": [list(item) for item in self.display_layout],
+            "x11_desktop": self.x11_desktop,
+            "app_class": self.app_class,
         }
 
 
@@ -78,7 +103,15 @@ class _WindowReading:
     displays: tuple[linux_pointer.LogicalDisplay, ...]
     window_address: str | None = None
     workspace_id: int | None = None
+    monitor_id: int | None = None
+    display_layout: tuple[tuple[Any, ...], ...] = ()
     app_class: str = ""
+    focus_history_id: int | None = None
+    x11_desktop: int | None = None
+    x11_current_desktop: int | None = None
+    x11_active_window_id: int | None = None
+    x11_is_active: bool | None = None
+    hypr_snapshot: HyprlandSceneSnapshot | None = None
 
 
 def _valid_rect(rect: Rect) -> bool:
@@ -101,6 +134,12 @@ def _rect_contains(outer: Rect, inner: Rect, *, tol: float = CONTAINMENT_TOLERAN
     )
 
 
+def _point_in_rect(point: Point, rect: Rect, *, tol: float = 0.0) -> bool:
+    px, py = point
+    rx, ry, rw, rh = rect
+    return rx - tol <= px <= rx + rw + tol and ry - tol <= py <= ry + rh + tol
+
+
 def _overlaps(a: Rect, b: Rect) -> bool:
     ax, ay, aw, ah = a
     bx, by, bw, bh = b
@@ -111,6 +150,47 @@ def _frame_to_rect(frame: Frame) -> Rect:
     return (float(frame.x), float(frame.y), float(frame.w), float(frame.h))
 
 
+def _display_layout_signature(
+    displays: Sequence[linux_pointer.LogicalDisplay],
+) -> tuple[tuple[Any, ...], ...]:
+    return tuple(
+        sorted(
+            (
+                d.id,
+                d.name,
+                round(d.x, 3),
+                round(d.y, 3),
+                round(d.logical_width, 3),
+                round(d.logical_height, 3),
+                round(d.backing_scale, 4),
+                d.transform,
+            )
+            for d in displays
+        )
+    )
+
+
+def _normalize_recorded_layout(raw: Any) -> tuple[tuple[Any, ...], ...]:
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    out: list[tuple[Any, ...]] = []
+    for item in raw:
+        if isinstance(item, (list, tuple)) and len(item) == 8:
+            out.append(
+                (
+                    int(item[0]),
+                    str(item[1]),
+                    round(float(item[2]), 3),
+                    round(float(item[3]), 3),
+                    round(float(item[4]), 3),
+                    round(float(item[5]), 3),
+                    round(float(item[6]), 4),
+                    int(item[7]),
+                )
+            )
+    return tuple(sorted(out))
+
+
 def _default_process_start(pid: int) -> str:
     try:
         return linux_ax._process_start(pid)
@@ -118,21 +198,85 @@ def _default_process_start(pid: int) -> str:
         raise LinuxFilmedRefusal("linux_window_identity_lost", str(exc)) from exc
 
 
-def _read_hyprland_snapshot(
-    socket_path: Path,
-) -> tuple[list[linux_guards.HyprClient], dict[int, int], tuple[linux_pointer.LogicalDisplay, ...]]:
+def _unpack_hypr_snapshot(raw: Any) -> HyprlandSceneSnapshot:
+    if isinstance(raw, HyprlandSceneSnapshot):
+        return raw
+    if isinstance(raw, tuple) and len(raw) == 3:
+        clients, active_ws, displays = raw
+        return HyprlandSceneSnapshot(
+            clients=tuple(clients),
+            active_workspaces=dict(active_ws),
+            displays=tuple(displays),
+        )
+    if isinstance(raw, tuple) and len(raw) == 5:
+        clients, active_ws, displays, active_addr, overlays = raw
+        return HyprlandSceneSnapshot(
+            clients=tuple(clients),
+            active_workspaces=dict(active_ws),
+            displays=tuple(displays),
+            active_address=active_addr,
+            overlays=tuple(overlays),
+        )
+    if isinstance(raw, tuple) and len(raw) == 6:
+        clients, active_ws, displays, active_addr, active_pid, overlays = raw
+        return HyprlandSceneSnapshot(
+            clients=tuple(clients),
+            active_workspaces=dict(active_ws),
+            displays=tuple(displays),
+            active_address=active_addr,
+            active_pid=active_pid,
+            overlays=tuple(overlays),
+        )
+    raise LinuxFilmedRefusal("linux_geometry_unavailable", "malformed Hyprland snapshot")
+
+
+def _read_hyprland_snapshot(socket_path: Path) -> HyprlandSceneSnapshot:
     try:
-        clients = linux_guards.parse_hyprland_clients(
-            linux_pointer.hyprland_ipc_query("j/clients", socket_path=socket_path)
+        clients = tuple(
+            linux_guards.parse_hyprland_clients(
+                linux_pointer.hyprland_ipc_query("j/clients", socket_path=socket_path)
+            )
         )
         monitors_raw = linux_pointer.hyprland_ipc_query("j/monitors", socket_path=socket_path)
         active_ws = linux_guards.active_workspace_ids_by_monitor(monitors_raw)
         displays = tuple(linux_pointer.parse_hyprland_monitors(monitors_raw))
-        return clients, active_ws, displays
     except (OSError, ValueError, TypeError, linux_pointer.LinuxPointerUnavailable) as exc:
         raise LinuxFilmedRefusal(
             "linux_geometry_unavailable", f"Hyprland IPC geometry query failed: {exc}"
         ) from exc
+
+    active_address: str | None = None
+    active_pid: int | None = None
+    try:
+        aw_data = json.loads(linux_pointer.hyprland_ipc_query("j/activewindow", socket_path=socket_path))
+        if isinstance(aw_data, dict):
+            raw_addr = aw_data.get("address")
+            active_address = str(raw_addr).strip() if raw_addr else ""
+            raw_pid = aw_data.get("pid")
+            if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) and raw_pid > 0:
+                active_pid = raw_pid
+    except (OSError, ValueError, TypeError, linux_pointer.LinuxPointerUnavailable):
+        active_address = None
+        active_pid = None
+
+    overlays: tuple[linux_guards.HyprLayerSurface, ...] = ()
+    try:
+        overlays = tuple(
+            linux_guards.parse_hyprland_overlay_layers(
+                linux_pointer.hyprland_ipc_query("j/layers", socket_path=socket_path)
+            )
+        )
+    except (OSError, ValueError, TypeError, linux_pointer.LinuxPointerUnavailable):
+        overlays = ()
+
+    return HyprlandSceneSnapshot(
+        clients=clients,
+        active_workspaces=active_ws,
+        displays=displays,
+        active_address=active_address,
+        active_pid=active_pid,
+        overlays=overlays,
+    )
 
 
 def _check_hyprland_client_visible(
@@ -149,12 +293,12 @@ def _check_hyprland_client_visible(
         and client.workspace_id is not None
         and (client.monitor not in active_ws or active_ws[client.monitor] != client.workspace_id)
     ):
-            raise LinuxFilmedRefusal(
-                "linux_window_inactive_workspace",
-                f"Hyprland window {client.address or client.numeric_window_id()} is on inactive "
-                f"workspace {client.workspace_id} (monitor {client.monitor} active workspace "
-                f"{active_ws.get(client.monitor)})",
-            )
+        raise LinuxFilmedRefusal(
+            "linux_window_inactive_workspace",
+            f"Hyprland window {client.address or client.numeric_window_id()} is on inactive "
+            f"workspace {client.workspace_id} (monitor {client.monitor} active workspace "
+            f"{active_ws.get(client.monitor)})",
+        )
 
 
 def _read_x11_window(
@@ -163,7 +307,8 @@ def _read_x11_window(
     *,
     x11_window_fn: Callable[[int, int], linux_ax.WindowGeometry] | None = None,
     x11_displays_fn: Callable[[], list[linux_pointer.LogicalDisplay]] | None = None,
-) -> tuple[linux_ax.WindowGeometry, tuple[linux_pointer.LogicalDisplay, ...]]:
+    x11_scene_fn: Callable[[int, int], dict[str, Any]] | None = None,
+) -> tuple[linux_ax.WindowGeometry, tuple[linux_pointer.LogicalDisplay, ...], dict[str, Any] | None]:
     if x11_window_fn is None:
         status = linux_guards.x11_display_socket_status()
         if not status.get("reachable"):
@@ -185,13 +330,39 @@ def _read_x11_window(
             "geometry_unavailable": "linux_geometry_unavailable",
         }
         raise LinuxFilmedRefusal(code_map.get(exc.reason, "linux_geometry_unavailable"), str(exc)) from exc
+
+    scene_state: dict[str, Any] | None = None
+    if x11_scene_fn is not None or x11_window_fn is None:
+        state_fn = x11_scene_fn if x11_scene_fn is not None else linux_x11.query_scene_state
+        try:
+            scene_state = state_fn(pid, window_id)
+        except linux_x11.ProbeError as exc:
+            code_map = {
+                "lost_identity": "linux_window_identity_lost",
+                "window_missing": "linux_window_missing",
+                "x11_unavailable": "linux_geometry_unavailable",
+            }
+            raise LinuxFilmedRefusal(code_map.get(exc.reason, "linux_geometry_unavailable"), str(exc)) from exc
+        if scene_state is not None:
+            if not scene_state.get("viewable", False):
+                raise LinuxFilmedRefusal(
+                    "linux_window_missing",
+                    f"X11 window {window_id} for pid {pid} is not viewable/mapped",
+                )
+            if scene_state.get("on_active_desktop") is False:
+                raise LinuxFilmedRefusal(
+                    "linux_window_inactive_workspace",
+                    f"X11 window {window_id} is on desktop {scene_state.get('window_desktop')}, "
+                    f"not active desktop {scene_state.get('current_desktop')}",
+                )
+
     displays: tuple[linux_pointer.LogicalDisplay, ...] = ()
     try:
         disp_fn = x11_displays_fn if x11_displays_fn is not None else linux_pointer.x11_display_geometry
         displays = tuple(disp_fn())
     except (OSError, ValueError, linux_pointer.LinuxPointerUnavailable):
         displays = ()
-    return geo, displays
+    return geo, displays, scene_state
 
 
 def _read_window_once(
@@ -200,15 +371,13 @@ def _read_window_once(
     *,
     window_address: str | None = None,
     hypr_socket: Path | None = None,
-    hypr_snapshot_fn: Callable[
-        [Path],
-        tuple[list[linux_guards.HyprClient], dict[int, int], tuple[linux_pointer.LogicalDisplay, ...]],
-    ]
-    | None = None,
+    hypr_snapshot_fn: Callable[[Path], Any] | None = None,
     x11_window_fn: Callable[[int, int], linux_ax.WindowGeometry] | None = None,
     x11_displays_fn: Callable[[], list[linux_pointer.LogicalDisplay]] | None = None,
+    x11_scene_fn: Callable[[int, int], dict[str, Any]] | None = None,
     process_start_fn: Callable[[int], str] | None = None,
 ) -> _WindowReading:
+    checkpoint()
     if type(pid) is not int or pid <= 0:
         raise LinuxFilmedRefusal("linux_window_missing", f"invalid Linux pid {pid!r}")
     if window_address is None and (type(window_id) is not int or not 0 < window_id < 2**32):
@@ -220,7 +389,12 @@ def _read_window_once(
     sock = hypr_socket if hypr_socket is not None else linux_pointer.hyprland_socket_path()
     if sock is not None:
         snap_fn = hypr_snapshot_fn if hypr_snapshot_fn is not None else _read_hyprland_snapshot
-        clients, active_ws, displays = snap_fn(sock)
+        snap = _unpack_hypr_snapshot(snap_fn(sock))
+        clients = snap.clients
+        active_ws = snap.active_workspaces
+        displays = snap.displays
+        layout = _display_layout_signature(displays)
+
         if window_address is not None:
             want_addr = window_address.strip().casefold()
             matches = [c for c in clients if c.pid == pid and c.address.strip().casefold() == want_addr]
@@ -253,10 +427,14 @@ def _read_window_once(
                 displays=displays,
                 window_address=chosen.address,
                 workspace_id=chosen.workspace_id,
+                monitor_id=chosen.monitor,
+                display_layout=layout,
                 app_class=chosen.app_class,
+                focus_history_id=chosen.focus_history_id,
+                hypr_snapshot=snap,
             )
 
-        # Match by numeric Hyprland window id first (stableId / folded address)
+        # Match by numeric Hyprland window id first (stableId / folded address).
         num_matches = [c for c in clients if c.pid == pid and c.numeric_window_id() == window_id]
         if len(num_matches) > 1:
             raise LinuxFilmedRefusal(
@@ -283,68 +461,72 @@ def _read_window_once(
                 displays=displays,
                 window_address=chosen.address,
                 workspace_id=chosen.workspace_id,
+                monitor_id=chosen.monitor,
+                display_layout=layout,
                 app_class=chosen.app_class,
+                focus_history_id=chosen.focus_history_id,
+                hypr_snapshot=snap,
             )
 
-        # If window_id is an XWayland XID, resolve via isolated X11 and cross-check Hyprland visibility.
+        # Under Hyprland, an XWayland XID MUST cross-check against a visible Hyprland client.
+        # Never fall through silently to unverified x11_isolated geometry when Hyprland is active.
         if x11_window_fn is not None or os.environ.get("DISPLAY"):
-            x11_geo, x11_displays = _read_x11_window(
-                pid, window_id, x11_window_fn=x11_window_fn, x11_displays_fn=x11_displays_fn
+            x11_geo, x11_displays, x11_scene = _read_x11_window(
+                pid,
+                window_id,
+                x11_window_fn=x11_window_fn,
+                x11_displays_fn=x11_displays_fn,
+                x11_scene_fn=x11_scene_fn,
             )
             client_rect = _frame_to_rect(x11_geo.client)
             dec_rect = _frame_to_rect(x11_geo.decorated) if x11_geo.decorated is not None else None
             win_rect = dec_rect if dec_rect is not None else client_rect
             if not _valid_rect(win_rect) or not _valid_rect(client_rect):
                 raise LinuxFilmedRefusal("linux_window_geometry_invalid", f"invalid X11 bounds {win_rect!r}")
-            xway_for_pid = [c for c in clients if c.pid == pid and c.xwayland is True]
-            if xway_for_pid:
-                geom_hits = [
-                    c
-                    for c in xway_for_pid
-                    if _rects_close(c.bounds, client_rect, tol=2.0)
-                    or (dec_rect is not None and _rects_close(c.bounds, dec_rect, tol=2.0))
-                ]
-                if len(geom_hits) > 1:
-                    raise LinuxFilmedRefusal(
-                        "linux_window_ambiguous",
-                        f"multiple Hyprland XWayland windows match X11 bounds {win_rect} for pid {pid}",
-                    )
-                if len(geom_hits) == 1:
-                    _check_hyprland_client_visible(geom_hits[0], active_ws)
-                    chosen_bounds = geom_hits[0].bounds
-                    if displays and not any(_overlaps(chosen_bounds, d.bounds) for d in displays):
-                        raise LinuxFilmedRefusal(
-                            "linux_window_geometry_invalid",
-                            f"window bounds {chosen_bounds} do not overlap any active display",
-                        )
-                    return _WindowReading(
-                        window=chosen_bounds,
-                        client=client_rect,
-                        decorated=dec_rect,
-                        basis="hyprland_xwayland_verified",
-                        process_start=proc_start,
-                        displays=displays or x11_displays,
-                        window_address=geom_hits[0].address,
-                        workspace_id=geom_hits[0].workspace_id,
-                        app_class=geom_hits[0].app_class,
-                    )
+            xway_for_pid = [c for c in clients if c.pid == pid and c.xwayland is not False]
+            geom_hits = [
+                c
+                for c in xway_for_pid
+                if _rects_close(c.bounds, client_rect, tol=2.0)
+                or (dec_rect is not None and _rects_close(c.bounds, dec_rect, tol=2.0))
+            ]
+            if len(geom_hits) > 1:
+                raise LinuxFilmedRefusal(
+                    "linux_window_ambiguous",
+                    f"multiple Hyprland XWayland windows match X11 bounds {win_rect} for pid {pid}",
+                )
+            if len(geom_hits) != 1:
                 raise LinuxFilmedRefusal(
                     "linux_window_missing",
                     f"X11 window {window_id} for pid {pid} does not match any visible Hyprland XWayland window",
                 )
-            use_displays = x11_displays or displays
-            if use_displays and not any(_overlaps(win_rect, d.bounds) for d in use_displays):
+            hit = geom_hits[0]
+            _check_hyprland_client_visible(hit, active_ws)
+            chosen_bounds = hit.bounds
+            use_displays = displays or x11_displays
+            if use_displays and not any(_overlaps(chosen_bounds, d.bounds) for d in use_displays):
                 raise LinuxFilmedRefusal(
                     "linux_window_geometry_invalid",
-                    f"X11 window bounds {win_rect} do not overlap any active display",
+                    f"window bounds {chosen_bounds} do not overlap any active display",
                 )
             return _WindowReading(
-                window=win_rect,
+                window=chosen_bounds,
                 client=client_rect,
                 decorated=dec_rect,
-                basis="x11_isolated",
+                basis="hyprland_xwayland_verified",
                 process_start=proc_start,
                 displays=use_displays,
+                window_address=hit.address,
+                workspace_id=hit.workspace_id,
+                monitor_id=hit.monitor,
+                display_layout=_display_layout_signature(use_displays),
+                app_class=hit.app_class or (str(x11_scene.get("app_class") or "") if x11_scene else ""),
+                focus_history_id=hit.focus_history_id,
+                x11_desktop=x11_scene.get("window_desktop") if x11_scene else None,
+                x11_current_desktop=x11_scene.get("current_desktop") if x11_scene else None,
+                x11_active_window_id=x11_scene.get("active_window_id") if x11_scene else None,
+                x11_is_active=x11_scene.get("is_active") if x11_scene else None,
+                hypr_snapshot=snap,
             )
 
         raise LinuxFilmedRefusal(
@@ -359,8 +541,12 @@ def _read_window_once(
         )
 
     if x11_window_fn is not None or os.environ.get("DISPLAY"):
-        x11_geo, x11_displays = _read_x11_window(
-            pid, window_id, x11_window_fn=x11_window_fn, x11_displays_fn=x11_displays_fn
+        x11_geo, x11_displays, x11_scene = _read_x11_window(
+            pid,
+            window_id,
+            x11_window_fn=x11_window_fn,
+            x11_displays_fn=x11_displays_fn,
+            x11_scene_fn=x11_scene_fn,
         )
         client_rect = _frame_to_rect(x11_geo.client)
         dec_rect = _frame_to_rect(x11_geo.decorated) if x11_geo.decorated is not None else None
@@ -379,6 +565,12 @@ def _read_window_once(
             basis="x11_isolated",
             process_start=proc_start,
             displays=x11_displays,
+            display_layout=_display_layout_signature(x11_displays),
+            app_class=str(x11_scene.get("app_class") or "") if x11_scene else "",
+            x11_desktop=x11_scene.get("window_desktop") if x11_scene else None,
+            x11_current_desktop=x11_scene.get("current_desktop") if x11_scene else None,
+            x11_active_window_id=x11_scene.get("active_window_id") if x11_scene else None,
+            x11_is_active=x11_scene.get("is_active") if x11_scene else None,
         )
 
     raise LinuxFilmedRefusal(
@@ -387,13 +579,26 @@ def _read_window_once(
     )
 
 
+def _read_web_area_doc_url(bus: Any, ref: tuple[str, str]) -> str | None:
+    """Best-effort AT-SPI ``Document.GetAttributeValue('DocURL')`` read; returns None if unsupported."""
+    try:
+        reply = bus.call(ref, _DOCUMENT_IFACE, "GetAttributeValue", "s", ("DocURL",))
+    except AXError:
+        return None
+    if reply and isinstance(reply[0], str) and reply[0].strip():
+        return reply[0].strip()
+    return None
+
+
 def _read_web_area_atspi(
     pid: int,
     reading: _WindowReading,
     *,
     bus_factory: Callable[[], Any] | None = None,
+    url: str | None = None,
 ) -> Rect:
     """Locate the unique visible AT-SPI web area contained in ``reading.window``."""
+    checkpoint()
     factory = bus_factory if bus_factory is not None else linux_ax._Bus
     try:
         with factory() as bus:
@@ -438,8 +643,9 @@ def _read_web_area_atspi(
             win_ref = candidate_frames[0]
             stack: list[tuple[tuple[str, str], int]] = [(win_ref, 0)]
             seen: set[tuple[str, str]] = set()
-            web_hits: list[Rect] = []
+            web_hits: list[tuple[tuple[str, str], Rect]] = []
             while stack:
+                checkpoint()
                 ref, depth = stack.pop()
                 if ref in seen or depth > linux_ax._MAX_DEPTH or len(seen) >= linux_ax._MAX_NODES:
                     raise LinuxFilmedRefusal(
@@ -450,16 +656,14 @@ def _read_web_area_atspi(
                 state = linux_ax._state(bus, ref)
                 role = linux_ax._role(bus, ref)
                 if role in _WEB_AREA_ROLES:
-                    # Require non-zero screen geometry contained inside the scene window.
+                    if (state & (_STATE_SHOWING | _STATE_VISIBLE)) != (_STATE_SHOWING | _STATE_VISIBLE):
+                        continue
                     try:
                         web_rect = _frame_to_rect(linux_ax._frame(bus, ref))
                     except AXError:
                         continue
-                    # If SHOWING/VISIBLE bits are set on non-zero widgets or omitted by minimal mocks,
-                    # accept only non-defunct positive rects contained inside the window.
-                    _ = state
                     if _valid_rect(web_rect) and _rect_contains(reading.window, web_rect):
-                        web_hits.append(web_rect)
+                        web_hits.append((ref, web_rect))
                     else:
                         raise LinuxFilmedRefusal(
                             "linux_web_area_unavailable",
@@ -471,14 +675,22 @@ def _read_web_area_atspi(
             if not web_hits:
                 raise LinuxFilmedRefusal(
                     "linux_web_area_unavailable",
-                    "browser window exposes no verifiable AT-SPI web area; refusing to substitute window frame",
+                    "browser window exposes no visible AT-SPI web area; refusing to substitute window frame",
                 )
             if len(web_hits) > 1:
                 raise LinuxFilmedRefusal(
                     "linux_web_area_ambiguous",
-                    f"browser window exposes {len(web_hits)} AT-SPI web areas; cannot determine unique viewport",
+                    f"browser window exposes {len(web_hits)} visible AT-SPI web areas; cannot determine unique viewport",
                 )
-            return web_hits[0]
+            web_ref, web_rect = web_hits[0]
+            if url:
+                doc_url = _read_web_area_doc_url(bus, web_ref)
+                if doc_url is not None and doc_url.split("#", 1)[0] != url.split("#", 1)[0]:
+                    raise LinuxFilmedRefusal(
+                        "linux_url_mismatch",
+                        f"browser AT-SPI web area shows {doc_url[:120]!r}, not session page {url[:120]!r}",
+                    )
+            return web_rect
     except LinuxFilmedRefusal:
         raise
     except AXError as exc:
@@ -497,13 +709,10 @@ def resolve_linux_filmed_geometry(
     stability_wait_s: float = DEFAULT_STABILITY_WAIT_S,
     stability_poll_s: float = DEFAULT_STABILITY_POLL_S,
     hypr_socket: Path | None = None,
-    hypr_snapshot_fn: Callable[
-        [Path],
-        tuple[list[linux_guards.HyprClient], dict[int, int], tuple[linux_pointer.LogicalDisplay, ...]],
-    ]
-    | None = None,
+    hypr_snapshot_fn: Callable[[Path], Any] | None = None,
     x11_window_fn: Callable[[int, int], linux_ax.WindowGeometry] | None = None,
     x11_displays_fn: Callable[[], list[linux_pointer.LogicalDisplay]] | None = None,
+    x11_scene_fn: Callable[[int, int], dict[str, Any]] | None = None,
     process_start_fn: Callable[[int], str] | None = None,
     web_area_fn: Callable[[int, _WindowReading], Rect] | None = None,
     bus_factory: Callable[[], Any] | None = None,
@@ -513,15 +722,15 @@ def resolve_linux_filmed_geometry(
     """Resolve fresh, stability-checked Linux filmed window and content geometry.
 
     Never invokes macOS accessibility or AppKit APIs. Requires two consecutive fresh
-    readings to agree on process incarnation, window geometry, and (when ``mode == "browser"``)
-    verifiable web-area bounds. Browser takes refuse with typed codes rather than substituting
-    outer window bounds when web-area geometry is unavailable.
+    readings to agree on process incarnation, window identity, workspace/monitor/layout,
+    window geometry, and (when ``mode == "browser"``) verifiable web-area bounds.
     """
     began = clock_fn()
     prev_win: _WindowReading | None = None
     prev_web: Rect | None = None
 
     while True:
+        checkpoint()
         reading = _read_window_once(
             pid,
             window_id,
@@ -530,6 +739,7 @@ def resolve_linux_filmed_geometry(
             hypr_snapshot_fn=hypr_snapshot_fn,
             x11_window_fn=x11_window_fn,
             x11_displays_fn=x11_displays_fn,
+            x11_scene_fn=x11_scene_fn,
             process_start_fn=process_start_fn,
         )
         web_rect: Rect | None = None
@@ -556,6 +766,16 @@ def resolve_linux_filmed_geometry(
                     f"window identity changed during fresh geometry verification "
                     f"({prev_win.window_address!r} -> {reading.window_address!r})",
                 )
+            if (
+                reading.workspace_id != prev_win.workspace_id
+                or reading.monitor_id != prev_win.monitor_id
+                or reading.display_layout != prev_win.display_layout
+                or reading.x11_desktop != prev_win.x11_desktop
+            ):
+                raise LinuxFilmedRefusal(
+                    "linux_window_unstable",
+                    "workspace, monitor, or display layout changed during fresh geometry verification",
+                )
             win_stable = _rects_close(reading.window, prev_win.window) and _rects_close(
                 reading.client, prev_win.client
             )
@@ -575,6 +795,10 @@ def resolve_linux_filmed_geometry(
                     web_basis="atspi_document_web" if mode == "browser" else None,
                     window_address=reading.window_address,
                     workspace_id=reading.workspace_id,
+                    monitor_id=reading.monitor_id,
+                    display_layout=reading.display_layout,
+                    x11_desktop=reading.x11_desktop,
+                    app_class=reading.app_class,
                 )
             if clock_fn() - began >= stability_wait_s:
                 if not win_stable:
@@ -591,7 +815,142 @@ def resolve_linux_filmed_geometry(
         prev_win = reading
         prev_web = web_rect
         if stability_poll_s > 0:
+            checkpoint()
             sleep_fn(stability_poll_s)
+
+
+def _check_hyprland_overlays_and_focus(
+    pid: int,
+    reading: _WindowReading,
+    *,
+    delivered: bool,
+) -> str | None:
+    snap = reading.hypr_snapshot
+    if snap is None:
+        return None
+    for layer in snap.overlays:
+        ns = layer.namespace.strip().casefold()
+        if any(tok in ns for tok in _LOCK_OVERLAY_TOKENS):
+            return f"linux_point_covered: desktop lock overlay {layer.namespace!r} is active"
+    if not delivered:
+        for layer in snap.overlays:
+            layer_rect = (layer.x, layer.y, layer.width, layer.height)
+            if _overlaps(reading.window, layer_rect):
+                return f"linux_point_covered: blocking overlay {layer.namespace!r} overlaps scene window"
+        if snap.active_address is not None:
+            want_addr = (reading.window_address or "").strip().casefold()
+            got_addr = snap.active_address.strip().casefold()
+            if not got_addr or got_addr != want_addr:
+                return (
+                    f"linux_window_unfocused: target window {reading.window_address!r} is not active "
+                    f"(active window is {snap.active_address!r})"
+                )
+            if snap.active_pid is not None and snap.active_pid != pid:
+                return (
+                    f"linux_window_unfocused: active window belongs to pid {snap.active_pid}, not {pid}"
+                )
+        elif reading.focus_history_id is not None and reading.focus_history_id != 0:
+            return (
+                f"linux_window_unfocused: target window {reading.window_address or reading.app_class!r} "
+                f"has focusHistoryID={reading.focus_history_id}"
+            )
+    return None
+
+
+def _verify_point_owner_and_hit(
+    pid: int,
+    window_id: int,
+    reading: _WindowReading,
+    filmed: Any,
+    point: Point,
+    *,
+    expected_app: str | None,
+    recorded_app: str,
+    app_at_fn: Callable[[Point], str] | None,
+    x11_window_at_fn: Callable[[Point], dict[str, Any]] | None,
+) -> str | None:
+    checkpoint()
+    if not (math.isfinite(point[0]) and math.isfinite(point[1])):
+        return f"linux_point_outside_scene: non-finite point {point!r}"
+    if not _point_in_rect(point, tuple(filmed.content)) or not _point_in_rect(point, reading.window):
+        return (
+            f"linux_point_outside_scene: point {point[0]:.1f},{point[1]:.1f} is outside "
+            f"verified scene content {tuple(filmed.content)} / window {reading.window}"
+        )
+
+    if app_at_fn is not None:
+        try:
+            top_app = app_at_fn(point)
+        except LookupError as exc:
+            return f"linux_recipient_unreadable: {exc}"
+        if top_app.startswith("overlay:"):
+            return f"linux_point_covered: blocking overlay {top_app!r} at {point[0]:.1f},{point[1]:.1f}"
+        compare_app = expected_app or recorded_app or reading.app_class
+        if not compare_app:
+            return (
+                f"linux_owner_unverified: cannot verify hit owner {top_app!r} at "
+                f"{point[0]:.1f},{point[1]:.1f} without target application identity"
+            )
+        from jevdual.point_drag import same_app
+
+        aliases = linux_guards.linux_desktop_aliases(compare_app)
+        if not same_app(top_app, compare_app, aliases=aliases):
+            return (
+                f"linux_point_covered: {top_app!r} covers {compare_app!r} "
+                f"at {point[0]:.1f},{point[1]:.1f}"
+            )
+        return None
+
+    if reading.hypr_snapshot is not None:
+        snap = reading.hypr_snapshot
+        try:
+            kind, target = linux_guards.resolve_hyprland_hit_at(
+                point,
+                snap.clients,
+                active_workspaces=snap.active_workspaces,
+                overlay_layers=snap.overlays,
+            )
+        except LookupError as exc:
+            return f"linux_recipient_unreadable: {exc}"
+        if kind == "overlay":
+            assert isinstance(target, linux_guards.HyprLayerSurface)
+            return f"linux_point_covered: blocking overlay 'overlay:{target.namespace}' at {point[0]:.1f},{point[1]:.1f}"
+        assert isinstance(target, linux_guards.HyprClient)
+        same_addr = (
+            bool(reading.window_address)
+            and target.address.strip().casefold() == reading.window_address.strip().casefold()
+        )
+        same_num = not reading.window_address and target.numeric_window_id() == window_id
+        if target.pid != pid or not (same_addr or same_num):
+            return (
+                f"linux_point_covered: window {target.address} (pid {target.pid}, class {target.app_class!r}) "
+                f"covers target window {reading.window_address or window_id} (pid {pid}) "
+                f"at {point[0]:.1f},{point[1]:.1f}"
+            )
+        return None
+
+    if reading.basis == "x11_isolated":
+        hit_fn = x11_window_at_fn if x11_window_at_fn is not None else linux_guards.x11_window_at
+        try:
+            hit = hit_fn(point)
+        except LookupError as exc:
+            return f"linux_recipient_unreadable: {exc}"
+        if hit.get("override_redirect"):
+            return (
+                f"linux_point_covered: X11 override-redirect surface {hit.get('window_id')} "
+                f"covers target window {window_id} at {point[0]:.1f},{point[1]:.1f}"
+            )
+        if hit.get("window_id") != window_id or hit.get("pid") != pid:
+            return (
+                f"linux_point_covered: X11 window {hit.get('window_id')} (pid {hit.get('pid')}, "
+                f"class {hit.get('app_class')!r}) covers target window {window_id} (pid {pid}) "
+                f"at {point[0]:.1f},{point[1]:.1f}"
+            )
+        return None
+
+    return (
+        f"linux_recipient_unreadable: no owner-verified hit test available for basis {reading.basis!r}"
+    )
 
 
 def linux_filmed_scene_change(
@@ -600,37 +959,103 @@ def linux_filmed_scene_change(
     filmed: Any,
     *,
     mode: str = "native",
+    url: str | None = None,
     point: Point | None = None,
     expected_app: str | None = None,
     delivered: bool = False,
     window_address: str | None = None,
     expected_process_start: str | None = None,
     hypr_socket: Path | None = None,
-    hypr_snapshot_fn: Callable[..., Any] | None = None,
+    hypr_snapshot_fn: Callable[[Path], Any] | None = None,
     x11_window_fn: Callable[[int, int], linux_ax.WindowGeometry] | None = None,
     x11_displays_fn: Callable[[], list[linux_pointer.LogicalDisplay]] | None = None,
+    x11_scene_fn: Callable[[int, int], dict[str, Any]] | None = None,
+    x11_window_at_fn: Callable[[Point], dict[str, Any]] | None = None,
     process_start_fn: Callable[[int], str] | None = None,
     web_area_fn: Callable[[int, _WindowReading], Rect] | None = None,
     bus_factory: Callable[[], Any] | None = None,
     app_at_fn: Callable[[Point], str] | None = None,
 ) -> str | None:
     """Return why a Linux filmed take's recorded scene no longer holds, or ``None`` when intact."""
+    checkpoint()
+    raw_scene = getattr(filmed, "linux_scene", None)
+    recorded = raw_scene if isinstance(raw_scene, dict) else {}
+
+    eff_addr = window_address if window_address is not None else recorded.get("window_address")
+    eff_proc_start = (
+        expected_process_start
+        if expected_process_start is not None
+        else recorded.get("process_start")
+    )
+    recorded_basis = recorded.get("basis")
+    recorded_workspace = recorded.get("workspace_id")
+    recorded_monitor = recorded.get("monitor_id")
+    recorded_layout = _normalize_recorded_layout(recorded.get("display_layout"))
+    recorded_x11_desktop = recorded.get("x11_desktop")
+    recorded_app = str(recorded.get("app_class") or "")
+
     try:
         reading = _read_window_once(
             pid,
             window_id,
-            window_address=window_address,
+            window_address=eff_addr if isinstance(eff_addr, str) and eff_addr else None,
             hypr_socket=hypr_socket,
             hypr_snapshot_fn=hypr_snapshot_fn,
             x11_window_fn=x11_window_fn,
             x11_displays_fn=x11_displays_fn,
+            x11_scene_fn=x11_scene_fn,
             process_start_fn=process_start_fn,
         )
     except LinuxFilmedRefusal as exc:
         return str(exc)
 
-    if expected_process_start is not None and reading.process_start != expected_process_start:
+    if eff_proc_start is not None and reading.process_start != eff_proc_start:
         return f"linux_window_identity_lost: process {pid} incarnation changed"
+
+    if (
+        isinstance(eff_addr, str)
+        and eff_addr
+        and (reading.window_address or "").strip().casefold() != eff_addr.strip().casefold()
+    ):
+        return (
+            f"linux_window_identity_lost: window address changed from {eff_addr!r} "
+            f"to {reading.window_address!r}"
+        )
+
+    if (
+        isinstance(recorded_basis, str)
+        and recorded_basis.startswith("hyprland_")
+        and not reading.basis.startswith("hyprland_")
+    ):
+        return (
+            f"linux_scene_changed: geometry verification basis downgraded from "
+            f"{recorded_basis!r} to {reading.basis!r}"
+        )
+
+    if recorded_workspace is not None and reading.workspace_id != recorded_workspace:
+        return (
+            f"linux_workspace_changed: window moved from workspace {recorded_workspace} "
+            f"to {reading.workspace_id}"
+        )
+
+    if recorded_monitor is not None and reading.monitor_id != recorded_monitor:
+        return (
+            f"linux_monitor_changed: window moved from monitor {recorded_monitor} "
+            f"to {reading.monitor_id}"
+        )
+
+    if recorded_layout and reading.display_layout != recorded_layout:
+        return "linux_monitor_layout_changed: active Linux display geometry or scale changed"
+
+    if (
+        recorded_x11_desktop is not None
+        and reading.x11_desktop is not None
+        and reading.x11_desktop != recorded_x11_desktop
+    ):
+        return (
+            f"linux_workspace_changed: X11 window moved from desktop {recorded_x11_desktop} "
+            f"to {reading.x11_desktop}"
+        )
 
     if not _rects_close(reading.window, tuple(filmed.window)):
         return (
@@ -642,7 +1067,12 @@ def linux_filmed_scene_change(
             web_rect = (
                 web_area_fn(pid, reading)
                 if web_area_fn is not None
-                else _read_web_area_atspi(pid, reading, bus_factory=bus_factory)
+                else _read_web_area_atspi(
+                    pid,
+                    reading,
+                    bus_factory=bus_factory,
+                    url=None if delivered else url,
+                )
             )
         except LinuxFilmedRefusal as exc:
             return str(exc)
@@ -655,24 +1085,32 @@ def linux_filmed_scene_change(
             f"linux_scene_changed: content area moved from {tuple(filmed.content)} to {reading.client}"
         )
 
-    if point is not None:
-        hit_fn = app_at_fn if app_at_fn is not None else linux_pointer.linux_app_at
-        try:
-            top_app = hit_fn(point)
-        except LookupError as exc:
-            return f"linux_recipient_unreadable: {exc}"
-        if top_app.startswith("overlay:"):
-            return f"linux_point_covered: blocking overlay {top_app!r} at {point[0]:.1f},{point[1]:.1f}"
-        compare_app = expected_app or reading.app_class
-        if compare_app and not delivered:
-            from jevdual.point_drag import same_app
+    if hypr_err := _check_hyprland_overlays_and_focus(pid, reading, delivered=delivered):
+        return hypr_err
 
-            aliases = linux_guards.linux_desktop_aliases(compare_app)
-            if not same_app(top_app, compare_app, aliases=aliases):
-                return (
-                    f"linux_point_covered: {top_app!r} covers {compare_app!r} "
-                    f"at {point[0]:.1f},{point[1]:.1f}"
-                )
+    if reading.basis == "x11_isolated" and not delivered:
+        if reading.x11_is_active is False:
+            return (
+                f"linux_window_unfocused: X11 window {window_id} is not the active window "
+                f"(active is {reading.x11_active_window_id})"
+            )
+        if reading.x11_is_active is None and x11_window_fn is None:
+            return (
+                f"linux_window_unfocused: X11 _NET_ACTIVE_WINDOW could not prove window {window_id} is focused"
+            )
+
+    if point is not None:
+        return _verify_point_owner_and_hit(
+            pid,
+            window_id,
+            reading,
+            filmed,
+            point,
+            expected_app=expected_app,
+            recorded_app=recorded_app,
+            app_at_fn=app_at_fn,
+            x11_window_at_fn=x11_window_at_fn,
+        )
     return None
 
 
@@ -698,12 +1136,24 @@ def filmed_setup_linux(
         return str(exc)
 
     origin = (geo.content[0], geo.content[1])
+    linux_scene = {
+        "basis": geo.basis,
+        "process_start": geo.process_start,
+        "window_address": geo.window_address,
+        "workspace_id": geo.workspace_id,
+        "monitor_id": geo.monitor_id,
+        "display_layout": [list(item) for item in geo.display_layout],
+        "x11_desktop": geo.x11_desktop,
+        "app_class": geo.app_class or getattr(state, "app", "") or "",
+        "web_basis": geo.web_basis,
+    }
     filmed = Filmed(
         window=geo.window,
         content=geo.content,
         keep_out=(origin[0] + keep[0], origin[1] + keep[1], keep[2], keep[3]) if keep else None,
         rest=(origin[0] + rest[0], origin[1] + rest[1]) if rest else None,
         type_delay_ms=getattr(args, "type_delay_ms", 65),
+        linux_scene=linux_scene,
     )
     if filmed.rest is not None and filmed.keep_out is not None and _inside(filmed.rest, filmed.keep_out):
         return "the rest position is inside the keep-out"
