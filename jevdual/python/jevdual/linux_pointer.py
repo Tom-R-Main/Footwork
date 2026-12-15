@@ -433,6 +433,13 @@ def create_linux_poster() -> Any:
             if hyprland_socket_path() is not None:
                 return HyprctlFallbackPoster()
             if portal_remote_desktop_available():
+                displays: list[LogicalDisplay] | None = None
+                try:
+                    displays = linux_logical_displays()
+                except (OSError, ValueError, LinuxPointerUnavailable):
+                    displays = None
+                if displays:
+                    return PortalRemoteDesktopPoster(displays=displays)
                 return PortalRemoteDesktopPoster()
             if not os.environ.get("DISPLAY"):
                 raise

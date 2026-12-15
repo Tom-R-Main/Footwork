@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from jevdual.coordination import CoordinationError, checkpoint
+from jevdual.coordination import cancelled as ownership_cancelled
 from jevdual.linux_pointer import (
     DesktopExtent,
     LinuxPointerUnavailable,
@@ -806,7 +807,7 @@ class JeepneyRemoteDesktopClient:
         *,
         timeout_s: float = 5.0,
         cancel_event: threading.Event | None = None,
-        select_screencast_sources: bool = False,
+        select_screencast_sources: bool = True,
     ) -> None:
         try:
             from jeepney.io.blocking import open_dbus_connection
@@ -837,11 +838,17 @@ class JeepneyRemoteDesktopClient:
         token: str,
         *,
         interface: str = _RD_IFACE,
+        session_handle: str | None = None,
     ) -> dict[str, Any]:
         from jeepney import DBusAddress, MatchRule, MessageType, new_method_call
         from jeepney.bus_messages import message_bus
 
         _check_cancel(self._cancel_event, f"portal.{method}")
+        if session_handle is not None and self.is_session_closed(session_handle):
+            raise PortalGrantRevoked(
+                f"portal session {session_handle} closed before {method}",
+                code="portal_session_closed",
+            )
         sender = self._conn.unique_name.lstrip(":").replace(".", "_")
         req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
         rule = MatchRule(type="signal", interface=_REQ_IFACE, member="Response", path=req_path)
@@ -869,6 +876,12 @@ class JeepneyRemoteDesktopClient:
                     closed_path = str(msg.header.fields.get(1) or "")
                     if closed_path:
                         self._session_closed.add(closed_path)
+                        if session_handle is not None and closed_path == session_handle:
+                            self._close_request(req_path)
+                            raise PortalGrantRevoked(
+                                f"portal session closed during {method} (org.freedesktop.portal.Session.Closed)",
+                                code="portal_session_closed",
+                            )
                     continue
                 if (
                     msg.header.message_type == MessageType.signal
@@ -949,7 +962,9 @@ class JeepneyRemoteDesktopClient:
         self._used_restore_token = restore_token is not None
         if restore_token is not None:
             opts["restore_token"] = ("s", restore_token.reveal())
-        self._call_request("SelectDevices", "oa{sv}", (session_handle, opts), tok)
+        self._call_request(
+            "SelectDevices", "oa{sv}", (session_handle, opts), tok, session_handle=session_handle
+        )
         if self._select_screencast_sources:
             sc_tok = f"fw_{uuid.uuid4().hex[:12]}"
             sc_opts: dict[str, tuple[str, Any]] = {
@@ -957,18 +972,28 @@ class JeepneyRemoteDesktopClient:
                 "types": ("u", 1),  # MONITOR
                 "multiple": ("b", True),
             }
-            self._call_request(
-                "SelectSources",
-                "oa{sv}",
-                (session_handle, sc_opts),
-                sc_tok,
-                interface=_SC_IFACE,
-            )
+            try:
+                self._call_request(
+                    "SelectSources",
+                    "oa{sv}",
+                    (session_handle, sc_opts),
+                    sc_tok,
+                    interface=_SC_IFACE,
+                    session_handle=session_handle,
+                )
+            except (PortalRequestCancelled, PortalGrantRevoked, CoordinationError):
+                raise
+            except Exception as exc:
+                err_name = str(getattr(exc, "name", "") or exc)
+                if "UnknownInterface" not in err_name and "UnknownMethod" not in err_name:
+                    raise
 
     def start(self, session_handle: str, *, parent_window: str = "") -> PortalSessionInfo:
         tok = f"fw_{uuid.uuid4().hex[:12]}"
         opts = {"handle_token": ("s", tok)}
-        res = self._call_request("Start", "osa{sv}", (session_handle, parent_window, opts), tok)
+        res = self._call_request(
+            "Start", "osa{sv}", (session_handle, parent_window, opts), tok, session_handle=session_handle
+        )
         raw_tok = res.get("restore_token")
         tok_obj = RedactedToken(raw_tok) if isinstance(raw_tok, str) and raw_tok else None
         parsed_streams = parse_portal_streams(res.get("streams") or [])
@@ -981,10 +1006,24 @@ class JeepneyRemoteDesktopClient:
             streams=parsed_streams,
         )
 
+    def _check_dbus_session_error(self, session_handle: str, exc: Exception, stage: str) -> None:
+        err_name = str(getattr(exc, "name", "") or exc)
+        if any(tok in err_name for tok in ("AccessDenied", "NotAllowed", "UnknownObject")):
+            self._session_closed.add(session_handle)
+            raise PortalGrantRevoked(
+                f"portal session rejected {stage} ({err_name})",
+                code="portal_session_closed",
+            ) from exc
+
     def connect_to_eis(self, session_handle: str) -> int:
         from jeepney import DBusAddress, new_method_call
 
         _check_cancel(self._cancel_event, "connect_to_eis")
+        if self.is_session_closed(session_handle):
+            raise PortalGrantRevoked(
+                "portal session closed before ConnectToEIS",
+                code="portal_session_closed",
+            )
         addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_RD_IFACE)
         try:
             reply = self._conn.send_and_get_reply(
@@ -993,7 +1032,10 @@ class JeepneyRemoteDesktopClient:
             )
             fd_obj = reply.body[0]
             return fd_obj.to_raw_fd() if hasattr(fd_obj, "to_raw_fd") else int(fd_obj)
+        except (PortalRequestCancelled, PortalGrantRevoked, CoordinationError):
+            raise
         except Exception as exc:
+            self._check_dbus_session_error(session_handle, exc, "ConnectToEIS")
             raise PortalEisUnavailable(f"RemoteDesktop.ConnectToEIS unavailable: {type(exc).__name__}") from exc
 
     def notify_pointer_motion_absolute(
@@ -1001,31 +1043,49 @@ class JeepneyRemoteDesktopClient:
     ) -> None:
         from jeepney import DBusAddress, new_method_call
 
+        if self.is_session_closed(session_handle):
+            raise PortalGrantRevoked("portal session closed before motion", code="portal_session_closed")
         addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_RD_IFACE)
-        self._conn.send_and_get_reply(
-            new_method_call(
-                addr, "NotifyPointerMotionAbsolute", "oa{sv}udd", (session_handle, {}, stream_node_id, x, y)
-            ),
-            timeout=2.0,
-        )
+        try:
+            self._conn.send_and_get_reply(
+                new_method_call(
+                    addr, "NotifyPointerMotionAbsolute", "oa{sv}udd", (session_handle, {}, stream_node_id, x, y)
+                ),
+                timeout=2.0,
+            )
+        except Exception as exc:
+            self._check_dbus_session_error(session_handle, exc, "NotifyPointerMotionAbsolute")
+            raise
 
     def notify_pointer_button(self, session_handle: str, button: int, state: int) -> None:
         from jeepney import DBusAddress, new_method_call
 
+        if self.is_session_closed(session_handle):
+            raise PortalGrantRevoked("portal session closed before button", code="portal_session_closed")
         addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_RD_IFACE)
-        self._conn.send_and_get_reply(
-            new_method_call(addr, "NotifyPointerButton", "oa{sv}iu", (session_handle, {}, button, state)),
-            timeout=2.0,
-        )
+        try:
+            self._conn.send_and_get_reply(
+                new_method_call(addr, "NotifyPointerButton", "oa{sv}iu", (session_handle, {}, button, state)),
+                timeout=2.0,
+            )
+        except Exception as exc:
+            self._check_dbus_session_error(session_handle, exc, "NotifyPointerButton")
+            raise
 
     def notify_keyboard_keycode(self, session_handle: str, keycode: int, state: int) -> None:
         from jeepney import DBusAddress, new_method_call
 
+        if self.is_session_closed(session_handle):
+            raise PortalGrantRevoked("portal session closed before key", code="portal_session_closed")
         addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_RD_IFACE)
-        self._conn.send_and_get_reply(
-            new_method_call(addr, "NotifyKeyboardKeycode", "oa{sv}iu", (session_handle, {}, keycode, state)),
-            timeout=2.0,
-        )
+        try:
+            self._conn.send_and_get_reply(
+                new_method_call(addr, "NotifyKeyboardKeycode", "oa{sv}iu", (session_handle, {}, keycode, state)),
+                timeout=2.0,
+            )
+        except Exception as exc:
+            self._check_dbus_session_error(session_handle, exc, "NotifyKeyboardKeycode")
+            raise
 
     def close_session(self, session_handle: str) -> None:
         from jeepney import DBusAddress, new_method_call
@@ -1041,7 +1101,20 @@ class JeepneyRemoteDesktopClient:
 class LibeiSenderTransport:
     """``libei.so.1`` sender transport over an EIS socket FD obtained from ``ConnectToEIS``."""
 
-    def __init__(self, eis_fd: int, *, timeout_s: float = 3.0) -> None:
+    def __init__(
+        self,
+        eis_fd: int,
+        *,
+        timeout_s: float = 3.0,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
+        self._cancel_event = cancel_event
+        try:
+            _check_cancel(self._cancel_event, "eis_init")
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.close(eis_fd)
+            raise
         try:
             lib = ctypes.CDLL("libei.so.1")
         except OSError as exc:
@@ -1114,6 +1187,8 @@ class LibeiSenderTransport:
 
         self._pointer_dev: ctypes.c_void_p | None = None
         self._keyboard_dev: ctypes.c_void_p | None = None
+        self._pointer_resumed = False
+        self._keyboard_resumed = False
         self._regions: tuple[EisRegion, ...] = ()
         self._seq = 1
         self._negotiate(timeout_s)
@@ -1157,53 +1232,56 @@ class LibeiSenderTransport:
         lib = self._lib
         fd = int(lib.ei_get_fd(self._ei))
         deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline and self._pointer_dev is None:
-            rlist, _, _ = select.select([fd], [], [], max(0.02, min(0.1, deadline - time.monotonic())))
-            if rlist:
-                lib.ei_dispatch(self._ei)
-            while True:
-                ev = lib.ei_get_event(self._ei)
-                if not ev:
-                    break
-                try:
-                    ev_type = int(lib.ei_event_get_type(ev))
-                    if ev_type == _EI_EVENT_DISCONNECT:
-                        raise PortalEisUnavailable("EIS server disconnected during handshake")
-                    if ev_type == _EI_EVENT_SEAT_ADDED:
-                        seat = lib.ei_event_get_seat(ev)
-                        lib.ei_seat_bind_capabilities(
-                            seat,
-                            _EI_DEVICE_CAP_POINTER_ABSOLUTE,
-                            _EI_DEVICE_CAP_BUTTON,
-                            _EI_DEVICE_CAP_KEYBOARD,
-                            0,
-                        )
-                    elif ev_type in (_EI_EVENT_DEVICE_ADDED, _EI_EVENT_DEVICE_RESUMED):
-                        dev = lib.ei_event_get_device(ev)
-                        if (
-                            dev
-                            and self._pointer_dev is None
-                            and lib.ei_device_has_capability(dev, _EI_DEVICE_CAP_POINTER_ABSOLUTE)
-                        ):
-                            self._pointer_dev = lib.ei_device_ref(dev)
-                            self._regions = self._read_device_regions(self._pointer_dev)
-                            if ev_type == _EI_EVENT_DEVICE_RESUMED:
-                                lib.ei_device_start_emulating(self._pointer_dev, self._seq)
-                                self._seq += 1
-                        if (
-                            dev
-                            and self._keyboard_dev is None
-                            and lib.ei_device_has_capability(dev, _EI_DEVICE_CAP_KEYBOARD)
-                        ):
-                            self._keyboard_dev = lib.ei_device_ref(dev)
-                            if ev_type == _EI_EVENT_DEVICE_RESUMED:
-                                lib.ei_device_start_emulating(self._keyboard_dev, self._seq)
-                                self._seq += 1
-                finally:
-                    lib.ei_event_unref(ev)
-        if self._pointer_dev is None:
+        try:
+            while time.monotonic() < deadline and not (self._pointer_dev is not None and self._pointer_resumed):
+                _check_cancel(self._cancel_event, "eis_handshake")
+                rlist, _, _ = select.select([fd], [], [], max(0.02, min(0.1, deadline - time.monotonic())))
+                if rlist:
+                    lib.ei_dispatch(self._ei)
+                while True:
+                    ev = lib.ei_get_event(self._ei)
+                    if not ev:
+                        break
+                    try:
+                        ev_type = int(lib.ei_event_get_type(ev))
+                        if ev_type == _EI_EVENT_DISCONNECT:
+                            raise PortalEisUnavailable("EIS server disconnected during handshake")
+                        if ev_type == _EI_EVENT_SEAT_ADDED:
+                            seat = lib.ei_event_get_seat(ev)
+                            lib.ei_seat_bind_capabilities(
+                                seat,
+                                _EI_DEVICE_CAP_POINTER_ABSOLUTE,
+                                _EI_DEVICE_CAP_BUTTON,
+                                _EI_DEVICE_CAP_KEYBOARD,
+                                0,
+                            )
+                        elif ev_type in (_EI_EVENT_DEVICE_ADDED, _EI_EVENT_DEVICE_RESUMED):
+                            dev = lib.ei_event_get_device(ev)
+                            if dev and lib.ei_device_has_capability(dev, _EI_DEVICE_CAP_POINTER_ABSOLUTE):
+                                if self._pointer_dev is None:
+                                    self._pointer_dev = lib.ei_device_ref(dev)
+                                    self._regions = self._read_device_regions(self._pointer_dev)
+                                elif not self._regions:
+                                    self._regions = self._read_device_regions(self._pointer_dev)
+                                if ev_type == _EI_EVENT_DEVICE_RESUMED and not self._pointer_resumed:
+                                    lib.ei_device_start_emulating(self._pointer_dev, self._seq)
+                                    self._seq += 1
+                                    self._pointer_resumed = True
+                            if dev and lib.ei_device_has_capability(dev, _EI_DEVICE_CAP_KEYBOARD):
+                                if self._keyboard_dev is None:
+                                    self._keyboard_dev = lib.ei_device_ref(dev)
+                                if ev_type == _EI_EVENT_DEVICE_RESUMED and not self._keyboard_resumed:
+                                    lib.ei_device_start_emulating(self._keyboard_dev, self._seq)
+                                    self._seq += 1
+                                    self._keyboard_resumed = True
+                    finally:
+                        lib.ei_event_unref(ev)
+        except BaseException:
             self.close()
-            raise PortalEisUnavailable("EIS server provided no absolute pointer device before timeout")
+            raise
+        if self._pointer_dev is None or not self._pointer_resumed:
+            self.close()
+            raise PortalEisUnavailable("EIS server did not resume an absolute pointer device before timeout")
 
     def motion_absolute(self, x: float, y: float) -> None:
         self._lib.ei_device_pointer_motion_absolute(self._pointer_dev, float(x), float(y))
@@ -1253,11 +1331,17 @@ class PortalRemoteDesktopPoster:
         cursor_pos_fn: Callable[[], tuple[float, float]] | None = None,
         edge_barrier_workaround: bool = False,
         revoke_token_on_denial: bool = True,
+        select_screencast_sources: bool = True,
     ) -> None:
         self._cancel_event = cancel_event
         _check_cancel(self._cancel_event, "init")
         self._portal: PortalRemoteDesktopClient = (
-            portal if portal is not None else JeepneyRemoteDesktopClient(cancel_event=cancel_event)
+            portal
+            if portal is not None
+            else JeepneyRemoteDesktopClient(
+                cancel_event=cancel_event,
+                select_screencast_sources=select_screencast_sources,
+            )
         )
         self._extent = extent
         self._displays: tuple[LogicalDisplay, ...] = tuple(displays or ())
@@ -1301,7 +1385,10 @@ class PortalRemoteDesktopPoster:
             try:
                 _check_cancel(self._cancel_event, "connect_to_eis")
                 eis_fd = self._portal.connect_to_eis(self._session_handle)
-                self._eis = eis_factory(eis_fd)
+                if eis_factory is LibeiSenderTransport:
+                    self._eis = eis_factory(eis_fd, cancel_event=self._cancel_event)
+                else:
+                    self._eis = eis_factory(eis_fd)
                 regions_fn = getattr(self._eis, "regions", None)
                 if callable(regions_fn):
                     self.eis_regions = tuple(regions_fn() or ())
@@ -1329,6 +1416,11 @@ class PortalRemoteDesktopPoster:
                 )
                 if self._extent is None:
                     self._extent = self.output_map.extent()
+            elif self._eis is None and self._stream_node_id <= 0:
+                raise PortalOutputMappingError(
+                    "portal D-Bus NotifyPointer fallback has no mapped streams or positive stream_node_id",
+                    code="portal_no_streams",
+                )
         except PortalGrantRevoked:
             if self._used_stored_token and self._token_path is not None and self._revoke_token_on_denial:
                 invalidate_restore_token(self._token_path)
@@ -1376,10 +1468,18 @@ class PortalRemoteDesktopPoster:
         self._check_session_active(release_context=release_context)
         if self._extent is not None:
             logical_to_virtual_pointer(x, y, self._extent)
-        if self._eis is not None and self.eis_regions:
-            route_eis_point(self.eis_regions, x, y)
-        if self._eis is None and self.output_map is not None:
+        if self._eis is not None:
+            if self.eis_regions:
+                route_eis_point(self.eis_regions, x, y)
+            elif self.output_map is not None:
+                self.output_map.resolve_point(x, y)
+        elif self.output_map is not None:
             self.output_map.resolve_point(x, y)
+        elif self._stream_node_id <= 0:
+            raise PortalOutputMappingError(
+                "portal D-Bus NotifyPointer fallback has no mapped stream",
+                code="portal_no_streams",
+            )
 
     def _run_traced(self, event_name: str, x: float, y: float, fn: Any) -> None:
         if self._pointer_trace is None:
@@ -1481,8 +1581,10 @@ class PortalRemoteDesktopPoster:
         check_closed = getattr(self._portal, "is_session_closed", None)
         if callable(check_closed) and check_closed(self._session_handle):
             self._revoked = True
+            if self._token_path is not None and self._revoke_token_on_denial:
+                invalidate_restore_token(self._token_path)
             return "portal_session_closed"
-        if self._cancel_event is not None and self._cancel_event.is_set():
+        if ownership_cancelled() or (self._cancel_event is not None and self._cancel_event.is_set()):
             return "cancelled"
         return None
 

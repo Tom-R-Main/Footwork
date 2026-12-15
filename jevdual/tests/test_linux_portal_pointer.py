@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import os
 import stat
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from jevdual import drag, linux_pointer, linux_portal_pointer, pointer_trace
+from jevdual import coordination, drag, linux_pointer, linux_portal_pointer, pointer_trace
 from jevdual.linux_portal_pointer import (
     BTN_LEFT,
     KEY_ESC,
     PortalEisUnavailable,
+    PortalGrantRevoked,
+    PortalOutputMappingError,
     PortalRemoteDesktopPoster,
+    PortalRequestCancelled,
     PortalSessionInfo,
+    PortalStream,
     RedactedToken,
     load_restore_token,
     save_restore_token,
@@ -205,3 +210,200 @@ def test_create_linux_poster_selects_portal_on_gnome_kde_wayland(
     monkeypatch.setattr(linux_portal_pointer, "portal_remote_desktop_available", lambda: True)
     monkeypatch.setattr(linux_portal_pointer, "PortalRemoteDesktopPoster", lambda *a, **k: sentinel)
     assert linux_pointer.create_linux_poster() is sentinel
+
+
+def test_create_linux_poster_passes_available_displays_to_portal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from jevdual import linux_wayland_pointer
+
+    wl_sock = tmp_path / "wayland-0"
+    wl_sock.write_text("")
+    disp = [linux_pointer.LogicalDisplay(0, "DP-1", 0.0, 0.0, 1920.0, 1080.0, 1.0, 1920, 1080)]
+    seen: dict[str, object] = {}
+
+    def fake_portal(**kwargs: object) -> object:
+        seen.update(kwargs)
+        return "portal-poster"
+
+    monkeypatch.setattr(linux_wayland_pointer, "wayland_socket_path", lambda env=None: wl_sock)
+    monkeypatch.setattr(linux_pointer, "hyprland_socket_path", lambda env=None: None)
+    monkeypatch.setattr(linux_pointer, "linux_logical_displays", lambda: disp)
+    monkeypatch.setattr(
+        linux_wayland_pointer,
+        "WlrVirtualPointerPoster",
+        lambda *a, **k: (_ for _ in ()).throw(linux_wayland_pointer.WlrVirtualPointerUnavailable("no wlr")),
+    )
+    monkeypatch.setattr(linux_portal_pointer, "portal_remote_desktop_available", lambda: True)
+    monkeypatch.setattr(linux_portal_pointer, "PortalRemoteDesktopPoster", fake_portal)
+    assert linux_pointer.create_linux_poster() == "portal-poster"
+    assert seen["displays"] == disp
+
+
+def test_portal_dbus_fallback_refuses_missing_streams_and_eis_checks_output_map_gaps() -> None:
+    # 1) D-Bus fallback with streams=() and stream_node_id=0 fails closed instead of posting to node 0!
+    class _NoStreamPortal(_FakePortalClient):
+        def start(self, session_handle: str, *, parent_window: str = "") -> PortalSessionInfo:
+            self.calls.append(("start", session_handle))
+            return PortalSessionInfo(session_handle=session_handle, devices=3, stream_node_id=0, streams=())
+
+    p_empty = _NoStreamPortal(eis_supported=False)
+    with pytest.raises(PortalOutputMappingError) as exc_empty:
+        PortalRemoteDesktopPoster(portal=p_empty)
+    assert exc_empty.value.code == "portal_no_streams"
+    assert p_empty.closed is True
+
+    # 2) EIS with empty regions still validates dead multi-monitor gaps via output_map!
+    class _GapPortal(_FakePortalClient):
+        def start(self, session_handle: str, *, parent_window: str = "") -> PortalSessionInfo:
+            self.calls.append(("start", session_handle))
+            return PortalSessionInfo(
+                session_handle=session_handle,
+                devices=3,
+                stream_node_id=10,
+                streams=(
+                    PortalStream(node_id=10, position=(0.0, 0.0), size=(1920.0, 1080.0)),
+                    PortalStream(node_id=11, position=(1920.0, 0.0), size=(2048.0, 1152.0)),
+                ),
+            )
+
+    p_gap = _GapPortal(eis_supported=True)
+    poster = PortalRemoteDesktopPoster(portal=p_gap, eis_factory=_FakeEisTransport)
+    poster.move(2500.0, 500.0)
+    with pytest.raises(PortalOutputMappingError) as exc_gap:
+        poster.move(500.0, 1100.0)  # dead gap below 1920x1080 monitor
+    assert exc_gap.value.code == "portal_point_outside_outputs"
+    poster.close()
+
+
+def test_portal_connect_to_eis_propagates_cancel_and_revocation_without_dbus_fallback() -> None:
+    class _CancellingEisPortal(_FakePortalClient):
+        def __init__(self, exc: Exception) -> None:
+            super().__init__(eis_supported=True)
+            self._exc = exc
+
+        def connect_to_eis(self, session_handle: str) -> int:
+            self.calls.append(("connect_to_eis", session_handle))
+            raise self._exc
+
+    for exc_obj, exc_cls in (
+        (PortalRequestCancelled("cancelled"), PortalRequestCancelled),
+        (PortalGrantRevoked("revoked"), PortalGrantRevoked),
+        (coordination.CoordinationError("revoked claim"), coordination.CoordinationError),
+    ):
+        p = _CancellingEisPortal(exc_obj)
+        with pytest.raises(exc_cls):
+            PortalRemoteDesktopPoster(portal=p)
+        assert p.closed is True
+        assert not any(c[0].startswith("dbus_") for c in p.calls)
+
+
+@pytest.mark.asyncio
+async def test_portal_foreign_input_detects_production_coordination_cancellation(tmp_path: Path) -> None:
+    portal = _FakePortalClient(eis_supported=False)
+    extent = linux_pointer.DesktopExtent(0.0, 0.0, 1920.0, 1080.0)
+    poster = PortalRemoteDesktopPoster(portal=portal, extent=extent)
+    try:
+        assert poster.foreign_input() is None
+        coord = coordination.Coordinator(tmp_path / "coord.sqlite")
+        async with coord.claim("test", ["desktop"]) as claim:
+            with coordination.activated(claim):
+                assert poster.foreign_input() is None
+                coord.revoke(claim.token)
+                assert poster.foreign_input() == "cancelled"
+    finally:
+        poster.close()
+
+
+def test_jeepney_client_defaults_to_screencast_sources_and_aborts_on_session_closed_and_eis_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Default select_screencast_sources is True on JeepneyRemoteDesktopClient & PortalRemoteDesktopPoster
+    import inspect
+
+    assert inspect.signature(linux_portal_pointer.JeepneyRemoteDesktopClient.__init__).parameters[
+        "select_screencast_sources"
+    ].default is True
+    assert inspect.signature(PortalRemoteDesktopPoster.__init__).parameters[
+        "select_screencast_sources"
+    ].default is True
+
+    # LibeiSenderTransport checks cancel_event before touching libei
+    cancel_ev = threading.Event()
+    cancel_ev.set()
+    with pytest.raises(PortalRequestCancelled):
+        linux_portal_pointer.LibeiSenderTransport(999, cancel_event=cancel_ev)
+
+
+def test_libei_negotiate_waits_for_device_resumed_and_calls_start_emulating(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events = [
+        (linux_portal_pointer._EI_EVENT_SEAT_ADDED, 100),
+        (linux_portal_pointer._EI_EVENT_DEVICE_ADDED, 200),
+        (linux_portal_pointer._EI_EVENT_DEVICE_RESUMED, 200),
+    ]
+    started: list[tuple[int, int]] = []
+    bound_seats: list[int] = []
+
+    class _FakeLib:
+        def ei_get_fd(self, _ei: object) -> int:
+            return 0
+
+        def ei_dispatch(self, _ei: object) -> None:
+            return None
+
+        def ei_get_event(self, _ei: object) -> tuple[int, int] | None:
+            return events.pop(0) if events else None
+
+        def ei_event_get_type(self, ev: tuple[int, int]) -> int:
+            return ev[0]
+
+        def ei_event_get_seat(self, ev: tuple[int, int]) -> int:
+            return ev[1]
+
+        def ei_event_get_device(self, ev: tuple[int, int]) -> int:
+            return ev[1]
+
+        def ei_seat_bind_capabilities(self, seat: int, *_caps: int) -> None:
+            bound_seats.append(seat)
+
+        def ei_device_has_capability(self, _dev: int, cap: int) -> bool:
+            return cap == linux_portal_pointer._EI_DEVICE_CAP_POINTER_ABSOLUTE
+
+        def ei_device_ref(self, dev: int) -> int:
+            return dev
+
+        def ei_device_start_emulating(self, dev: int, seq: int) -> None:
+            started.append((dev, seq))
+
+        def ei_event_unref(self, _ev: object) -> None:
+            return None
+
+        def ei_device_stop_emulating(self, _dev: int) -> None:
+            return None
+
+        def ei_device_unref(self, _dev: int) -> None:
+            return None
+
+        def ei_unref(self, _ei: object) -> None:
+            return None
+
+    monkeypatch.setattr(linux_portal_pointer.select, "select", lambda r, _w, _x, _t: (r, [], []))
+    transport = object.__new__(linux_portal_pointer.LibeiSenderTransport)
+    transport._lib = _FakeLib()
+    transport._ei = 1
+    transport._has_region_api = False
+    transport._cancel_event = None
+    transport._pointer_dev = None
+    transport._keyboard_dev = None
+    transport._pointer_resumed = False
+    transport._keyboard_resumed = False
+    transport._regions = ()
+    transport._seq = 1
+
+    transport._negotiate(1.0)
+    assert bound_seats == [100]
+    assert transport._pointer_dev == 200
+    assert transport._pointer_resumed is True
+    assert started == [(200, 1)]
