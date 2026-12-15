@@ -183,9 +183,7 @@ def _record(options, browser, evidence, report, check_cancelled):
 
         check()
         report["stage"] = "begin"
-        opened = browser.command("take", "begin")
-        require(opened.get("take") and opened["boundary"] == "begin", "begin_unconfirmed")
-        try:
+        with browser.ledger():
             check()
             evidence.settled("before")
             if panel:
@@ -216,11 +214,6 @@ def _record(options, browser, evidence, report, check_cancelled):
             held = evidence.settled("after", since=sent, newer_than=after["last_received_ns"])
             require(held["events"] == after["events"] and held["after"] == after["after"], "result_changed")
             check()
-        finally:
-            # Do not use done's implicit end. The capture must still surround both clock anchors.
-            closed = browser.command("take", "end")
-            require(closed.get("take") == opened["take"] and closed["boundary"] == "end",
-                    "end_unconfirmed")
         report["stage"] = "capture_stop"
         check()
     report["recording_finalized"] = True

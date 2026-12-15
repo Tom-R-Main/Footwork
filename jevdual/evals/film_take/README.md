@@ -7,7 +7,7 @@ and Screen Recording permission. Use a local, private parent directory outside v
 The output leaf must be new. One invocation performs one attempt, with no retry.
 
 From `jevdual/`, set `DEMOGEEK` to the host checkout, `HELPER` to its native
-`capture-helper` executable and `TAKES` to the existing private parent. For example:
+`capture-helper` executable and `TAKES` to the existing private parent.
 
 ```sh
 uv run --no-sync python -m evals.film_take \
@@ -37,6 +37,9 @@ window can fail preflight. There is no setup gesture, foreground recovery or sec
 - The helper must report a written frame before `take begin`. The action ledger ends inside
   the recording. On success the adapter confirms stop and readback, Footwork closes offline,
   the owned components are retired and the host gets the done notice before local export.
+- A stop signal is deferred until the guarded command returns. No further input is requested.
+  If the holder exits or the begin reply is lost, the harness attempts an offline `take end`
+  for the same session and timeline. Such attempts still fail and cannot export.
 - Check the exit status and `report.json`. A nonzero status means the attempt failed.
   Keep failed attempts separate. If cleanup is incomplete, inspect the recorded resource
   flags, private session and `runtime.json` before another attempt. Never recover by
@@ -55,6 +58,6 @@ Offline tests use an in-memory battery, simulated CLI browser operations and a p
 They open no application, desktop, network listener or capture stream.
 
 ```sh
-uv run --no-sync pytest -q tests/test_film_take*.py tests/test_notebook.py
+FOOTWORK_LIVE=0 uv run --no-sync pytest -q tests/test_film_take*.py tests/test_notebook.py
 uv run --no-sync ruff check evals/film_take tests/test_film_take*.py
 ```
