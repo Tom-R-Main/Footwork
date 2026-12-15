@@ -372,6 +372,42 @@ def inspect_links(bus, pid, chain, title):
     return result
 
 
+def panel_identity(bus, pid, chain):
+    app, window, ref = chain
+    siblings = [bus.unique(item, pid) for item in bus.children(window)]
+    slot = {
+        "same_owner": ref[0] == app[0],
+        "listed_positions": [i for i, item in enumerate(siblings) if item == ref],
+    }
+    try:
+        rect = linux_ax._frame(bus, ref)
+        slot["frame"] = [rect.x, rect.y, rect.w, rect.h]
+    except AXError as exc:
+        slot["frame_error"] = exc.reason
+    try:
+        slot["index_in_parent"] = bus.call(ref, linux_ax._ACCESSIBLE, "GetIndexInParent")[0]
+        slot["empty_name"] = bus.prop(ref, linux_ax._ACCESSIBLE, "Name") == ""
+        raw = bus.prop(ref, linux_ax._ACCESSIBLE, "Parent")
+        slot["stable_parent"] = bus.prop(ref, linux_ax._ACCESSIBLE, "Parent") == raw
+        slot["empty_bus_name"] = raw[0] == ""
+        slot["canonical_null_path"] = raw[1] == "/org/a11y/atspi/null"
+        if raw[0]:
+            parent = bus.unique(raw, pid)
+            slot["parent_same_owner"] = parent[0] == app[0]
+            slot["parent_matches_window"] = parent == window
+            slot["parent_matches_app"] = parent == app
+            if not slot["canonical_null_path"]:
+                role = linux_ax._role(bus, parent)
+                slot["parent_role"] = (
+                    role if role in {"frame", "application", "panel", "root pane"} else "other"
+                )
+                candidates = [bus.unique(c, pid) for c in bus.children(parent)]
+                slot["parent_lists"] = candidates.count(ref)
+    except AXError as exc:
+        slot["parent_error"] = exc.reason
+    return slot
+
+
 def inspect_ancestry(pid, title, frame):
     """Explain a refused read without selecting an alternative element or attempting an edit."""
     with linux_ax._Bus() as bus:
@@ -440,10 +476,15 @@ def inspect_ancestry(pid, title, frame):
                             "ancestry": [roles[ancestor] for ancestor in chain],
                             "modal": bool(state & (1 << 16)),
                             "active": bool(state & (1 << 1)),
+                            "focused": bool(state & (1 << 12)),
+                            "state_bits": [b for b in range(64) if state & (1 << b)],
                             "showing": bool(state & (1 << 25)),
                             "visible": bool(state & (1 << 30)),
                             "enabled": bool(state & (1 << 8)),
                             "children": len(bus.children(ref)),
+                            **(
+                                panel_identity(bus, pid, chain) if role == "panel" and len(chain) == 3 else {}
+                            ),
                         }
                     )
             stack.extend((*chain, bus.unique(child, pid)) for child in bus.children(ref))
