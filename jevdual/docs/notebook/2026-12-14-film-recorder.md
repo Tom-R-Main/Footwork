@@ -20,3 +20,29 @@ Test: Update only the local tab handle in a simulated open session, then substit
 Predicts: The first case fails before the correction and succeeds afterwards. The page replacement is always refused.
 Against: The local handle can already refresh without invalidating the recording, or a foreign page survives the correction.
 Refs: python/jevdual/session.py rebind logic, python/jevdual/browser_driver.py BrowserBridge.attach
+
+## FWRCU1 · update · 2026-12-14 22:52
+Resolves: FWRC1 = held
+Observed: Simulated Harbor and Folio takes passed for both filter tasks and the combined journey. Scope negatives stopped before start or closed the helper's input and removed partial products. An idle caller's changed fixture generation also closed input without waiting for an action.
+Inferred: The sampled custody checks can reject observed drift without dispatching input or attaching to a second controller. They cannot observe short-lived content between checks.
+Next: Keep the operator's test environment isolated and fixture-only.
+Refs: 4e7bc22c, 32d6615a, tests/test_film_recorder.py
+
+## FWRCU2 · update · 2026-12-14 22:52
+Resolves: FWRC2 = held
+Observed: The synthetic stdio peer exercised native-shaped status, stop and readback. Identical display ticks were retained with distinct PTS. Requested-only settings, changed scale or window, invalid rows, missing stop, untrusted path and interrupted take produced no accepted bundle.
+Inferred: The adapter can keep the helper's original frame records and compute the verifier's centered window mapping with no time interpolation. No desktop capture or media decode was performed here.
+Next: Verify raw video, the actual cursor track, display ticks and readback on the operator's authorized Mac take.
+Refs: 32d6615a, evals/film_recorder/protocol.py, tests/test_film_recorder.py
+
+## FWRCU3 · update · 2026-12-14 22:52
+Resolves: FWRC3 = held
+Observed: The regression aborted on the refreshed handle before the page replacement. After removing the handle from the lifetime comparison, it reached the substituted page and rejected that new persistent ID even with an unchanged URL.
+Next: Keep the persistent page and process pin across CUA reconnects.
+Refs: f433cc3b, 32d6615a, tests/test_film_recorder.py::test_local_handle_refresh_is_not_page_replacement
+
+## FWRCS1 · summary · 2026-12-14 22:52
+Established: The operator context manager uses a single trusted native helper, enforces sampled scope, and accepts an original MP4 and frame and capture sidecars only after a matching readback and confirmed stream stop. The offline adapter and notebook tests and Ruff passed.
+Uncertain: The offline doubles establish no live recording, video decode, cursor presence or viewer outcome. A standard Chrome window can show the temporary grant in the address bar. The operator must retain these files privately, retire the URL and exclude private workspaces.
+Decision: Hand off the authorized live take to the operator. Preserve all independent action, effect and cinema checks.
+Refs: 32d6615a, evals/film_recorder/README.md, docs/notebook/2026-12-14-portable-workflows.md
