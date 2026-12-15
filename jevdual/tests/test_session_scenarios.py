@@ -6631,3 +6631,121 @@ def test_target_catalog_does_not_appear_as_another_recording_controller(monkeypa
             observer._snapshot(False)
         assert request.result(timeout=2) == (pin, "fixture")
     assert history == ["closed", "scan"]
+
+
+@pytest.mark.parametrize("fault", [
+    "none", "typed", "already", "hover", "silent", "missing-document", "bad-ack",
+    "refocused", "moved", "unmeasured", "private", "incomplete", "silent-status",
+])
+def test_filmed_focus_only_click_proves_same_field_transition(tmp_path, monkeypatch, fault):
+    """A menu diff cannot see focus. Exercise the real filmed click and the command's receipt."""
+    import json
+
+    from jevdual import browser_driver
+    from jevdual.effectors.base import BrowserReply
+    from jevdual.filmed import Filmed
+
+    from tests.test_film_journey import rehearsal_visit
+    from tests.test_film_take import approach
+
+    cls = browser_driver.BrowserBridge
+    click = cls.act
+    w = rehearsal_visit(tmp_path, monkeypatch)
+    observe = cls.observe
+    fake_act = cls.act
+    base_locate = cls._locate
+    in_click = False
+
+    async def read(bridge, **kwargs):
+        menu = await observe(bridge, **kwargs)
+        if fault != "missing-document":
+            for cid, fp in menu.fingerprints.items():
+                fp["backend_document"] = "a" * 64
+                if fault == "refocused" and fp["label"] == w.page.focus:
+                    menu.control_states[cid]["focused"] = False
+        return menu
+
+    async def locate(bridge, ref, point=None):
+        box, reason, block = await base_locate(bridge, ref)
+        if in_click:
+            if fault == "already" or fault == "hover" and point is not None:
+                block["focused"] = True
+            if fault == "silent":
+                block.pop("focused")
+        elif block["focused"] and w.page.view == "projects" and w.events[-1] == "do click":
+            if fault == "moved":
+                box = (80, *box[1:])
+            if fault == "unmeasured":
+                block.pop("focused")
+        return box, reason, block
+
+    async def move(film, *args, **kwargs):
+        approach(film)
+
+    async def position(film):
+        return film.viewport(110.0, 92.5)
+
+    async def noop(*args, **kwargs):
+        return None
+
+    async def act(bridge, nm, op, cid, text, **kwargs):
+        nonlocal in_click
+        candidate = nm.menu.candidate(cid)
+        if op != "click" or candidate.role != "textbox":
+            return await fake_act(bridge, nm, op, cid, text, **kwargs)
+
+        async def delivered(*, ref, filmed_point, **args):
+            assert ref == nm.refs[cid] and filmed_point == (110.0, 92.5)
+            w.sent.append(("click", candidate.label))
+            w.page.focus = candidate.label
+            w.page.send("sample")
+            w.page.send("sample")
+            if fault in ("typed", "incomplete", "silent-status"):
+                from tests.test_filmed_outcome_reporting import COMPLETED, UNFOCUSED
+
+                ack = COMPLETED.format(ext=ref, tab_id=bridge.tab_id)
+                if fault == "incomplete":
+                    ack += UNFOCUSED
+                if fault == "silent-status":
+                    return BrowserReply(None, ack, False)
+                return BrowserReply(None, ack, False, {"effect": "unverifiable", "summary": ack},
+                                    effect="unverifiable")
+            ack = "unrecognized click" if fault == "bad-ack" else f"clicked {ref}"
+            return BrowserReply("ok", ack, False, dispatched=None)
+
+        original, pin = bridge.operations, bridge.target_pin
+        bridge.operations = SimpleNamespace(click=delivered)
+        if fault == "private":
+            bridge.target_pin = {**(pin or {}), "private_grant": "withheld"}
+        in_click = True
+        try:
+            return await click(bridge, nm, op, cid, text, **kwargs)
+        finally:
+            in_click = False
+            bridge.operations, bridge.target_pin = original, pin
+
+    monkeypatch.setattr(cls, "observe", read)
+    monkeypatch.setattr(cls, "act", act)
+    monkeypatch.setattr(cls, "_locate", locate)
+    monkeypatch.setattr(cls, "_validate_pin", noop)
+    monkeypatch.setattr(Filmed, "approach", move)
+    monkeypatch.setattr(Filmed, "pointer", position)
+    monkeypatch.setattr(Filmed, "held", noop)
+    if fault == "incomplete":
+        from evals.film_take import Refused
+
+        with pytest.raises(Refused, match="action_trace_mismatch"):
+            w.run()
+        assert w.sent[-1] == ("click", "Name") and len(w.sent) == 5
+        assert not (w.root / "export").exists()
+        return
+    w.run()
+    assert len(w.sent) == 9 and w.sent[4:8] == [
+        ("click", "Name"), ("type", "Name"), ("click", "City"), ("type", "City"),
+    ]
+    rows = [json.loads(line) for line in (w.root / "export" / "session.jsonl").read_bytes().splitlines()]
+    receipts = [row for row in rows if row["kind"] == "receipt"]
+    verified = fault in ("none", "typed")
+    for idx in (4, 6):
+        assert receipts[idx]["effect"] == ("confirmed" if verified else "suspected_noop")
+        assert (receipts[idx].get("code") == "field_focus_changed") is verified

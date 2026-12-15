@@ -1053,7 +1053,7 @@ def _project_operation(state: SessionState, operations: Any, operation: Any) -> 
 
 
 def receipt_for(
-    state: SessionState, nm: NativeMenu, *, secret_value: str | None = None
+    state: SessionState, nm: NativeMenu, *, secret_value: str | None = None, focus_changed: bool = False
 ) -> dict[str, Any] | None:
     """The receipt for the pending action: the effect diff between the observation it was taken on and
     this one, in the driver's words. ``nm`` is the raw observation; the diff is taken on its scrubbed
@@ -1096,6 +1096,11 @@ def receipt_for(
                                     evidence=f"the bound scroll container moved {measured:g} CSS px")
         else:
             r = dataclasses.replace(r, effect="unverifiable", evidence="wheel delivery or movement uncertain")
+    focused = (focus_changed and r.effect == "suspected_noop" and state.mode == "browser"
+               and state.pending.get("op") == "click" and state.pending.get("dispatched") is True
+               and not state.pending.get("error") and not state.pending.get("filmed_note"))
+    if focused:
+        r = dataclasses.replace(r, effect="confirmed", evidence="the same field changed from unfocused to focused")
     if r.effect == "suspected_noop" and state.pending.get("driver_effect") == "confirmed":
         # the driver confirmed the press but nothing on the menu changed: say both
         text = receipt_text(r) + " The driver reported the press as delivered."
@@ -1106,6 +1111,8 @@ def receipt_for(
     secret_vals = _secret_values(state, secret_value)
     if secret_vals:
         out = {k: scrub_secret_text(w, secret_vals) for k, w in out.items()}
+    if focused:
+        out["code"] = "field_focus_changed"
     if "dispatched" in state.pending:
         out["dispatched"] = state.pending["dispatched"]
     if state.authority and state.pending.get("operation_id"):
@@ -1965,11 +1972,12 @@ def finish_observation(
     secret_value: str | None = None,
     generation: str | None = None,
     observed_interval: tuple[float, float] | None = None,
+    focus_changed: bool = False,
 ) -> tuple[NativeMenu, dict[str, Any] | None]:
     """Reconcile the prior action before replacing its observation baseline."""
     if _unscrubbable_secret_names(state):
         nm = _withhold_observation(nm)
-    receipt = receipt_for(state, nm, secret_value=secret_value)
+    receipt = receipt_for(state, nm, secret_value=secret_value, focus_changed=focus_changed)
     nm = scrub(state, nm, secret_value)
     if receipt is not None and state.pending is not None:
         word = receipt["effect"]
@@ -4485,7 +4493,17 @@ async def cmd_do(args: Any) -> int:
                     })
                     print(message, file=sys.stderr)
                     return 6
-                nm, receipt = finish_observation(state, waited.observation, secret_value=text if secret_used else None)
+                # Only the live command can join the negative pre-click focus reads to a
+                # new observation. Never reconstruct a focus transition from pending JSON.
+                focus_changed = (
+                    state.mode == "browser" and profiled and bool(state.take) and op == "click"
+                    and condition == "focused" and target is not None and not filmed_note
+                    and not secret_used and not state.secret_names and not state.authority
+                    and target_wait.field_focus_changed(nm, waited, until, target.id, eff)
+                )
+                nm, receipt = finish_observation(
+                    state, waited.observation, secret_value=text if secret_used else None, focus_changed=focus_changed
+                )
             else:
                 nm, receipt = await observe(state, bridge, secret_value=text if secret_used else None)
         except Exception as exc:

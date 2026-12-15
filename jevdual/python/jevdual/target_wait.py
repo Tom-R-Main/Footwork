@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import sys
 from dataclasses import dataclass
 from typing import Any
@@ -63,12 +64,15 @@ async def measure(bridge: Any, nm: Any, c: Any, condition: str) -> tuple[Rect | 
     states = dict(getattr(nm, "control_states", {}).get(c.id, {}))
     box = _rect(getattr(nm, "frames", {}).get(c.id))
     if hasattr(nm, "refs"):
+        states.pop("focused_at_location", None)
         ref = nm.refs.get(c.id)
         if not ref or not callable(getattr(bridge, "_locate", None)):
             return None, states
         measured, _, block = await bridge._locate(ref)
         box = _rect(measured)
         if box and isinstance(block, dict):
+            if condition == "focused":
+                states["focused_at_location"] = block.get("focused") is True and states.get("focused") is not False
             for key in ("focused", "enabled"):
                 if isinstance(block.get(key), bool):
                     states[key] = block[key]
@@ -133,6 +137,7 @@ class Outcome:
     rect: Rect | None = None
     hold_start_ns: int | None = None
     hold_end_ns: int | None = None
+    measured_focus_id: int | None = None
 
     @property
     def satisfied(self) -> bool:
@@ -237,6 +242,8 @@ async def wait_for(
                             ready = True
                         else:
                             ready = states.get(condition) is True
+                            if ready and condition == "focused" and states.get("focused_at_location") is True:
+                                outcome.measured_focus_id = c.id
                             outcome.reason = f"{condition}_unconfirmed"
                 if ready:
                     outcome.observed_ns = uptime_raw_ns()
@@ -247,6 +254,36 @@ async def wait_for(
         if not deadline.expired():
             raise
     return outcome
+
+
+def field_focus_changed(before: Any, waited: Outcome, selector: str, target: int, effect: Any) -> bool:
+    """A measured transition on one owned field, beyond the condition wait and menu diff."""
+    field = getattr(effect, "unfocused_field", None)
+    after = waited.observation
+    if (waited.condition != "focused" or not waited.satisfied or waited.matches != 1 or
+            waited.measured_focus_id is None or not _rect(field) or waited.rect != field or
+            effect.operation != "click" or effect.target != target or effect.label != selector or
+            effect.dispatched is not True or effect.effect not in ("confirmed", "unverifiable") or
+            effect.error_code or not before.snapshot_id or not after.snapshot_id or
+            before.snapshot_id == after.snapshot_id or not before.menu.url or before.menu.url != after.menu.url):
+        return False
+    keys = []
+    for menu, cid in ((before, target), (after, waited.measured_focus_id)):
+        candidates = _find(menu, selector, action=False)
+        if len(candidates) != 1 or not menu.elements_complete or menu.degraded or menu.truncated:
+            return False
+        c = candidates[0]
+        fp = menu.fingerprints.get(cid) or {}
+        node, doc = fp.get("backend_node_id"), fp.get("backend_document")
+        if (c.id != cid or c.role != "textbox" or c.operations != ("type",) or c.offscreen or
+                cid in getattr(menu, "ambiguous_targets", ()) or not menu.refs.get(cid) or
+                c.input_type == "password" or c.value_truncated or cid in menu.value_truncated or
+                type(node) is not int or node <= 0 or not isinstance(doc, str) or
+                not re.fullmatch("[a-f0-9]{64}", doc) or
+                sum(item.get("backend_node_id") == node for item in menu.fingerprints.values()) != 1):
+            return False
+        keys.append((doc, node, c.section, c.placeholder, c.native_dom_id, c.input_type, c.value))
+    return keys[0] == keys[1] and before.control_states.get(target, {}).get("focused") is not True
 
 
 def baseline_refusal(nm: Any, selector: str, condition: str) -> str | None:

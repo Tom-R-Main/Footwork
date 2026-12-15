@@ -813,6 +813,9 @@ class BrowserEffect:
     escalation: dict[str, Any] | None = None
     #: Actual wheel sends and offset observations. Never a captured-frame assertion.
     wheel_timeline: dict[str, Any] | None = None
+    #: Two matching unfocused reads bracketing a filmed approach, plus an exact click acknowledgement.
+    #: Ephemeral input for verifying an explicit focus wait. Never sufficient on its own.
+    unfocused_field: Rect | None = None
 
 
 #: effector effect words carried through unchanged. Each reads the target's state around the action
@@ -1242,7 +1245,10 @@ class BrowserBridge:
             # successes); the DOM route did all of them. DOM is the default; the receipt proves the
             # outcome either way, and --route trusted is there for controls that ignore synthetic clicks.
             input_route = route or "dom_event"
-            refused, moved, at = await self._filmed_approach(operation, id, c, ref, nm.menu.url, route=input_route)
+            focus_reads: list[Rect] = []
+            refused, moved, at = await self._filmed_approach(
+                operation, id, c, ref, nm.menu.url, route=input_route, focus_reads=focus_reads,
+            )
             if refused is not None:
                 return refused
             from .take_events import active, uptime_raw_ns
@@ -1253,10 +1259,19 @@ class BrowserBridge:
             returned = uptime_raw_ns() if timeline is not None else 0
             eff = self._after_approach(self._incomplete_click(self._effect(out, operation, id, c.label), out), moved)
             if timeline is not None and at is not None and not out.refused and out.dispatched is not False:
-                ack = (out.text == f"clicked {ref}"
-                       or out.text.startswith(f"dispatched synthetic DOM click on {ref} in {self.tab_id};")
-                       or "click_stopped_after_press" in eff.evidence)
-                if ack:
+                complete = (out.text == f"clicked {ref}" or
+                            out.text.startswith(f"dispatched synthetic DOM click on {ref} in {self.tab_id};"))
+                # A typed CUA action result carries an effect instead of a status.
+                accepted = (out.status == "ok" and out.effect in (None, "confirmed", "unverifiable")
+                            or out.status is None and out.effect in ("confirmed", "unverifiable")
+                            and out.payload.get("effect") == out.effect)
+                if (complete and accepted and not out.is_error and c.role == "textbox"
+                        and c.operations == ("type",) and not _is_password_candidate(c)
+                        and not (self.target_pin or {}).get("private_grant")
+                        and getattr(self.filmed, "profile", "legacy") != "legacy"
+                        and len(focus_reads) == 2 and focus_reads[0] == focus_reads[1]):
+                    eff.unfocused_field = focus_reads[0]
+                if complete or "click_stopped_after_press" in eff.evidence:
                     width = returned - started
                     timeline.add("pressed" if width <= 2_000_000 else "click_returned", returned,
                                  basis="browser_press_ack", uncertainty_ns=width)
@@ -1528,7 +1543,7 @@ class BrowserBridge:
 
     async def _filmed_approach(
         self, operation: str, id: int, c: Candidate, ref: str, url: str | None, *,
-        route: str | None = None, replacing: bool = False,
+        route: str | None = None, replacing: bool = False, focus_reads: list[Rect] | None = None,
     ) -> tuple[BrowserEffect | None, bool, tuple[float, float] | None]:
         """In a filmed take, put the real pointer on the target before the page action.
 
@@ -1581,6 +1596,8 @@ class BrowserBridge:
                 raise FilmedRefusal("target_unlocated", f"{c.label!r}: {why}")
             if typing and (gap := unfocused(block)):
                 raise FilmedRefusal("target_unfocused", f"{c.label!r}: {gap}")
+            if focus_reads is not None and isinstance(block, dict) and block.get("focused") is False:
+                focus_reads.append(rect)
             centre = (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
             x, y = self.filmed.viewport(rect[0], rect[1])
             from .caption import aim
@@ -1604,6 +1621,8 @@ class BrowserBridge:
                 raise FilmedRefusal("target_moved", "button geometry changed during the approach")
             if typing and (gap := unfocused(block)):
                 raise FilmedRefusal("target_unfocused", f"{c.label!r} lost focus while the pointer travelled: {gap}")
+            if focus_reads is not None and isinstance(block, dict) and block.get("focused") is False:
+                focus_reads.append(again)
             await self._scene(url, here)
             await self.filmed.held(here)
         except FilmedRefusal as refusal:
