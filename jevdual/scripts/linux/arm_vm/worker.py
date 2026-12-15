@@ -103,6 +103,8 @@ def main():
             marker(report)
         elif mode == "rehearse":
             display(report, "harbor")
+        elif mode in ("worker-harbor", "worker-folio"):
+            display(report, mode.removeprefix("worker-"))
         else:
             raise Stop("unknown_mode")
     except Stop as exc:

@@ -36,23 +36,78 @@ def pointer():
         return x, y
 
 
-def job(layout):
+def job(layout, revision=None):
     require(layout in LAYOUTS, "unknown_layout")
+    if revision is not None:
+        require(re.fullmatch("[0-9a-f]{40}", revision), "bad_revision")
+    record = revision is not None
+    steps = [{"tool": "glide"}]
+    if record:
+        steps = [{"tool": "barrier"}, *steps, {"wait_ms": 750}]
     return parse_job(
         {
             "schema": JOB_SCHEMA,
-            "job_id": "display-" + layout,
+            "job_id": f"record-{revision[:8]}-{layout}" if record else "display-" + layout,
             "guest": "worker-" + layout,
             "app": APP,
-            "record": False,
-            "steps": [{"tool": "glide"}],
-            "max_seconds": 35,
+            "record": record,
+            "steps": steps,
+            "max_seconds": 65 if record else 35,
         }
     )
 
 
-def manifest(layout, target):
-    spec = job(layout)
+def capture_spec(pid, xid):
+    require(type(pid) is int and type(xid) is int and min(pid, xid) > 0, "window_required")
+    display = os.environ["DISPLAY"]
+    require(re.fullmatch(r":[0-9]+(?:\.0)?", display), "local_display_required")
+    recorder = {
+        "argv": [
+            "/usr/bin/ffmpeg",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "x11grab",
+            "-framerate",
+            "24",
+            "-window_id",
+            str(xid),
+            "-video_size",
+            "1440x960",
+            "-draw_mouse",
+            "1",
+            "-i",
+            display,
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-threads",
+            "1",
+            "-pix_fmt",
+            "yuv420p",
+            "{output}",
+        ],
+        "output": "recording.mp4",
+        "stop_signal": "SIGINT",
+        "settle_ms": 1200,
+        "stop_timeout_s": 10,
+    }
+    tools = {
+        "barrier": {
+            "argv": [sys.executable, "-B", "-m", "scripts.linux.arm_vm.worker_barrier", str(pid), str(xid)],
+            "timeout_s": 30,
+        }
+    }
+    return recorder, tools
+
+
+def manifest(layout, target, *, revision=None, pid=None, xid=None):
+    spec = job(layout, revision)
+    recorder, tools = capture_spec(pid, xid) if spec["record"] else (None, {})
     home = Path.home()
     require(str(home) == "/home/qualifier" and (home / ".profile-in-use").is_file(), "wrong_home")
     return parse_manifest(
@@ -78,7 +133,9 @@ def manifest(layout, target):
                     "PYTHONDONTWRITEBYTECODE",
                 )
             },
+            "recorder": recorder,
             "tools": {
+                **tools,
                 "glide": {
                     "argv": [
                         sys.executable,
@@ -95,7 +152,7 @@ def manifest(layout, target):
                     ],
                     "timeout_s": 20,
                     "custody": "inherit",
-                }
+                },
             },
         }
     )
@@ -195,8 +252,22 @@ def verify_worker(result, spec):
 
 async def dispatch(report, agent, spec, before, target):
     key = spec["job_id"]
-    with (agent.inbox / (key + ".json")).open("x") as stream:
-        json.dump(spec, stream)
+    incoming = agent.inbox / (key + ".json")
+    if spec["record"]:
+        from jevdual.artifacts import read_regular
+
+        deadline = time.monotonic() + 45
+        while not incoming.exists():
+            require(time.monotonic() < deadline, "dispatch_timeout")
+            await asyncio.sleep(0.05)
+        require(
+            json.loads(read_regular(incoming, limit=2048)) == spec
+            and list(agent.inbox.glob("*.json")) == [incoming],
+            "unexpected_job",
+        )
+    else:
+        with incoming.open("x") as stream:
+            json.dump(spec, stream)
     report["stage"] = "run"
     completed = await agent.run_once()
     require(len(completed) == 1, "job_count")
@@ -216,11 +287,43 @@ async def dispatch(report, agent, spec, before, target):
     here = pointer()
     lines = (directory / TRACE).read_text().splitlines()
     require(len(lines) == 1, "trace_count")
-    report["moves"] = validate_trace(json.loads(lines[0]), before, here, target)
+    trace = json.loads(lines[0])
+    report["moves"] = validate_trace(trace, before, here, target)
+    if spec["record"]:
+        verify_recording(result, trace)
+        report["recorded"] = True
     return here
 
 
-def operate(report, layout):
+def verify_recording(result, trace):
+    recorder = result["recorder"]
+    gate, motion, hold = result["steps"]
+    require(
+        recorder.get("forced") is False
+        and recorder["exit_code"] in (0, 255)
+        and recorder.get("output") == "recording.mp4"
+        and 0 < recorder["output_bytes"] <= 32 * 1024**2
+        and gate["tool"] == "barrier"
+        and motion["tool"] == "glide"
+        and hold["kind"] == "wait",
+        "recording",
+    )
+    require(
+        recorder["started_mono_ns"]
+        <= gate["started_mono_ns"]
+        < gate["ended_mono_ns"]
+        <= motion["started_mono_ns"]
+        <= trace["posted_samples"][0]["t_ns"]
+        < trace["posted_samples"][-1]["post_returned_ns"]
+        <= motion["ended_mono_ns"]
+        <= hold["started_mono_ns"]
+        < hold["ended_mono_ns"]
+        <= recorder["stopped_mono_ns"],
+        "recording_bounds",
+    )
+
+
+def operate(report, layout, revision=None):
     report["stage"] = "prerequisites"
     require(not list(EXCHANGE.iterdir()), "nonempty")
     require(
@@ -270,10 +373,10 @@ def operate(report, layout):
                 before = pointer()
                 require(not near(before, target), "no_motion")
                 report["stage"] = "agent"
-                agent = GuestAgent(manifest(layout, target))
+                agent = GuestAgent(manifest(layout, target, revision=revision, pid=chrome.pid, xid=xid))
                 agent.open()
                 try:
-                    here = asyncio.run(dispatch(report, agent, job(layout), before, target))
+                    here = asyncio.run(dispatch(report, agent, job(layout, revision), before, target))
                     report["stage"] = "readback"
                     time.sleep(0.45)
                     verify_window(report, chrome.pid, xid, url, here, layout, target, page)
@@ -295,8 +398,9 @@ def main():
             and sys.argv[1] in LAYOUTS,
             "wrong_desktop",
         )
+        mode = (ROOT / "mode").read_text().strip()
         require(
-            (ROOT / "mode").read_text().strip() == "rehearse"
+            mode in ("rehearse", "worker-" + sys.argv[1])
             and {node.name for node in Path("/sys/class/net").iterdir()} == {"lo"}
             and any(
                 row.split()[:3] == ["fw_exchange", str(EXCHANGE), "virtiofs"]
@@ -304,7 +408,8 @@ def main():
             ),
             "wrong_guest",
         )
-        operate(report, sys.argv[1])
+        revision = None if mode == "rehearse" else (ROOT / "revision").read_text().strip()
+        operate(report, sys.argv[1], revision)
     except subprocess.CalledProcessError as exc:
         report["reason"] = (
             exc.cmd[0] if exc.cmd[0] in ("ffmpeg", "wmctrl", "xprop", "xwininfo") else "subprocess"
