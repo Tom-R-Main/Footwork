@@ -41,3 +41,29 @@ dispatch or hidden wait failure. Keep raw inputs and recordings private. Export 
 redacted technical summary into the repository. An unverifiable judged outcome cannot
 be upgraded on account of the recording. Never substitute a synthetic operation record
 for the recorder's own record.
+
+## Result
+
+**The battery did not qualify.** The [bounded report](../../results/film-filter-local-v1-20261214/report.md)
+counts two of five first attempts. The visible Folio case and panel Harbor case passed on
+their first runs. All five eventually completed across nine attempts. The two unrecorded
+geometry checks are listed separately and contribute no successes.
+
+The first legacy attempts stopped at the starting mark and recorder startup. The first
+natural Harbor attempt stopped at preflight. The first Folio panel attempt moved the
+panel 400 CSS pixels, then refused the selection before dispatch. The later successful
+attempts used fresh fixtures. The [technical summary](../../results/film-filter-local-v1-20261214/summary.json)
+retains the predecessor outcomes, including that partial scroll.
+
+At projection revision `8c9aab05`, the offline check matched all six file digests for each
+successful export, reconstructed the sanitized action records from the session, reran
+the fixture oracle and verified cleanup and return of desktop control. A series child
+relies on its enclosing notice for the return. The visible Harbor pair matched the setup
+digest and starting mark. The legacy run uses its later decoder assessment. The original
+assessment could not establish alignment.
+
+The pinned decoder reported seven aligned arrivals in seven motions across the completed
+takes, with zero reported frames of lag. Three of those takes missed the separate G2
+poster check. No physical press timestamp was available, G7 remained unassessed and the
+proof verdict remained unverifiable. The operator's single-frame visibility observation
+is descriptive only. No viewers rated these recordings. Keep defaults unchanged.
