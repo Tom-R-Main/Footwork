@@ -100,3 +100,10 @@ Test: Repeat the unchanged Writer qualification. On the previously observed refu
 Predicts: Null path and empty bus name, active original XID, a GTK toolkit, and no SENSITIVE on the exact paragraph through either API.
 Against: A real reverse parent, no X11 activation, inconsistent state or mutation after refusal.
 Refs: results/portable-linux-v1-20261214/x11-writer-98dda13b.json, scripts/linux/portable_desktop.py
+
+## FWLQU7 · update · 2026-12-14 22:51
+Resolves: FWLQ8 = failed
+Observed: The path is the canonical AT-SPI null sentinel but the bus name was nonempty. The original XID was active, toolkit spelling was gtk, and the paragraph exposed both Text and EditableText. Two APIs agreed on editable without SENSITIVE. No edit was attempted.
+Inferred: Testing for an empty name alone would misclassify this frame. A successful read would leave the existing write policy binding.
+Next: Preserve strict edit policy and re-run when a narrowly qualified read path is available.
+Refs: 958df13a, results/portable-linux-v1-20261214/x11-writer-958df13a.json
