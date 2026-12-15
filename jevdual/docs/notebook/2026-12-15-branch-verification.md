@@ -92,3 +92,31 @@ Observed: The delayed recorder changed the previously successful path to failure
 Inferred: First-frame detection also separates the intended exit behavior from setup time in the CLI suite. These are controlled fixture checks.
 Next: Exercise the whole installed suite.
 Refs: 14c0ced2, tests/test_session_scenarios.py, tests/test_workers.py
+
+## FWVU2 · update · 2026-12-15 10:57
+Resolves: FWV2 = held
+Observed: On 8d14cf9c the installed offline suite passed 8752 with 351 skips and the browser suite passed 225 with 6 skips. The merged worker and notebook checks passed 70. The clean offline wheel check succeeded at 82824ff6. DemoGeek read the same shared fixture bytes and replayed the four archived recordings with matching audit results.
+Inferred: Compatibility held in the tested configurations. Review identified additional fault paths outside this coverage. The signed foreground case predates the new driver build.
+Next: Exercise the release, legacy selection and export findings separately.
+Refs: 8d14cf9c, 82824ff6, tests/contract/recorded-take-v1.json, results/film-journey-pacing-v1-20261215
+
+## FWV8 · prediction · 2026-12-15 10:57
+Hypothesis: Foreground click recovery loses the stuck-button warning or permits restoration on failed release, and the receipt checker omits pointer evidence.
+Test: Inject a failed up, stuck and unreadable post-release button state in the CLI simulation with another app originally frontmost. Alter the proof after a successful click. Check recovery, activation, and the receipt decision.
+Predicts: Current handling loses recovery information or custody and the edited proof can confirm. After correction only an observed release permits normal handback, uncertain release preserves the claim and recovery instructions, and incomplete evidence cannot confirm.
+Against: Any handback with uncertain release, automatic replay, or confirmation without verified pointer placement after correction.
+Refs: 5f396d5a, tests/test_session_scenarios.py, python/jevdual/native.py, python/jevdual/session.py
+
+## FWV9 · prediction · 2026-12-15 10:57
+Hypothesis: An earlier qualified foreground driver is still allowed to select text without the exact-focus fix.
+Test: Simulate a pre-focus2 build on a nonempty web editor with the outer composer focused. Check for a key or text dispatch. Repeat the normal path with the installed pin.
+Predicts: The earlier build can attempt Select All now. Requiring focus2 for replacement prevents any selection or typing there and preserves current driver behavior.
+Against: Any selection attempted with the unqualified build or current-build regression.
+Refs: 261c0027, 629eb3cb, tests/test_session_scenarios.py
+
+## FWV10 · prediction · 2026-12-15 10:57
+Hypothesis: A read-only proposal just before explicit take start is unmarked, and races removing the destination can escape export as operating system errors.
+Test: Drive a proposal before a take, then export. Remove the destination between creation and open in a controlled test. Check altered rows and normal exports.
+Predicts: The unmarked proposal blocks export and a removed destination leaks an exception now. Marking only read-only proposals and translating output errors will allow the legitimate export and refuse changed destinations cleanly.
+Against: A dispatched, unknown or mislabeled action omitted, any redirected write, or a successful export to a changed destination.
+Refs: bd67989e, tests/test_take_export.py, tests/test_session_scenarios.py
