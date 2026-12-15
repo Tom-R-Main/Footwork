@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from jevdual import linux_filmed, linux_pointer
 from jevdual import linux_wayland_writer as writer
@@ -181,21 +182,83 @@ def _admit(report, binding, content):
         report["stage"] = "setup_focus"
         report["focus_requested"] = None
         report["focus_requested"] = _focus(binding, paragraph.ref)
-        content = writer.read_writer(binding, require_focus=True)
-        require(
-            content.complete
-            and len(content.paragraphs) == 1
-            and content.full_text == INITIAL
-            and content.paragraphs[0].ref == paragraph.ref,
-            "focus_changed",
-        )
+        deadline = time.monotonic() + 3
+        report["focus_reads"] = 0
+        while True:
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, "focus_timeout")
+            content = writer.read_writer(binding, require_focus=True, deadline_s=remaining)
+            report["focus_reads"] += 1
+            require(
+                content.complete
+                and len(content.paragraphs) == 1
+                and content.full_text == INITIAL
+                and content.paragraphs[0].ref == paragraph.ref,
+                "focus_changed",
+            )
+            if content.paragraphs[0].focused and time.monotonic() <= deadline:
+                break
+            time.sleep(0.1)
         fresh = _observe(binding.process.pid)
         require(fresh["focused"] and fresh["sha256"] == digest(INITIAL), "focus_unconfirmed")
     report["editable"] = content.paragraphs[0].editable
     require(content.paragraphs[0].focused and report["editable"], "focus_unavailable")
 
 
-def exercise(report, path, client):
+def _append_cli(report, path, address):
+    from jevdual.coordination import Coordinator
+
+    report["cli_status"] = "started"
+    job = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "jevdual.cli",
+            "wayland-writer",
+            "append",
+            "--address",
+            address,
+            "--authorize-scratch-edit",
+            "--document-name",
+            path.name,
+            "--document-path",
+            str(path),
+            "--scratch-dir",
+            str(path.parent),
+            "--expect-text",
+            INITIAL,
+            "--text",
+            APPEND,
+        ],
+        capture_output=True,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        timeout=40,
+    )
+    report["cli_status"] = job.returncode
+    status = Coordinator().status()
+    require(not status["requests"] and not status["reservations"], "custody_remaining")
+    report["custody_released"] = True
+    data = json.loads(job.stdout)
+    require(data.get("action") == "append", "unexpected_cli_action")
+    result = data.get("result")
+    require(isinstance(result, dict), "cli_not_bound")
+    require(result["handle"]["address"] == address, "cli_identity")
+    require(
+        job.returncode == 0
+        and result["outcome"] == "confirmed"
+        and result["dispatched"] is True
+        and result["readback_matches"] is True
+        and result["before_text"] == INITIAL
+        and result["expected_text"] == INITIAL + APPEND
+        and result["code"] is None,
+        "cli_not_confirmed",
+    )
+    return SimpleNamespace(**result)
+
+
+def exercise(report, path, client, *, cli=False):
     pid = client["pid"]
     address = client["address"]
     report["stage"] = "initial"
@@ -241,7 +304,7 @@ def exercise(report, path, client):
         "stale_control",
     )
     report["stage"] = "append"
-    edit = _edit(binding, path, INITIAL)
+    edit = _append_cli(report, path, address) if cli else _edit(binding, path, INITIAL)
     report["append"] = _outcome(edit)
     report["stage"] = "after"
     final = report["final"] = _observe(pid)
@@ -407,7 +470,7 @@ def run(report, runtime, *, inspect_only=False, fractional=False):
             else:
                 if fractional:
                     fractional_workspace(report, client, path)
-                exercise(report, path, client)
+                exercise(report, path, client, cli=fractional)
         require(not report["forced_writer"], "forced_writer")
         return True
     except Exception as exc:  # noqa: BLE001 - private diagnostic, export fixed codes only
