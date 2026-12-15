@@ -649,6 +649,15 @@ def web_area_at(x: float, y: float) -> tuple[int | None, bool]:
     return None, in_web
 
 
+def element_at(x: float, y: float) -> Any:
+    """The element a system-wide hit test finds at a screen point, or None. Compared with
+    ``same_element`` before pointer input; it is never itself an action target."""
+    from ApplicationServices import AXUIElementCopyElementAtPosition
+
+    err, node = AXUIElementCopyElementAtPosition(_system_element(), x, y, None)
+    return node if err == 0 else None
+
+
 def is_main(win: Any) -> bool | None:
     """Whether ``win`` is its application's main window (AXMain), or None when it does not say."""
     value = _attr(win, "AXMain")

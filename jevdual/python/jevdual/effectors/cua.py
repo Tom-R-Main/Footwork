@@ -304,6 +304,12 @@ def element_position(*, element_token: str) -> Any:
     return _sdk().ClickPosition.ELEMENT(element_token=element_token)
 
 
+def coordinates_position(*, x: float, y: float) -> Any:
+    """Window-local capture pixels; with a window target and foreground delivery the SDK posts one
+    HID pointer click only after proving the exact window active."""
+    return _sdk().ClickPosition.COORDINATES(x=x, y=y)
+
+
 def background_delivery() -> Any:
     return _sdk().InputDeliveryMode.BACKGROUND
 
