@@ -282,3 +282,10 @@ Test: Reproduce caption_focus through the simulated Mac path. Exercise missing, 
 Predicts: The verified focus precedes the starting mark. The original button passes the content-focus check. Any unmeasured change, scene loss or acknowledgment failure ends preparation and prevents a take.
 Against: Focus changes on a different page, the keyboard enters a field, any action is repeated, or the preflight starts changing focus on its own.
 Refs: evals/film_recorder/mark.py, evals/film_recorder/scope.py, tests/test_session_scenarios.py
+
+## FWPWU18 · update · 2026-12-15 00:05
+Resolves: FWPW25 = held
+Observed: The simulated address-bar case failed before the change. Seven document states now pass their expected outcomes, including no second focus request after a denied or lost acknowledgment. At 5070aeac the fresh Harbor check recorded one off-camera web-area focus request, a focused element match, one confirmed mark and a successful isolated button preflight. No action, capture or export. The holder, browser, scratch area and reservation were released.
+Inferred: Frontmost Chrome alone was insufficient. Off-camera focus on the exact registered page resolved the independent content-focus refusal. Public shot preflight remains read-only. This does not yet establish delivery, naturalness or video alignment.
+Next: Resume the four registered natural filter rehearsals on this source revision, keeping the first failure in the denominator.
+Refs: 5070aeac, c2e88dc6, tests/test_session_scenarios.py, tests/test_film_recorder.py
