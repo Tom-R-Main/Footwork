@@ -425,7 +425,7 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     arms = dict(item.split("=", 1) for item in filter(None, args.arms.split(",")))
-    if arms and (list(arms) != ["baseline", "candidate"] or "none" in only):
+    if arms and (list(arms) != ["baseline", "candidate"] or "none" in args.only.split(",")):
         raise SystemExit("--arms takes baseline=REV,candidate=REV and only the claim and grant cells")
     if arms:
         only &= {"claim", "grant"}
