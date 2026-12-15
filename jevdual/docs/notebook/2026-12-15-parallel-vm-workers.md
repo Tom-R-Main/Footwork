@@ -69,3 +69,10 @@ Test: Check the guest and host evidence projections against synthetic faults. On
 Predicts: Both boot identities differ from each other and the host. The two recording intervals contain the shared barrier. Both guests complete once, release custody, and shut down. Both originals verify and decode with visible motion, and both duplicate and altered controls refuse.
 Against: Any false acceptance, idle recorder, missing motion, shared desktop evidence, identity drift, duplicate input, host timeouts or incomplete cleanup.
 Refs: FWVG5, docs/experiments/parallel-vm-workers-v1.md, python/jevdual/workers/host.py, python/jevdual/workers/guest.py
+
+## FWVGU5 · update · 2026-12-15 04:53
+Resolves: FWVG5 = held
+Observed: The registered ARM64 build repeated the 5f4b6b5f86fa1c06c842e7e0b8ff27a305dd4f33524edfbc03ae682fe565a27c wheel SHA. At a90e1631 the unmodified glide moved from (720,480) to (545,240) with 80 XTest move posts, 41 independent browser moves, no button events or changed state. One claimed command exited successfully. Inspection found no remaining claims, no repeated job, one complete record, and clean shutdown.
+Inferred: The same planner is usable on this Arch guest via the read-only application disk. Browser moves are coalesced so counts need not equal the number of XTest calls.
+Next: Check the registered two-guest recording and controls.
+Refs: a90e1631, FWVG6, results/cua-linux-arm64-build-20261214/verification.json, scripts/linux/arm_vm/worker_display.py
