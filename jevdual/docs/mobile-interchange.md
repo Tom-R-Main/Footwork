@@ -70,6 +70,17 @@ and must account for crop, orientation and letterboxing. Neither a semantic tap 
 fill establishes numeric endpoints. Both export null geometry. No interpolated contacts, synthetic
 press timestamps, pointer events, platform replay commands or keyboard contents are generated.
 
+A scroll requested with `--pan-duration-ms` (100–5000, default 450) records that value beside its
+plan. Its `intent` then adds `requested_duration_ms`, the duration argument passed to the driver's
+`gesture pan`. It is a request, not a measured contact time. The host call interval still bounds
+any cue, and nothing reports how long the finger was in contact. A receipt written without the
+option has a final pan argument of 450, no declaration and no `requested_duration_ms`, so older
+and default exports are unchanged. A final argument other than 450 must equal a declared integer
+inside the admitted range. An undeclared, mismatched, non-integer or out-of-range value, or a
+duration declared on a swipe, makes `intent` null and withholds the cue as `no_numeric_plan`.
+A `--lane` choice only moves the start across the panel, so the normalized endpoints already
+include it and the exporter adds no lane field.
+
 A pending or unsuccessful operation may still have a requested plan. Keep the outcome with it.
 A confirmed operation means the specified app postcondition was observed. It does not qualify
 the recorded pixels, prove a delivery time or certify an editor's cut.

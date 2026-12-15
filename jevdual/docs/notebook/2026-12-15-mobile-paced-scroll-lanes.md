@@ -16,3 +16,23 @@ Test: Same FakeDevice tests on Android and iOS. Put a Button at the default cent
 Predicts: Without a lane the button refuses as before. A lane clear of the button dispatches exactly one pan or swipe with the cross-axis coordinate at the panel quarter and the main-axis coordinates unchanged. The lane is recorded in the receipt. An obstructed lane refuses with the same reason codes as today. A mismatched lane or a lane on tap refuses before dispatch. No second contact, search or rerouting occurs.
 Against: A lane bypasses the contact or bounds checks, an obstructed lane dispatches, Footwork chooses another lane by itself, or a default plan changes.
 Refs: python/jevdual/mobile/gestures.py Screen.check_contact, tests/test_mobile.py test_start_point_excludes_other_recipients
+
+## MPSLU1 · update · 2026-12-15 03:40
+Resolves: MPSL1 = held
+Observed: In tests/test_mobile_paced_lanes.py on simulated Android and iOS, a default scroll still sent the 450 pan with no declaration in the receipt. Explicit 100, 450, 1200 and 5000 reached the driver as the last pan argument and were declared. 0, 16, 99, 5001, 10000 and negative values, a duration on swipe or tap, and non-integer CLI values refused before dispatch. A legacy synthetic record exported the same intent and cue as before. Undeclared, mismatched, string, boolean, float, padded, out-of-range, duplicate-key, non-object and swipe declarations exported null intent and no cue. A declared matching value exported `requested_duration_ms` with the unchanged cue. The only failure during the run was a test reusing a single-use generation.
+Inferred: The literal 450 was coupled to the plan and to export `_intent` only. Cue eligibility and the consistency check needed no change. The admitted range is a subset of what the pinned driver documents, so no new driver path is reached. Tests were written after the code, so no run shows the export check failing before the change.
+Next: MPSL2 evidence from the same run.
+Refs: 1a308b2f, tests/test_mobile_paced_lanes.py test_changed_duration_metadata_withholds_intent, test_legacy_default_export_is_unchanged
+
+## MPSLU2 · update · 2026-12-15 03:40
+Resolves: MPSL2 = held
+Observed: A Button at the default start refused a scroll and both swipe directions with actionable_contact. Left, right, top and bottom lanes dispatched exactly one pan or swipe at the panel quarter with main-axis coordinates unchanged, and recorded the lane. An explicit center lane still refused. A Button, clickable or editable node, a clickable ancestor around the panel, a foreign node and a system bar node at the lane start refused with the existing codes. A lane on the wrong axis or on tap refused with invalid_lane. A left lane outside the 5% margin of a panel at the screen edge refused with unsafe_path while center and right dispatched. The existing mobile, export, notebook and mobile scenario tests and ruff passed.
+Inferred: Moving only the cross-axis start leaves every admission check in the same order. The lane choice remains with the operator.
+Next: Live pacing and lane use need an approved device run; this package ran none.
+Refs: 1a308b2f, tests/test_mobile_paced_lanes.py test_obstructed_lane_keeps_existing_refusals, test_explicit_lane_moves_only_the_cross_axis, test_lane_outside_safe_interior_refuses
+
+## MPSLS1 · summary · 2026-12-15 03:40
+Established: `mobile do scroll` accepts an opt-in `--pan-duration-ms` from 100 to 5000 with 450 as the default, a subset of the pinned agent-device 0.22.0 `gesture pan` range of 16 to 10000. Scroll and swipe accept an explicit `--lane` across the motion axis. Default plans, receipts and exports are unchanged. Export accepts a non-450 pan only against a matching recorded declaration and labels the value as requested.
+Uncertain: No device, simulator, driver or recording was run. Whether the requested duration produces the intended visual pace, and how app inertia or the driver's sampling affects it, is unmeasured. Both predictions held as written. They were conformance-shaped and predicted safely, with no observed failure before the change.
+Decision: Keep the narrower range and explicit lanes. Widening the range or adding a duration to swipe needs a new pinned-driver review. Any automatic lane choice stays out of scope.
+Refs: a8c78fee, 1a308b2f, docs/mobile-interchange.md, tests/test_mobile_paced_lanes.py
