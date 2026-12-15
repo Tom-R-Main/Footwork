@@ -34,3 +34,17 @@ Test: Re-run FWVG2 after the bounded startup barrier, checking the installed win
 Predicts: Openbox reaches ready. The guest either completes the single glide or identifies the precise next blocked prerequisite.
 Against: Prerequisite failure without attribution, unintended write, relaxed custody or missing release evidence.
 Refs: FWVG2, scripts/linux/arm_vm/worker_display.py
+
+## FWVGU3 · update · 2026-12-15 04:45
+Resolves: FWVG3 = held
+Observed: At f9c34445 X11, Openbox and Chromium reached the single full-window target. The agent acquired and lent the correct custody. The actual glide command refused point_covered with zero posts because this package reports Chromium-browser as its WM_CLASS. The fixture had declared Chromium. Both claims released.
+Inferred: The failure is in the fixture declaration. The exact app guard correctly prevented delivery.
+Next: Pin this installed build's exact class and confirm it before scheduling any motion. Keep the production alias and identity guards unchanged.
+Refs: f9c34445, scripts/linux/arm_vm/worker_display.py, python/jevdual/glide.py
+
+## FWVG4 · prediction · 2026-12-15 04:45
+Hypothesis: The exact class name from this installed package agrees with its X11 hit and the guest's own grant.
+Test: In a new guest, require the independently observed window class in addition to the owning PID and full visible client. Run the same unrecorded single glide with that exact name. Check motion samples, page event sequence, no click or mutation, registry and agent completion. Exercise changed evidence offline.
+Predicts: All three observations agree, exactly one complete glide, no keyboard or button event and no residual claim.
+Against: Wrong target, additional action, empty trace, other app, no acknowledged completion or lost evidence.
+Refs: FWVG3, docs/experiments/parallel-vm-workers-v1.md
