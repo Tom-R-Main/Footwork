@@ -358,11 +358,13 @@ class Trail:
                 "arrival": arrival[0]["what"]}
         if op == "click":
             step["click_timing"] = timing
+        transition = receipt.get("code") == "field_focus_changed"
+        require((record.get("code") == "field_focus_changed") == transition
+                and (focus or not transition), "focus_proof_mismatch")
         if focus:
             step["focus_observed"] = True
-            if receipt.get("code") == "field_focus_changed":
-                require(effect == "confirmed" and record.get("code") == "field_focus_changed"
-                        and timing in ("browser_ack", "return_only"), "focus_proof_mismatch")
+            if transition:
+                require(effect == "confirmed" and timing in ("browser_ack", "return_only"), "focus_proof_mismatch")
                 step["focus_transition"] = True
         self.steps.append(step)
         self.prior = current

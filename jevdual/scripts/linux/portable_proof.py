@@ -126,7 +126,8 @@ def _verify_receipts(receipts, events, focus):
             require(len(rows) == 6 and _timing(rows, "click") in ("browser_ack", "return_only")
                     and [e["what"] for e in rows] == [
                         "action_start", "pointer_arrived", rows[2]["what"], "observed", "held", "action_end",
-                    ] and rows[3]["basis"] == "first_matching_observation" and rows[4]["basis"] == "reading_hold"
+                    ] and rows[3].get("condition") == "focused"
+                    and rows[3]["basis"] == "first_matching_observation" and rows[4]["basis"] == "reading_hold"
                     and rows[-1]["application_effect"] == expected and rows[-1]["dispatched"] is True
                     and rows[-1]["status"] == "returned" and _count(rows[-1]["exit_code"]) == 0,
                     "focus_proof_mismatch")

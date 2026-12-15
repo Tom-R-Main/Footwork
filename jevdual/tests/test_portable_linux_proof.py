@@ -205,7 +205,8 @@ def test_missing_replaced_and_mislabeled_command_evidence(tmp_path):
     assert proof._command_stamps(tmp_path, receipt, events) is None
 
 
-@pytest.mark.parametrize("corrupt", ["missing", "moved", "uncertain", "late", "inferred", "press", "extra"])
+@pytest.mark.parametrize("corrupt", ["missing", "moved", "uncertain", "late", "inferred", "press", "extra",
+                                      "unfocused", "unspecified"])
 def test_focused_receipts_require_matching_code_and_acknowledgement(corrupt):
     receipts = [{"action_id": i, "effect": "confirmed"} for i in range(9)]
     rows = []
@@ -214,7 +215,7 @@ def test_focused_receipts_require_matching_code_and_acknowledgement(corrupt):
         for event in (
             {"what": "action_start"}, {"what": "pointer_arrived"},
             {"what": "click_returned", "basis": "browser_press_ack", "uncertainty_ns": 5_000_000},
-            {"what": "observed", "basis": "first_matching_observation"},
+            {"what": "observed", "basis": "first_matching_observation", "condition": "focused"},
             {"what": "held", "basis": "reading_hold"},
             {"what": "action_end", "application_effect": "confirmed", "dispatched": True,
              "status": "returned", "exit_code": 0},
@@ -233,6 +234,10 @@ def test_focused_receipts_require_matching_code_and_acknowledgement(corrupt):
         rows[3]["basis"] = "guessed"
     elif corrupt == "press":
         del rows[2]
+    elif corrupt == "unfocused":
+        rows[3]["condition"] = "visible"
+    elif corrupt == "unspecified":
+        del rows[3]["condition"]
     else:
         rows.append(rows[2])
     with pytest.raises(Refused):
