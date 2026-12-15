@@ -40,3 +40,16 @@ Test: Change one permissible effect into another after the final look. Check sco
 Predicts: After sealing, only an unchanged suffix passes. The hardened report rejects unexpected data and incomplete sets. Local checks can exercise the isolated guest fixture without qualifying actual CUA transport.
 Against: Altered records return a field comparison, unbounded fields reach the report, the launcher attempts local desktop access, or fixture-only results are attributed to a real guest.
 Refs: FWHRP1, docs/experiments/held-recipe-proof-v1.md
+
+## FWHRPU3 · update · 2026-12-15 00:13
+Observed: An adversarial journal-only edit from partial to confirmed passed before the new final-look seal. The simulated session reproducer and the loopback Chromium regression both reject that edit in dfd9dc7e.
+Inferred: Delivery identity alone cannot authenticate the subsequently reported producer effect.
+Next: Keep the sealed receipt gate in the frozen run and test the bounded evidence writer.
+Refs: tests/test_session_scenarios.py test_held_editor_rejects_receipt_rewritten_after_fresh_look, FWHRP4
+
+## FWHRP5 · prediction · 2026-12-15 00:13
+Hypothesis: A real installed CUA driver attached to an ordinary Footwork-owned Chromium window in the detached guest can provide the same authoritative ref and delivery envelope as the simulated editor.
+Test: Ask the parent to run the committed isolated Linux guest launcher once on a new disposable loopback textarea. Require initial empty focus, one ordinary type operation, no intervention, independent exact trusted input and fresh comparison. Check holder shutdown and reservation release.
+Predicts: Both editor checks agree on the full input, the producer effect is reported separately, and no extra input or desktop activity is required.
+Against: Missing identity, unsupported insertion or claim, uncertain count, lost blank lines, disagreement, leakage or a cleanup failure. A guest refusal stays unqualified.
+Refs: docs/experiments/held-recipe-proof-v1.md, scripts/linux/portable_input.py

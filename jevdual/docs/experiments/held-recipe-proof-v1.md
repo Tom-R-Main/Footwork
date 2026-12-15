@@ -46,3 +46,14 @@ qualify real desktop delivery. A missing or ambiguous proof, replay, changed
 recipient, unexpected input, text disclosure or false confirmation blocks the
 affected route. Record any optional real CUA guest run separately and only
 with an isolated disposable environment.
+
+## Amendment • 2026-12-15
+
+The optional real guest control uses one focused blank textarea, the same
+synthetic LF sample and a fresh CUA holder on a network-detached Ubuntu X11
+guest with disposable browser, session, display and profile. The operator runs
+the guest launcher at a named commit. Count a pass only for one ordinary
+guarded submission, an intact producer receipt, held confirmation and separate
+browser-side exact comparison of trusted input, followed by holder and claim
+cleanup. No fallback, no repeated or privileged input, no supplied credentials
+and no paid judge. Report this check separately from the five headless cases.
