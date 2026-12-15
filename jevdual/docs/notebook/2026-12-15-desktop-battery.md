@@ -76,3 +76,17 @@ Test: Compare the real pinned browser projection with the independent reader in 
 Predicts: The baseline stops after a verified multiburst edit. With specific independent proof the note saves once and exactly, but no unrelated, stale, shifted or unchecked field is confirmed.
 Against: The projections agree; the bug is a different producer error; a wrong value can confirm; or the new attempt fails.
 Refs: FWDBU4, tests/test_session_scenarios.py, tests/test_paced_receipts.py, python/jevdual/effectors/typed_input.py
+
+## FWDB8 · prediction · 2026-12-15 05:22
+Hypothesis: The recover flow's four acknowledged commands can precede the end of playback. A settled app report during playback is not the saved result.
+Test: In the caller, wait under a fixed monotonic deadline for the very same recording to reach saved with the existing independent oracle. Test stale attempts, invalid evidence, permanent playback and delayed completion before the next disposable real guest. Never send Stop again.
+Predicts: The incomplete state waits only while finalizing on one attempt. Once the original clip ends, the original oracle confirms without a second write. Stale, interrupted or timed out evidence stays unverified.
+Against: Playback never finishes, any fresh additional input is required, or a partial result qualifies.
+Refs: ac2e2510, evals/film_battery/media.js, evals/film_battery/oracle.py, scripts/linux/arm_vm/battery.py
+
+## FWDB9 · prediction · 2026-12-15 05:22
+Hypothesis: Limiting only the battery guests to one virtual CPU retains sufficient browser capacity and gives an independent way to check shutdown stability after two failed development attempts reported kernel faults at shutdown.
+Test: Use a distinct battery boot mode and retain the original worker and Wayland configurations. Validate missing files, identities, clock order, clean stop and guest error controls. Use the unmodified guest kernel and guest protections. Test a fresh pair of affected development scenarios separately. Keep failed boots and never reuse their shares or replay.
+Predicts: Two new battery boots power off cleanly. Any missing stop, kernel fault or truncated log is rejected even if the application succeeded.
+Against: Another guest kernel fault, recurring ownership or timing refusal or a false pass. A clean pair alone cannot establish a kernel fault's cause.
+Refs: ac2e2510, FWDBU4, scripts/linux/arm_vm/Boot.swift
