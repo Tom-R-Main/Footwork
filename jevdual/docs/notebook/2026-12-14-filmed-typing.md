@@ -52,3 +52,30 @@ Test: Exercise leading consecutive empty lines in a real headless plain rich hos
 Predicts: A leading newline can change the penultimate node from the host to a fresh empty block. The earlier guard misses an equivalent-offset relocation in the same block. A collapsed caret at an unmodified exact end permits append without a replacement.
 Against: The host stays the penultimate node, an equivalent-offset relocation is already rejected, or the stable end cannot support direct append.
 Refs: python/jevdual/typed_input.py _compare, python/jevdual/effectors/typed_input.py _CHECK_FIELD, tests/test_typed_input_browser.py.
+
+## FWTP-U5 · update · 2026-12-14 22:16
+Resolves: FWTP4 = held
+Observed: The first leading-LF control stopped after Chromium created two empty DIVs. The same-offset caret move went undetected and the ordinary append control passed. After a25d57c8's checks, the leading-empty-lines control finishes exactly, the caret move stops before a second insertion, and appending to the unchanged terminal paragraph still preserves the prefix.
+Inferred: The first LF in a bare empty host needs a specific block transition. A path to the anchor and its offset distinguish equivalent text positions across a pause.
+Next: Keep the first-LF allowance restricted to an independently verified single-LF prefix in the original editing host.
+Refs: tests/test_typed_input_browser.py test_leading_empty_lines_are_structural, test_same_offset_different_caret_boundary_cannot_resume, test_occupied_terminal_block_supports_exact_append_only_at_end.
+
+## FWTP-U6 · update · 2026-12-14 22:16
+Resolves: FWTP1 = held
+Observed: The planner on 6e61bb09 preserved the tested Unicode clusters and strings in every profile. On the tree committed as a25d57c8 the real holder socket and isolated reader verified the pinned insert function in disposable Chrome, including input, textarea, simple rich and plaintext-only hosts, direct append, blank lines, terminal spaces and a value beyond the menu preview limit. Predictable transformations and unsupported fields sent no text. Legacy and explicitly private cases made a single plain call without planning.
+Inferred: Exact full-prefix comparison avoids treating an AX preview or whitespace-equivalent value as proof. Headless focus emulation was confined to the fixture. The desktop binding, actual pointer and real CUA action-result publication have not been qualified live.
+Next: Integrate the named profile and private flag at the session boundary, preserving the exact result separately from preview comparisons.
+Refs: tests/test_typed_input.py, tests/test_filmed_typing.py, tests/test_typed_input_browser.py, docs/filmed-typing.md.
+
+## FWTP-U7 · update · 2026-12-14 22:16
+Resolves: FWTP2 = held
+Observed: The focused interruption and ownership controls stopped on lost replies, incomplete counts, stale or blocked recipients, changed caret or block, a lost reservation, a competing client and cancellation. A certified refusal after an earlier verified burst remained partial. The ambiguous first-send controls reported uncertainty with no replay, and private driver diagnostic fragments did not enter the effect.
+Inferred: The driver's existing same-turn focus and point check plus the bracketing reads protect the tested boundaries. They cannot rule out a transient change during the driver call or guarantee against later application mutations.
+Next: Carry the text-free progress and interruption latch through session persistence. Withhold partial private observations as well as whole input values.
+Refs: a25d57c8, tests/test_filmed_typing.py test_no_replay_after_ambiguous_delivery_and_no_raw_diagnostics, test_cancel_during_pause_preserves_only_verified_prefix_counts, test_private_insertion_never_retains_a_partial_secret_or_driver_advice.
+
+## FWTP-S1 · summary · 2026-12-14 22:16
+Established: The tree at a25d57c8 passed 980 offline planner, bridge, browser, filmed, session, notebook and contract checks and 22 isolated headless cases. The source and test paths pass Ruff and git diff checks. The lock check accepts the existing wcwidth version as a direct grapheme dependency. The predictions held within a bounded set of editors and explicit failure cases. The leading-LF and equivalent-caret controls first exposed real gaps, and an initial headless refusal and a forged test getter both required fixing the fixture.
+Uncertain: No real desktop input, account, external service, native phrase route or headed take was exercised. The extra reader brackets CUA dispatch. It makes no durable application or process-death recovery claim.
+Decision: Hand off the profiled browser implementation, the private single-insert flag and the text-free receipt contract for integration. Leave native delivery and the session, CLI and filmed profile definition to their owners.
+Refs: 43bad851, 6e61bb09, a25d57c8, docs/filmed-typing.md, tests/test_filmed_typing.py, tests/test_typed_input_browser.py.
