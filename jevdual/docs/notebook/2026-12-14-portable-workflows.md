@@ -668,3 +668,17 @@ Test: Reproduce the original empty-pair case in the simulated suite and the Linu
 Predicts: The original probe stays refused. The corrected helper emits two measured pairs with ordered positive host ticks bounding every frame. The new isolated probe can finalize.
 Against: Backfilling or accepting an empty sample list, substituting a wall time for a host position, assigning a capture pass from this clock check alone or accepting a non-unit Linux timebase.
 Refs: FWPW45, docs/experiments/film-journey-linux-capture-v1.md, evals/film_recorder/protocol.py, DemoGeek capture/crates/capture-helper/src/linux/clock.rs
+
+## FWPWU51 · update · 2026-12-15 01:38
+Resolves: FWPW48 = held
+Observed: The native synthetic take originally reported zero pairs where the test required two. The simulated consumer also lacked a specific rejection for insufficient Linux anchors. With the measured clock reads at start and finish all 143 Linux helper library tests and the 32 targeted producer checks passed. The next no-input probe at a7f641b2 wrote 106 silent, cursor-enabled frames with no loss or repeated frames. Two ordered pairs enclose the frame stamps. The original empty list remains unaccepted.
+Inferred: A complete native recording is possible on this guest. Capture itself establishes no application or physical click result.
+Next: Run the scheduled Harbor and Folio journeys. Check the original media, operation and exported proof on the other platform without assuming a macOS clock.
+Refs: FWPW46, a7f641b2, docs/experiments/film-journey-linux-capture-v1.md, DemoGeek capture/crates/capture-helper/src/linux/clock.rs and backend.rs
+
+## FWPW49 · prediction · 2026-12-15 01:38
+Hypothesis: The same independent verifier can read a Linux operation copied privately into a fresh local test project if the import checks the actual guest recorder digests independently from the local verifier binaries.
+Test: In the ignored test helper only, take a fixed guest helper directory containing non-executed copies. Refuse the wrong digest. Import every original member, verify the project after reopening, edit the three independently bound members in the disposable object store in turn and verify the restored originals. Keep the pinned media verifier unchanged. Compare with the normal macOS test.
+Predicts: Genuine cross-platform evidence can be registered without impersonating a Mac recorder. Unavailable decoded positions stay unassessed and no recording is changed during a verifier retry.
+Against: Trusting a path from a proof file, treating a Linux guest program as executable on the host, changing any app delivery rules, or accepting the wrong bytes or clock.
+Refs: FWPW28, FWPW46, DemoGeek app/src/mission/project_tests.rs
