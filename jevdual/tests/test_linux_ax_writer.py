@@ -262,3 +262,76 @@ def test_normal_symmetric_chain_is_never_rebound_to_an_internal_frame(monkeypatc
     with pytest.raises(ax.AXError) as error:
         ax.value(target)
     assert error.value.reason == "lost_identity" and not bus.writes
+
+
+def add_hidden_panels(bus):
+    # Ubuntu GTK3 exposes the nine inactive siblings even before a dialog opens.
+    for i in range(9):
+        path = f"/placeholder{i}"
+        bus.nodes[path] = {"role": "panel", "parent": "/window", "children": [], "state": (1 << 16) | (1 << 8)}
+        bus.nodes["/window"]["children"].append(path)
+
+
+@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize("change", ["active", "focused", "visible", "showing", "disabled", "child", "parent",
+                                    "owner", "dialog", "alert", "file chooser", "nested", "nonpanel"])
+def test_modal_sibling_must_be_a_proven_inactive_same_window_panel(monkeypatch, bound, change):
+    bus = install_writer(monkeypatch)
+    add_hidden_panels(bus)
+    target = resolve() if bound else None
+    path = "/placeholder1"
+    panel = bus.nodes[path]
+    flags = {"active": 1, "focused": 12, "showing": 25, "visible": 30}
+    if change in flags:
+        panel["state"] |= 1 << flags[change]
+    elif change == "disabled":
+        panel["state"] &= ~(1 << 8)
+    elif change == "child":
+        panel["children"] = ["/control"]
+        bus.nodes["/control"] = dict(bus.nodes["/body"], role="button", children=[], parent=path)
+    elif change == "parent":
+        panel["parent"] = "/internal"
+    elif change == "owner":
+        real = bus.unique
+
+        def different_owner(ref, pid=None):
+            owner, obj = real(ref, pid)
+            return (":1.3", obj) if obj == path else (owner, obj)
+
+        monkeypatch.setattr(bus, "unique", different_owner)
+    elif change == "nested":
+        panel["parent"] = "/outer"
+        bus.nodes["/window"]["children"].remove(path)
+        bus.nodes["/outer"]["children"].append(path)
+    else:
+        panel["role"] = "label" if change == "nonpanel" else change
+    with pytest.raises(ax.AXError):
+        ax.value(target) if bound else resolve()
+    assert not bus.writes
+
+
+@pytest.mark.parametrize("change", ["show", "remove_modal_flag", "replace"])
+def test_hidden_panel_changes_between_reads_cannot_yield_an_exact_result(monkeypatch, change):
+    bus = install_writer(monkeypatch)
+    add_hidden_panels(bus)
+    target = resolve()
+    assert not ax.can_insert(target)
+    real = bus.call
+
+    def changed(ref, interface, method, *rest):
+        result = real(ref, interface, method, *rest)
+        if method == "GetText":
+            panel = bus.nodes["/placeholder8"]
+            if change == "show":
+                panel["state"] |= 1 << 25
+            elif change == "remove_modal_flag":
+                panel["state"] &= ~(1 << 16)
+            else:
+                bus.nodes["/other"] = dict(panel)
+                bus.nodes["/window"]["children"][-1] = "/other"
+        return result
+
+    monkeypatch.setattr(bus, "call", changed)
+    with pytest.raises(ax.AXError):
+        ax.value(target)
+    assert not bus.writes

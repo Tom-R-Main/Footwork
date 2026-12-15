@@ -5217,3 +5217,26 @@ def test_linux_x11_scene_frees_the_original_class_hint_buffers(monkeypatch, name
     )
     assert scene["app_class"] == expected
     assert released == [address for address in addresses if address]
+
+
+def test_linux_writer_hidden_gtk_panels_leave_a_read_only_paragraph(world, fw, monkeypatch):
+    """The Writer frame publishes inactive modal panel leaves even on an ordinary empty workspace."""
+    from jevdual import native
+
+    from tests.test_linux_ax_writer import PARAGRAPH, TITLE, add_hidden_panels, install_writer
+
+    bus = install_writer(monkeypatch)
+    add_hidden_panels(bus)
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="linux"))
+    world.apps = [("LibreOffice Writer", 77, True)]
+    world.base.update(app_name="LibreOffice Writer", window_title=TITLE, pid=77, tree_markdown="",
+                      elements=[{"element_index": 1, "role": "paragraph", "label": "Draft",
+                                 "value": "preview", "actions": [], "enabled": True,
+                                 "frame": dict(zip(("x", "y", "w", "h"), PARAGRAPH, strict=True))}])
+    code, out, err = fw("start", "Inspect a draft", "--app", "LibreOffice Writer", "--pid", "77")
+    assert code == 0 and bus.text in out, (out, err)
+    assert not bus.writes and not world.tool_calls
+    bus.nodes["/placeholder4"]["state"] |= 1 << 25
+    code, out, err = fw("look")
+    assert code == 0 and bus.text not in out, (out, err)
+    assert not bus.writes and not world.tool_calls

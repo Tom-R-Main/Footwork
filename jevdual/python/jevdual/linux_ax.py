@@ -235,6 +235,8 @@ _WRITER_ROLES = ("application", "frame", "panel", "panel", "root pane",
                  "panel", "panel", "document text", "paragraph")
 _WRITER_PANE = 4
 _MODAL_ROLES = ("dialog", "alert", "file chooser")
+_MODAL = 1 << 16
+_ACTIVE_FOCUSED_SHOWING_VISIBLE = (1 << 1) | (1 << 12) | (1 << 25) | (1 << 30)
 
 
 @dataclass(frozen=True)
@@ -245,6 +247,7 @@ class _WriterRead:
     frames: tuple[Frame, ...]
     document_digest: str
     children: tuple[tuple[tuple[str, str], ...], ...]
+    inactive_panels: frozenset[tuple[tuple[str, str], int]]
 
 
 @dataclass(frozen=True)
@@ -302,10 +305,21 @@ def _writer_read(bus: _Bus, element: Element, parent: tuple[str, str]) -> _Write
     children = {ref: tuple(bus.unique(child, pid) for child in bus.children(ref)) for ref in (*chain, parent)}
     require(children[app] == (win,) and children[inner] == children[parent] == (root,)
             and children[doc] == (paragraph,) and not children[paragraph])
-    for siblings in children.values():
+    inactive = set()
+    for container, siblings in children.items():
         for sibling in siblings:
             if sibling not in chain:
-                require(not _state(bus, sibling) & (1 << 16) and _role(bus, sibling) not in _MODAL_ROLES)
+                state, role = _state(bus, sibling), _role(bus, sibling)
+                require(role not in _MODAL_ROLES)
+                if state & _MODAL:
+                    # The GTK frame exports empty, hidden panel slots beside its
+                    # content, even with no dialog open. Retain each slot and its
+                    # flags. A panel which opens, moves or gains a child blocks.
+                    require(container == win and role == "panel" and sibling[0] == app[0]
+                            and not state & _ACTIVE_FOCUSED_SHOWING_VISIBLE and bool(state & (1 << 8))
+                            and not bus.children(sibling) and siblings.count(sibling) == 1
+                            and bus.unique(bus.prop(sibling, _ACCESSIBLE, "Parent"), pid) == win)
+                    inactive.add((sibling, state))
     require(bus.unique(bus.prop(parent, _ACCESSIBLE, "Parent"), pid) == (app[0], "/org/a11y/atspi/null"))
     require(bus.call(parent, _ACCESSIBLE, "GetIndexInParent") == (-1,)
             and bus.call(root, _ACCESSIBLE, "GetIndexInParent") == (0,))
@@ -324,7 +338,7 @@ def _writer_read(bus: _Bus, element: Element, parent: tuple[str, str]) -> _Write
             required |= 1 << 1
         if ref == paragraph:
             required |= (1 << 11) | (1 << 12)
-        require(not state & (1 << 16) and state & required == required)
+        require(not state & _MODAL and state & required == required)
 
     frames = tuple(_frame(bus, ref) for ref in (*chain[1:], parent))
     primary, client, panel, pane, _, _, document, field, internal = frames
@@ -338,7 +352,7 @@ def _writer_read(bus: _Bus, element: Element, parent: tuple[str, str]) -> _Write
                 and child.x + child.w <= container.x + container.w
                 and child.y + child.h <= container.y + container.h)
     checkpoint()
-    return _WriterRead(parent, frames, digest(doc), tuple(children.values()))
+    return _WriterRead(parent, frames, digest(doc), tuple(children.values()), frozenset(inactive))
 
 
 def _validate(bus: _Bus, element: Element) -> None:
@@ -416,7 +430,7 @@ def resolve(pid: int, window_id: int, role: str, frame: Frame | None) -> Element
         stack = [(window, (app, window))]
         seen, hits = set(), []
         documents = paragraphs = 0
-        modal = False
+        blocked, modal_panels = False, set()
         while stack:
             ref, chain = stack.pop()
             if ref in seen or len(chain) > _MAX_DEPTH or len(seen) >= _MAX_NODES:
@@ -426,13 +440,20 @@ def resolve(pid: int, window_id: int, role: str, frame: Frame | None) -> Element
             actual_role = _role(bus, ref)
             documents += actual_role in ("document text", "document frame")
             paragraphs += actual_role == "paragraph"
-            modal |= bool(state & (1 << 16)) or actual_role in _MODAL_ROLES
+            blocked |= actual_role in _MODAL_ROLES
             if actual_role == role.casefold():
                 actual_frame = _frame(bus, ref)
                 if frame is None or actual_frame.near(frame):
                     hits.append(Element(pid, window_id, start, bus.identity, chain, role.casefold(),
                                         actual_frame, window_frame, geometry))
-            for child in bus.children(ref):
+            children = bus.children(ref)
+            if state & _MODAL:
+                if (actual_role == "panel" and len(chain) == 3 and not children
+                        and not state & _ACTIVE_FOCUSED_SHOWING_VISIBLE):
+                    modal_panels.add((ref, state))
+                else:
+                    blocked = True
+            for child in children:
                 unique = bus.unique(child, pid)
                 stack.append((unique, (*chain, unique)))
         if len(hits) != 1:
@@ -444,13 +465,16 @@ def resolve(pid: int, window_id: int, role: str, frame: Frame | None) -> Element
             pane = hit.chain[_WRITER_PANE]
             parent = bus.unique(bus.prop(pane, _ACCESSIBLE, "Parent"), pid)
             if parent != hit.chain[_WRITER_PANE - 1]:
-                if (documents != 1 or paragraphs != 1 or frame != hit.frame or modal or parent in seen):
+                if documents != 1 or paragraphs != 1 or frame != hit.frame or blocked or parent in seen:
                     raise AXError("writer_identity_unqualified", "the Writer pane is ambiguous or blocked")
                 current = _x11_window(pid, window_id, writer=True)
                 if replace(current, writer_title_digest=None) != geometry:
                     raise AXError("lost_identity", "the original X11 window geometry changed")
                 hit = replace(hit, window_geometry=current)
-                hit = replace(hit, writer_read=_writer_read(bus, hit, parent))
+                read = _writer_read(bus, hit, parent)
+                if read.inactive_panels != modal_panels:
+                    raise AXError("lost_identity", "the Writer window's modal panels changed")
+                hit = replace(hit, writer_read=read)
         _validate(bus, hit)
         return hit
 
