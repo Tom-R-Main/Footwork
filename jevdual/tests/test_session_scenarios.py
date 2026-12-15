@@ -6007,3 +6007,66 @@ def test_filmed_type_preflight_admits_the_already_focused_point(tmp_path, monkey
     assert "Name" in checks and "City" in checks
     assert w.report["fixture_verified"] and w.sent[5:8:2] == [("type", "Name"), ("type", "City")]
     assert [step["arrival"] for step in w.report["journey_steps"]][5:8:2] == ["gesture_unassessed"] * 2
+
+
+@pytest.mark.parametrize("fault", ["none", "page", "client", "owner", "private", "binding", "incarnation", "window"])
+def test_linux_journey_checks_the_guest_launched_document_under_its_claim(tmp_path, monkeypatch, fault):
+    from contextlib import nullcontext
+
+    from jevdual.filmed import Filmed
+
+    from scripts.linux import portable_journey as guest
+    from scripts.linux.portable_desktop import Blocked
+
+    url = "http://127.0.0.1:8765/" + "a" * 32 + "/"
+    holder = guest.browser_session_holder
+    pin = {"pid": 111, "target": "a" * 32, "port": 9777, "incarnation": 1.5}
+    record = {"pid": 201, "runtime": str(tmp_path), "boot": "start", "start": 1}
+    live = dict(record, chrome_pid=111, chrome_incarnation="1.5", window_id=351, port=9777,
+                target_id=pin["target"], launch_identity={"new_process": False, "pid": 111, "incarnation": 1.5})
+    if fault == "owner":
+        live["pid"] += 1
+    if fault == "private":
+        live["private_pin"] = {"key": "test"}
+    if fault == "binding":
+        live["chrome_pid"] += 1
+    if fault == "incarnation":
+        live["chrome_incarnation"] = "1.6"
+    if fault == "window":
+        live["window_id"] += 1
+    box = (20, 80, 600, 400)
+    state = SimpleNamespace(pid=111, window_id=351, dir=str(tmp_path), last_url=url, status="open",
+                            pending=None, secret_names=[], browser_target=pin, browser_holder=record,
+                            coordination_token="claim", filmed=Filmed((20, 20, 600, 460), box).to_record())
+    browser = SimpleNamespace(_state=lambda: state, session=tmp_path, check=lambda: None, result={"evidence": {}})
+    evidence = SimpleNamespace(url=url, settled=lambda *_: None)
+    events = []
+
+    def catalog(identity, digest):
+        assert identity == live and digest == holder._page_digest(pin["target"], url)
+        events.append("catalog")
+        return fault != "page"
+
+    def prepare(ref, validate, journal):
+        validate()
+        events.append("focus")
+        validate()
+
+    monkeypatch.setattr(guest, "isolated", lambda: None)
+    monkeypatch.setattr(guest.coordination, "Coordinator", lambda: SimpleNamespace(claim=lambda *a, **k: nullcontext()))
+    monkeypatch.setattr(guest.coordination, "activated", lambda _: nullcontext())
+    monkeypatch.setattr(guest, "independent_pointer", lambda: (100, 100))
+    monkeypatch.setattr(guest, "scene_guard", lambda *a: None)
+    monkeypatch.setattr(guest.linux_filmed, "_read_window_once", lambda *a: SimpleNamespace(basis="x11_isolated"))
+    monkeypatch.setattr(guest.linux_filmed, "_web_area_identity", lambda *a, **k: ((":1.5", "/app"), box))
+    monkeypatch.setattr(holder, "holder_live", lambda _: live)
+    monkeypatch.setattr(holder, "exclusive_page", lambda *a: live["launch_identity"]["new_process"])
+    monkeypatch.setattr(holder, "_exclusive_catalog", catalog)
+    monkeypatch.setattr(holder, "devtools_clients", lambda port: [{"pid": 202 if fault == "client" else 201}])
+    monkeypatch.setattr(guest, "_prepare_once", prepare)
+    with (nullcontext() if fault == "none" else pytest.raises(Blocked)):
+        guest.prepare_document(browser, evidence)
+    if fault == "none":
+        assert events == ["catalog", "catalog", "focus", "catalog"]
+    else:
+        assert "focus" not in events

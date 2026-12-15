@@ -116,6 +116,37 @@ def _prepare_once(ref, validate, journal):
         validate()
 
 
+def _guest_page(state, url):
+    """Read one catalog while the detached guest's session and desktop claims are held.
+
+    The guest launched Chromium itself before attaching the holder. The recorder
+    RPC is reserved for holder-launched browsers. This fixed GET closes before
+    the focus request and cannot overlap any command in this private guest.
+    """
+    holder = browser_session_holder
+    record, pin = state.browser_holder, state.browser_target
+    runtime = Path(record["runtime"])
+    live = holder.holder_live(runtime)
+    require(live and all(live.get(k) == record[k] for k in ("pid", "boot", "start", "runtime"))
+            and not live.get("private_pin") and live.get("window_id") == state.window_id
+            and live.get("chrome_pid") == pin["pid"] == state.pid
+            and live.get("chrome_incarnation") == repr(pin["incarnation"])
+            and live.get("port") == pin["port"] and live.get("target_id") == pin["target"],
+            "document_binding")
+    launch = live.get("launch_identity") or {}
+    require(launch.get("new_process") is False and launch.get("pid") == state.pid
+            and launch.get("incarnation") == pin["incarnation"], "document_launch")
+
+    def alone():
+        clients = holder.devtools_clients(pin["port"])
+        require(clients and all(client["pid"] == record["pid"] for client in clients), "document_clients")
+
+    alone()
+    require(holder._exclusive_catalog(live, holder._page_digest(pin["target"], url)), "document_catalog")
+    alone()
+    require(holder.holder_live(runtime) == live, "document_binding")
+
+
 def prepare_document(browser, evidence):
     isolated()
     state = browser._state()
@@ -128,11 +159,7 @@ def prepare_document(browser, evidence):
 
     def document():
         browser.check()
-        runtime = Path(state.browser_holder["runtime"])
-        live = browser_session_holder.holder_live(runtime)
-        require(live and all(live[k] == state.browser_holder[k] for k in ("pid", "boot", "start"))
-                and browser_session_holder.exclusive_page(runtime, live, state.browser_target["target"], url),
-                "document_binding")
+        _guest_page(state, url)
         reading = linux_filmed._read_window_once(pid, xid)
         require(reading.basis == "x11_isolated", "document_desktop")
         scene_guard(pid, xid, film, url, None)
