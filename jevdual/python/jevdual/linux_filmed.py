@@ -38,6 +38,12 @@ _STATE_TRANSIENT = 1 << 28
 _STATE_VISIBLE = 1 << 30
 _LOCK_OVERLAY_TOKENS = ("hyprlock", "swaylock", "gtklock", "lock")
 _DOCUMENT_IFACE = "org.a11y.atspi.Document"
+_UNSUPPORTED_DOCUMENT_ERRORS = (
+    "org.freedesktop.DBus.Error.UnknownInterface",
+    "org.freedesktop.DBus.Error.UnknownMethod",
+    "org.freedesktop.DBus.Error.UnknownProperty",
+    "org.freedesktop.DBus.Error.NotSupported",
+)
 
 
 class LinuxFilmedRefusal(ValueError):
@@ -345,6 +351,8 @@ def _read_x11_window(
                 "x11_unavailable": "linux_geometry_unavailable",
             }
             raise LinuxFilmedRefusal(code_map.get(exc.reason, "linux_geometry_unavailable"), str(exc)) from exc
+        if x11_window_fn is None and not isinstance(scene_state, dict):
+            raise LinuxFilmedRefusal("linux_geometry_unavailable", "X11 scene state is unavailable")
         if scene_state is not None:
             if not scene_state.get("viewable", False):
                 raise LinuxFilmedRefusal(
@@ -358,12 +366,24 @@ def _read_x11_window(
                     f"not active desktop {scene_state.get('current_desktop')}",
                 )
 
-    displays: tuple[linux_pointer.LogicalDisplay, ...] = ()
+    # A synthetic window reader can supply its own layout or run without a display.
+    # Never fill in a missing synthetic probe from the host desktop.
+    if x11_window_fn is not None and x11_displays_fn is None:
+        return geo, (), scene_state
+    disp_fn = x11_displays_fn if x11_displays_fn is not None else linux_pointer.x11_display_geometry
     try:
-        disp_fn = x11_displays_fn if x11_displays_fn is not None else linux_pointer.x11_display_geometry
         displays = tuple(disp_fn())
-    except (OSError, ValueError, linux_pointer.LinuxPointerUnavailable):
-        displays = ()
+        valid = all(
+            isinstance(d, linux_pointer.LogicalDisplay)
+            and _valid_rect(d.bounds)
+            and math.isfinite(d.backing_scale)
+            and d.backing_scale > 0
+            for d in displays
+        )
+    except (OSError, TypeError, ValueError, OverflowError, linux_pointer.LinuxPointerUnavailable) as exc:
+        raise LinuxFilmedRefusal("linux_geometry_unavailable", "X11 display geometry query failed") from exc
+    if not valid or (not displays and x11_window_fn is None):
+        raise LinuxFilmedRefusal("linux_geometry_unavailable", "X11 display geometry is missing or invalid")
     return geo, displays, scene_state
 
 
@@ -585,11 +605,20 @@ def _read_web_area_doc_url(bus: Any, ref: tuple[str, str]) -> str | None:
     """Best-effort AT-SPI ``Document.GetAttributeValue('DocURL')`` read; returns None if unsupported."""
     try:
         reply = bus.call(ref, _DOCUMENT_IFACE, "GetAttributeValue", "s", ("DocURL",))
-    except AXError:
+    except AXError as exc:
+        # The optional method may be absent. _Bus wraps D-Bus errors, including
+        # transport failures, so distinguish by error name without reading page text.
+        if exc.reason in {"invalid_reply", "unsupported"} or (
+            exc.reason == "accessibility_reply_unavailable"
+            and getattr(exc.__cause__, "name", None) in _UNSUPPORTED_DOCUMENT_ERRORS
+        ):
+            return None
+        raise LinuxFilmedRefusal("linux_url_unavailable", "AT-SPI DocURL probe failed") from exc
+    if not reply or reply == (None,):
         return None
-    if reply and isinstance(reply[0], str) and reply[0].strip():
-        return reply[0].strip()
-    return None
+    if not isinstance(reply, (tuple, list)) or len(reply) != 1 or not isinstance(reply[0], str):
+        raise LinuxFilmedRefusal("linux_url_unavailable", "AT-SPI DocURL reply is malformed")
+    return reply[0].strip() or None
 
 
 def _read_web_area_atspi(
@@ -632,10 +661,10 @@ def _web_area_identity(
             candidate_frames: list[tuple[str, str]] = []
             for item in bus.children(app):
                 ref = bus.unique(item, pid)
-                try:
-                    fr = _frame_to_rect(linux_ax._frame(bus, ref))
-                except AXError:
-                    continue
+                # An unreadable sibling could also match the pinned window.
+                fr = _frame_to_rect(linux_ax._frame(bus, ref))
+                if not _valid_rect(fr):
+                    raise LinuxFilmedRefusal("linux_web_area_unavailable", "invalid AT-SPI frame extents")
                 if (
                     _rects_close(fr, reading.window, tol=2.0)
                     or _rects_close(fr, reading.client, tol=2.0)
@@ -670,17 +699,13 @@ def _web_area_identity(
                 if role in _WEB_AREA_ROLES:
                     if (state & (_STATE_SHOWING | _STATE_VISIBLE)) != (_STATE_SHOWING | _STATE_VISIBLE):
                         continue
-                    try:
-                        web_rect = _frame_to_rect(linux_ax._frame(bus, ref))
-                    except AXError:
-                        continue
-                    if _valid_rect(web_rect) and _rect_contains(reading.window, web_rect):
-                        web_hits.append((ref, web_rect))
-                    else:
+                    web_rect = _frame_to_rect(linux_ax._frame(bus, ref))
+                    if not _valid_rect(web_rect) or not _rect_contains(reading.window, web_rect):
                         raise LinuxFilmedRefusal(
                             "linux_web_area_unavailable",
-                            f"AT-SPI web area {web_rect} is outside verified window {reading.window}",
+                            f"AT-SPI web area {web_rect} is invalid or outside verified window {reading.window}",
                         )
+                    web_hits.append((ref, web_rect))
                     continue
                 for child in bus.children(ref):
                     stack.append((bus.unique(child, pid), depth + 1))
@@ -700,7 +725,7 @@ def _web_area_identity(
                 if doc_url is not None and doc_url.split("#", 1)[0] != url.split("#", 1)[0]:
                     raise LinuxFilmedRefusal(
                         "linux_url_mismatch",
-                        f"browser AT-SPI web area shows {doc_url[:120]!r}, not session page {url[:120]!r}",
+                        "AT-SPI DocURL differs from the session page",
                     )
             return web_ref, web_rect
     except LinuxFilmedRefusal:
@@ -708,7 +733,7 @@ def _web_area_identity(
     except AXError as exc:
         raise LinuxFilmedRefusal(
             "linux_web_area_unavailable",
-            f"AT-SPI web area query failed ({exc.reason}): {exc}",
+            f"AT-SPI web area query failed ({exc.reason})",
         ) from exc
 
 
