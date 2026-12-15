@@ -81,3 +81,18 @@ Test: Run the positive scenarios, explicit clipped activation, duplicate effects
 Predicts: The positive routes reach their expected result. A clipped, out-of-order or stale request does not earn the verdict and repeated saves still fail.
 Against: The settled positive control is rejected, the wrong row is activated, or any incomplete, hidden, stale or duplicated evidence qualifies.
 Refs: tests/test_film_battery_browser.py, tests/test_film_battery.py
+
+## FWBTU6 · update · 2026-12-14 22:17
+Resolves: FWBT6 = held
+Observed: All ten tasks passed on Harbor and Folio. The combined route on each layout reproduced its setup across three fresh attempts. Footwork's CDP bridge activated Open and the reacquired Closed and refused the stale identity of the slot now showing Closed. Clipped, duplicated, reordered and tampered cases failed the effect checks even with an apparently correct visible result.
+Inferred: In these local controls the new checks distinguish target availability from displacement and correct effects from dispatch. The evidence does not qualify a desktop, native recipient, external recorder or real pointer.
+Next: Check the CLI, frozen setup and recording handoff boundary.
+Refs: tests/test_film_battery_browser.py::test_recycled_button_rejects_old_footwork_identity, test_combined_workflow_recycles_rows_and_resets, test_scenario, test_changed_artifact_overrides_successful_screen, tests/test_film_battery.py
+
+## FWBT7 · prediction · 2026-12-14 22:17
+Question: Can a recorder use a standalone process and anonymous setup bytes to match repeated starts while keeping app-local pointer and timing observations separate from the application effect?
+Hypothesis: A canonical setup without per-attempt identity or clocks can be exported verbatim with a reproducible digest. Bounded page-only pointer observations and timestamps can be retained without qualifying unaudited recordings or making fresh repeated setups differ.
+Test: Drive a launched CLI process from disposable Chromium, export a setup and an effect, compare setup bytes across reset, verify scope, independent gesture history and cleanup on process termination. Check invalid control URLs, page reload, mismatched viewport, dropped or duplicated observations, direct per-key multiline entry and the named results on compact and wide viewports.
+Predicts: Matching starts have identical setup hashes and distinct evidence IDs. The gesture record reflects delivered page events, remains bounded and never supplies a missing effect. Old URLs and reloads cannot continue an attempt. Normal shutdown retires the scratch files.
+Against: A reset or pointer motion changes the setup hash, evidence can be reused after a reload, malformed requests or page events can create a verified outcome without the required changes, or a normal exit leaks the owned scratch directory.
+Refs: evals/film_battery/__main__.py, evals/film_battery/server.py, tests/test_film_battery_browser.py
