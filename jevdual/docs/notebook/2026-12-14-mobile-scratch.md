@@ -120,3 +120,16 @@ Test: Reproduce panel_changed in tests/test_session_scenarios.py with the same i
 Predicts: Only a stable iOS panel and two or more matching descendants support verification. Changed panel dimensions, a single anchor and Android drift remain unverified.
 Against: The representation-only change still refuses or any negative control qualifies.
 Refs: tests/test_session_scenarios.py; tests/test_mobile.py
+
+## FWMBU10 · update · 2026-12-14 22:26
+Resolves: FWMB10 = held
+Observed: test_mobile_ios_scroll_bounds_roundoff[ulp] initially failed with panel_changed. The geometry and displacement scenarios then passed, including a one-anchor unknown and a strict Android negative control.
+Inferred: Point representation can explain a false panel mismatch. It does not qualify an inertial movement that leaves only one common child.
+Next: Let a caller request a shorter bounded contact before dispatch.
+
+## FWMB11 · prediction · 2026-12-14 22:26
+Hypothesis: Scaling a bounded gesture's displacement while preserving its admitted start can reduce the requested travel without weakening readback. Restricting the T3 launcher to its managed directory can reject a similarly named executable elsewhere.
+Test: Compare the default contact with 10, 15 and 50 percent plans on each platform. Reject invalid distances and non-gesture distance use, maintain the two-anchor requirement and check an out-of-directory launcher with an otherwise matching binding.
+Predicts: Shorter contacts keep the same start and stay inside the granted panel. Invalid distances and forged launcher locations do not dispatch. The default plans remain unchanged.
+Against: The start changes, a shorter contact leaves the panel, single-anchor evidence becomes sufficient or an untrusted command runs.
+Refs: tests/test_mobile.py
