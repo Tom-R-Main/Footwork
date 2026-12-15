@@ -40,6 +40,15 @@ request may therefore entail extra driver activity. A changed tree can reveal th
 but an identical replacement screen is insufficient to rule it out. Do not treat this route
 as guaranteeing uninterrupted app lifetime.
 
+Footwork checks the pinned warning strings and error messages at the response boundary.
+The singular `warning` and plural `warnings` fields are composed in
+`packages/command-output/src/output-common.ts` and `packages/kernel/src/success-text.ts`.
+A matching start response grants no session. On an existing pre-input read the grant is retired.
+At or after a possible send the receipt stays unknown, even with a conflicting no-send assertion.
+Only a fixed reason code is retained. The [recovery scenarios](notebook/2026-12-15-mobile-recovery.md)
+use simulated responses. A warning omitted by the daemon or changed in a future version may
+escape this check. Neither a capture nor a fresh snapshot can reconstruct undisclosed driver actions.
+
 Before changing the pin, exercise both grammar versions with expired refs, unsupported swipe
 arity, lost or conflicting delivery evidence, recovery warnings, a replacement foreground app
 and the keyboard-visible iOS form. Verify that no possibly delivered action is replayed.

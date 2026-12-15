@@ -732,3 +732,180 @@ def test_backend_transition_is_not_accepted_for_ordinary_taps(call, device, monk
     _change_snapshot(device, monkeypatch, "after", lambda tree: tree.update(
         snapshotQuality={"state": "healthy", "backend": "tree"}))
     _check_scope_drift(call, device, gen, "after")
+
+
+ANR_WARNING = f"Recovered Android app ANR before gesture: closed and relaunched {PRIVATE}."
+
+
+@pytest.fixture
+def android_recovery(tmp_path, monkeypatch):
+    """Exercise the real JSON and command paths. Only the launched process is simulated."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(driver, "boot_identity", lambda: "kernel-1")
+    fake = FakeDevice("android", tmp_path)
+    fake.disclose = lambda args, data: {"success": True, "data": data}
+
+    async def start(command, *argv, **kwargs):
+        assert argv[-2:] == ("--json", "--no-record")
+
+        class Process:
+            def __init__(self):
+                self.stdin = self.stdout = self
+
+            def write(self, data):
+                self.data = data
+
+            async def drain(self):
+                pass
+
+            def close(self):
+                pass
+
+            async def readexactly(self, requested):
+                args = argv[:-2]
+                data = await fake.invoke(command, args, self.data)
+                reply = fake.disclose(args, data)
+                self.code = 0 if reply["success"] else 1
+                raise asyncio.IncompleteReadError(json.dumps(reply).encode(), requested)
+
+            async def wait(self):
+                return self.code
+
+        return Process()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    return fake
+
+
+def _warning(data):
+    return {"success": True, "data": {**data, "warnings": [PRIVATE, ANR_WARNING]}}
+
+
+def _assert_no_driver_text(tmp_path):
+    for path in (tmp_path / ".local/state/footwork/mobile").glob("authority.sqlite*"):
+        raw = path.read_bytes()
+        assert all(phrase.encode() not in raw for phrase in (PRIVATE, TEXT, "Recovered Android app ANR"))
+
+
+@pytest.mark.parametrize("where", ["session", "appstate"])
+def test_recovery_creates_no_initial_grant(call, android_recovery, where):
+    fake = android_recovery
+    fake.disclose = lambda args, data: _warning(data) if args[0] == where else {"success": True, "data": data}
+    assert call(*fake.start, rc=4)["reason"] == "driver_recovery_disclosed"
+    assert call("status", rc=4)["reason"] == "session_not_found"
+    assert not fake.sent and fake.calls[-1][0] == where
+
+
+@pytest.mark.parametrize("where", ["look", "session", "appstate", "snapshot", "keyboard"])
+def test_recovery_on_observation_retires_the_grant(call, android_recovery, where, tmp_path):
+    fake = android_recovery
+    if where == "keyboard":
+        del fake.tree["keyboard"]
+    call(*fake.start)
+    generation = call("look")["generation"]
+    trigger = "snapshot" if where == "look" else where
+    fake.disclose = lambda args, data: _warning(data) if args[0] == trigger else {"success": True, "data": data}
+    if where == "look":
+        assert call("look", rc=4)["reason"] == "driver_recovery_disclosed"
+    else:
+        cmd = tap(generation)
+        if where == "keyboard":
+            cmd[1:3] = ["scroll", "scroll_panel", "--direction", "down"]
+        receipt = call(*cmd, rc=4)["receipt"]
+        assert receipt["reason"] == "driver_recovery_disclosed"
+        assert receipt["outcome"] == "refused" and not receipt["potentially_sent"]
+    calls = len(fake.calls)
+    assert fake.calls[-1][0] == trigger and call("status")["cancelled"]
+    assert call("look", rc=4)["reason"] == "session_cancelled"
+    assert call(*tap(generation, "later"), rc=4)["receipt"]["reason"] == "session_cancelled"
+    assert not fake.sent and len(fake.calls) == calls
+    _assert_no_driver_text(tmp_path)
+
+
+@pytest.mark.parametrize("fault", [
+    "gesture", "swipe", "fill", "press", "composed", "envelope", "error-warning",
+    "contradiction", "mixed-envelope", "after-message", "failed-recovery", "first-read", "second-read",
+])
+def test_recovery_after_possible_delivery_is_not_confirmation(call, android_recovery, fault, tmp_path):
+    fake = android_recovery
+    call(*fake.start)
+    generation = call("look")["generation"]
+    reads = []
+    if fault == "second-read":
+        fake.fault = "unchanged"
+
+    def disclose(args, data):
+        ok = {"success": True, "data": data}
+        if not fake.sent:
+            return ok
+        if fault in ("first-read", "second-read"):
+            if args[0] == "snapshot":
+                reads.append(args)
+                if len(reads) == (1 if fault == "first-read" else 2):
+                    return _warning(data)
+            return ok
+        if fault == "envelope":
+            return {**ok, "warning": ANR_WARNING}
+        if fault == "mixed-envelope":
+            return {**_warning(data), "success": False, "error": {"code": "INVALID_ARGS", "details": {
+                "reason": "ref_not_found", "dispatched": "no",
+            }}}
+        if fault in ("error-warning", "contradiction", "after-message", "failed-recovery"):
+            err = {"code": "COMMAND_FAILED", "details": {"warning": ANR_WARNING}}
+            if fault == "contradiction":
+                err["details"].update(reason="ref_not_found", dispatched="no")
+            if fault == "after-message":
+                err.update(message=f"Android app ANR appeared after press; {PRIVATE} was closed and relaunched.",
+                           details={"dispatched": "unknown"})
+            if fault == "failed-recovery":
+                err.update(message=f"Android app ANR blocked press: {PRIVATE}. Automatic recovery failed.",
+                           details={})
+            return {"success": False, "error": err}
+        prefix = "Another warning. " if fault == "composed" else ""
+        return {"success": True, "data": {**data, "warning": prefix + ANR_WARNING}}
+
+    fake.disclose = disclose
+    cmd = fill(generation) if fault == "fill" else tap(generation)
+    if fault in ("gesture", "swipe"):
+        cmd[1:3] = ["scroll" if fault == "gesture" else "swipe", "scroll_panel", "--direction", "down"]
+    receipt = call(*cmd, "--wait-ms", "1000", body=TEXT.encode() if fault == "fill" else None, rc=5)["receipt"]
+    expected = "driver_recovery_failed" if fault == "failed-recovery" else "driver_recovery_disclosed"
+    assert receipt["reason"] == expected
+    assert receipt["potentially_sent"] and receipt["outcome"] == "unknown" and not receipt["verified"]
+    assert len(reads) == {"first-read": 1, "second-read": 2}.get(fault, 0)
+    assert len(fake.sent) == 1 and fake.calls[-1][0] == ("snapshot" if reads else fake.sent[0][0][0])
+    attempts = len(fake.calls)
+    assert call("status")["review_operation_id"] == receipt["id"]
+    assert call("look", rc=4)["reason"] == "review_required"
+    assert call(*tap(generation, "later"), rc=4)["receipt"]["reason"] == "review_required"
+    call("cancel")
+    assert call(*fake.start, session="replacement", rc=4)["reason"] == "review_required"
+    out = tmp_path / "review"
+    call("export", "--output", str(out))
+    raw = (out / "mobile-timeline.json").read_bytes()
+    assert PRIVATE.encode() not in raw and TEXT.encode() not in raw
+    assert json.loads(raw)["events"][0]["outcome"] == "unknown"
+    assert len(fake.calls) == attempts
+    _assert_no_driver_text(tmp_path)
+
+
+@pytest.mark.parametrize("nosend", [False, True])
+def test_ordinary_metadata_and_labels_are_not_recovery(call, android_recovery, nosend, tmp_path):
+    fake = android_recovery
+    fake.tree["nodes"][-1]["label"] = ANR_WARNING
+
+    def disclose(args, data):
+        if nosend and args[0] == "press":
+            return {"success": False, "error": {"code": "INVALID_ARGS", "message": PRIVATE,
+                    "details": {"reason": "ref_not_found", "dispatched": "no", "warning": PRIVATE}}}
+        return {"success": True, "data": {**data, "warning": PRIVATE, "warnings": ["Unrelated."],
+                                          "message": ANR_WARNING, "notes": {"warning": ANR_WARNING}}}
+
+    fake.disclose = disclose
+    call(*fake.start)
+    receipt = call(*tap(call("look")["generation"]), rc=4 if nosend else 0)["receipt"]
+    assert receipt["outcome"] == ("refused" if nosend else "confirmed")
+    if nosend:
+        assert receipt["reason"] == "ref_not_found" and not receipt["potentially_sent"]
+    assert not call("status")["review_required"]
+    _assert_no_driver_text(tmp_path)

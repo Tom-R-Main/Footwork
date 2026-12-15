@@ -12,7 +12,16 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
-from .driver import DRIVER_VERSION, SCRATCH_APP, AgentDevice, Binding, NotDispatched, Refusal, require
+from .driver import (
+    DRIVER_VERSION,
+    SCRATCH_APP,
+    AgentDevice,
+    Binding,
+    DriverRecovery,
+    NotDispatched,
+    Refusal,
+    require,
+)
 from .export import add_options as add_export_options
 from .export import export_session
 from .gestures import ACTIONS, DIRECTIONS, EXPECT, Request, Screen, grants
@@ -166,6 +175,9 @@ async def _perform(journal: Journal, driver: AgentDevice, args) -> dict:
             details["distance_percent"] = req.distance_percent or 50
         journal.record(op, req.action, generation=args.generation, details=details)
     except Refusal as exc:
+        if isinstance(exc, DriverRecovery):
+            # No requested input yet. Retire this grant before publishing its refusal.
+            journal.cancel()
         journal.record(op, args.action, refused=str(exc))
         return journal.receipt(op)
 
@@ -242,7 +254,11 @@ async def run(args: Namespace) -> dict:
             require(args.mobile_cmd == "look", "unsupported_operation")
             journal.active()
             journal.forget()
-            screen = await _screen(driver, row)
+            try:
+                screen = await _screen(driver, row)
+            except DriverRecovery:
+                journal.cancel()
+                raise
             generation = journal.remember(screen.epoch, screen.fingerprint(row["salt"]))
             return {"session": journal.name, "platform": binding.platform, "generation": generation,
                     "viewport": screen.size, "unit": capabilities()["platforms"][binding.platform]["unit"],

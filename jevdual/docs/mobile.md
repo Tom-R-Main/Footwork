@@ -174,6 +174,15 @@ operation can still finish its readback. A timeout, crash or lost reply can leav
 A narrow set of documented driver admission failures with explicit `dispatched: no` can be
 recorded as refused. Missing or contradictory evidence stays uncertain.
 
+A recognized Android app recovery warning returns `driver_recovery_disclosed`. A failed recovery
+attempt returns `driver_recovery_failed`. Neither diagnostic includes the original message.
+If it arrives during start, no session is created. During a look or a pre-input check, the active
+session is cancelled and the requested input is withheld. In that case a refusal describes the
+requested input alone. The driver may already have interacted with the app or a system dialog.
+If recovery is reported by the action or a later observation, the operation remains unknown and
+requires review even when the new screen looks correct. These checks cannot prevent autonomous
+driver recovery or identify a silent relaunch.
+
 An unresolved operation blocks another session on that device. After cancellation and manual
 review of the exact operation indicated by `data.review_operation_id`, acknowledge it explicitly.
 

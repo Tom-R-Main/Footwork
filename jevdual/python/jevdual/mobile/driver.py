@@ -10,6 +10,7 @@ import re
 import signal
 import sys
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from uuid import UUID
 
@@ -37,10 +38,35 @@ class NotDispatched(Refusal):
     """A driver refusal that affirmatively certifies pre-input admission failure."""
 
 
+class DriverRecovery(Refusal):
+    """The driver attempted app recovery. A matching screen can belong to a new instance."""
+
+
+def _recovery(block, *, error=False) -> DriverRecovery | None:
+    """Read only the 0.22.0 daemon's diagnostic fields, never the UI tree or success message."""
+    if not isinstance(block, dict):
+        return None
+    warnings = block.get("warnings")
+    entries = warnings if isinstance(warnings, list) else ()
+    for message in chain((block.get("warning"), block.get("message") if error else None), entries):
+        if not isinstance(message, str):
+            continue
+        # The daemon can append this warning to other diagnostics. Do not echo any of them.
+        if "Recovered Android app ANR before " in message or (
+            "Android app ANR appeared after " in message and "was closed and relaunched" in message
+        ):
+            return DriverRecovery("driver_recovery_disclosed")
+        if "Android app ANR blocked " in message and "Automatic recovery failed" in message:
+            return DriverRecovery("driver_recovery_failed")
+    return None
+
+
 def _driver_error(err, action: str) -> Refusal:
     if not isinstance(err, dict):
         return Refusal("driver_refused")
     code, details = err.get("code"), err.get("details")
+    if recovery := _recovery(err, error=True) or _recovery(details):
+        return recovery
     if (action in ("press", "fill") and code in ("COMMAND_FAILED", "INVALID_ARGS", "ELEMENT_NOT_FOUND")
             and isinstance(details, dict) and details.get("dispatched") == "no"
             and err.get("dispatched", "no") == "no" and "dispatchedSteps" not in details
@@ -219,9 +245,16 @@ async def _invoke(command: str, args: tuple[str, ...], stdin: bytes) -> dict:
     if not raw:
         raise Refusal("driver_unavailable")
     reply = decode(raw)
-    if reply.get("success") is False and code != 0 and "data" not in reply:
-        raise _driver_error(reply.get("error"), args[0])
+    if recovery := _recovery(reply):
+        raise recovery
     if code != 0 or reply.get("success") is not True or "error" in reply:
+        error = _driver_error(reply.get("error"), args[0])
+        if recovery := _recovery(reply.get("data")):
+            raise recovery
+        # Only a coherent failure may certify no dispatch. Recovery evidence still
+        # invalidates an otherwise contradictory response.
+        if isinstance(error, DriverRecovery) or (reply.get("success") is False and code != 0 and "data" not in reply):
+            raise error
         raise Refusal("driver_refused")
     require(isinstance(reply.get("data"), dict), "malformed_driver_reply")
     return reply["data"]
@@ -242,7 +275,10 @@ class AgentDevice:
                          "--config", _direct_config(), "--daemon-transport", "socket")
             else:
                 require(_launcher_digest(Path(b.command)) == b.launcher_digest, "launcher_changed")
-            return await _invoke(b.command, args, stdin)
+            data = await _invoke(b.command, args, stdin)
+            if recovery := _recovery(data):
+                raise recovery
+            return data
         except TimeoutError as exc:
             raise Refusal("driver_timeout") from exc
         except OSError as exc:
