@@ -92,3 +92,17 @@ Test: Add a restricted summary of initial-to-current screen changes at geometry 
 Predicts: A changed viewport, header or button position can occur independently of app events and filter data changes.
 Against: An unsolicited app event, a real data change, an ambiguous page target, or no visible layout shift in the repeated integrated attempt.
 Refs: b2ddd293, docs/experiments/portable-linux-browser-v1.md
+
+## FWLBU7 · update · 2026-12-14 23:21
+Resolves: FWLB7 = failed
+Observed: On cb6c516e the fresh pinned-driver profile had exact screen equality at geometry and immediately before input. The complete XTest approach, delivered CUA click, single verified filter change and stale scene check passed. The direct filmed arm again refused target_unlocated without input. Both descriptive controls passed.
+Inferred: The earlier changed screen did not reproduce. Its cause remains unknown. This establishes one integrated capability on the named image and driver, without a repeatability claim.
+Next: Preserve the full set together. Rerun the direct filmed arm against a named revision if native direct locate support lands.
+Refs: cb6c516e, results/portable-linux-browser-v1-20261214/, docs/experiments/portable-linux-browser-v1.md
+
+## FWLB8 · prediction · 2026-12-14 23:21
+Hypothesis: Adding the direct CDP filmed locate and delivery contract can eliminate the target_unlocated refusal on the same fixture while preserving all independent evidence and guard conditions.
+Test: On a new named production revision with both capabilities available, run a fresh cdp-filmed profile through the same registered script and checks. Retain both results separately.
+Predicts: Direct filmed activation produces a complete XTest approach, one filter effect with four correct rows and rejection of the stale scene.
+Against: Any missing capability or readback, a repeated effect, incomplete motion, changed pre-action screen, failed guard or a claimed effect without matching independent evidence.
+Refs: cb6c516e, docs/experiments/portable-linux-browser-v1.md

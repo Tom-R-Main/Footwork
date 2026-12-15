@@ -76,3 +76,38 @@ These are descriptive controls. Neither contributes to the primary
 workflow metric. Repeat the integrated arm on a distinct named build if
 a full pinned browser driver becomes available. Keep the configuration,
 revision and result of each arm separate.
+
+## Result
+
+On the [recorded Linux ARM64 environment](../../results/portable-linux-browser-v1-20261214/container.json)
+at `cb6c516e`, the [pinned CUA filmed arm](../../results/portable-linux-browser-v1-20261214/cua-filmed-cb6c516e.json)
+qualified **one of one**. Production X11 geometry matched the active
+1200 × 900 client. AT-SPI located a distinct 1192 × 696 web area at
+(14, 210) matching the unit-scale viewport. An independently measured
+Open target received one admitted approach using the precise profile.
+The record contains 70 XTest move calls over 767,814,292 ns. X11
+reported (425, 404) against the final requested (424.9453125, 404.015625).
+The page captured 48 trusted pointer movements. A CUA DOM click was
+confirmed and the independent fixture verified one ordered filter effect,
+with the exact four expected rows. The original scene was rejected after
+the window moved. The click was a DOM action. The recording covers the
+approach, not a physical button press or a video.
+
+The [direct CDP filmed arm](../../results/portable-linux-browser-v1-20261214/cdp-filmed-cb6c516e.json)
+at that same revision qualified **zero of one**. It had no filmed locate
+method and refused with `target_unlocated`. There were no gestures, events
+or state changes. The [ordinary CDP control](../../results/portable-linux-browser-v1-20261214/cdp-control-cb6c516e.json)
+reported an unverifiable dispatch. The fixture independently verified the
+single correct effect. The [movement-only control](../../results/portable-linux-browser-v1-20261214/motion-cb6c516e.json)
+verified pointer placement and zero application events. Controls do not
+count as integrated workflows.
+
+The [earlier attempts](../../results/portable-linux-browser-v1-20261214/)
+include an unowned accessibility registry on bare Openbox. This desktop
+needed a private accessibility bus, explicit screen-reader and toolkit
+status, registry activation and forced renderer accessibility. The first
+[pinned CUA profile](../../results/portable-linux-browser-v1-20261214/cua-filmed-b2ddd293.json)
+stopped on a changed pre-action screen. The cause did not reproduce on
+the subsequent instrumented build. These single attempts on successive
+revisions cannot estimate a success rate, film quality or performance on
+other applications and compositors.
