@@ -100,12 +100,15 @@ without adding capabilities.
 ## Production integration gaps observed (and follow-up fixes)
 
 All three production integration gaps identified at `5a49062d` were addressed in
-`3403159d` and verified offline with fake-Jeepney scenario and negative-control
-tests (`tests/test_session_scenarios.py`, `tests/test_linux_portal_pointer.py`,
-`tests/test_linux_portal_qualify.py`, `tests/test_linux_dev_qualify.py`; live
-re-qualification inside isolated GNOME/KDE containers remains a separate step):
+`3403159d` (integrated at `8707ab4a`) and verified both offline with fake-Jeepney
+scenario/negative-control tests (`tests/test_session_scenarios.py`,
+`tests/test_linux_portal_pointer.py`, `tests/test_linux_portal_qualify.py`,
+`tests/test_linux_dev_qualify.py`) and live against real isolated GNOME/Mutter
+`46.2` and KDE/KWin `5.27.11` (no-PipeWire) containers with real `jeepney 0.9.0`
+in [portable-linux-portal-v2.md](experiments/portable-linux-portal-v2.md)
+([results/portable-linux-portal-v2-20261215/report.md](../results/portable-linux-portal-v2-20261215/report.md)):
 
-1. **`response=2` misclassified as grant revocation (fixed in `3403159d`):**
+1. **`response=2` misclassified as grant revocation (fixed in `3403159d`, live re-checked at `8cda3d57`):**
    At `5a49062d`, `JeepneyRemoteDesktopClient._call_request` mapped `response=2`
    (such as KDE 5.27 without PipeWire) to `PortalGrantRevoked`, causing
    `PortalRemoteDesktopPoster` to delete stored restore tokens. Production code
@@ -115,8 +118,10 @@ re-qualification inside isolated GNOME/KDE containers remains a separate step):
    actually presented (never `CreateSession` or `ScreenCast.SelectSources`), and
    preserves valid stored restore tokens across backend errors, timeouts, and
    cancellations while still invalidating them on true denial/revocation
-   (`PortalGrantRevoked`).
-2. **Frontend vs backend capability overstatement and explicit `env` (fixed in `3403159d`):**
+   (`PortalGrantRevoked`). Re-checking on real KDE 5.27 without PipeWire
+   (`kde-8cda3d57.json`) confirmed `PortalBackendError(code="portal_backend_error", response_code=2)`
+   with `is_grant_revoked=false` in `5.48 ms`.
+2. **Frontend vs backend capability overstatement and explicit `env` (fixed in `3403159d`, live re-checked at `8cda3d57`):**
    `probe_portal_remote_desktop(env=...)` and `portal_remote_desktop_available(env=...)`
    now parse introspection XML strictly (rejecting substring/comment matches),
    require `AvailableDeviceTypes & 2` (pointer bit), inspect active
@@ -126,7 +131,12 @@ re-qualification inside isolated GNOME/KDE containers remains a separate step):
    v1 backends, and `None` / `unverified_backend` or `ambiguous_backends` when
    backend EIS cannot be established from frontend XML alone), and honor an
    explicit `env` mapping in `linux_dev_qualify.probe_linux_host(env=...)`.
-3. **`jeepney` early-signal drop, returned request path validation, and bounded cancellation (fixed in `3403159d`):**
+   Live re-check confirmed `backend_eis_supported=true` (`supported`) on GNOME
+   46.2 (ignoring co-resident `desktop.gtk`), `backend_eis_supported=false`
+   (`unsupported_backend`) on KDE 5.27 behind frontend v2 XML, exact agreement
+   between default `"SESSION"` and explicit `env={"DBUS_SESSION_BUS_ADDRESS": ...}`,
+   and clean refusal (`available=false` / `portal_dbus_unconfigured`) on `env={}`.
+3. **`jeepney` early-signal drop, returned request path validation, and bounded cancellation (fixed in `3403159d`, live re-checked at `8cda3d57`):**
    `JeepneyRemoteDesktopClient._call_request` now reads method replies,
    `Request.Response` signals, and `Session.Closed` signals in a single receive
    loop so early `Response` signals arriving before `method_return` are buffered
@@ -137,3 +147,28 @@ re-qualification inside isolated GNOME/KDE containers remains a separate step):
    cleanup on pre-reply or in-flight cancellations without accepting racing
    grants, and refuses further input or blind retries on uncertain outcomes
    (`ConnectToEIS` timeout, malformed responses, or failed button press/release).
+   Live re-check on GNOME 46.2 (`gnome-8cda3d57.json`) confirmed real `jeepney 0.9.0`
+   `CreateSession`, non-blocking `is_session_closed()` open/closed polls,
+   `SelectDevices` + `ScreenCast.SelectSources`, pending `Start` self-cancellation
+   via `Request.Close` (`847.05 ms`, `code="portal_cancelled"`), and `Session.Close`.
+
+## Re-check (`v2`, `8cda3d57` over `8707ab4a`) and `response=1` ambiguity notes
+
+- Use disposable container names `fw-portal-check-gnome-*` and
+  `fw-portal-check-kde-*` (one at a time, `<=2 CPUs`, `2 GiB` RAM, zero mounts,
+  networking detached before `git archive`, non-root `--user ubuntu`), and use
+  the no-PipeWire KDE arm to test real `response=2` backend-error classification.
+- In any KDE + PipeWire run (`--start-pipewire`), `portable_portal.py` now
+  enforces `--stop-before-start` automatically so `RemoteDesktop.Start` is never
+  invoked against KDE 5.27's minimal-container immediate-reply path.
+- **`response=1` cancellation vs inferred revocation:** Per the
+  `org.freedesktop.portal.Request::Response` spec, `response=1` only indicates
+  user cancellation (`results={}`) and cannot distinguish a revoked/stale
+  restore token from a transient dialog cancel (including on combined
+  `RemoteDesktop` + `ScreenCast.SelectSources` prompts) or an external desktop
+  dismissal. Maintaining Footwork's original fail-closed user grant rules,
+  `linux_portal_pointer.py` infers `PortalGrantRevoked(code="portal_grant_revoked")`
+  and unlinks `token_path` when `used_restore_token=True` and
+  `revoke_token_on_denial=True`; see
+  [results/portable-linux-portal-v2-20261215/report.md](../results/portable-linux-portal-v2-20261215/report.md)
+  for the full five-point ambiguity audit.

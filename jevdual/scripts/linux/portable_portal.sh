@@ -7,13 +7,20 @@ test -z "${DISPLAY-}${WAYLAND_DISPLAY-}${DBUS_SESSION_BUS_ADDRESS-}" || exit 2
 test "$(wc -l </proc/net/route)" = 1 || exit 2
 test ! -e /dev/dri || exit 2
 case "${1-}" in gnome|kde) ;; *) exit 2 ;; esac
+stack="$1"
 rev="${2:-unknown}"
+shift 2 || exit 2
 extra=""
-if [ "${3-}" = "--start-pipewire" ]; then
-    extra="--start-pipewire"
-elif [ -n "${3-}" ]; then
-    exit 2
-fi
+for arg in "$@"; do
+    case "$arg" in
+        --start-pipewire|--stop-before-start)
+            extra="$extra $arg"
+            ;;
+        *)
+            exit 2
+            ;;
+    esac
+done
 umask 077
 ulimit -c 0
 home=$(mktemp -d /tmp/footwork-portal.XXXXXXXX)
@@ -26,6 +33,6 @@ env -i HOME="$home" XDG_RUNTIME_DIR="$home/runtime" \
     PYTHONPATH=/opt/footwork/python JEVDUAL_PURE_PY=1 \
     timeout 90s dbus-run-session -- \
     python /opt/footwork/scripts/linux/portable_portal.py \
-    --stack "$1" --revision "$rev" $extra --output "$home/receipt.json" \
+    --stack "$stack" --revision "$rev" $extra --output "$home/receipt.json" \
     >"$home/startup.log" 2>&1
 cat "$home/receipt.json"
