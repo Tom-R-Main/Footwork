@@ -1043,3 +1043,16 @@ Test: Exercise the opt-in mode with an absent recorder, injected refusals, clien
 Predicts: Each candidate retains a successful foreground inspection before every in-take command, both post-dispatch checks and the independent background observer. In the eight gaps this accounts for 45 calls. Both layouts improve, reaching the registered pooled ratio of at most 0.90.
 Against: Admission without a fresh inspection, duplicate dispatch, accepted incomplete evidence, any guard failure, unchanged or increased pauses or a missed timing criterion.
 Refs: FWPWU78, docs/experiments/film-command-guards-v1.md, evals/film_take/journey.py, scripts/linux/portable_capture.py
+
+## FWPWU80 · update · 2026-12-15 03:23
+Observed: The first simulated control failed guard_outside_gap. The guest fixture uses explicit CLOCK_MONOTONIC via clock_gettime_ns for all command stamps. On this Mac time.monotonic_ns() uses a different epoch, over 400,000 seconds apart. The earlier real Linux timestamps fitted exactly.
+Inferred: On a simulated Linux guest, naming the same OS clock for guard and command stamps is necessary. Projecting unverified offsets would be unsafe.
+Next: Read the named clock explicitly. Keep all interval checks and prior Linux evidence unchanged.
+Refs: FWPW73, python/jevdual/pointer_trace.py, tests/test_portable_linux_warm.py
+
+## FWPW74 · prediction · 2026-12-15 03:23
+Hypothesis: Selecting CLOCK_MONOTONIC by name for the Linux-specific check recorder will put its timestamps on the exact warm command timebase under simulation.
+Test: Rerun full simulated operator workflows for both schedules on both layouts, retaining the original checks for malformed and missing stamps. Reconcile earlier guest recordings.
+Predicts: Every foreground timestamp falls in the original command gaps. Re-hashing a file with a deleted check still fails. Earlier Linux results remain byte reproducible.
+Against: Any changed timestamp needs an offset, overlaps a command, or makes missing evidence look complete.
+Refs: FWPWU80, scripts/linux/portable_check_timing.py
