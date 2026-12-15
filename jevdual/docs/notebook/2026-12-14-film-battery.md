@@ -123,3 +123,22 @@ Test: Exercise the CLI and optional handoff with fixture bytes only. Test absent
 Predicts: Only the specific expected scratch bytes pass artifact checks. Critical extra evidence stays unassessed. The CLI lists the ten IDs and both layouts expose the intended targets, including the named fields and controls.
 Against: An invalid artifact passes, any file-only check indicates native or capture success, the fixture leaks outside its temporary directory, or the controls do not match the stated targets.
 Refs: evals/film_battery/, tests/test_film_battery.py, tests/test_film_battery_browser.py
+
+## FWBTU9 · update · 2026-12-14 22:25
+Resolves: FWBT7 = held
+Observed: The standalone process exported setup bytes whose hash matched its evidence, reused the same bytes after reset with a distinct attempt ID, refused reload and removed its workspaces on termination. Browser pointer and wheel samples stayed separate from effect checks. A truncated batch reported its drops and could not supply a missing filter event.
+Inferred: The setup and result records can be collected without a second controller on the bound browser tab. In-page pointer positions provide no timing correspondence with an external recording.
+Next: Keep the recording scope explicit in the handoff.
+Refs: 6e4decb5, tests/test_film_battery_browser.py::test_standalone_cli_setup_reset_and_shutdown, tests/test_film_battery.py::test_pointer_is_bounded_and_never_replaces_an_effect
+
+## FWBTU10 · update · 2026-12-14 22:25
+Resolves: FWBT9 = held
+Observed: The public catalog matched the study lead's operator definition digest. The disposable Chromium tests observed named controls in the accessibility tree, two layouts and correct final outcomes for all ten tasks. Hand-off artifact checks rejected missing, changed, duplicated and linked files. Matching bytes left both native action and capture unassessed.
+Next: Hand off the loopback interface and the isolated native rehearsal protocol.
+Refs: 6e4decb5, evals/film_battery/README.md, tests/test_film_battery.py::test_registered_inventory_and_cli, test_handoff_exact_bytes_no_claim_of_native_action, tests/test_film_battery_browser.py::test_scenario
+
+## FWBTS1 · summary · 2026-12-14 22:25
+Established: The two deterministic local layouts and their effect checks are ready for development recording. A real Footwork browser bridge can reobserve and activate the two filter paths in disposable Chromium. The checks preserve visible results, ordered application changes and separately reopened scratch data across clean repeats. The failed predictions identified rounded-edge hit testing, intermediate editable text notifications and premature selection while scrolling.
+Uncertain: No native dialog, cross-process switch, external source fault, desktop pointer, synchronized recording, DemoGeek import or viewer outcome was measured. The synthetic clip is a playable local test source. Page events cannot prove presentation quality or absence of input to unrelated applications.
+Decision: Close the fixture package and hand off the recording protocol. Preserve failed attempts separately, freeze matched setups and collect native and recording evidence only on authorized isolated surfaces.
+Refs: 74db4189, 15503c64, f7a7cef8, 51ade2e8, f7cdeab1, 115e1298, 8e588eb7, 6e4decb5, docs/experiments/film-comprehension-v1.md, evals/film_battery/README.md
