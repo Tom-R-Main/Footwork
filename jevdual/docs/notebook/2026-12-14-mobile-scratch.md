@@ -69,3 +69,28 @@ Test: Reproduce a fresh generation refused by clock and mobile_combo label/conte
 Predicts: Only the two vetted system nodes' volatile descriptions can change without making the operation stale. Geometry and app evidence stay bound.
 Against: Unrelated controls or status-bar geometry can change without revoking input, or the two legitimate status updates still fail admission.
 Refs: tests/test_session_scenarios.py
+
+## FWMBU5 · update · 2026-12-14 22:17
+Resolves: FWMB5 = held
+Observed: test_displacement_readback accepted correlated shifts of distinct stable children in the requested direction and refused or withheld verification for repeated labels, movement on the wrong axis, unchanged content, conflicting shifts, replaced text and a moved panel.
+Inferred: This establishes displacement of observed content. It cannot establish the requested destination, gesture fidelity or a physical scroll offset.
+Next: Preserve this narrow evidence and guard the initial contact geometry independently.
+
+## FWMBU6 · update · 2026-12-14 22:17
+Resolves: FWMB6 = held
+Observed: The direct keyboard scene and focused-flag scenarios initially refused scene_uncertain and readback_unavailable. Narrow qualification passed the positive cases. Tests failed closed on unsigned keyboard measurements, misplaced chrome, wrong session type, missing post-focus and a runner refusal after admission.
+Inferred: Only the positive focused flag can confirm focus. Its absence before a tap, together with a tree-bound absence of the keyboard, is limited to the disposable app and does not establish a general negative.
+Next: Keep a focus tap and a text replacement separate operations.
+
+## FWMBU7 · update · 2026-12-14 22:17
+Resolves: FWMB7 = held
+Observed: test_mobile_android_status_caption_drift initially returned stale_screen. After suppressing the two specific status descriptions all seven cases passed, including changed app text, role, package, resource ID, geometry and value.
+Inferred: A complete screen digest can tolerate this one observed Android status variation without ignoring all status-bar or third-party text.
+Next: Continue treating every other change as stale.
+
+## FWMB8 · prediction · 2026-12-14 22:17
+Hypothesis: Bounded monotonic readback after dispatch can recognize delayed exact state without repeating input. A qualified pre-send refusal, an uncertain dispatch and a changed recipient should remain distinguishable.
+Test: Simulate a first unchanged observer followed by the expected change, an expired wait, scope loss, wrong text, contradictory resolution disclosures, confirmed no-dispatch, an overlay at the planned start, and malformed backend metadata. Count driver actions and reads, check ordered host intervals and retained data.
+Predicts: Only a single input is sent. Only unchanged scoped observations may be polled again. Overlay admission sends nothing. Missing or conflicting dispatch evidence remains uncertain. No caller-supplied free text is retained as a backend name.
+Against: A secondary send occurs, a different target is confirmed, an explicitly unknown dispatch can be retried, or a measured host interval is presented as device time.
+Refs: agent-device contracts/fixtures/dispatch-disclosure.json and ios-presented-surface.json; AXe AgentTypedTextSettle.swift and AgentModePathAdmissionGuard.swift; tests/test_mobile.py
