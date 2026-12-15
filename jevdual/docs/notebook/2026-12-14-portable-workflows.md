@@ -1167,3 +1167,17 @@ Test: Select each window basis, include injected readers on X11, and exercise su
 Predicts: Only the uninjected isolated X11 browser uses the bracket. A later walk observes a changed document or owner. Comparison arms stay explicit and both members of the instrumentation check use the same default algorithm.
 Against: Any change of the other readers, a stale observation accepted, or a missing bracket at a successful X11 admission.
 Refs: FWPWU89, python/jevdual/linux_filmed.py, scripts/linux/portable_scene_timing.py
+
+## FWPWU90 · update · 2026-12-15 03:50
+Resolves: FWPW81 = held
+Observed: 933 Linux, portable and notebook checks passed and 31 platform cases skipped. The default isolated X11 reader uses the bracket, including the corresponding timing arm. Injected readers and both Hyprland bases retained their original configuration. Fresh process and document changes refused.
+Inferred: The selection boundary is correct on these controls. Concurrent recording still needs a separate real check.
+Next: Exercise fresh full journeys on both layouts.
+Refs: FWPW81, tests/test_linux_viewport_owners.py, tests/test_portable_scene_timing.py
+
+## FWPW82 · prediction · 2026-12-15 03:50
+Hypothesis: Isolated X11 browser scene checks can bracket their ownership proof for the duration of each live walk while preserving complete delivery and verified recordings on both layouts.
+Test: Use the committed warm Harbor and Folio arms once each with the original guard schedule. Reopen each complete take in the real consumer and check the decoded track, effects, stamps, motion gates and refusal controls.
+Predicts: Two independently reopened projects on first attempts. Each retains all nine effects including both focus transitions, one save, guard and cleanup evidence, seven aligned moving arrivals, two stationary observations and three refused edits.
+Against: One or more missing projects or unmet conditions. No speedup claim follows from a complete take.
+Refs: FWPWU90, docs/experiments/film-viewport-journey-v1.md
