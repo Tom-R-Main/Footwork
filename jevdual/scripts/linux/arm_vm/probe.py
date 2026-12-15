@@ -1,0 +1,148 @@
+"""A bounded, output-only development check on a disposable offline Linux VM."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+import time
+from pathlib import Path
+
+ROOT = Path("/opt/footwork")
+CONFIG = """hl.config({debug={disable_logs=false,enable_stdout_logs=true}})
+hl.monitor({output="",mode="preferred",position="auto",scale=1})
+"""
+DIAGNOSTICS = (
+    "failed to open a seat", "no backend", "no render node", "no drm device",
+    "failed to create a backend", "cbackend::create() failed", "no gpu", "egl_not_initialized",
+    "egl_bad", "failed to create renderer", "failed to open drm", "no monitors",
+    "failed to initialize", "failed to load", "permission denied", "llvmpipe", "software renderer",
+    "libseat", "libinput", "no allocator", "dma-buf", "booted up", "parse error",
+)
+
+
+class Stop(Exception):
+    pass
+
+
+def require(value, reason):
+    if not value:
+        raise Stop(reason)
+
+
+def check_isolation(report):
+    report["uid"] = os.getuid()
+    kernel = platform.release()
+    require(re.fullmatch(r"[a-zA-Z0-9.+_-]{1,90}", kernel), "kernel")
+    report["kernel"] = kernel
+    require(platform.machine() == "aarch64" and os.getuid() == 1000 and not Path("/.dockerenv").exists(),
+            "wrong_guest")
+    require({p.name for p in Path("/sys/class/net").iterdir()} == {"lo"}, "network_device")
+    require(Path("/sys/block/vda/ro").read_text().strip() == "0"
+            and Path("/sys/block/vdb/ro").read_text().strip() == "1", "guest_drives")
+    mounts = [line.split() for line in Path("/proc/mounts").read_text().splitlines()]
+    require(not any(row[2] in {"9p", "virtiofs", "nfs", "cifs"} for row in mounts)
+            and any(row[:3] == ["/dev/vdb", str(ROOT), "ext4"] and "ro" in row[3].split(",")
+                    for row in mounts), "guest_mounts")
+    require(not any(os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE")),
+            "existing_session")
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", "/"))
+    require(runtime == Path("/run/user/1000") and runtime.stat().st_uid == os.getuid()
+            and runtime.stat().st_mode & 0o777 == 0o700 and not list(runtime.glob("wayland-*")), "runtime")
+    report["isolated"] = True
+    report["boot_digest"] = hashlib.sha256(Path("/proc/sys/kernel/random/boot_id").read_bytes()).hexdigest()
+    return runtime
+
+
+def displays(report):
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        if list(Path("/dev/dri").glob("card*")) and Path("/run/seatd.sock").is_socket():
+            break
+        time.sleep(0.1)
+    report.update(cards=len(list(Path("/dev/dri").glob("card*"))),
+                  render_nodes=len(list(Path("/dev/dri").glob("renderD*"))),
+                  seat=Path("/run/seatd.sock").is_socket(),
+                  drivers=sorted({entry.resolve().name for entry in Path("/sys/class/drm").glob("card*/device/driver")
+                                  if re.fullmatch("virtio_gpu|virtio-pci|simple-framebuffer", entry.resolve().name)}))
+    report["connectors"] = [
+        {"connected": (p / "status").read_text().strip() == "connected",
+         "modes": [s for s in (p / "modes").read_text().splitlines() if re.fullmatch(r"[0-9]{2,5}x[0-9]{2,5}", s)][:6]}
+        for p in Path("/sys/class/drm").glob("card*-*") if (p / "status").exists()
+    ]
+    require(report["seat"] and report["cards"] and any(c["connected"] for c in report["connectors"]),
+            "display_prerequisite")
+
+
+@contextlib.contextmanager
+def desktop(report, runtime):
+    from jevdual import linux_pointer
+
+    config = runtime / "desktop.lua"
+    config.write_text(CONFIG)
+    os.environ.update(XDG_SESSION_TYPE="wayland", XDG_CURRENT_DESKTOP="Hyprland",
+                      LIBGL_ALWAYS_SOFTWARE="1", GDK_BACKEND="wayland", NO_AT_BRIDGE="0")
+    output = runtime / "compositor.log"
+    with output.open("xb") as log:
+        proc = subprocess.Popen(["Hyprland", "--config", str(config)], stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + 18
+        while time.monotonic() < deadline and proc.poll() is None:
+            endpoints = list(runtime.glob("hypr/*/.socket.sock"))
+            displays = [p for p in runtime.glob("wayland-*") if p.is_socket()]
+            if len(endpoints) == len(displays) == 1:
+                os.environ.update(HYPRLAND_INSTANCE_SIGNATURE=endpoints[0].parent.name,
+                                  WAYLAND_DISPLAY=displays[0].name)
+                try:
+                    mons = json.loads(linux_pointer.hyprland_ipc_query("j/monitors"))
+                    if len(mons) == 1 and mons[0]["width"] > 0 and mons[0]["height"] > 0:
+                        mon = mons[0]
+                        report["monitor"] = {k: mon.get(k) for k in ("width", "height", "scale", "focused")}
+                        require(all(type(n) in (int, float, bool) for n in report["monitor"].values()),
+                                "monitor_unavailable")
+                        break
+                except (ValueError, OSError, linux_pointer.LinuxPointerUnavailable):
+                    pass
+            time.sleep(0.1)
+        else:
+            raise Stop("compositor_exited" if proc.poll() is not None else "monitor_missing")
+        yield
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+                report["forced"] = True
+        report["exit_code"] = proc.returncode
+        text = output.read_bytes()[-262144:].decode(errors="replace").lower()
+        report["diagnostics"] = [key for key in DIAGNOSTICS if key in text]
+
+
+def main():
+    report = {"schema": "footwork.arm-display/1", "status": "unassessed"}
+    try:
+        rev = (ROOT / "revision").read_text().strip()
+        require(re.fullmatch("[0-9a-f]{40}", rev), "revision")
+        report["commit"] = rev
+        runtime = check_isolation(report)
+        displays(report)
+        with desktop(report, runtime):
+            report["status"] = "active_output"
+        require(not report.get("forced"), "forced_exit")
+    except Stop as exc:
+        report.update(status="unassessed", reason=str(exc))
+    except Exception as exc:  # noqa: BLE001 - never publish paths, subprocess output or identifiers
+        report.update(status="unassessed", reason="unavailable", error_type=type(exc).__name__)
+    print("FOOTWORK_ARM " + json.dumps(report, allow_nan=False, sort_keys=True), flush=True)
+
+
+if __name__ == "__main__":
+    main()
