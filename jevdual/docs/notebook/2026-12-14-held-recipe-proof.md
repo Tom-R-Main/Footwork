@@ -53,3 +53,18 @@ Test: Ask the parent to run the committed isolated Linux guest launcher once on 
 Predicts: Both editor checks agree on the full input, the producer effect is reported separately, and no extra input or desktop activity is required.
 Against: Missing identity, unsupported insertion or claim, uncertain count, lost blank lines, disagreement, leakage or a cleanup failure. A guest refusal stays unqualified.
 Refs: docs/experiments/held-recipe-proof-v1.md, scripts/linux/portable_input.py
+
+## FWHRPU4 · update · 2026-12-15 00:18
+Resolves: FWHRP5 = failed
+Observed: At eed1a9e1 the independent guest launched an actual CUA holder, entered the text once, checked it independently and confirmed the comparison while preserving a partial session receipt. The holder stopped. The final control yield returned coordination_refused, leaving release unproved. The headless report at 1dc4014e also stopped without emitting data when the session secret control returned the existing secret_withheld enum.
+Inferred: The guest check copied the filmed-session yield protocol. Ordinary browser sessions use per-command claims and have no durable token to yield. The bounded reporter omitted an existing early privacy refusal.
+Next: FWHRP6. Retain the earlier unqualified guest receipt. Admit only the named secret refusal to the report, then start a new named run.
+Refs: results/portable-linux-recipe-v1-20261215, scripts/linux/recipe_holder.py, python/jevdual/session.py cmd_start_browser, python/jevdual/surface_inspect.py load_session
+
+## FWHRP6 · prediction · 2026-12-15 00:18
+Revises: FWHRP5
+Hypothesis: Requiring no reservation at any point and proving an empty isolated registry after the holder exits will remove the unnecessary empty yield without weakening cleanup.
+Test: Reproduce the ordinary-session cleanup failure in the session scenario suite. Check refusal on an unexpected token or residual request, grant or reservation. Re-run the registered guest with a new source and unchanged editor criteria.
+Predicts: The original protocol attempts to yield an empty token. The corrected test checks the actual private registry without mutating it or requesting a yield. The guest release and all original action criteria pass.
+Against: Any unexpected token, retained registry entry, changed delivery or verification, inability to prove the registry belongs to this run or cleanup failure.
+Refs: FWHRPU4, tests/test_session_scenarios.py
