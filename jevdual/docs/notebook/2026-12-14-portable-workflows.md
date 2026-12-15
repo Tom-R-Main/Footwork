@@ -1069,3 +1069,10 @@ Observed: Nine focused paired-schedule and interruption tests and then all 753 r
 Inferred: Reading the declared clock fixes simulation without a compensating offset. Exact counts also distinguish the two schedules and reject a rehashed missing check.
 Next: Proceed with the live guest comparison and retain the older raw evidence.
 Refs: FWPW74, FWPWU81, tests/test_portable_linux_warm.py, results/film-guard-timing-v1-20261215/summary.json
+
+## FWPWU83 · update · 2026-12-15 03:31
+Resolves: FWPW73 = failed
+Observed: The Harbor control and candidate stopped on client_scan_unavailable after six and nine confirmed actions. Both closed the ledger and released custody without an export. Both Folio projects reopened and the schedule changed from 63 to 45 checks. Candidate pauses totaled 24.275 s against 23.385 s with the existing schedule. Its longest check lasted 2.655 s and it missed G2 and G3.
+Inferred: The paired ratio is undefined. Reducing the count did not ensure an improvement. A scan failure cannot be reclassified as evidence that the holder was alone.
+Next: Preserve the default and reproduce the in-flight inspector connection race separately. Keep the exact schedule comparison available as a diagnostic.
+Refs: FWPW73, e6f3fa74, results/film-command-guards-v1-20261215/report.md

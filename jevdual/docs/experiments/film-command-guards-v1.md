@@ -64,3 +64,10 @@ decoded moving arrivals within the existing lag budget, intact export and
 unchanged project, three rejected edits and full release. Report other
 motion checks independently. Keep the unjudged verdict. This small paired
 test estimates performance on the fixture and says nothing about viewers.
+
+## Result
+
+The [first four attempts](../../results/film-command-guards-v1-20261215/report.md)
+at `e6f3fa74` failed the decision. Neither Harbor recording qualified,
+and the Folio candidate was slower despite fewer foreground checks.
+The pooled ratio cannot be computed. The existing schedule stays the default.
