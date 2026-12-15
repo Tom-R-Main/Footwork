@@ -44,3 +44,21 @@ recorder or user data. Bound output to counts, durations, revision and
 controlled outcome fields. Keep measurements out of acceptance criteria
 for the film itself. Verify dispatch, cancellation, independent evidence
 and cleanup separately with offline simulations.
+
+## Result
+
+2026-12-15, source `85b9d21268cb476bfe67842694ffcf80f6eaa124`.
+The median paired warm/cold time ratio was **0.1994**. All scheduled
+calls returned the same `session_not_found` refusal within each pair.
+All children exited and every temporary registry was empty. This meets
+the registered startup decision. No live duration, recording improvement
+or estimate of recoverable time in Harbor follows from this result.
+
+The local synthetic run directory was
+`jevdual/results/film-warm-commands-dev-v1-85b9d212/` under the temporary
+test output root, outside the checkout. The SHA-256 of `summary.json` was
+`ba1cafd37717762a9c99ca40be837ab8bf329dc82587fa818cc2af5c74a96a47`.
+The receipt is temporary. To produce another one, use a clean checkout
+and run `python -m tests.film_command_startup` from `jevdual/` with the
+project interpreter and the checkout's `python/` on `PYTHONPATH`. Keep
+each new receipt separately. The script accepts no session or command.

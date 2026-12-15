@@ -35,3 +35,17 @@ Observed: The full synthetic journey passed through one real child and the paren
 Inferred: The private process boundary can preserve the per-command CLI lifecycle under these simulated conditions. This still exercises no physical driver or host recording.
 Next: Run the pre-registered, bounded missing-session comparison on a frozen revision. Keep the speed result separate from the synthetic functional evidence.
 Refs: 66e01f5a, tests/test_film_warm_commands.py test_host_and_real_worker_share_only_registered_evidence, tests/_film_warm_peer.py
+
+## FWWCU3 · update · 2026-12-15 01:41
+Resolves: FWWC2 = held
+Observed: All scheduled refusal batches completed on 85b9d212. The independently recomputed paired metric met the registered threshold, the responses were equal in each pair, and all children and claims retired.
+Inferred: Repeated import and startup costs are avoidable on this dev path. It provides no measurement of time saved in a live ledger gap. The original gaps include checks the worker continues to run.
+Next: Keep the option off by default. FWWC4 checks a separate release-time evidence boundary.
+Refs: docs/experiments/film-warm-commands-dev-v1.md Result, temporary jevdual/results/film-warm-commands-dev-v1-85b9d212/summary.json
+
+## FWWC4 · prediction · 2026-12-15 01:41
+Hypothesis: Stamp verification at worker shutdown alone leaves a gap before export while independent resource cleanup and the return notice run. A replacement during that gap can be detected offline but still accompany a host success.
+Test: Substitute a timestamp file or change a recorded preflight at the simulated return notice, after the worker exits. Check the ordinary exporter and the independent stamp reader. Exercise intact synthetic operator and helper paths, failed starting marks before and during capture, and unopened or refused attempts.
+Predicts: The initial host can export a changed stamp or contradictory preflight. Rechecking the original digest and joins at export will refuse the changed inputs, leaving the original ledger and capture untouched. The unaffected routes should pass without extra CLI commands or changes to any hold.
+Against: The original host already refuses the replacement, the new host accepts it, an honest take is blocked, or another recorded action or read is required.
+Refs: f5f09539, evals/film_take/warm_commands.py, evals/film_take/__main__.py _run
