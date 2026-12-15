@@ -6023,7 +6023,7 @@ def test_linux_journey_checks_the_guest_launched_document_under_its_claim(tmp_pa
     pin = {"pid": 111, "target": "a" * 32, "port": 9777, "incarnation": 1.5}
     record = {"pid": 201, "runtime": str(tmp_path), "boot": "start", "start": 1}
     live = dict(record, chrome_pid=111, chrome_incarnation="1.5", window_id=351, port=9777,
-                target_id=pin["target"], launch_identity={"new_process": False, "pid": 111, "incarnation": 1.5})
+                target_id="cua-connection-handle", launch_identity={"new_process": False, "pid": 111, "incarnation": 1.5})
     if fault == "owner":
         live["pid"] += 1
     if fault == "private":

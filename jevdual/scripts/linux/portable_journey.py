@@ -127,12 +127,15 @@ def _guest_page(state, url):
     record, pin = state.browser_holder, state.browser_target
     runtime = Path(record["runtime"])
     live = holder.holder_live(runtime)
-    require(live and all(live.get(k) == record[k] for k in ("pid", "boot", "start", "runtime"))
-            and not live.get("private_pin") and live.get("window_id") == state.window_id
-            and live.get("chrome_pid") == pin["pid"] == state.pid
+    require(live and not live.get("private_pin")
+            and all(live.get(k) == record[k] for k in ("pid", "boot", "start", "runtime")), "document_holder")
+    require(live.get("window_id") == state.window_id, "document_window")
+    require(live.get("chrome_pid") == pin["pid"] == state.pid
             and live.get("chrome_incarnation") == repr(pin["incarnation"])
-            and live.get("port") == pin["port"] and live.get("target_id") == pin["target"],
-            "document_binding")
+            and live.get("port") == pin["port"], "document_process")
+    # The CUA connection handle is local to the driver. The catalog below
+    # authenticates the persistent CDP page ID, independently of that handle.
+    require(isinstance(live.get("target_id"), str) and live["target_id"], "document_driver")
     launch = live.get("launch_identity") or {}
     require(launch.get("new_process") is False and launch.get("pid") == state.pid
             and launch.get("incarnation") == pin["incarnation"], "document_launch")
