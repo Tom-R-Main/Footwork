@@ -261,3 +261,23 @@ def test_capability_free_executable_copies_only_when_file_caps_present(
     same_path, copied2 = probe._capability_free_executable(str(src), work)
     assert copied2 is False
     assert same_path == str(src)
+
+
+def test_parse_introspection_xml_supports_backend_impl_interfaces() -> None:
+    impl_xml = """\
+<node>
+  <interface name="org.freedesktop.impl.portal.RemoteDesktop">
+    <method name="CreateSession"/>
+    <method name="SelectDevices"/>
+    <method name="Start"/>
+    <property name="AvailableDeviceTypes" type="u" access="read"/>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>
+"""
+    parsed = probe.parse_introspection_xml(
+        impl_xml, rd_iface=probe.IMPL_RD_IFACE, sc_iface=probe.IMPL_SC_IFACE
+    )
+    assert parsed["remote_desktop_present"] is True
+    assert "ConnectToEIS" not in parsed["remote_desktop_methods"]
+    assert parsed["screencast_present"] is False

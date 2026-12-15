@@ -40,6 +40,8 @@ PORTAL_BUS = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
 RD_IFACE = "org.freedesktop.portal.RemoteDesktop"
 SC_IFACE = "org.freedesktop.portal.ScreenCast"
+IMPL_RD_IFACE = "org.freedesktop.impl.portal.RemoteDesktop"
+IMPL_SC_IFACE = "org.freedesktop.impl.portal.ScreenCast"
 REQ_IFACE = "org.freedesktop.portal.Request"
 SESSION_IFACE = "org.freedesktop.portal.Session"
 PROPS_IFACE = "org.freedesktop.DBus.Properties"
@@ -174,7 +176,12 @@ def decode_cursor_modes(mask: int | None) -> list[str]:
     return decode_bitmask(mask, ((1, "hidden"), (2, "embedded"), (4, "metadata")))
 
 
-def parse_introspection_xml(xml_text: str) -> dict[str, Any]:
+def parse_introspection_xml(
+    xml_text: str,
+    *,
+    rd_iface: str = RD_IFACE,
+    sc_iface: str = SC_IFACE,
+) -> dict[str, Any]:
     """Parse D-Bus introspection XML strictly for RemoteDesktop and ScreenCast interfaces."""
     empty = {
         "valid_xml": False,
@@ -194,7 +201,7 @@ def parse_introspection_xml(xml_text: str) -> dict[str, Any]:
     interfaces: dict[str, ET.Element] = {}
     for elem in root.findall("interface"):
         name = elem.attrib.get("name", "")
-        if name in (RD_IFACE, SC_IFACE):
+        if name in (rd_iface, sc_iface):
             interfaces[name] = elem
 
     def _members(iface: ET.Element | None, tag: str) -> list[str]:
@@ -203,8 +210,8 @@ def parse_introspection_xml(xml_text: str) -> dict[str, Any]:
         names = [child.attrib.get("name", "") for child in iface.findall(tag)]
         return sorted(n for n in names if n)
 
-    rd = interfaces.get(RD_IFACE)
-    sc = interfaces.get(SC_IFACE)
+    rd = interfaces.get(rd_iface)
+    sc = interfaces.get(sc_iface)
     return {
         "valid_xml": True,
         "remote_desktop_present": rd is not None,
@@ -386,6 +393,50 @@ def probe_portal_dbus() -> dict[str, Any]:
                     }
                 except Exception as exc:  # noqa: BLE001
                     out["screencast"] = {"error": sanitize_dbus_error(exc)}
+
+            # Inspect active desktop portal backend implementation interfaces directly (e.g. GNOME/KDE)
+            # to distinguish frontend XML advertisements from actual backend implementation support.
+            backend_impls: dict[str, Any] = {}
+            for impl_bus in (
+                "org.freedesktop.impl.portal.desktop.gnome",
+                "org.freedesktop.impl.portal.desktop.kde",
+            ):
+                if impl_bus not in all_names:
+                    continue
+                impl_entry: dict[str, Any] = {}
+                try:
+                    impl_intro = DBusAddress(PORTAL_PATH, bus_name=impl_bus, interface=INTROSPECT_IFACE)
+                    impl_reply = conn.send_and_get_reply(new_method_call(impl_intro, "Introspect"), timeout=2.0)
+                    parsed_impl = parse_introspection_xml(
+                        str(impl_reply.body[0]) if impl_reply.body else "",
+                        rd_iface=IMPL_RD_IFACE,
+                        sc_iface=IMPL_SC_IFACE,
+                    )
+                    impl_entry["introspection"] = parsed_impl
+                    impl_entry["connect_to_eis_method_present"] = (
+                        "ConnectToEIS" in parsed_impl["remote_desktop_methods"]
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    impl_entry["introspection_error"] = sanitize_dbus_error(exc)
+                try:
+                    impl_props = DBusAddress(PORTAL_PATH, bus_name=impl_bus, interface=PROPS_IFACE)
+                    rd_p = conn.send_and_get_reply(
+                        new_method_call(impl_props, "GetAll", "s", (IMPL_RD_IFACE,)), timeout=2.0
+                    )
+                    props = {str(k): _unwrap_variant(v) for k, v in (rd_p.body[0] if rd_p.body else {}).items()}
+                    ver = props.get("version")
+                    mask = props.get("AvailableDeviceTypes")
+                    impl_entry["remote_desktop_version"] = (
+                        int(ver) if isinstance(ver, int) and not isinstance(ver, bool) else None
+                    )
+                    impl_entry["available_device_types_mask"] = (
+                        int(mask) if isinstance(mask, int) and not isinstance(mask, bool) else None
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    impl_entry["props_error"] = sanitize_dbus_error(exc)
+                backend_impls[impl_bus] = impl_entry
+            if backend_impls:
+                out["backend_impls"] = backend_impls
     except Exception as exc:  # noqa: BLE001
         out["error"] = sanitize_dbus_error(exc)
     return out
@@ -627,9 +678,19 @@ def exercise_independent_pregrant_lifecycle(
                     out["session_close_ok"] = True
                 except Exception as exc:  # noqa: BLE001
                     out["session_close_error"] = sanitize_dbus_error(exc)
-                # Verify closed session refuses a second Close or SelectDevices call.
+                # Verify closed session refuses a subsequent RemoteDesktop.SelectDevices call.
                 try:
-                    conn.send_and_get_reply(new_method_call(sess_addr, "Close"), timeout=1.5)
+                    rd_addr = DBusAddress(PORTAL_PATH, bus_name=PORTAL_BUS, interface=RD_IFACE)
+                    post_tok = f"fwpost_{uuid.uuid4().hex[:8]}"
+                    conn.send_and_get_reply(
+                        new_method_call(
+                            rd_addr,
+                            "SelectDevices",
+                            "oa{sv}",
+                            (session_handle, {"handle_token": ("s", post_tok), "types": ("u", 2)}),
+                        ),
+                        timeout=1.5,
+                    )
                     out["post_close_refused"] = False
                 except Exception as exc:  # noqa: BLE001
                     out["post_close_refused"] = True
@@ -854,6 +915,7 @@ def _probe_active_session(
     test_request_cancel: bool,
     cancel_delay_s: float,
     timeout_s: float,
+    probe_no_screencast: bool = False,
 ) -> dict[str, Any]:
     wayland = probe_wayland_registry()
     dbus_probe = probe_portal_dbus()
@@ -899,8 +961,7 @@ def _probe_active_session(
         )
         result["pregrant_independent_default"] = indep_def
 
-        # If default (with ScreenCast.SelectSources) did not complete self-cancel, isolate without ScreenCast.
-        if not prod_def.get("start_cancelled_by_client"):
+        if probe_no_screencast and not prod_def.get("start_cancelled_by_client"):
             result["pregrant_production_no_screencast"] = exercise_production_pregrant_lifecycle(
                 cancel_delay_s=cancel_delay_s,
                 timeout_s=timeout_s,
@@ -922,6 +983,7 @@ def run_container_stack(
     *,
     cancel_delay_s: float = 0.35,
     timeout_s: float = 4.0,
+    start_pipewire: bool = False,
 ) -> dict[str, Any]:
     """Run one real software-rendered compositor + xdg-desktop-portal stack inside an offline container."""
     if stack not in ("gnome", "kde"):
@@ -965,6 +1027,8 @@ def run_container_stack(
         if stack == "gnome"
         else ["kwin-wayland", "xdg-desktop-portal", "xdg-desktop-portal-kde", "libei1", "dbus-daemon"]
     )
+    if start_pipewire:
+        pkg_list = [*pkg_list, "pipewire", "wireplumber"]
     receipt: dict[str, Any] = {
         "schema_version": 1,
         "scope": "portable_linux_portal_pregrant",
@@ -1029,6 +1093,17 @@ def run_container_stack(
 
             exit_stack.callback(stop)
             return proc
+
+        pipewire_proc = None
+        if start_pipewire:
+            pw_bin = _find_libexec("pipewire")
+            if pw_bin:
+                pipewire_proc = start_proc("pipewire", [pw_bin])
+                pw_deadline = time.monotonic() + 5.0
+                while time.monotonic() < pw_deadline and pipewire_proc.poll() is None:
+                    if (runtime / "pipewire-0").is_socket():
+                        break
+                    time.sleep(0.1)
 
         existing_sockets = set(runtime.glob("wayland-*"))
         copied_without_caps = False
@@ -1157,6 +1232,9 @@ def run_container_stack(
         )
         receipt.update(probe_res)
         receipt["portal_daemons"] = {
+            "pipewire_requested": start_pipewire,
+            "pipewire_running": pipewire_proc.poll() is None if pipewire_proc is not None else False,
+            "pipewire_socket_present": (runtime / "pipewire-0").is_socket(),
             "backend_running": backend_proc.poll() is None,
             "backend_exit_code": backend_proc.poll(),
             "frontend_running": portal_proc.poll() is None,
@@ -1251,6 +1329,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="with --probe-existing, opt in to CreateSession/SelectDevices/Start + self-cancellation before grant",
     )
+    parser.add_argument(
+        "--start-pipewire",
+        action="store_true",
+        help="with --stack, start a private non-root pipewire daemon inside XDG_RUNTIME_DIR",
+    )
     parser.add_argument("--cancel-delay-ms", type=int, default=350, help="delay before Request.Close (default: 350)")
     parser.add_argument("--timeout-s", type=float, default=4.0, help="per-request D-Bus timeout seconds (default: 4.0)")
     parser.add_argument("--output", type=Path, help="optional path to write redacted JSON receipt")
@@ -1266,6 +1349,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.revision,
             cancel_delay_s=cancel_delay_s,
             timeout_s=args.timeout_s,
+            start_pipewire=bool(args.start_pipewire),
         )
     else:
         receipt = run_existing_session_diagnostic(
