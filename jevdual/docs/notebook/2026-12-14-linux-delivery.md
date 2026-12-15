@@ -20,3 +20,18 @@ Test: Run cmd_point through simulated Linux browser and native observations. Var
 Predicts: The stable exact match moves once and writes the existing point record. An ambiguous or unbound label does not move. Post-move identity loss records an interrupted take, retains movement evidence and never moves again.
 Against: Imprecise matching, stale geometry, unqualified pointer arrival, an accidental click, a macOS call from Linux, or a changed macOS label contract.
 Refs: python/jevdual/session.py cmd_point, python/jevdual/linux_filmed.py, python/jevdual/linux_ax.py, python/jevdual/browser_driver.py
+
+## FWLDU1 · update · 2026-12-14 23:02
+Resolves: FWLD2 = failed
+Observed: The Linux holder integration and non-Linux wire round trip passed in the scoped simulations. The broader contract test failed because the shared OPTIONAL table now advertised a Linux-only field on macOS.
+Inferred: Rejecting a foreign platform field at receipt still changes the reported protocol for other clients.
+Next: Keep the shared optional-field set unchanged and admit the Linux extension only in the Linux holder parser.
+Refs: tests/test_filmed_page_pointer.py::test_the_held_route_carries_a_filmed_point_only_when_there_is_one, tests/test_linux_film_delivery.py
+
+## FWLD4 · prediction · 2026-12-14 23:02
+Revises: FWLD2
+Hypothesis: A Linux-only parser extension and mandatory qualified scene checks at the holder leave the shared and macOS protocol unchanged.
+Test: Repeat the holder, bridge, legacy filmed page and scoped Linux transport scenarios.
+Predicts: A complete scene reaches the Linux holder, a missing or changed scene prevents delivery, a changed proof after a delta retains the event, and the fixed shared options table passes the pre-existing assertion.
+Against: The contract assertion fails or a caller bypasses the qualified Linux scene by omitting the extension.
+Refs: python/jevdual/browser_session_holder.py, tests/test_filmed_page_pointer.py
