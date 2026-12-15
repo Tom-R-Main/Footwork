@@ -20,3 +20,23 @@ Test: Change an efficient session at 12 fps to natural without changing any othe
 Predicts: A changed name alone still admits 0.25 s in the first version. The complete check rejects each contradiction before exposing a usable film, while ordinary sessions and old exports stay unchanged.
 Against: The rate check alone already rejects that name edit, or verifying derived fields rejects any round-trip from supported start options.
 Refs: FWRD1, python/jevdual/performance.py, tests/test_capture_fps.py
+
+## FWRDU2 · update · 2026-12-15 03:17
+Resolves: FWRD2 = held
+Observed: The dwell-only check accepted all six edited records, including the natural name with efficient timing at 12 fps. The check at 1dc0a7b1 rejected each edit. All four combinations of simulated Linux and macOS, native and browser starts reloaded the fractional rate and their original geometry.
+Inferred: Matching the effective pause cannot identify a profile. Checking the stored timing, arc sequence and type delay also catches contradictions where the minimum dominates.
+Next: Keep these checks scoped to declared sessions.
+Refs: 631c7791, 1dc0a7b1, tests/test_capture_fps.py
+
+## FWRDU3 · update · 2026-12-15 03:17
+Resolves: FWRD1 = held
+Observed: The simulated 30 fps efficient approach requested 100 ms and measured 104 ms on the oversleeping clock. Both were present with the 60 ms baseline and three-frame request in the private pointer export. The stationary gesture had no pause, posts or arrival. The old export matched the frozen bytes. The focused offline group passed 411 checks, including malformed input, refusal before claims, holds, wheel delivery and the oversized measurement case.
+Inferred: Both setups can use the same optional pause and leave the profile and the evidence decisions independent of it.
+Next: Test actual display timestamps under a separate live registration using the existing frame evaluator.
+Refs: c5bab094, 1dc0a7b1, tests/test_capture_fps.py, tests/contract/test_recorded_take.py, tests/test_take_export.py, tests/test_motion_profiles.py
+
+## FWRDS1 · summary · 2026-12-15 03:17
+Established: A named filmed session can request at least three periods of a declared 12 through 240 fps rate after a moving approach. The original profile remains the source of all other pacing. Refused, stationary and parking cases preserve their prior behavior. Without a declaration the old record and private export format remain intact.
+Uncertain: The rate is supplied by the operator. No live recording, distinct display count, drift or viewer response was measured in this package. The tests check consistency of the declaration and retained fields, with no independent authentication of the source.
+Decision: Hand off 1dc0a7b1 for the guarded recording check. Keep defaults, thresholds and verification decisions unchanged.
+Refs: FWRDU2, FWRDU3, docs/motion-profiles.md, results/film-filter-linux-efficient-v1-20261215
