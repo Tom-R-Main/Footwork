@@ -3,6 +3,7 @@
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
@@ -35,6 +36,8 @@ def readiness(mode):
     )
     env = {**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1", "XDG_SESSION_TYPE": "wayland"}
     packages = ["hyprland", "mesa", "aquamarine", "dbus"] + (["weston"] if nested else [])
+    if mode == "sway":
+        packages += ["sway", "wlroots0.20", "wayland-utils"]
     result = {
         "os": platform.freedesktop_os_release()["PRETTY_NAME"],
         "architecture": platform.machine(),
@@ -48,9 +51,9 @@ def readiness(mode):
 
     with ExitStack() as stack:
 
-        def start(label, *cmd):
+        def start(label, *cmd, extra=None):
             stream = stack.enter_context((work / label).open("wb"))
-            proc = subprocess.Popen(cmd, stdout=stream, stderr=stream, env=env)
+            proc = subprocess.Popen(cmd, stdout=stream, stderr=stream, env=env | (extra or {}))
 
             def stop():
                 if proc.poll() is None:
@@ -63,6 +66,43 @@ def readiness(mode):
 
             stack.callback(stop)
             return proc
+
+        if mode == "sway":
+            config = work / "sway.conf"
+            config.write_text("xwayland disable\noutput * mode 1440x960\n")
+            existing = set(RUNTIME.glob("wayland-*"))
+            parent = start(
+                "sway",
+                "sway",
+                "--config",
+                str(config),
+                extra={
+                    "WLR_BACKENDS": "headless",
+                    "WLR_HEADLESS_OUTPUTS": "1",
+                    "WLR_RENDERER": "pixman",
+                    "WLR_LIBINPUT_NO_DEVICES": "1",
+                },
+            )
+            deadline = time.monotonic() + 12
+            sockets = []
+            while time.monotonic() < deadline and parent.poll() is None:
+                sockets = [p for p in RUNTIME.glob("wayland-*") if p not in existing and p.is_socket()]
+                if sockets:
+                    break
+                time.sleep(0.1)
+            if parent.poll() is not None or len(sockets) != 1:
+                return {**result, "blocker": "parent_not_ready"}
+            env["WAYLAND_DISPLAY"] = sockets[0].name
+            info = subprocess.run(
+                ["wayland-info"], env=env, capture_output=True, text=True, timeout=5, check=False
+            )
+            if info.returncode != 0:
+                return {**result, "blocker": "parent_protocol_probe_failed"}
+            match = re.search(r"interface:\s*'wl_compositor',\s*version:\s*(\d+)", info.stdout)
+            result["parent_socket"] = True
+            result["parent_compositor_version"] = int(match[1]) if match else None
+            result["parent_dma_buf"] = "'zwp_linux_dmabuf_v1'" in info.stdout
+            result["parent_output"] = "'wl_output'" in info.stdout
 
         if nested:
             parent = start(
@@ -113,10 +153,14 @@ def readiness(mode):
             marker
             for marker in (
                 "cbackend::create() failed",
+                "wayland backend cannot start: missing protocols",
+                "cannot open backend: no allocator available",
+                "invalid version for global wl_compositor",
+                "no drm fd",
+                "linux-dmabuf",
                 "failed to create a backend",
                 "no backend was able to open a seat",
                 "could not open a drm fd",
-                "no drm fd",
                 "failed to gather drm formats",
                 "failed to find a suitable gpu",
                 "no suitable drm node",
@@ -142,6 +186,6 @@ def readiness(mode):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["direct"], ["nested"], ["nested-gl"]):
-        raise ValueError("select direct, nested or nested-gl")
+    if sys.argv[1:] not in (["direct"], ["nested"], ["nested-gl"], ["sway"]):
+        raise ValueError("select direct, nested, nested-gl or sway")
     print(json.dumps(readiness(sys.argv[1]), indent=2))
