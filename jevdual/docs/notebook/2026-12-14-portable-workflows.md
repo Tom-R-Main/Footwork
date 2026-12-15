@@ -765,3 +765,10 @@ Observed: Both controlled reports reconcile to the eight original files, recorde
 Inferred: The guest and project facts can be published together without admitting a different assessment, mirroring a positive fixture check into an overall verdict or disclosing the originals.
 Next: Retain the fixed reporting scope for the paired command exercise.
 Refs: 62af0c68, tests/test_portable_linux_proof.py, results/film-journey-linux-capture-v1-20261215/summary.json
+
+## FWPW55 · prediction · 2026-12-15 02:01
+Hypothesis: A read-only DemoGeek assessment can mark complete frame intervals between two confirmed actions for review, provided the previous action includes an observed result and completed reading hold. No time is implied to be disposable.
+Test: Derive intervals inside the verified timeline only after the exact receipt join. Bound both neighbors by all their uncertain event times. Test boundary rounding with non-unit clock ratios, missing or inverted holds, an interrupted take, wide uncertainty, duplicate boundaries, absent receipts and unresolved neighbors. Recheck authorized copies of the original operator recordings.
+Predicts: Returned half-open ranges include only full source frames strictly inside the gap. Durations and timestamps remain unchanged. No range adjacent to the two suspected focus actions is presented for review.
+Against: Claiming an automatic cut, changing the source or the director's fixed duration, extending a range into the display interval of an action, relying on an absent result or approving a gap next to an unresolved operation.
+Refs: FWPW44, FWPWU55, DemoGeek app/src/director/timing.rs and app/src/proof_bundle/recording.rs
