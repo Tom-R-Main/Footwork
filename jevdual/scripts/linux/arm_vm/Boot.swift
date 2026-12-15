@@ -33,7 +33,8 @@ private enum Boot {
 
     @MainActor static func launch() throws {
         guard VZVirtualMachine.isSupported else { throw BootError.unsupported }
-        let worker = CommandLine.arguments.dropFirst() == ["--worker"]
+        let battery = CommandLine.arguments.dropFirst() == ["--battery"]
+        let worker = battery || CommandLine.arguments.dropFirst() == ["--worker"]
         guard getuid() != 0, worker || CommandLine.arguments.dropFirst() == ["--disposable"] else {
             throw BootError.wrongDirectory
         }
@@ -46,7 +47,7 @@ private enum Boot {
         ].joined(separator: " ")
         let configuration = VZVirtualMachineConfiguration()
         configuration.bootLoader = loader
-        configuration.cpuCount = 2
+        configuration.cpuCount = battery ? 1 : 2
         configuration.memorySize = 4 * 1024 * 1024 * 1024
         configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
         let disk = try VZDiskImageStorageDeviceAttachment(url: trusted("guest.raw"), readOnly: false)
