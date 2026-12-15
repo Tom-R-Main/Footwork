@@ -398,11 +398,21 @@ async def probe(result, chrome, url):
             require(why and why.startswith("linux_scene_changed:"), "stale_scene_accepted")
 
 
+def loopback_only(directory):
+    # LinuxKit also publishes inert tunnel interfaces. Allow only the exact
+    # observed virtual types, and require every non-loopback interface down.
+    inert = {"erspan0", "gre0", "gretap0", "ip6_vti0", "ip6gre0", "ip6tnl0", "ip_vti0", "sit0", "tunl0"}
+    names = {p.name for p in directory.iterdir() if p.name != "bonding_masters"}
+    if "lo" not in names or names - {"lo"} - inert:
+        return False
+    return all(bool(int((directory / name / "flags").read_text(), 0) & 1) == (name == "lo") for name in names)
+
+
 def run(arm, commit):
     if (
         os.getuid() == 0
         or not Path("/.dockerenv").is_file()
-        or {p.name for p in Path("/sys/class/net").iterdir()} != {"lo"}
+        or not loopback_only(Path("/sys/class/net"))
         or Path.cwd() != Path.home()
         or not re.fullmatch(r"/tmp/footwork-browser\.[A-Za-z0-9]{8}", str(Path.home()))
         or not re.fullmatch(r":\d+", os.environ.get("DISPLAY", ""))

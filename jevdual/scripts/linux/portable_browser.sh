@@ -3,7 +3,7 @@
 set -eu
 test -f /.dockerenv && test "$(id -u)" != 0 || exit 2
 test -z "${DISPLAY-}${WAYLAND_DISPLAY-}${DBUS_SESSION_BUS_ADDRESS-}" || exit 2
-test "$(wc -l </proc/net/route)" = 1 && test "$(ls /sys/class/net)" = lo || exit 2
+test "$(wc -l </proc/net/route)" = 1 || exit 2
 case "$1" in cdp-filmed|cdp-control|motion|cua-filmed) ;; *) exit 2 ;; esac
 test -x "$3" || exit 2
 umask 077

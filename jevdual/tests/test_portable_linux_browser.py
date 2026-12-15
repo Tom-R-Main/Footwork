@@ -92,3 +92,21 @@ def test_arbitrary_browser_diagnostic_does_not_export_a_url_or_page_text():
         probe.failure_code(RuntimeError("bind refused: browser_unavailable: private text"))
         == "browser_unavailable"
     )
+
+
+def test_disconnected_linuxkit_allows_dormant_tunnels_but_no_active_or_unknown_links(tmp_path):
+    def add(name, flags):
+        folder = tmp_path / name
+        folder.mkdir(exist_ok=True)
+        (folder / "flags").write_text(flags)
+
+    assert not probe.loopback_only(tmp_path)
+    add("lo", "0x9")
+    add("gre0", "0x80")
+    (tmp_path / "bonding_masters").touch()
+    assert probe.loopback_only(tmp_path)
+    add("gre0", "0x81")
+    assert not probe.loopback_only(tmp_path)
+    add("gre0", "0x80")
+    add("eth0", "0x0")
+    assert not probe.loopback_only(tmp_path)
