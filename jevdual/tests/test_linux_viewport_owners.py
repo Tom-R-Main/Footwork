@@ -1,6 +1,7 @@
 """Bracketing a unique D-Bus owner must never stand in for observing the viewport."""
 
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 from jevdual import linux_ax, linux_filmed
@@ -150,3 +151,26 @@ def test_partial_observation_is_never_accepted(bus, fault, monkeypatch):
     monkeypatch.setattr(linux_filmed, "checkpoint", stop)
     with pytest.raises(CoordinationError if fault.startswith("cancel") else linux_filmed.LinuxFilmedRefusal):
         walk()
+
+
+@pytest.mark.parametrize(("basis", "injected", "bracketed"), [
+    ("x11_isolated", None, True), ("x11_isolated", linux_ax._Bus, False),
+    ("hyprland_ipc", None, False), ("hyprland_xwayland_verified", None, False),
+])
+def test_only_the_default_x11_browser_brackets_its_read(bus, basis, injected, bracketed):
+    reading = replace(READING, basis=basis)
+    assert linux_filmed._web_area_identity(PID, reading, bus_factory=injected, url=URL) == (
+        (NAME, "/web"), (100, 168, 1200, 812)
+    )
+    assert sum(m == "GetId" for _, m, _ in bus.log) == int(bracketed)
+
+
+@pytest.mark.parametrize("change", ["process", "page"])
+def test_new_default_walk_never_reuses_an_old_observation(bus, change):
+    assert walk(None)
+    if change == "process":
+        bus.pid += 1
+    else:
+        bus.nodes["/web"]["doc_url"] = "https://other.test"
+    with pytest.raises(linux_filmed.LinuxFilmedRefusal):
+        walk(None)

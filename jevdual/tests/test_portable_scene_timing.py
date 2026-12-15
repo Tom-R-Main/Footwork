@@ -91,3 +91,13 @@ def test_owner_comparison_validates_coverage_and_pairing(monkeypatch, fault):
     assert [r["candidate"] for r in report["samples"]] == arms
     assert report["owner_reduction_met"] is (fault != "few")
     assert report["median_paired_ratio"] == pytest.approx(0.7)
+
+
+def test_default_instrumented_arm_wraps_the_adopted_x11_reader(monkeypatch):
+    def check(pid, xid, film, **kwargs):
+        assert issubclass(kwargs["bus_factory"], timing.linux_filmed._ViewportBus)
+        return "stop"
+
+    monkeypatch.setattr(timing.linux_filmed, "linux_filmed_scene_change", check)
+    with pytest.raises(Blocked):
+        timing._observe(1, 2, None, None, measured=True)

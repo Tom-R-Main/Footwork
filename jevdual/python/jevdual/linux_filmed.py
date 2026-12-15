@@ -680,7 +680,9 @@ def _web_area_identity(
 ) -> tuple[tuple[str, str], Rect]:
     """Locate the unique visible AT-SPI web area contained in ``reading.window``."""
     checkpoint()
-    factory = bus_factory if bus_factory is not None else linux_ax._Bus
+    factory = bus_factory
+    if factory is None:
+        factory = _ViewportBus if reading.basis == "x11_isolated" else linux_ax._Bus
     try:
         with factory() as bus:
             registry = bus.unique(linux_ax._ROOT)

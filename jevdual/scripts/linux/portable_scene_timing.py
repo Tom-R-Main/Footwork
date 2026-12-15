@@ -17,7 +17,7 @@ _GROUPS = {
 }
 
 
-def _observe(pid, xid, film, url, *, measured, bus_type=linux_ax._Bus, now=time.monotonic_ns):
+def _observe(pid, xid, film, url, *, measured, bus_type=linux_filmed._ViewportBus, now=time.monotonic_ns):
     elapsed, calls = {}, {}
     boundary = []
 
