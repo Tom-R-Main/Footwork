@@ -62,3 +62,15 @@ naturalness difference interval lie strictly above zero. Label that outcome sepa
 noninferior comprehension with improved naturalness. Otherwise retain the opt-in setting.
 A favorable study never authorizes a deployment. Append a result referencing redacted run
 artifacts after measurement. Do not commit recordings, review keys or individual responses.
+
+## Amendment 2026-12-14 • planned repeats
+
+Before instrument work, align capture with the [experiment rules](README.md#ground-rules).
+Repeat each matched triplet three times from reset, independently of recoveries. This gives
+30 scheduled first attempts per method. Apply the technical guardrails to these 30, and
+report counts for the fixed tasks. Each viewer block sees one matched repetition per task.
+Cycle repetition by zero-based task and block index modulo three, so each task's repetitions
+are presented to four, three and three blocks in rotating order. All three performances for
+a given task in a block come from the same repetition. Randomly assign reviewers to anonymous
+packs. The instrument pilot uses one repetition and one block of viewers. No study data have
+been collected.
