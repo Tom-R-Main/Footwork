@@ -5509,3 +5509,57 @@ async def test_browser_holder_preserves_frozen_typed_refusals(tmp_path, adapter)
     finally:
         await holder.stop_async(tmp_path)
         await asyncio.wait_for(task, 5)
+
+@pytest.mark.parametrize("fault,reason", [
+    ("refused", "caption_geometry"), ("moved", "caption_geometry"),
+    ("endpoint", "caption_endpoint"), ("document", "caption_document"), ("holder", "caption_binding"),
+    ("arbitrary", "caption_unavailable"),
+])
+def test_filmed_caption_preflight_preserves_bounded_failure(tmp_path, monkeypatch, capsys, fault, reason):
+    """A read-only holder refusal must not imply the original center was unavailable."""
+    from jevdual import browser_session_holder, caption
+    from jevdual.effectors.base import BrowserRefusal, BrowserReply
+
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import SENTINEL, rehearsal_world
+    from tests.test_filmed_page_pointer import at
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+
+    async def locate(**kwargs):
+        if fault == "refused":
+            return BrowserReply("refused", SENTINEL, True)
+        return BrowserReply("ok", "", False, {"locate": at((61 if fault == "moved" else 60, 70, 100, 45))})
+
+    def endpoint(port):
+        if fault == "endpoint":
+            raise RuntimeError(SENTINEL)
+        return SENTINEL
+
+    async def connect(*args, **kwargs):
+        async def close():
+            pass
+        return SimpleNamespace(close=close)
+
+    async def document(*args):
+        return -2
+
+    async def inspect(self, **kwargs):
+        if fault in ("holder", "arbitrary"):
+            code = "caption_binding" if fault == "holder" else SENTINEL
+            return BrowserReply("refused", SENTINEL, True, refusal=BrowserRefusal(code, SENTINEL),
+                                dispatched=False)
+        return await caption.inspect_caption(SimpleNamespace(locate=locate), **kwargs)
+
+    monkeypatch.setattr(caption, "_browser_url", endpoint)
+    monkeypatch.setattr(caption, "CdpConnection", SimpleNamespace(open=connect))
+    monkeypatch.setattr(caption, "_read", document)
+    monkeypatch.setattr(browser_session_holder.RemoteBrowserOperations, "inspect_caption", inspect)
+    assert rehearsal.main(w.args()) == 1
+    console = capsys.readouterr()
+    report = json.loads(console.out)
+    assert report["stage"] == "preflight" and all(report["cleanup"].values())
+    assert not w.inputs and not (w.root / "capture").exists()
+    plan = (w.root / "preflight-1.json").read_text()
+    assert SENTINEL not in plan + console.out + console.err
+    assert json.loads(plan)["first_blocker"]["code"] == reason

@@ -79,6 +79,14 @@ def cli(result, *words):
                 rec["exception"] = name
         raise Blocked("invalid_cli_reply") from exc
     require(envelope.get("exit_code") == proc.returncode, "status_mismatch")
+    if words[0] == "preflight":
+        from jevdual.preflight import HINTS
+
+        outcome = envelope.get("data") or {}
+        blocker = (outcome.get("first_blocker") or {}).get("code")
+        rec["ready"] = outcome.get("ready") is True and outcome.get("dispatched") is False
+        if blocker in HINTS:
+            rec["reason"] = blocker
     if proc.returncode:
         code = (envelope.get("error") or {}).get("code", "")
         if isinstance(code, str) and re.fullmatch("[a-z][a-z0-9_]{1,80}", code):
@@ -280,6 +288,11 @@ def panel(result, url, film, initial):
             settled=True,
         )
     with stage(result, "selection"):
+        if result["scenario"] == "panel_row":
+            plan = Path("selection.json")
+            plan.write_text(json.dumps({"schema": "shot/1", "steps": [{"op": "click", "target": "Closed"}]}))
+            require(cli(result, "preflight", "--plan", str(plan)) == 0
+                    and result["calls"][-1]["ready"], "selection_preflight")
         do(result, "click", "Closed")
     with stage(result, "result"):
         final = fixture(url, action=True)

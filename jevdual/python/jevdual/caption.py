@@ -82,7 +82,7 @@ async def _read(cdp, pin, url, rect):
         return await cdp.send(name, args, session_id=attach["sessionId"], timeout=2)
 
     frame = (await send("Page.getFrameTree"))["frameTree"]["frame"]
-    if frame["url"] != url or not frame.get("loaderId"):
+    if frame["url"] + (frame.get("urlFragment") or "") != url or not frame.get("loaderId"):
         return -2
     world = await send("Page.createIsolatedWorld", {"frameId": frame["id"]})
     reply = await send("Runtime.callFunctionOn", {
@@ -90,41 +90,58 @@ async def _read(cdp, pin, url, rect):
         "arguments": [{"value": value} for value in (url, rect, points(rect))], "returnByValue": True,
     })
     last = (await send("Page.getFrameTree"))["frameTree"]["frame"]
-    if "exceptionDetails" in reply or any(frame[k] != last[k] for k in ("id", "url", "loaderId")):
+    if "exceptionDetails" in reply or any(
+        frame.get(k) != last.get(k) for k in ("id", "url", "urlFragment", "loaderId")
+    ):
         return -2
     return reply["result"].get("value")
 
 
-def refused():
+# Only these local classifications cross the public preflight boundary. Never echo a
+# driver message, the discovery URL, the failed geometry or an arbitrary refusal code.
+_REASONS = frozenset({
+    "caption_unavailable", "caption_binding", "caption_geometry", "caption_endpoint",
+    "caption_document", "caption_probe", "browser_client_check_unavailable",
+    "browser_holder_unavailable", "browser_second_client", "ownership_revoked",
+})
+
+
+def refused(code="caption_unavailable"):
     return BrowserReply("refused", "button geometry unavailable", True, refusal=BrowserRefusal(
-        "caption_unavailable", "button geometry unavailable", {"delivery": "not_sent"}), dispatched=False)
+        code, "button geometry unavailable", {"delivery": "not_sent"}), dispatched=False)
 
 
 async def inspect_caption(operations, *, target_id, tab_id, ref, pin, url, rect):
     from .browser_driver import located_rect
     from .browser_target import resolve
 
+    stage = "caption_binding"
     try:
         if (not isinstance(rect, list) or len(rect) != 4 or not isinstance(url, str) or not url
                 or not all(type(v) in (int, float) and math.isfinite(v) for v in rect)
                 or not points(rect) or pin.get("private_grant")):
             return refused()
         await resolve(pin["pid"], url=url, expected=pin)
+        stage = "caption_geometry"
         located = await operations.locate(target_id=target_id, tab_id=tab_id, ref=ref)
         current, _ = located_rect(located.payload.get("locate"))
         if located.refused or located.status != "ok" or current != tuple(rect):
-            return refused()
+            return refused(stage)
+        stage = "caption_endpoint"
         endpoint = await asyncio.to_thread(_browser_url, pin["port"])
         conn = await CdpConnection.open(endpoint, timeout=2)
         try:
+            stage = "caption_probe"
             choice = await _read(conn, pin, url, rect)
         finally:
             await conn.close()
+        if type(choice) is int and choice == -2:
+            return refused("caption_document")
         if type(choice) is not int or choice not in range(-1, len(points(rect))):
-            return refused()
+            return refused(stage)
         return BrowserReply("ok", "", False, {"choice": choice if choice >= 0 else None}, dispatched=False)
     except Exception:  # noqa: BLE001 - reveal no raw CDP replies
-        return refused()
+        return refused(stage)
 
 
 async def aim(bridge: Any, operation, candidate, ref, url, rect):
@@ -140,12 +157,15 @@ async def aim(bridge: Any, operation, candidate, ref, url, rect):
     reply = await read(target_id=bridge.target_id, tab_id=bridge.tab_id, ref=ref, pin=pin,
                        url=url, rect=list(rect))
     if reply.refused or reply.status != "ok" or "choice" not in reply.payload or reply.dispatched is not False:
-        raise FilmedRefusal("target_unlocated", "button caption could not be checked in the current scene")
+        code = reply.refusal.code if reply.refusal else None
+        if not isinstance(code, str) or code not in _REASONS:
+            code = "caption_unavailable"
+        raise FilmedRefusal(code, "button caption could not be checked in the current scene")
     choice = reply.payload["choice"]
     if choice is None:
         return None
     if type(choice) is not int or choice not in range(len(points(rect))):
-        raise FilmedRefusal("target_unlocated", "unsupported button geometry")
+        raise FilmedRefusal("caption_unavailable", "unsupported button geometry")
     point = points(rect)[choice]
     current, _, _ = await bridge._locate(ref, point)
     if current != rect:

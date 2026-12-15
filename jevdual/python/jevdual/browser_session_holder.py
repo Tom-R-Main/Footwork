@@ -467,7 +467,7 @@ class Holder:
                         or pin.get("pid") != self.identity.get("chrome_pid")
                         or pin.get("port") != self.identity.get("port")
                         or repr(pin.get("incarnation")) != self.identity.get("chrome_incarnation")):
-                    reply = refused()
+                    reply = refused("caption_binding")
                 else:
                     reply = await inspect_caption(self.operations, **args)
             elif method == "inspect_typing":

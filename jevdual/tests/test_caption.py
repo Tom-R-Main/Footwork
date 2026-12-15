@@ -111,3 +111,22 @@ async def test_measured_caption_over_the_holder_returns_only_choice(real_page, c
         assert not result.refused
         assert result.payload == {"choice": None if case in ("covered", "opaque") else 0}
 
+
+@pytest.mark.parametrize("last,expected", [("#orders", 0), ("#other", -2), ("", -2)])
+async def test_caption_keeps_fragment_and_checks_it_after_measurement(last, expected):
+    class Connection:
+        fragments = iter(("#orders", last))
+
+        async def send(self, method, params=None, **kwargs):
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": {"url": "about:blank", "id": "f", "loaderId": "l",
+                                                "urlFragment": next(self.fragments)}}}
+            return {
+                "SystemInfo.getProcessInfo": {"processInfo": [{"id": 123, "type": "browser"}]},
+                "Target.attachToTarget": {"sessionId": "s"},
+                "Page.createIsolatedWorld": {"executionContextId": 2},
+                "Runtime.callFunctionOn": {"result": {"value": 0}},
+            }[method]
+
+    assert await caption._read(Connection(), {"pid": 123, "target": "tab"}, "about:blank#orders", RECT) == expected
+
