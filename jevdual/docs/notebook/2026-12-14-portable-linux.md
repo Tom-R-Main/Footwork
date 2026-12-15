@@ -205,3 +205,26 @@ Test: Start unprivileged Sway with the headless backend and software pixman in t
 Predicts: Sway starts and the v5/v6 mismatch goes away. Hyprland still has no usable output without a render device or DMA-BUF provider.
 Against: No working parent, the same protocol mismatch, or usable Hyprland IPC with a real monitor.
 Refs: results/portable-linux-v1-20261214/arch-backends.jsonl
+
+## FWLQU15 · update · 2026-12-14 23:00
+Resolves: FWLQ15 = inconclusive
+Observed: The Arch Sway executable carries cap_sys_nice=ep. Under the existing container restrictions process creation failed with EPERM before parent startup. No monitor or protocol result was produced.
+Inferred: The packaged binary asks for a capability unavailable inside this ordinary container.
+Next: Use a user-owned byte-identical executable copy without the package's requested file capabilities. Grant no additional privileges.
+Refs: 152a9245, scripts/linux/portable_hyprland.py
+
+## FWLQ16 · prediction · 2026-12-14 23:00
+Revises: FWLQ13
+Hypothesis: The dedicated read-only path in 942d30bf can distinguish inactive panel leaves from an actual modal blocker, without granting a write on the split-parent branch.
+Test: Run the same two fresh archived desktop workflows on 942d30bf. Use exact before and after digests and check all moved-window refusals.
+Predicts: Both initial reads pass. Writer refuses append and stays unchanged. Mousepad still completes one append. No native crash or stale-read success occurs.
+Against: A failed initial read, false Writer edit success, changed text, incorrect geometry, stale-element acceptance or regression on the Mousepad control.
+Refs: 942d30bf, docs/experiments/portable-linux-v1.md
+
+## FWLQ17 · prediction · 2026-12-14 23:00
+Revises: FWLQ15
+Hypothesis: A nonprivileged Sway binary can start its headless pixman output and expose a new enough protocol, but Aquamarine still needs a usable allocator.
+Test: Retry the Sway probe on a byte-identical user-owned executable with no file capabilities. Use the original Docker caps and no devices, mounts or network.
+Predicts: The parent advertises wl_compositor v6 or later and an output, while Hyprland fails without the required graphics capabilities.
+Against: An unavailable parent, v5 protocol, or working child output.
+Refs: 152a9245, docs/experiments/portable-linux-v1.md
