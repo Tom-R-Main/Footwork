@@ -7241,3 +7241,177 @@ def test_embedded_note_verified_path_is_single_write(world, fw, monkeypatch, ini
     assert note["value"] == "status update" and composer["value"] == ""
     assert [name for name, _ in world.tool_calls] == (["press_key"] if initial else []) + ["type_text"]
     assert receipt["dispatched"] is True
+
+
+# --- explicit foreground click-to-focus for a nested web text field (notebook WFC1) ---
+
+
+def _web_field_click_fixture(world, monkeypatch, *, role="AXTextArea", hit="note", focus_after="note",
+                             outcome=None, screen=(1512, 982, 2.0), window=(0, 0, 1200, 800), on_front=None,
+                             idle=60, recycled=False):
+    """A web text field in a native window whose AX focus moves only on a real pointer click."""
+    from jevdual import ax
+
+    row = _foreground_styles_fixture(world, monkeypatch, initial="draft", idle=idle)
+    row.update(role=role, label="Editor note", frame={"x": 100, "y": 200, "w": 300, "h": 40})
+    focus = ["composer"]
+    attempts = []
+    frames = {"note": ax.Frame(100, 200, 300, 40), "window": ax.Frame(*window)}
+    monkeypatch.setattr(ax, "resolve", lambda pid, wid, r, frame: "recycled" if recycled and attempts else "note")
+    monkeypatch.setattr(ax, "window_element", lambda pid, wid: "window")
+    monkeypatch.setattr(ax, "frame_of", lambda el: frames.get(el))
+    monkeypatch.setattr(ax, "element_at", lambda x, y: hit if frames["note"].x <= x <= frames["note"].x
+                        + frames["note"].w and frames["note"].y <= y <= frames["note"].y + frames["note"].h
+                        else "composer", raising=False)
+    monkeypatch.setattr(ax, "same_element", lambda a, b: a is not None and a == b)
+    monkeypatch.setattr(ax, "focused_element_matches", lambda pid, wid, el: wid == 40335 and focus[0] == el)
+    styles_call = world.call_tool
+
+    async def call(name, encoded):
+        if name == "get_screen_size":
+            world.tool_calls.append((name, json.loads(encoded)))
+            width, height, scale = screen
+            return SimpleNamespace(is_error=False, action=None, error_code=None, text="",
+                                   structured_json=json.dumps({"width": width, "height": height, "scale_factor": scale}))
+        result = await styles_call(name, encoded)
+        if name == "bring_to_front" and on_front is not None:
+            on_front(row, frames)
+        return result
+
+    monkeypatch.setattr(world, "call_tool", call)
+
+    async def click(inp):
+        attempts.append(inp)
+        if isinstance(outcome, Exception):
+            raise outcome
+        if outcome is not None:
+            return outcome
+        if hasattr(inp.position, "x"):
+            focus[0] = focus_after
+        return cd.ActionResult(
+            effect=cd.ActionEffect.UNVERIFIABLE, route=cd.ActionRoute.GLOBAL_INPUT,
+            delivery=cd.ActionDelivery(mode=cd.ActionDeliveryMode.FOREGROUND, delivered_count=1),
+            evidence=[], escalation=None, summary="Posted click (cgevent_fg)", error=None,
+            hint=None, next_call=None, fast_path=None,
+        )
+
+    monkeypatch.setattr(world, "click", click)
+    return row, attempts, focus
+
+
+def _receipt(fw):
+    records = [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()]
+    return [record for record in records if record["kind"] == "receipt"][-1]
+
+
+def test_explicit_foreground_click_focuses_nested_web_text_field_with_one_pointer_click(world, fw, monkeypatch):
+    row, attempts, focus = _web_field_click_fixture(world, monkeypatch)
+    assert fw("start", "Focus own editor note", "--app", "Calculator", "--mode", "foreground_permitted")[0] == 0
+    code, out, err = fw("do", "click", "Editor note", "--click-delivery", "foreground", "--authorize", "Editor note")
+    assert code == 0, (out, err)
+    click, = attempts
+    assert click.delivery_mode.name == "FOREGROUND" and not hasattr(click.position, "element_token")
+    assert click.target.pid == 77 and click.target.window_id == 40335
+    # the centre of the exact field (250, 220) in window capture pixels at the main display's 2x scale
+    assert (click.position.x, click.position.y) == (500.0, 440.0)
+    assert focus == ["note"] and row["value"] == "draft"
+    assert not [name for name, _ in world.tool_calls if name in ("type_text", "press_key", "set_value")]
+    receipt = _receipt(fw)
+    assert receipt["dispatched"] is True and receipt["effect"] == "confirmed", receipt
+    assert receipt["action"]["click_delivery"] == "foreground"
+
+
+def _web_field_click_run(fw):
+    assert fw("start", "Focus own editor note", "--app", "Calculator", "--mode", "foreground_permitted")[0] == 0
+    return fw("do", "click", "Editor note", "--click-delivery", "foreground", "--authorize", "Editor note")
+
+
+def _no_text_input(world):
+    return not [name for name, _ in world.tool_calls if name in ("type_text", "press_key", "set_value")]
+
+
+_WEB_FIELD_CLICK_REFUSALS = {
+    "secure": "foreground_click_unsupported", "search": "foreground_click_unsupported",
+    "not_web": "foreground_click_unsupported", "covered": "target_covered",
+    "off_main_display": "web_field_focus_geometry_unqualified", "mixed_scale": "scale_unknown",
+    "changed_before_input": "web_field_changed", "human_active": "human_active", "ambiguous": "target_ambiguous",
+    "disabled": "Editor note",
+}
+
+
+@pytest.mark.parametrize("variant", sorted(_WEB_FIELD_CLICK_REFUSALS))
+def test_explicit_foreground_web_field_click_refuses_before_any_click(world, fw, monkeypatch, variant):
+    def change(row, frames):
+        row["role"] = "AXTextField"
+
+    row, attempts, focus = _web_field_click_fixture(
+        world, monkeypatch, role={"secure": "AXSecureTextField", "search": "AXSearchField"}.get(variant, "AXTextArea"),
+        hit="composer" if variant == "covered" else "note",
+        window=(1400, 0, 1200, 800) if variant == "off_main_display" else (0, 0, 1200, 800),
+        screen=(1512, 982, 1.5) if variant == "mixed_scale" else (1512, 982, 2.0),
+        on_front=change if variant == "changed_before_input" else None,
+        idle=0 if variant == "human_active" else 60)
+    if variant == "not_web":
+        row["in_web_content"] = False
+    if variant == "disabled":
+        row["enabled"] = False
+    if variant == "ambiguous":
+        world.base["elements"].append({**row, "element_index": 911, "element_token": "initial:911",
+                                       "frame": {"x": 100, "y": 300, "w": 300, "h": 40}})
+    code, out, err = _web_field_click_run(fw)
+    assert attempts == [] and focus == ["composer"], (code, out, err)
+    assert _no_text_input(world)
+    assert _WEB_FIELD_CLICK_REFUSALS[variant] in out + err
+    receipts = [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()
+                if json.loads(line)["kind"] == "receipt"]
+    assert all(receipt.get("dispatched") is not True for receipt in receipts), receipts
+
+
+def test_explicit_foreground_web_field_click_guides_secure_field_to_no_bypass(world, fw, monkeypatch):
+    _web_field_click_fixture(world, monkeypatch, role="AXSecureTextField")
+    _, out, err = _web_field_click_run(fw)
+    assert "non-secret web AXTextArea" in out + err and "secure fields are never pointer-focused" in out + err
+    assert "--web-text-delivery" not in out + err
+
+
+@pytest.mark.parametrize("variant", ["focus_elsewhere", "recycled", "lost_reply"])
+def test_explicit_foreground_web_field_click_after_input_is_unverifiable_and_never_retried(
+    world, fw, monkeypatch, variant
+):
+    row, attempts, _ = _web_field_click_fixture(
+        world, monkeypatch, focus_after="composer" if variant == "focus_elsewhere" else "note",
+        recycled=variant == "recycled",
+        outcome=RuntimeError("click reply lost") if variant == "lost_reply" else None)
+    code, out, err = _web_field_click_run(fw)
+    assert code == 0 and len(attempts) == 1, (out, err)
+    assert not hasattr(attempts[0].position, "element_token")
+    assert _no_text_input(world) and row["value"] == "draft"
+    receipt = _receipt(fw)
+    assert receipt["dispatched"] is True and receipt["effect"] == "unverifiable", receipt
+
+
+def test_explicit_foreground_web_field_click_sdk_refusal_is_zero_input_and_not_retried(world, fw, monkeypatch):
+    refusal = cd.ActionResult(
+        effect=cd.ActionEffect.REFUSED, route=cd.ActionRoute.GLOBAL_INPUT,
+        delivery=cd.ActionDelivery(mode=cd.ActionDeliveryMode.FOREGROUND, delivered_count=0),
+        evidence=[], escalation=None, summary="exact window activation unproven; no input sent", error=None,
+        hint=None, next_call=None, fast_path=None,
+    )
+    _, attempts, focus = _web_field_click_fixture(world, monkeypatch, outcome=refusal)
+    code, out, err = _web_field_click_run(fw)
+    assert code == 0 and len(attempts) == 1 and focus == ["composer"], (out, err)
+    receipt = _receipt(fw)
+    assert receipt["dispatched"] is False and receipt["effect"] != "confirmed", receipt
+
+
+@pytest.mark.parametrize("variant", ["ordinary", "background_only", "type_with_click_delivery"])
+def test_web_field_click_without_explicit_foreground_click_stays_refused(world, fw, monkeypatch, variant):
+    _, attempts, focus = _web_field_click_fixture(world, monkeypatch)
+    assert fw("start", "Focus own editor note", "--app", "Calculator", "--mode",
+              "background_only" if variant == "background_only" else "foreground_permitted")[0] == 0
+    args = ["do", "type", "Editor note", "x"] if variant == "type_with_click_delivery" else ["do", "click", "Editor note"]
+    if variant != "ordinary":
+        args.extend(["--click-delivery", "foreground"])
+    code, out, err = fw(*args, "--authorize", "Editor note")
+    assert attempts == [] and focus == ["composer"], (code, out, err)
+    assert _no_text_input(world)

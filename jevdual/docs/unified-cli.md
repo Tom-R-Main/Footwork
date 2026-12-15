@@ -172,6 +172,22 @@ then sends one SDK foreground click addressed by its fresh element token. Errors
 without retry or automatic fallback. The default remains background delivery. A click acknowledgement
 does not establish that the menu opened; reobserve its actual controls before continuing.
 
+The same option focuses a web text field inside a native window when AXFocused and AXPress are
+acknowledged but leave another control focused (a nested frame keeps the outer composer focused):
+`footwork do click "Editor note" --click-delivery foreground`. Only an unambiguous, visible, enabled
+web `AXTextArea` or `AXTextField` qualifies. Secure, search, combo-box and non-web fields refuse,
+and so do ordinary `do click` and background posture. After the usual gates and exact-window activation,
+the route resolves the fresh exact field. It refuses before any input when its live frame differs, a
+system hit test at its centre does not return that same element, the bound window is not wholly on the
+main display, or that display's scale is not 1x or 2x. It then sends one SDK foreground pointer click
+at the field's centre, in window capture pixels. It never sends an element token or AXPress for this
+target, and never accepts a caller-supplied point. The receipt is `confirmed` only when the
+freshly rematched field is the same AX element, keeps its value, and is the AXFocusedUIElement of the
+bound key window. A click whose focus is not proven, a recycled field, or a lost reply is
+`unverifiable` and dispatched. An SDK zero-input refusal stays a refusal. Nothing is retried, and no
+text follows. Type afterwards as a separate step with `--web-text-delivery foreground`. The click
+moves the real pointer and leaves it on the field.
+
 To bind an observed untitled native panel, use `footwork start "Panel task" --app "Google Chrome"
 --pid PID --window-id CGWINDOWID`. Both IDs must be positive; the window ID must fit unsigned32 bits.
 The exact ID must appear once in that process's on-screen SDK window list, including untitled entries.

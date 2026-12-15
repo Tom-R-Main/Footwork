@@ -967,7 +967,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     do.add_argument(
         "--click-delivery", choices=("foreground",),
-        help="explicit native macOS foreground click on a fresh qualified element; normal gates and idle policy apply",
+        help="explicit native macOS foreground click on a fresh qualified element, or one hit-tested pointer click that "
+             "focuses a visible non-secret web text field; normal gates and idle policy apply",
     )
     do.add_argument(
         "--route",

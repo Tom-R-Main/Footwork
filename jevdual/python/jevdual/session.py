@@ -1193,6 +1193,20 @@ def _outside_receipt(r: Any, pending: dict[str, Any], *, pid: int | None = None,
             r, effect="confirmed" if confirmed else "unverifiable",
             evidence="qualified fullscreen state transition" if confirmed else "fullscreen transition was not independently verified",
         )
+    if (isinstance(proof, dict) and proof.get("producer") == "footwork.ax.web_field_focus"
+            and pending.get("op") == "click" and pending.get("dispatched") is not False):
+        # Focus is not on the menu, so an unchanged observation is not a no-op; only the bridge's
+        # exact focused-element readback can confirm, and its own delivery basis must agree.
+        delivery = pending.get("native_delivery") or {}
+        confirmed = (pending.get("driver_effect") == "confirmed" and pending.get("dispatched") is True
+                     and delivery.get("delivery_basis") == "ax_focused_element_readback"
+                     and proof.get("click_attempted") is True and proof.get("click_acknowledged") is True
+                     and proof.get("focus_confirmed") is True and proof.get("identity_retained") is True
+                     and proof.get("value_retained") is True)
+        return dataclasses.replace(
+            r, effect="confirmed" if confirmed else "unverifiable",
+            evidence="the exact web field holds AX focus after one pointer click" if confirmed
+            else "a pointer click was sent; exact field focus was not proven, do not retry")
     if execution.get("effect") == "confirmed" and basis in {
         "ax_finder_rename_readback",
         "ax_finder_move_readback",
