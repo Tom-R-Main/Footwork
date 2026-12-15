@@ -518,6 +518,9 @@ async def run_command(args: Any) -> int:
                     print("not inspected: session_path_mismatch: session directory binding changed", file=sys.stderr)
                     return 4
                 raise CoordinationError("session directory binding changed; refusing writes outside the owned session")
+            if args.cmd == "take" and getattr(args, "boundary", None) == "export":
+                # Export needs the session and any durable journal, but no live app or desktop.
+                return await _run_authority_command(args)
             app = ("Google Chrome" if getattr(args, "browser", False) else
                    getattr(args, "app", "") if args.cmd == "start" else raw.get("app", ""))
             explicit_pid = getattr(args, "pid", None) if args.cmd == "start" else None
@@ -4690,6 +4693,7 @@ async def cmd_s1(args: Any) -> int:
     state.log(
         {
             "kind": "s1",
+            **({"proposal_only": True} if state.take and not args.act else {}),
             "operation": decision.operation,
             "p": decision.operation_confidence,
             "target": decision.target,

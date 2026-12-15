@@ -386,3 +386,45 @@ def test_empty_timeline_refuses_export_without_touching_session(fw, world, filme
     assert status == 4 and "no pointer records" in stderr
     assert (fw.session / "session.jsonl").read_bytes() == before
     assert not (tmp_path / "export").exists()
+
+
+def test_export_does_not_follow_a_swapped_directory_or_clean_up_other_files(tmp_path, monkeypatch):
+    state = closed_take(tmp_path, monkeypatch)
+    args = recorder(tmp_path, state)
+    target, original, foreign = (tmp_path / name for name in ("export", "moved", "other"))
+    foreign.mkdir()
+    first = take_export.FILES[0]
+    (foreign / first).write_bytes(b"independent")
+    sync = os.fsync
+
+    def swap(fd):
+        sync(fd)
+        if not original.exists():
+            target.rename(original)
+            target.symlink_to(foreign, target_is_directory=True)
+
+    monkeypatch.setattr(os, "fsync", swap)
+    with pytest.raises(take_export.ExportRefused, match="directory changed"):
+        take_export.export_take(state, args)
+    assert not list(original.iterdir())
+    assert target.is_symlink() and list(foreign.iterdir()) == [foreign / first]
+    assert (foreign / first).read_bytes() == b"independent"
+
+
+def test_zero_progress_is_a_failed_write_and_leaves_no_bundle(tmp_path, monkeypatch):
+    state = closed_take(tmp_path, monkeypatch)
+    args = recorder(tmp_path, state)
+    monkeypatch.setattr(os, "write", lambda *_: 0)
+    with pytest.raises(OSError, match="no progress"):
+        take_export.export_take(state, args)
+    assert not os.path.exists(args.output)
+
+
+@pytest.mark.parametrize("kind", ["voluntary_park", "s1"])
+def test_action_links_stay_mandatory_for_reveals_and_s1_execution(kind):
+    scope = {"id": str(uuid.uuid4())}
+    with pytest.raises(take_export.ExportRefused, match="outside the take"):
+        take_export._session([{"kind": kind, "t": 1, "step": 1}], scope, {})
+    row = {"kind": kind, "t": 1, "step": 1, "take": scope["id"], "action_id": "unknown", "proposal_only": True}
+    with pytest.raises(take_export.ExportRefused, match="outside the take"):
+        take_export._session([row], scope, {})

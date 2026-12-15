@@ -23,6 +23,7 @@ Every check refuses rather than repairs. Neither the video nor the recorder file
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -562,7 +563,7 @@ _SESSION_KINDS = frozenset({
     "qualified_native_control", "qualified_target", "visual inspection", "visual check", "s1",
 })
 #: Footwork kinds DemoGeek does not parse: lowered to its own kind, or neutral readbacks the ledger keeps.
-_LOWERED = {"do_interrupted": "attempted_action"}
+_LOWERED = {"do_interrupted": "attempted_action", "voluntary_park": "park"}
 _NEUTRAL = frozenset({"wait", "result_wait", "wait_ready", "reading_hold"})
 _ACTION_KINDS = frozenset({"do", "do_interrupted", "receipt", "point", "park", "place", "approach",
                            "attempted_action", "grant_used", "execution_resolution", "s1"})
@@ -584,7 +585,10 @@ def _session(rows: list[dict], take: dict, actions: dict[str, dict]) -> list[dic
         where = f"session.jsonl row {i + 1}"
         if "take" in row and row["take"] != take["id"]:
             _refuse(f"{where} belongs to another take.")
-        if (kind in _ACTION_KINDS or "action_id" in row) and (
+        if (kind == "s1" and row.get("proposal_only") is True
+                and row.keys().isdisjoint({"action_id", "dispatched", "effect", "action"})):
+            continue
+        if (_LOWERED.get(kind, kind) in _ACTION_KINDS or "action_id" in row) and (
                 row.get("take") != take["id"] or row.get("action_id") not in actions):
             _refuse(f"{where} is an action outside the take's ledger.")
         if kind in _NEUTRAL:
@@ -694,32 +698,55 @@ def _frames(doc: dict, take: dict, stop_ticks: int | None) -> None:
 
 def _write_dir(out: Path, files: dict[str, bytes]) -> None:
     parent = _no_links(out.parent)
-    if not parent.is_dir():
-        _refuse("The output's parent directory does not exist.")
-    out = parent / out.name
+    if not parent.is_dir() or out.name in ("", ".", ".."):
+        _refuse("The output needs a fresh name inside an existing directory.")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent_fd = os.open(parent, flags)
     try:
-        os.mkdir(out, 0o700)
-    except FileExistsError:
-        _refuse("The output directory already exists.")
-    written = []
-    try:
-        os.chmod(out, 0o700, follow_symlinks=False)
-        for name, data in files.items():
-            fd = os.open(out / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            written.append(out / name)
-            try:
-                os.fchmod(fd, 0o600)
-                view = memoryview(data)
-                while view:
-                    view = view[os.write(fd, view):]
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-    except BaseException:
-        for path in written:
-            path.unlink(missing_ok=True)
-        out.rmdir()
-        raise
+        try:
+            os.mkdir(out.name, 0o700, dir_fd=parent_fd)
+        except FileExistsError:
+            _refuse("The output directory already exists.")
+        target = os.open(out.name, flags, dir_fd=parent_fd)
+        written = {}
+        try:
+            info = os.fstat(target)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                _refuse("The output directory must be private.")
+            os.fchmod(target, 0o700)
+            for name, data in files.items():
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=target)
+                try:
+                    written[name] = os.fstat(fd)
+                    os.fchmod(fd, 0o600)
+                    view = memoryview(data)
+                    while view:
+                        count = os.write(fd, view)
+                        if not count:
+                            raise OSError("no progress writing export")
+                        view = view[count:]
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            if not os.path.samestat(info, os.stat(parent / out.name, follow_symlinks=False)):
+                _refuse("The output directory changed while exporting.")
+            for name, original in written.items():
+                current = os.stat(name, dir_fd=target, follow_symlinks=False)
+                if not os.path.samestat(original, current) or current.st_nlink != 1:
+                    _refuse("An output file changed while exporting.")
+        except BaseException:
+            for name, original in written.items():
+                with contextlib.suppress(OSError):
+                    if os.path.samestat(original, os.stat(name, dir_fd=target, follow_symlinks=False)):
+                        os.unlink(name, dir_fd=target)
+            with contextlib.suppress(OSError):
+                if os.path.samestat(os.fstat(target), os.stat(out.name, dir_fd=parent_fd, follow_symlinks=False)):
+                    os.rmdir(out.name, dir_fd=parent_fd)
+            raise
+        finally:
+            os.close(target)
+    finally:
+        os.close(parent_fd)
 
 
 def export_take(state, args, *, capture_hashes: dict[str, str] | None = None) -> dict:

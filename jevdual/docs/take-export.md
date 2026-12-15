@@ -13,7 +13,9 @@ and the difference between a confirmed app result and a graded recording.
 Start a fresh filmed session. Start recording the selected application window and wait for its
 first frame. Bound the performance with `footwork take begin --session "$session"` and
 `footwork take end --session "$session"`, stop the recorder, and finish the session. Keep the
-recording and the export in separate, private directories.
+recording and the export in separate, private directories. A closed take can be exported
+after yielding the desktop. Export still acquires the session lock and honors any durable
+journal. It does not open the application, deliver input or require a live desktop reservation.
 
 ```sh
 footwork take export --session "$session" --media "$capture/take.mp4" \
@@ -55,8 +57,10 @@ The take must be closed (`take.end_ns` set, matching the ledger's `take_end`), o
 - `session.jsonl`: one row per DemoGeek-readable line, keeping only `t, step, kind, effect,
   dispatched, band, coverage, take, action_id` and the enum codes `refused, code,
   driver_effect, status`. `do_interrupted` becomes DemoGeek's `attempted_action`, which can
-  only lower a verdict. `wait`, `result_wait`, `wait_ready` and `reading_hold` are omitted;
-  the take ledger records their observations. A receipt keeps its exact top-level
+  only lower a verdict. A `voluntary_park` becomes a `park` with the original action identity,
+  including when hover dependence suppresses the move. A proposal explicitly marked as
+  read-only has no delivery to count. The export omits that proposal and the wait and hold
+  rows whose observations already appear in the ledger. A receipt keeps its exact top-level
   `dispatched`. It is refused if that value disagrees with the nested `action.dispatched`, or
   if it claims a confirmed or partial effect while `dispatched` is false.
 - `pointer-gestures.jsonl`: the take's `pointer_gesture/1` rows, unaltered in name and value,

@@ -71,3 +71,10 @@ Observed: The shared-ledger case raised RuntimeError from a missing guest iterat
 Inferred: A guest outside the selected set needs no action and must not extend the wait for this pool. The ledger still protects job IDs globally.
 Next: Keep pool identity explicit in the docs and rerun the integrated worker suites.
 Refs: fe095cdc, tests/test_workers.py, python/jevdual/workers/host.py
+
+## FWVU5 · update · 2026-12-15 10:36
+Resolves: FWV5 = held
+Observed: The five scenarios reproduced a revoked reservation refusal, two rejected reveal records, missing chmod support on a simulated runtime and an unlinked proposal. The actual isolated Ubuntu runtime supported chmod. After the changes all five scenarios passed, as did the swap, zero-write and action-link controls within 147 focused checks. Live actions still refused after revocation.
+Inferred: A closed take needs session ownership but no desktop claim. Descriptor-relative creation avoids relying on one runtime's chmod support and prevents files following a replaced directory. Both forms of reveal are park actions. Only a separately marked suggestion without action, delivery or effect data can be omitted.
+Next: Retain the existing authority journal path and rerun with the integrated pin.
+Refs: fe095cdc, tests/test_session_scenarios.py, tests/test_take_export.py, python/jevdual/session.py, python/jevdual/take_export.py

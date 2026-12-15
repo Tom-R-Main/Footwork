@@ -7463,3 +7463,61 @@ def test_web_field_click_without_explicit_foreground_click_stays_refused(world, 
     code, out, err = fw(*args, "--authorize", "Editor note")
     assert attempts == [] and focus == ["composer"], (code, out, err)
     assert _no_text_input(world)
+
+
+@pytest.mark.parametrize("case", ["yielded", "reveal", "suppressed", "no_link_chmod", "proposal"])
+def test_closed_recording_export_is_offline_and_keeps_action_links(world, fw, tmp_path, monkeypatch, case):
+    import os
+
+    from jevdual import ax, drag, session
+    from jevdual.coordination import Coordinator
+
+    from tests.test_filmed_session import CONTENT, WINDOW, Clock, Poster, _start
+    from tests.test_take_export import display, recorder, rows
+
+    display(monkeypatch)
+    Poster.events, Poster.pointer = [], (600.0, 400.0)
+    monkeypatch.setattr(drag, "QuartzPoster", Poster)
+    monkeypatch.setattr(drag, "MonotonicClock", Clock)
+    monkeypatch.setattr(ax, "window_element", lambda pid, wid: object())
+    monkeypatch.setattr(ax, "frame_of", lambda el: ax.Frame(*WINDOW))
+    monkeypatch.setattr(ax, "web_area_frame", lambda el: ax.Frame(*CONTENT))
+    out = _start(fw, "--timeline", "--performance-profile", "presenter", "--rest-candidate", "40,40")
+    assert fw("do", "click", str(_id(out, "7")), "--no-judge")[0] == 0
+    if case in ("reveal", "suppressed"):
+        extra = ["--hover-dependent"] if case == "suppressed" else []
+        assert fw("park", "--reveal", "20,210,60,50", *extra)[0] == 0
+    if case == "proposal":
+        _Policy.script = ["8"]
+        code, _, err = fw("s1")
+        assert code == 0, err
+    assert fw("take", "end")[0] == 0
+    state = session.SessionState.load(fw.session)
+    args = recorder(tmp_path, state)
+    if case == "yielded":
+        assert state.coordination_token
+        Coordinator().revoke(state.coordination_token)
+    if case == "no_link_chmod":
+        original = os.chmod
+
+        def unsupported(*a, **kw):
+            if kw.get("follow_symlinks") is False:
+                raise NotImplementedError("no AT_SYMLINK_NOFOLLOW")
+            return original(*a, **kw)
+
+        monkeypatch.setattr(os, "chmod", unsupported)
+    before = list(Poster.events)
+    status, _, stderr = fw("take", "export", "--media", args.media, "--capture", args.capture,
+                            "--frames", args.frames, "--output", args.output)
+    assert status == 0, stderr
+    assert Poster.events == before
+    records = rows(tmp_path / "export" / "session.jsonl")
+    actions = {e["action_id"] for e in rows(tmp_path / "export" / "take-events.jsonl") if e["what"] == "action_start"}
+    if case in ("reveal", "suppressed"):
+        park, = [r for r in records if r["kind"] == "park"]
+        assert park["action_id"] in actions
+    if case == "proposal":
+        assert all(r.get("action_id") in actions for r in records if r["kind"] == "s1")
+    if case == "yielded":
+        assert fw("do", "click", "8", "--no-judge")[0] != 0
+        assert Poster.events == before
