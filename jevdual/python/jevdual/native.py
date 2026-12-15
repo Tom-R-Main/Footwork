@@ -301,6 +301,7 @@ class NativeMenu:
     text_scope_signature: str | None = None
     #: Values independently supplemented by direct macOS AX reads, not the SDK's trimmed fallback.
     exact_ax_values: frozenset[int] = frozenset()
+    control_states: dict[int, dict[str, bool]] = field(default_factory=dict)
 
     def token(self, id: int) -> str | None:
         return self.tokens.get(id)
@@ -905,6 +906,11 @@ def menu_from_snapshot(
         frames=frames,
         values=values,
         exact_ax_values=frozenset(exact_ax_values & kept),
+        control_states={
+            idx: {key: value for key in ("enabled", "focused")
+                  if isinstance(value := _get(by_index[idx], key), bool)}
+            for idx in kept if idx in by_index
+        },
         ax_roles=ax_roles,
         web=frozenset(i for i in web if i in kept),
         scope_address_bars=scope_address_bars,
@@ -1539,6 +1545,7 @@ class NativeBridge:
         include_menu_bar: bool = False,
         budget: MenuBudget | None = None,
         screenshot_path: str | None = None,
+        read_only: bool = False,
     ) -> NativeMenu:
         from jevdual.effectors import require_available
 
@@ -1556,7 +1563,9 @@ class NativeBridge:
         capture_path = screenshot_path if self.observation_guard is None else None
         from jevdual.row_trace import configuration, retain
 
-        trace = configuration(self.pid, self.window_id) if self.window_controls else None
+        if read_only and screenshot_path is not None:
+            raise ValueError("a read-only planning observation cannot retain a screenshot")
+        trace = configuration(self.pid, self.window_id) if self.window_controls and not read_only else None
         snap = await self.driver.get_window_state(
             window_state_input(
                 pid=self.pid,
@@ -1577,7 +1586,7 @@ class NativeBridge:
             )
         )
         electron_ax_asleep = False
-        if sys.platform == "darwin":
+        if sys.platform == "darwin" and not read_only:
             raw_els = list(_get(snap, "elements") or [])
             app_label = str(_get(snap, "app_name") or "")
             has_web = any(_get(el, "in_web_content") for el in raw_els)

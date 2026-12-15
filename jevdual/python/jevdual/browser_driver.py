@@ -352,6 +352,7 @@ class WebMenu:
     value_truncated: tuple[int, ...] = ()
     #: Per-candidate identity fingerprint captured at observation time to guard against stale numeric IDs.
     fingerprints: dict[int, dict[str, Any]] = field(default_factory=dict)
+    control_states: dict[int, dict[str, bool]] = field(default_factory=dict)
 
     def token(self, id: int) -> str | None:
         return self.refs.get(id)
@@ -684,6 +685,7 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
     cands: list[Candidate] = []
     refs: dict[int, str] = {}
     fingerprints: dict[int, dict[str, Any]] = {}
+    control_states: dict[int, dict[str, bool]] = {}
     for x in s.get("refs") or []:
         ref = x.get("ref") or ""
         try:
@@ -692,6 +694,9 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
             continue
         role = str(x.get("role") or "element")
         states = x.get("states") or {}
+        control_states[rid] = {k: v for k in ("enabled", "focused") if isinstance(v := states.get(k), bool)}
+        if isinstance(states.get("disabled"), bool):
+            control_states[rid]["enabled"] = not states["disabled"] and states.get("enabled") is not False
         acts = set(x.get("actions") or ())
         if role in _TEXT_ROLES or "type" in acts and "click" not in acts:
             ops: tuple[str, ...] = ("type",)
@@ -775,6 +780,7 @@ def menu_from_semantic(s: dict[str, Any]) -> WebMenu:
         text_truncated=len(projected_text) > _PAGE_TEXT_LIMIT,
         value_truncated=clipped_values,
         fingerprints=fingerprints,
+        control_states=control_states,
     )
 
 
