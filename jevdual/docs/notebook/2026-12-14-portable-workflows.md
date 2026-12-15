@@ -1357,3 +1357,31 @@ Test: Join each action, its single gesture and the event carrying that gesture I
 Predicts: The four journeys supply 28 aligned arrivals and eight stationary typing spans. The short takes add four aligned arrivals. Every marker remains inside its own action. The player preserves the distinction between a host event and an assessment of the entire recording.
 Against: A mislabeled or misplaced event, an absent or reused identifier, invented dwell, an earlier displayed frame, a changed grade or an ambiguous profile comparison.
 Refs: FWPW92, docs/demogeek-handoff.md, docs/pointer-records.md
+
+## FWPWU105 · update · 2026-12-15 06:28
+Resolves: FWPW88 = held
+Observed: Forced helper status messages reproduced both missing synthetic faults. The synchronous marker retained the unmeasured and moved refusals and positive controls. The integrated suite at bd8cdef3 passed 8634 tests with 524 skips. A separate disposable Chromium run at 89022558 passed 225 with six skips for the external pinned Lightpanda executable. The clean installed package check, lint, lock and whitespace checks passed.
+Inferred: The false confirmation came from command identification in the test doubles. The delivered verifier still requires its measured focus change.
+Next: Keep the interleaved fault regressions and the unchanged production checks.
+Refs: f09ba8fd, bd8cdef3, c2ada4b4, tests/test_film_journey.py, tests/test_film_take.py
+
+## FWPWU106 · update · 2026-12-15 06:28
+Resolves: FWPW92 = held
+Observed: All six private videos passed digest, audio, frame count and independent result checks. The browser reached all 40 action entries and 34 recorded pauses. Each journey profile switch preserved the app, action or pause identity, and landed at the corresponding frame in the selected take. The panel controls admitted only the recorded efficient mode. Layouts from 320 to 1440 pixels passed with no external requests.
+Inferred: The video comparisons can illustrate timing and layout differences. Different host conditions and revisions prevent a causal comparison of the profiles.
+Next: Keep the six videos separate from the development battery. Label each profile and preserve its source bytes.
+Refs: 79aaaf55, FWPWU104, results/film-viewport-journey-v1-20261215, results/film-journey-frame-dwell-v1-20261215
+
+## FWPWU107 · update · 2026-12-15 06:28
+Resolves: FWPW93 = held
+Observed: The 32 arrival links and eight stationary typing markers each joined one event and gesture to the selected action. The offline browser reached the first frame at or after each event, and matched arrival or typing identity across both profile switches. Unassessed typing kept its partial capture coverage and had no dwell.
+Inferred: An arrival and a host-side insertion start can be reviewed separately without treating the latter as motion or measuring a physical keystroke.
+Next: Keep the grade, host event and independent app result separate when sharing the local player.
+Refs: 0c60dc96, docs/demogeek-handoff.md, results/film-filter-frame-dwell-v1-20261215, FWPWU106
+
+## FWPW94 · prediction · 2026-12-15 06:28
+Hypothesis: Reviewers can compare all ten workflows on both layouts in a private offline page without modifying the accepted movies or implying frame alignment, native execution or a viewer verdict.
+Test: Compare both post-cleanup audits against their frozen batch summaries. Bind the revised batch only by the exact case set and media hashes. Check every silent movie against the decoded dimensions and frame counts. In a disposable offline Chromium browser exercise every case, paired and independent playback, seeking, narrow and wide layouts and errors. Inspect the opening and resulting views for unrelated content. Reject tampered or duplicate inputs, any remote resource or a missing clip.
+Predicts: The two frozen audit counts remain unchanged. The gallery contains 20 distinct verified originals with 7438 video frames, the expected per-case operation counts and four explicit suspected-noop qualifications. Fixture simulations remain marked.
+Against: An incorrect hash, a private overlay, missing recording, unreported assessment gap, incorrect app identity, lost or added frames, layout overflow or remote dependency.
+Refs: 6d96ee6b, results/film-desktop-battery-v1-20261215, scripts/linux/arm_vm/battery_batch.py, FWDB23
