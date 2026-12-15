@@ -44,6 +44,7 @@ def summarize(report):
             ) for step in steps
         ),
         "focus_observed": sum(s.get("focus_observed") is True for s in steps),
+        "focus_transitions": sum(s.get("focus_transition") is True for s in steps),
         "confirmed": sum(s["application_effect"] == "confirmed" for s in steps),
         "matched_form": report.get("form_backend_identity") == "matched",
         "capture": "unassessed",

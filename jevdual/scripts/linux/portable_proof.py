@@ -38,13 +38,15 @@ def _guest(receipt):
     else:
         require(not worker_checks.intersection(checks) and "warm_commands" not in evidence, "unexpected_worker")
     journey = evidence["journey"]
-    require(evidence["verified"] is True and journey["matched_form"] is True
+    focus = _count(journey.get("focus_transitions", 0), 2)
+    require(focus in (0, 2) and evidence["verified"] is True and journey["matched_form"] is True
             and journey["mandatory_arrivals"] is True and journey["capture"] == "unassessed"
             and _count(journey["steps"]) == _count(journey["phase"]) == 9 and _count(journey["arrived"]) == 7
-            and _count(journey["confirmed"]) == 7 and _count(journey["focus_observed"]) == 2,
+            and _count(journey["confirmed"]) == 7 + focus and _count(journey["focus_observed"]) == 2,
             "application_unconfirmed")
     return {"app": match[2], "commands": "warm" if match[1] else "cold", "commit": receipt["commit"],
-            "guest_checks": True, "single_save_verified_by_guest": True}
+            "guest_checks": True, "single_save_verified_by_guest": True,
+            **({"focus_transitions": focus} if focus else {})}
 
 
 def _command_stamps(base, guest, events):
@@ -89,7 +91,28 @@ def _command_stamps(base, guest, events):
         raise Refused("warm_stamps_invalid") from None
 
 
-def _actions(session, events, gestures, binding):
+def _verify_receipts(receipts, events, focus):
+    from evals.film_take.journey import _timing
+
+    require(focus in (0, 2) and len(receipts) == 9, "receipt_mismatch")
+    for i, receipt in enumerate(receipts):
+        field = i in (4, 6)
+        expected = "suspected_noop" if field and not focus else "confirmed"
+        proof = field and focus == 2
+        require(receipt["effect"] == expected and (receipt.get("code") == "field_focus_changed") is proof,
+                "receipt_mismatch")
+        if proof:
+            rows = [event for event in events if event.get("action_id") == receipt["action_id"]]
+            require(len(rows) == 6 and _timing(rows, "click") in ("browser_ack", "return_only")
+                    and [e["what"] for e in rows] == [
+                        "action_start", "pointer_arrived", rows[2]["what"], "observed", "held", "action_end",
+                    ] and rows[3]["basis"] == "first_matching_observation" and rows[4]["basis"] == "reading_hold"
+                    and rows[-1]["application_effect"] == expected and rows[-1]["dispatched"] is True
+                    and rows[-1]["status"] == "returned" and _count(rows[-1]["exit_code"]) == 0,
+                    "focus_proof_mismatch")
+
+
+def _actions(session, events, gestures, binding, focus):
     starts = [e for e in events if e["what"] == "action_start"]
     ids = [e["action_id"] for e in starts]
     receipts = [r for r in session if r["kind"] == "receipt"]
@@ -99,8 +122,8 @@ def _actions(session, events, gestures, binding):
             and [r["action_id"] for r in receipts] == [g["action_id"] for g in gestures] == ids
             and all(r["take"] == binding["take"] for r in receipts + gestures)
             and all(r["dispatched"] is True for r in receipts)
-            and all(r["effect"] == ("suspected_noop" if i in (4, 6) else "confirmed")
-                    for i, r in enumerate(receipts)), "receipt_mismatch")
+            and [r.get("band") for r in session if r["kind"] == "done"] == ["not_judged"], "receipt_mismatch")
+    _verify_receipts(receipts, events, focus)
     require([e["action_id"] for e in events if e["what"] == "pointer_arrived"] ==
             [ids[i] for i in [0, 1, 2, 3, 4, 6, 8]]
             and [e["action_id"] for e in events if e["what"] == "typed"] == [ids[5], ids[7]]
@@ -142,19 +165,23 @@ def _gates(values, expected):
     return values
 
 
-def _analysis(doc, members, event_count, samples):
+def _analysis(doc, members, event_count, samples, focus=0):
     recorded, poster, verdict = doc["recorded_take"], doc["cinema_poster"], doc["proof_summary"]
     capture = recorded["capture"]
     require(recorded["source_binding_sha256"] == members["take-binding"], "foreign_assessment")
+    expected = "unverifiable" if focus == 2 else "failed"
+    require(focus in (0, 2) and (not focus or verdict.get("reasons") == [
+        "session.jsonl records a done line banded not_judged",
+    ]), "incorrect_verdict")
     require(capture["clock_synced"] is capture["frame_clock_joined"] is capture["g8_clock_synced"] is True
             and recorded["capture_verified"] is capture["capture_verified"] is poster["capture_verified"] is False
-            and recorded["interrupted"] is False and verdict["verdict"] == "failed"
+            and recorded["interrupted"] is False and verdict["verdict"] == expected
             and _count(recorded["actions"]) == _count(recorded["dispatched"]) == _count(poster["legs"]) == 9
             and _count(capture["legs"]) == _count(verdict["gestures_complete"]) == 9
             and _count(recorded["events"]) == event_count and _count(poster["samples"]) == samples
             and _count(recorded["arrivals"]) == 7 and _count(recorded["unassessed"]) == 2
-            and _count(recorded["confirmed"]) == _count(verdict["confirmed_receipts"]) == 7
-            and _count(verdict["refused_or_noop_receipts"]) == 2
+            and _count(recorded["confirmed"]) == _count(verdict["confirmed_receipts"]) == 7 + focus
+            and _count(verdict["refused_or_noop_receipts"]) == 2 - focus
             and all(_count(verdict[k]) == 0 for k in ("gestures_incomplete", "partial_receipts",
                                                        "unverifiable_receipts", "unknown_or_ambiguous_ops")),
             "incorrect_verdict")
@@ -177,7 +204,7 @@ def _analysis(doc, members, event_count, samples):
             and (lag is None or type(lag) is int), "bad_telemetry")
     return {"poster_gates": _gates(poster["gates_v1"], ("G1", "G2", "G3", "G4", "G6")),
             "capture_gates": _gates(capture["gates"], ("G1", "G5", "G7", "G8", "G9")),
-            "capture_verified": False, "proof_verdict": "failed", "poster_p99_gap_ms": p99,
+            "capture_verified": False, "proof_verdict": expected, "poster_p99_gap_ms": p99,
             "poster_samples": samples, "aligned_arrivals": aligned, "arrivals": 7, "decoded_samples": n,
             "detected_shapes": detected, "decoded_lag_frames": lag}
 
@@ -189,7 +216,8 @@ def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path) -> dict
     raw = {k: tx._read(base / "export" / v, tx.MAX_SIDECAR, private=True) for k, v in PROOF.items()}
     events, gestures, session = (tx._jsonl(raw[k], k) for k in ("take-events", "pointer-gestures", "proof-session"))
     binding = tx._json(raw["take-binding"], "binding")
-    timing = _actions(session, events, gestures, binding)
+    focus = summary.get("focus_transitions", 0)
+    timing = _actions(session, events, gestures, binding, focus)
     if stamps := _command_stamps(base, guest, events):
         summary["worker"] = stamps
     members, recorder, frames = _verify_recording(base / "capture", binding, evidence, events)
@@ -201,7 +229,7 @@ def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path) -> dict
     opened = _reopened(_object(reopen), members, recorder, len(events))
     samples = sum(len(row["posted_samples"]) for row in gestures)
     require(_count(evidence["posted_moves"]) == samples, "post_count_mismatch")
-    analysis = _analysis(_object(assessment), members, len(events), samples)
+    analysis = _analysis(_object(assessment), members, len(events), samples, focus)
     return {**summary, "frames": frames, "timing": timing, "project": opened, "cinema": analysis}
 
 

@@ -360,6 +360,10 @@ class Trail:
             step["click_timing"] = timing
         if focus:
             step["focus_observed"] = True
+            if receipt.get("code") == "field_focus_changed":
+                require(effect == "confirmed" and record.get("code") == "field_focus_changed"
+                        and timing in ("browser_ack", "return_only"), "focus_proof_mismatch")
+                step["focus_transition"] = True
         self.steps.append(step)
         self.prior = current
         self.ids.add(aid)

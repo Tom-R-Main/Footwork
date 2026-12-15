@@ -203,3 +203,62 @@ def test_missing_replaced_and_mislabeled_command_evidence(tmp_path):
         proof._command_stamps(tmp_path, receipt, events)
     (tmp_path / "command-stamps.json").unlink()
     assert proof._command_stamps(tmp_path, receipt, events) is None
+
+
+@pytest.mark.parametrize("corrupt", ["missing", "moved", "uncertain", "late", "inferred", "press", "extra"])
+def test_focused_receipts_require_matching_code_and_acknowledgement(corrupt):
+    receipts = [{"action_id": i, "effect": "confirmed"} for i in range(9)]
+    rows = []
+    for i in (4, 6):
+        receipts[i]["code"] = "field_focus_changed"
+        for event in (
+            {"what": "action_start"}, {"what": "pointer_arrived"},
+            {"what": "click_returned", "basis": "browser_press_ack", "uncertainty_ns": 5_000_000},
+            {"what": "observed", "basis": "first_matching_observation"},
+            {"what": "held", "basis": "reading_hold"},
+            {"what": "action_end", "application_effect": "confirmed", "dispatched": True,
+             "status": "returned", "exit_code": 0},
+        ):
+            rows.append({"action_id": i, **event})
+    proof._verify_receipts(receipts, rows, 2)
+    if corrupt == "missing":
+        del receipts[6]["code"]
+    elif corrupt == "moved":
+        receipts[3]["code"] = receipts[4]["code"]
+    elif corrupt == "uncertain":
+        rows[-1]["dispatched"] = None
+    elif corrupt == "late":
+        rows[2]["what"] = "pressed"
+    elif corrupt == "inferred":
+        rows[3]["basis"] = "guessed"
+    elif corrupt == "press":
+        del rows[2]
+    else:
+        rows.append(rows[2])
+    with pytest.raises(Refused):
+        proof._verify_receipts(receipts, rows, 2)
+
+
+def test_focus_qualification_preserves_unjudged_outcome():
+    source = arm()
+    fields = source["evidence"]["journey"]
+    fields.update(confirmed=9, focus_transitions=2)
+    assert proof._guest(source)["focus_transitions"] == 2
+    fields.update(confirmed=8, focus_transitions=1)
+    with pytest.raises(Refused):
+        proof._guest(source)
+    doc = verdict()
+    doc["recorded_take"]["confirmed"] = 9
+    summary = doc["proof_summary"]
+    summary.update(confirmed_receipts=9, refused_or_noop_receipts=0, verdict="unverifiable",
+                   reasons=["session.jsonl records a done line banded not_judged"])
+    members = {"take-binding": "c" * 64}
+    assert proof._analysis(doc, members, 59, 99, 2)["proof_verdict"] == "unverifiable"
+    with pytest.raises(Refused):
+        proof._analysis(doc, members, 59, 99)
+    summary["verdict"] = "verified"
+    with pytest.raises(Refused):
+        proof._analysis(doc, members, 59, 99, 2)
+    summary.update(verdict="unverifiable", reasons=[])
+    with pytest.raises(Refused):
+        proof._analysis(doc, members, 59, 99, 2)
