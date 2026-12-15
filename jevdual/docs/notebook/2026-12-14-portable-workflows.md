@@ -331,3 +331,16 @@ Test: Check the recorder peer and routing under simulated ownership and faults. 
 Predicts: Only a complete genuine operation can be registered. Standalone direct captures remain readable as technical evidence, unsupported registration fails closed, and an interrupted or contradicted take is never silently promoted.
 Against: A mismatched member, missing activity, conflicting output name or unfinished journal is accepted. A different window or microphone is recorded. An invalid operator recording authorizes fallback or a repeated command.
 Refs: evals/film_recorder/OPERATOR.md, evals/film_take/JOURNEY.md, python/jevdual/take_export.py, DemoGeek app/src/mission/operator_take.rs
+
+## FWPWU22 · update · 2026-12-15 00:24
+Observed: The first Harbor operator journey at 29e1c077 delivered Orders, a 400 CSS pixel panel movement, Closed and Projects. The Name focus click was dispatched with a suspected-noop receipt and positive focused observation. Its last two preflight plans refer to field 7. The new observation refers to field 1 with the same semantics and no backend node. Trail refused field_changed before the first insertion. The original operation journal reports a confirmed client EOF stop. The holder, profile, reservation and browser were released. No successful export or accepted marker exists.
+Inferred: A semantic index can change when focus changes. The retained evidence cannot distinguish reordering from replacement. Dropping the equality check would allow a different recipient. Keep this first-attempt failure in the denominator.
+Next: FWPW29. Check independently measured DOM identity and the document generation even across a fresh focus observation.
+Refs: 29e1c077, evals/film_take/journey.py Trail.bind_form, docs/experiments/film-journey-local-v1.md
+
+## FWPW29 · prediction · 2026-12-15 00:24
+Hypothesis: A bounded read on the held browser can join a CUA field ref to the same visible, labelled text control in an isolated main-frame world before and after focus. Node and document identity can remain stable when the numeric menu reference changes.
+Test: Reproduce a focus-driven reference change in the simulated Mac first. Check the holder and isolated reader with real disposable Chromium for a focused field, a replacement, an obscured field, a fresh loader, ambiguous fields and secret controls. Check name, document, frame, geometry and recipient evidence across fresh observations. Then attempt a new approved local Harbor journey from a fresh setup if those checks support it.
+Predicts: A verified node and document can survive the change. Replacement, an unavailable previous identity, an overlay, a changed loader or conflicting identities never authorize insertion. No recorded field value leaves the browser via the identity reader. A new run either reaches verified typing or identifies a separate boundary without replay.
+Against: Accepting a weaker label-only match, authorizing a different page or field, granting new input authority, exposing field values or repeating a prior operation.
+Refs: FWPWU22, tests/test_session_scenarios.py, python/jevdual/browser_session_holder.py, python/jevdual/effectors/typed_input.py, evals/film_take/journey.py
