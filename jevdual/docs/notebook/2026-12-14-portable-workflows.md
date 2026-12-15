@@ -828,3 +828,10 @@ Observed: Before the change 46 of the 54 new CLI cases failed, including corrobo
 Inferred: Neither a screen change after a failed tap nor an accessibility value equal to the iOS placeholder proves a specific successful action. Contacts without a measured keyboard state must check it first. The pinned driver can omit rotation or scale.
 Next: Keep the prior device recordings scoped to their own revision. This correction used no live device.
 Refs: FWPW57, tests/test_mobile.py, docs/mobile.md, docs/mobile-reference-patterns.md
+
+## FWPWU62 · update · 2026-12-15 02:22
+Resolves: FWPW58 = held
+Observed: Four of the five new tests failed on 1a5011a3. The writer starved a scheduled heartbeat and a failed revoke escaped past cleanup. The five checks and 254 related tests passed after 315a0d6c, including repeated cancellation, an injected failed revoke, a delayed worker and owner recheck before pruning.
+Inferred: The in-process fence must precede the first yield. Keeping the original write wait off the loop and waiting for both outcomes allows cancellation to stay responsive without giving the resource to another owner.
+Next: Keep the explicit recovery path on either unsafe result. The ordinary write timeout and the 50 ms check bound are unchanged.
+Refs: tests/test_coordination_live_check.py, docs/desktop-coordination.md, BLW1, 315a0d6c
