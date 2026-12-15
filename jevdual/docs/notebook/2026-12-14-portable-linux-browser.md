@@ -35,3 +35,17 @@ Test: Add positive and negative sysfs interface checks, including a non-loopback
 Predicts: A detached guest opens Chromium headfully, reports one matching owner and web area, and reaches the visible target and scene guard.
 Against: Any accepted active external interface, a blocked disconnected guest, ambiguous browser ownership, missing web area or mismatch at unit scale.
 Refs: 55160de6, docs/experiments/portable-linux-browser-v1.md
+
+## FWLBU2 · update · 2026-12-14 23:17
+Resolves: FWLB4 = failed
+Observed: The production native geometry matched the active Chromium client and decorations on a fresh headful profile, and a wrong PID was rejected. Browser geometry failed with linux_web_area_unavailable from an underlying AXError in _read_web_area_atspi. No movement or page action ran.
+Inferred: The first issue is now inside accessibility inspection. The exported source site alone cannot distinguish an unimplemented method from stale identity or a deadline.
+Next: Preserve the underlying fixed code and static source locations and inspect roles and frames independently only after a production refusal.
+Refs: 949d9325, results/portable-linux-browser-v1-20261214/cdp-filmed-949d9325.json
+
+## FWLB5 · prediction · 2026-12-14 23:17
+Hypothesis: Chromium can publish a matching AT-SPI document even if querying the full tree through the strict adapter encounters an unsupported method or stale node.
+Test: Attach a bounded, text-free observer of frame and web roles through GI on refusal only. Preserve the production AXError code and internal static source locations. Re-run the same named direct setup.
+Predicts: A stable in-process document is independently observable with viewport-matching bounds and the failure site identifies one rejected accessibility method or node.
+Against: Missing document, absent matching frame, no consistent owner, a timeout or a healthy production pass.
+Refs: 949d9325, python/jevdual/linux_filmed.py, docs/experiments/portable-linux-browser-v1.md
