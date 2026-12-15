@@ -6459,7 +6459,9 @@ def test_operator_preserves_xvfb_testing_chrome_class_and_requires_the_exact_own
     monkeypatch.setattr(adapter.linux_x11, "window_at", lambda _: hit)
     value = adapter._client_window(988, 414, film)
     scene = operator._X11Scene(988, 414, (40, 40, 1100, 820), film.content, 1, (1100, 760, 1), value)
-    assert operator._native_target(scene, {"timebase": {"num": 1, "den": 1}}) == {
+    frames = {"timebase": {"num": 1, "den": 1}, "rows": [{"display_host_ticks": 20}],
+              "clock_pairs": [{"host_ticks": 10, "wall_unix_ns": 31}, {"host_ticks": 30, "wall_unix_ns": 51}]}
+    assert operator._native_target(scene, frames) == {
         "window_id": 414, "bundle_id": "Chromium-browser"
     }
     for key, wrong in (("window_id", 415), ("pid", 989), ("app_class", "Chromium-browser-twin"),
@@ -6468,3 +6470,19 @@ def test_operator_preserves_xvfb_testing_chrome_class_and_requires_the_exact_own
             wrong_scene.setitem(hit, key, wrong)
             with pytest.raises(RecordingRefused, match="x11_owner"):
                 adapter._client_window(988, 414, film)
+
+
+@pytest.mark.parametrize("ticks", [[], [5], [12, 41], [5, 27], [41, 5], [5, 31]])
+def test_operator_clock_samples_must_enclose_the_original_linux_frames(ticks):
+    from evals.film_recorder import RecordingRefused, operator
+
+    scene = operator._X11Scene(988, 414, (40, 40, 1100, 820), (40, 100, 1100, 760), 1,
+                               (1100, 760, 1), "Chromium-browser")
+    frames = {"version": 1, "timescale": 30, "timebase": {"num": 1, "den": 1},
+              "rows": [{"index": i, "pts": i, "display_host_ticks": t} for i, t in enumerate([10, 20, 30])],
+              "clock_pairs": [{"host_ticks": t, "wall_unix_ns": t + 1000} for t in ticks]}
+    if ticks == [5, 31]:
+        assert operator._native_target(scene, frames)["bundle_id"] == "Chromium-browser"
+    else:
+        with pytest.raises(RecordingRefused, match="x11_clock_evidence"):
+            operator._native_target(scene, frames)

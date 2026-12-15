@@ -434,6 +434,14 @@ def _native_target(scene, frames):
             and type(scene.window_id) is int and scene.window_id > 0
             and ratio == {"num": 1, "den": 1} and all(type(v) is int for v in ratio.values())
             and scene.backing_scale == 1, "x11_capture_identity")
+    pairs, rows = frames.get("clock_pairs"), frames.get("rows")
+    require(isinstance(pairs, list) and len(pairs) >= 2 and isinstance(rows, list) and rows
+            and all(isinstance(p, dict) and _positive(p.get("host_ticks"))
+                    and _positive(p.get("wall_unix_ns")) for p in pairs)
+            and all(a["host_ticks"] < b["host_ticks"] for a, b in itertools.pairwise(pairs))
+            and all(isinstance(row, dict) and _positive(row.get("display_host_ticks"))
+                    and pairs[0]["host_ticks"] <= row["display_host_ticks"] <= pairs[-1]["host_ticks"]
+                    for row in rows), "x11_clock_evidence")
     return {"bundle_id": scene.window_class, "window_id": scene.window_id}
 
 

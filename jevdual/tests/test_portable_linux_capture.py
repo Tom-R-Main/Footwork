@@ -35,7 +35,9 @@ def test_same_app_wrong_owner_overlay_or_wrong_class(monkeypatch, change):
 def test_native_clock_and_exact_application(changed, ratio):
     mac = scope.Scene(41, 122, SCENE.window, SCENE.content, 1, SCENE.viewport)
     assert operator._native_target(mac, {}) == {"window_id": 122, "bundle_id": "com.google.Chrome"}
-    assert operator._native_target(SCENE, {"timebase": RATIO}) == {"window_id": 122, "bundle_id": "Chromium"}
+    frames = {"timebase": RATIO, "rows": [{"display_host_ticks": 20}],
+              "clock_pairs": [{"host_ticks": 10, "wall_unix_ns": 31}, {"host_ticks": 30, "wall_unix_ns": 51}]}
+    assert operator._native_target(SCENE, frames) == {"window_id": 122, "bundle_id": "Chromium"}
     with pytest.raises(RecordingRefused, match="x11_capture_identity"):
         operator._native_target(replace(SCENE, **changed), {"timebase": ratio})
 
