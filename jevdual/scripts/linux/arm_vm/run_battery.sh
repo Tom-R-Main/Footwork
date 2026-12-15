@@ -48,7 +48,9 @@ git -C "$repo" archive --format=tar --add-file="$wheel" "$rev:jevdual" \
             printf "%s  %s\n" "$1" "${files[0]}" | sha256sum -c - >&2
             bsdtar -xf "${files[0]}" -C python
             rm -- "${files[0]}"
-            test -x python/cua_driver/bin/cua-driver
+            test -s python/cua_driver/bin/cua-driver
+            chmod 0755 python/cua_driver/bin/cua-driver
+            test "$(stat -c %a python/cua_driver/bin/cua-driver)" = 755
             test -s python/cua_driver/libcua_driver_sdk.so
             printf "%s\n" "$2" >revision
             printf "%s\n" "$3" >mode
