@@ -7133,3 +7133,80 @@ def test_verified_multiline_edit_rechecks_the_projected_field(fw, monkeypatch, c
             assert ops.checks == 1
     finally:
         store.revoke(state.coordination_token)
+
+
+# --- explicit foreground click-to-focus for a nested web text field (notebook WFC1) ---
+
+
+def _web_field_click_fixture(world, monkeypatch, *, role="AXTextArea", hit="note", focus_after="note",
+                             outcome=None, screen=(1512, 982, 2.0), window=(0, 0, 1200, 800), on_front=None):
+    """A web text field in a native window whose AX focus moves only on a real pointer click."""
+    from jevdual import ax
+
+    row = _foreground_styles_fixture(world, monkeypatch, initial="draft")
+    row.update(role=role, label="Editor note", frame={"x": 100, "y": 200, "w": 300, "h": 40})
+    focus = ["composer"]
+    attempts = []
+    frames = {"note": ax.Frame(100, 200, 300, 40), "window": ax.Frame(*window)}
+    monkeypatch.setattr(ax, "resolve", lambda pid, wid, r, frame: "note")
+    monkeypatch.setattr(ax, "window_element", lambda pid, wid: "window")
+    monkeypatch.setattr(ax, "frame_of", lambda el: frames.get(el))
+    monkeypatch.setattr(ax, "element_at", lambda x, y: hit if frames["note"].x <= x <= frames["note"].x
+                        + frames["note"].w and frames["note"].y <= y <= frames["note"].y + frames["note"].h
+                        else "composer", raising=False)
+    monkeypatch.setattr(ax, "same_element", lambda a, b: a is not None and a == b)
+    monkeypatch.setattr(ax, "focused_element_matches", lambda pid, wid, el: wid == 40335 and focus[0] == el)
+    styles_call = world.call_tool
+
+    async def call(name, encoded):
+        if name == "get_screen_size":
+            world.tool_calls.append((name, json.loads(encoded)))
+            width, height, scale = screen
+            return SimpleNamespace(is_error=False, action=None, error_code=None, text="",
+                                   structured_json=json.dumps({"width": width, "height": height, "scale_factor": scale}))
+        result = await styles_call(name, encoded)
+        if name == "bring_to_front" and on_front is not None:
+            on_front(row, frames)
+        return result
+
+    monkeypatch.setattr(world, "call_tool", call)
+
+    async def click(inp):
+        attempts.append(inp)
+        if isinstance(outcome, Exception):
+            raise outcome
+        if outcome is not None:
+            return outcome
+        if hasattr(inp.position, "x"):
+            focus[0] = focus_after
+        return cd.ActionResult(
+            effect=cd.ActionEffect.UNVERIFIABLE, route=cd.ActionRoute.GLOBAL_INPUT,
+            delivery=cd.ActionDelivery(mode=cd.ActionDeliveryMode.FOREGROUND, delivered_count=1),
+            evidence=[], escalation=None, summary="Posted click (cgevent_fg)", error=None,
+            hint=None, next_call=None, fast_path=None,
+        )
+
+    monkeypatch.setattr(world, "click", click)
+    return row, attempts, focus
+
+
+def _receipt(fw):
+    records = [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()]
+    return [record for record in records if record["kind"] == "receipt"][-1]
+
+
+def test_explicit_foreground_click_focuses_nested_web_text_field_with_one_pointer_click(world, fw, monkeypatch):
+    row, attempts, focus = _web_field_click_fixture(world, monkeypatch)
+    assert fw("start", "Focus own editor note", "--app", "Calculator", "--mode", "foreground_permitted")[0] == 0
+    code, out, err = fw("do", "click", "Editor note", "--click-delivery", "foreground", "--authorize", "Editor note")
+    assert code == 0, (out, err)
+    click, = attempts
+    assert click.delivery_mode.name == "FOREGROUND" and not hasattr(click.position, "element_token")
+    assert click.target.pid == 77 and click.target.window_id == 40335
+    # the centre of the exact field (250, 220) in window capture pixels at the main display's 2x scale
+    assert (click.position.x, click.position.y) == (500.0, 440.0)
+    assert focus == ["note"] and row["value"] == "draft"
+    assert not [name for name, _ in world.tool_calls if name in ("type_text", "press_key", "set_value")]
+    receipt = _receipt(fw)
+    assert receipt["dispatched"] is True and receipt["effect"] == "confirmed", receipt
+    assert receipt["action"]["click_delivery"] == "foreground"
