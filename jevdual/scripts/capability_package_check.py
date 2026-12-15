@@ -20,6 +20,47 @@ from capability_clean_install import isolated_environment
 PROJECT = Path(__file__).resolve().parents[2]
 
 
+def check_discovery(executable, run, require):
+    """Exercise the installed entry point without starting any driver or granting access."""
+    checked = []
+
+    def query(*args):
+        stage = "portable-" + "-".join(args)
+        reply = json.loads(run(stage, [str(executable), "--json", *args]))
+        require(
+            reply["command_completed"] is True
+            and reply["exit_code"] == 0
+            and reply["effect_verification"] == "not_asserted",
+            stage,
+        )
+        checked.append(" ".join(args))
+        return reply["data"]
+
+    tools = query("tools")
+    require("mobile" in tools["surfaces"], "mobile_discovery")
+    platforms = query("mobile", "capabilities")["platforms"]
+    require(
+        platforms["ios"]["kind"] == "simulator" and platforms["android"]["kind"] == "emulator",
+        "mobile_contract",
+    )
+    recipes = {item["id"] for item in query("recipe", "list")["recipes"]}
+    require({"footwork.block-editor.replace-text", "footwork.map.zoom-in"} <= recipes, "recipe_assets")
+    for name, expected in {
+        "start": {"performance_profile", "capture_fps", "timeline", "private_grant"},
+        "do": {"ready", "until", "condition", "hold_ms"},
+        "preflight": {"session", "plan"},
+        "take": {"boundary", "media", "frames", "capture", "output"},
+        "inspect-surface": {"within", "row_index", "renderer_id"},
+        "wayland-writer": {"action", "document_name", "authorize_scratch_edit"},
+        "mobile do": {"operation_id", "generation", "pan_duration_ms", "lane"},
+        "mobile export": {"output", "clock_error_ns"},
+    }.items():
+        schema = query("schema", *name.split())
+        require(expected <= {arg["name"] for arg in schema["arguments"]}, "schema_" + name)
+    require({"dispatch", "collect", "guest"} <= set(query("schema", "worker")["subcommands"]), "worker")
+    return checked
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python", type=Path, default=Path(sys.executable))
@@ -104,7 +145,9 @@ print(json.dumps({'prefix':sys.prefix,'base_prefix':sys.base_prefix,'package':je
             not any("site-packages" in p and not Path(p).is_relative_to(venv) for p in origins["sys_path"]),
             "borrowed_site",
         )
+        require(origins["entry_points"].get("footwork") == "jevdual.cli:main", "product_entry_point")
         receipt["origins"] = origins
+        receipt["discovery"] = check_discovery(venv / "bin/footwork", run, require)
         run("entry-help", [str(venv / "bin/footwork-capability"), "--help"])
         cli = [python, "-I", "-m", "jevdual.capability.cli"]
         normal = json.loads(run("doctor", cli + ["doctor"]))
