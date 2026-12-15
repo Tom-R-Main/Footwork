@@ -62,3 +62,17 @@ Test: Model the observed hierarchy and large UI in a real wayland-writer CLI sce
 Predicts: The full-size synthetic native window permits a single correct append and the contradictory cases never claim confirmation. The fresh guest either confirms exactly one append and retrieves the independent digest or reports a specific refusal with no replay.
 Against: Unjustified admission, delivery after a guard failure, incomplete content counted as exact, silent fallback, hidden test failure or the real application rejecting the proposed path.
 Refs: FWVM4, tests/test_session_scenarios.py, tests/test_linux_wayland_writer.py, docs/experiments/portable-linux-vm-v1.md
+
+## FWVMU5 · update · 2026-12-15 04:23
+Resolves: FWVM5 = failed
+Observed: Both large and reduced CLI simulations reproduced the bind or edit refusal before the change. With a4d828ab all 35 focused checks passed, including changing the evidence immediately before input. The real guest read the initial text and refused at the modal check during bind, before either action. Both processes released.
+Inferred: The first read-only diagnostic omitted children, location and owner evidence for nine GTK panels whose modal bit was set. Zero visible flags alone do not establish that these are closed popovers. The register's positive workflow remains open.
+Next: Identify the actual shape without issuing input.
+Refs: a4d828ab, FWVM4, scripts/linux/arm_vm/writer.py
+
+## FWVM6 · prediction · 2026-12-15 04:23
+Hypothesis: The extra GTK panels represent inactive menu roots with content rather than truly empty slots. They should be distinguishable from a visible or focus-taking dialog by geometry and ancestry.
+Test: In a fresh inspection-only boot, capture bounded counts and allowlisted flags for each modal or dialog role, including child counts, visibility, focus, owner, indices and coordinates. Verify the native document path is still unique.
+Predicts: Each unexpected modal has one identifiable type and at least one reports children or a distinct control edge. The document is unique.
+Against: Unattributed visible active dialogs, ambiguous ownership, evidence of a blinding omission in tree traversal, or no modal matching the refusal.
+Refs: FWVM5, scripts/linux/arm_vm/writer.py, scripts/linux/portable_desktop.py
