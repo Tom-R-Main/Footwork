@@ -1,0 +1,57 @@
+# Native Linux operator capture of the two scratch journeys
+
+Registered 2026-12-15. This is a separate development question after the
+unrecorded X11 journeys and the interrupted macOS recordings. No new desktop
+input or recording on the Mac is part of this experiment.
+
+## Hypothesis
+
+The existing Linux X11 scene checks, held Chromium and native DemoGeek operator
+recorder can run together on a private display. If they can, each layout yields
+one independently verified save and an original, readable operation with a bound
+Footwork proof. If they cannot, a missing recorder capability, geometry, clock,
+resource limit or contradictory action should block qualification. A successful
+command alone does not satisfy the hypothesis.
+
+## Design
+
+Prepare a fresh Ubuntu ARM64 development guest from the same base as the prior
+X11 check. Give it up to four CPUs and 4 GiB of memory. Use packages from the
+distribution and copies of the existing test runtime and unmodified recorder
+sources. Disconnect networking before transferring source or running the
+experiment. No mounts, host devices, display socket, existing profile,
+credentials, privileged mode, private accounts or external service. Build
+the Linux-native helper and recorder offline. Use the pinned source and
+record their binary identities.
+
+First verify that the declared recorder can select the single browser XID
+and produce a silent, stopped operator recording with immutable, self-consistent
+records. Keep setup-only probes separate from the scheduled workflows. Refuse
+an unexpected backend, target, surface, geometry, audio setting, stop cause,
+loss of custody or ambiguous result. Never fall back to the whole display or
+another recorder. Keep the private evidence off the repository. Test the
+adapter with synthetic negative controls before the real workflows.
+
+Use one new non-root Xvfb desktop, profile, session bus and loopback application
+per attempt. Use the same natural profile and ordered panel journey on Harbor
+then Folio. Reuse the existing app oracle, foreground and owner guards, recorded
+approach, bounded waits, preflights and exact field checks. Scope the recorder
+to that one disposable window with its native cursor. Run local checks only.
+Record from before the first take action through ledger closure. Preserve the
+original operation, its three native sidecars and the four exported proof
+members privately. Check the actual timebase and media with the supported
+consumer. Test fresh project reopen separately when supported. Unsupported
+cursor templates, clock mappings and presentation measurements stay unassessed.
+
+## Decision and guardrails
+
+The sole primary measure is the count of the two scheduled first attempts
+with one independently verified save, complete joined action evidence and a
+finalized original operation whose exact media and proof pass the consumer's
+integrity checks. Require both to claim repeatable recording on this guest.
+Report first attempts, failures, any separate diagnostic recoveries and their
+source revisions. Stop on any interruption, diagnose offline and pre-register
+a correction before a fresh recovery. No retries inside a take, cut, stitched
+scene, synthetic operation or reconstructed pointer. Only release a redacted
+receipt. Keep the earlier macOS decision and the unrecorded X11 results intact.
+No inference about human preference, host portals or macOS capture quality.

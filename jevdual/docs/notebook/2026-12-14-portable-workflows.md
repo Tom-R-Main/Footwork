@@ -620,3 +620,17 @@ Observed: A two-sprite control exposed an ambiguous first match. The revised loc
 Inferred: A missing appearance model accounted for the text-field misses. The classifier supplies evidence only from measured pixels. It does not prove reliable timing, viewer preference or recovery of every possible OS cursor.
 Next: Keep the shape and fit controls in the consumer regression.
 Refs: DemoGeek app/src/proof_bundle/recording/tests.rs, capture/crates/verify-media/src/cursor.rs, results/film-journey-local-v1-20261215/summary.json
+
+## FWPW45 · prediction · 2026-12-15 01:24
+Hypothesis: The native Linux capture pair can be built offline from the unchanged DemoGeek helper, recorder and declared dependency sources. A guest-only adapter can select the verified private X11 browser with its original WM_CLASS and host clock.
+Test: Verify the isolated dependency setup and build. Inspect Linux requirements and run the recorder against only the authorized disposable window in a private Xvfb system. Test the scope and output refusal path before any workflow. Keep startup probes out of the primary count.
+Predicts: A valid native pair can see the chosen client, confirm cursor and silent output and finalize its own journal. An unsupported launch or record fails visibly without opening an alternative.
+Against: A host desktop link, unsupported source change, a display-wide recorder, fabricated journal, expanded application scope, unmeasured clock represented as measured or silent promotion of an invalid result.
+Refs: docs/experiments/film-journey-linux-capture-v1.md, scripts/linux/portable_input.py, evals/film_recorder/operator.py, DemoGeek capture/crates/capture-helper/src/linux
+
+## FWPW46 · prediction · 2026-12-15 01:24
+Hypothesis: The existing X11 journey can begin its ledger inside the recorder interval, verify all application results independently and export the original operation for a real consumer check.
+Test: Follow the registered native Linux operator experiment in isolation. Exercise both layouts in separate new sessions and negative cases for unjoined or changed evidence. Preserve the macOS decision.
+Predicts: If the host qualifies, both scheduled takes supply continuous records for the right browser and a single verified save per layout. An unsupported cursor shape cannot certify an alignment.
+Against: A missing precondition bypassed, a failed attempt omitted, a new action after uncertainty, replayed input, silent substitution, an unbound file accepted or a clock mixed between machines.
+Refs: FWPW45, docs/experiments/film-journey-linux-capture-v1.md, results/film-journey-linux-v1-20261215/report.md
