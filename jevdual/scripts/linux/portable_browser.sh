@@ -17,14 +17,19 @@ home=$(mktemp -d /tmp/footwork-browser.XXXXXXXX)
 trap 'rm -rf -- "$home"' EXIT
 mkdir "$home/runtime"
 cd "$home"
+chrome=$3
+mode=$1
+set -- timeout 150s xvfb-run --auto-servernum --server-args="-screen 0 1440x960x24 -nolisten tcp -noreset" \
+  dbus-run-session -- python "/opt/footwork/scripts/linux/$runner" "$1" "$2"
+case "$mode" in
+  capture_*) set -- python /opt/footwork/scripts/linux/portable_supervisor.py "$@" ;;
+esac
 env -i HOME="$home" XDG_RUNTIME_DIR="$home/runtime" XDG_SESSION_TYPE=x11 \
   LANG=C.UTF-8 PATH=/opt/runtime/bin:/usr/bin:/bin NO_AT_BRIDGE=0 GDK_BACKEND=x11 \
-  FOOTWORK_CHROME_PROFILE="$home/chrome" FOOTWORK_CHROME_EXECUTABLE="$3" FOOTWORK_CHROME_OZONE=x11 \
+  FOOTWORK_CHROME_PROFILE="$home/chrome" FOOTWORK_CHROME_EXECUTABLE="$chrome" FOOTWORK_CHROME_OZONE=x11 \
   PYTHONFAULTHANDLER=1 PYTHONDONTWRITEBYTECODE=1 \
   PYTHONPATH=/opt/footwork/python:/opt/footwork JEVDUAL_PURE_PY=1 \
-  timeout 150s xvfb-run --auto-servernum --server-args="-screen 0 1440x960x24 -nolisten tcp -noreset" \
-  dbus-run-session -- python "/opt/footwork/scripts/linux/$runner" "$1" "$2" \
-  >"$home/startup.log" 2>&1 || {
+  "$@" >"$home/startup.log" 2>&1 || {
     code=$?
     # Export no Chromium, AT-SPI, D-Bus, URL, user or Python diagnostic payload.
     printf '{"qualified":false,"startup_exit":%s}\n' "$code"

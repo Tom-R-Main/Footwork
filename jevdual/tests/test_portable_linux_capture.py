@@ -112,3 +112,34 @@ def test_setup_probe_has_no_take_or_command(monkeypatch, tmp_path):
     observer = SimpleNamespace(settled=calls.append)
     assert capture._record(browser, observer, None, {}, None, tmp_path, True) == "sealed"
     assert calls[0] == "open" and calls[-1] == "closed" and calls.count("before") == 2
+
+
+def test_resource_refusals_keep_the_recorder_error_and_fail_closed():
+    from scripts.linux.portable_supervisor import assess
+
+    pending = {"checks": {"operator": False}, "errors": {"operator": "mcp_internal"},
+               "evidence": {}, "pending_process_check": False}
+    decision = assess(pending, before=3, after=4, drained=False)
+    assert decision["errors"] == {
+        "operator": "mcp_internal", "capacity": "guest_task_limit", "descendants": "guest_child_remaining"
+    }
+    assert decision["arm_passed"] is decision["qualified"] is False
+    assert not assess(decision, before=4, after=4, drained=True)["arm_passed"]
+
+
+def test_reaper_only_collects_exited_children_and_never_signals(monkeypatch):
+    from scripts.linux import portable_supervisor as supervisor
+
+    def wait(pid, flags):
+        assert (pid, flags) == (-1, supervisor.os.WNOHANG)
+        if exits:
+            return exits.pop(0)
+        raise ChildProcessError
+
+    exits = [(0, 0), (67, 0), (72, 1)]
+    monkeypatch.setattr(supervisor.os, "waitpid", wait)
+    assert supervisor.drain()
+    ticks = iter((2.0, 2.1, 6.1))
+    exits.append((0, 0))
+    monkeypatch.setattr(supervisor.time, "monotonic", lambda: next(ticks))
+    assert not supervisor.drain()

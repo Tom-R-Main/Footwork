@@ -702,3 +702,10 @@ Test: Drive the native backend with a failed worker result, call stop twice and 
 Predicts: Caching successful and failed terminal results only until the next preparation returns the original cause on both calls. A timeout with a live worker is still retriable.
 Against: No reproducible loss of the cause, a stale result reused for a new take, or changing the outcome of a normal recording.
 Refs: FWPWU52, DemoGeek capture/crates/capture-helper/src/linux/backend.rs
+
+## FWPWU53 · update · 2026-12-15 01:44
+Resolves: FWPW51 = held
+Observed: Injecting a terminal encoder failure into the native synthetic backend returned that failure on the first stop and No active Linux recording on the second. Caching the terminal Result restored the original error on both calls. A fresh prepare clears it. All 143 native helper tests passed. The guest supervisor also reproduced a provisional recorder success before the process checks, now refused. A real orphaned test child was collected without a new rejection or zombie. The 74 focused Footwork checks passed.
+Inferred: Subsequent operations can report a worker failure reliably. This does not recover the first Harbor error.
+Next: Use the new helper in a fresh no-input probe and count descendants and task rejections.
+Refs: FWPW50, FWPWU52, DemoGeek capture/crates/capture-helper/src/linux/backend.rs, tests/test_session_scenarios.py

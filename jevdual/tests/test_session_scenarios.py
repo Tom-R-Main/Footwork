@@ -6486,3 +6486,45 @@ def test_operator_clock_samples_must_enclose_the_original_linux_frames(ticks):
     else:
         with pytest.raises(RecordingRefused, match="x11_clock_evidence"):
             operator._native_target(scene, frames)
+
+
+def test_guest_recorder_success_waits_for_capacity_and_process_cleanup(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from scripts.linux import portable_input as guest
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("FOOTWORK_SESSION", "FOOTWORK_BROWSER_HOLDER", "TMPDIR"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr(guest, "isolated", lambda: None)
+    monkeypatch.setattr(guest.platform, "freedesktop_os_release", lambda: {"PRETTY_NAME": "synthetic"})
+    monkeypatch.setattr(guest, "version", lambda _: "1")
+    monkeypatch.setattr(guest.browser_driver, "chrome_executable", lambda: "chrome")
+    monkeypatch.setattr(guest.browser_driver, "chrome_pid", lambda: None)
+    monkeypatch.setattr(guest, "command", lambda *_: "1.0.0.1")
+    monkeypatch.setattr(guest, "owned_process", lambda _: nullcontext())
+    monkeypatch.setattr(guest, "until", lambda _: None)
+    monkeypatch.setattr(guest, "start_accessibility", lambda _: None)
+    monkeypatch.setattr(guest, "chrome_process", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(guest, "serving", lambda *a, **kw: nullcontext(
+        SimpleNamespace(info=lambda: {"url": "http://127.0.0.1/"})
+    ))
+
+    def measured(result, *args, **kwargs):
+        result["checks"].update(operator=True, done=True, released=True)
+
+    monkeypatch.setattr(guest, "measure", measured)
+    guest.run("capture_probe", "1" * 40)
+    pending = json.loads((tmp_path / "receipt.json").read_text())
+    assert pending["checks"]["cleanup"] is True
+    assert pending["arm_passed"] is False
+
+    from scripts.linux.portable_supervisor import assess
+
+    assert assess(pending, before=1, after=1, drained=True)["arm_passed"] is True
+    for after, drained in ((2, True), (1, False), (0, True)):
+        blocked = assess(pending, before=1, after=after, drained=drained)
+        assert blocked["arm_passed"] is False
+        assert blocked["qualified"] is False
+    assert pending["arm_passed"] is False

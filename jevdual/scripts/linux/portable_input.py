@@ -646,6 +646,10 @@ def run(scenario, commit):
                                    ("operator", "done", "released", "cleanup")) and all(result["checks"].values())
     elif recording:
         result["arm_passed"] &= all(result["checks"].get(k) is True for k in ("operator", "export"))
+    if recording:
+        # Xvfb, D-Bus and the browser's detached descendants still belong to the supervisor.
+        result["pending_process_check"] = result["arm_passed"]
+        result["arm_passed"] = False
     # A consumer has yet to verify a recorded operation.
     result["qualified"] = result["arm_passed"] and not recording and scenario not in {"panel_row", "caption_check"}
     Path("receipt.json").write_text(json.dumps(result, indent=2) + "\n")

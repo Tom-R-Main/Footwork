@@ -1,0 +1,80 @@
+"""Bound and reap a single private Xvfb run without signalling any adopted process."""
+
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PR_SET_CHILD_SUBREAPER = 36
+
+
+def denied():
+    events = Path("/sys/fs/cgroup/pids.events").read_text().splitlines()
+    values = [int(row[1]) for line in events if (row := line.split()) and row[0] == "max"]
+    if len(values) != 1 or values[0] < 0:
+        raise ValueError("unreadable task counter")
+    return values[0]
+
+
+def adopt():
+    if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0):
+        raise OSError(ctypes.get_errno(), "subreaper unavailable")
+
+
+def drain():
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return True
+        if not pid:
+            time.sleep(0.025)
+    return False
+
+
+def assess(pending, *, before, after, drained):
+    item = dict(pending)
+    provisional = item.pop("pending_process_check", None)
+    item["checks"] = dict(item["checks"], capacity=before == after, descendants=drained)
+    item["evidence"] = dict(item["evidence"], denied_before=before, denied_after=after)
+    item["errors"] = dict(item["errors"])
+    if before != after:
+        item["errors"]["capacity"] = "guest_task_limit" if after > before else "guest_counter_reset"
+    if not drained:
+        item["errors"]["descendants"] = "guest_child_remaining"
+    item["qualified"] = False
+    item["arm_passed"] = (
+        provisional is True and not item["errors"] and all(v is True for v in item["checks"].values())
+    )
+    return item
+
+
+def main(args):
+    if (
+        sys.platform != "linux"
+        or not Path("/.dockerenv").is_file()
+        or os.getuid() == 0
+        or args[:3] != ["timeout", "150s", "xvfb-run"]
+        or args[-2] not in {"capture_probe", "capture_harbor", "capture_folio"}
+    ):
+        return 2
+    path = Path("receipt.json")
+    if path.exists() or path.is_symlink():
+        return 2
+    adopt()
+    before = denied()
+    outcome = subprocess.run(args, check=False)
+    drained = drain()
+    if outcome.returncode or path.is_symlink() or not path.is_file():
+        return 3
+    receipt = assess(json.loads(path.read_bytes()), before=before, after=denied(), drained=drained)
+    path.write_text(json.dumps(receipt, indent=2) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
