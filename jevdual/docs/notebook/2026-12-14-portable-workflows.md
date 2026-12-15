@@ -496,3 +496,17 @@ Test: In the simulated guest first, model the initial browser control focus for 
 Predicts: The inert document has no application or network activity. The new held document passes the existing independent focus and scene checks and can progress to ordinary action preflight.
 Against: Sending a keystroke, dismissing the browser UI, injecting code, changing measured fixture events, authorizing a less exact page, or another caption_focus refusal.
 Refs: FWPWU35, tests/test_session_scenarios.py, docs/experiments/film-journey-linux-v1.md
+
+## FWPWU36 · update · 2026-12-15 00:54
+Resolves: FWPW38 = held
+Observed: The simulated startup test reproduced the special page selection. With 431a1044 the one title-only data document preceded one navigation, and the real Folio guest passed the unchanged focus, preflight and delivery checks. Nine actions produced seven measured arrivals and two unassessed stationary approaches. The observer verified a single save and the holder, reservation and profile closed.
+Inferred: A neutral startup works for this Chromium and desktop combination. The earlier failures and the original first-attempt rate still stand.
+Next: FWPW39. Compare fresh rehearsals from the same committed archive on both layouts.
+Refs: 431a1044, tests/test_session_scenarios.py, docs/experiments/film-journey-linux-v1.md
+
+## FWPW39 · prediction · 2026-12-15 00:54
+Hypothesis: The isolated X11 startup, exact field checks, focused typing and save can work on both layouts from one archive across resets, independently of any host desktop permissions.
+Test: Use the six fresh, paired rehearsals specified by the registered amendment. Require isolated homes, X servers and profiles and the existing readback, ledger and release guardrails. Check all source revisions on disk and redact copies before publication.
+Predicts: Each layout completes three times with exactly one independently observed save and no unresolved dispatch. Every failed attempt stays in the denominator.
+Against: Any interrupted, missing, repeated, wrongly attributed or incomplete effect, guard refusal or leaked resource.
+Refs: FWPWU36, FWPW30, docs/experiments/film-journey-linux-v1.md

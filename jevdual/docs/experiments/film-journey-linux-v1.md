@@ -38,3 +38,15 @@ AT-SPI content, the held browser, exact field values, a single reopened
 fixture save, journal joins and release. A changed document or field, unjoined
 operation, additional app event or leaked claim invalidates the run. Publish
 closed categories, booleans and counts only after the redaction check.
+
+## Amendment 2026-12-15 • same-revision recovery check
+
+After completing Harbor and recovering Folio on different revisions, run
+three fresh pairs on the unchanged source archive at `431a1044`. Each pair
+uses Harbor then Folio, with the same reset, isolation, readback and release
+checks. Count fully qualified runs out of six, reporting both layouts
+separately. Require all six for a same-revision recovery result. End the
+series if a guardrail fails, retaining completed receipts and counting any
+remaining runs as missing. Do not replace any failed run. The primary result
+still describes only the two original first attempts. No video quality or
+other operating-system claim follows from this check.
