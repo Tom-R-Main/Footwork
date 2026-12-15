@@ -70,4 +70,8 @@ def _resolve(pid, url, expected):
 
 
 async def resolve(pid, *, url=None, expected=None):
+    if expected and "private_grant" in expected:
+        from . import private_browser
+
+        return await private_browser.resolve(pid, url=url, expected=expected)
     return await asyncio.to_thread(_resolve, pid, url, expected)

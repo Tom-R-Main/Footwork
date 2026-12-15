@@ -251,6 +251,11 @@ async def wheel_request(identity: dict, args: dict, check_owner: Callable[[], bo
             if client_check is not None and (code := await asyncio.to_thread(client_check)):
                 raise _Stop(code)
             await asyncio.to_thread(_check_scene, identity, scene, url, point)
+            if "private_grant" in pin:
+                try:
+                    await browser_target.resolve(identity["chrome_pid"], url=url, expected=pin)
+                except CoordinationError as exc:
+                    raise _Stop("private_browser_revoked") from exc
             if await measure(first=not events) != before:
                 raise _Stop("wheel_recipient_changed")
             if not check_owner():

@@ -392,6 +392,11 @@ class Holder:
         self.served: dict[str, int] = {}
         self.lock = asyncio.Lock()
         self.stopping = asyncio.Event()
+        self.private = None
+        if identity.get("private_pin"):
+            from .private_browser import PrivateGuard
+
+            self.private = PrivateGuard(identity)
 
     async def handle(self, request: Mapping[str, Any]) -> dict[str, Any]:
         if request.get("nonce") != self.identity["nonce"]:
@@ -414,11 +419,15 @@ class Holder:
             if method in SENDING and self.clients is not None:
                 refusal = second_client_refusal(await asyncio.to_thread(self.clients))
             # last before dispatch: a claim revoked while the scan ran must not be acted for
+            if refusal is None and self.private:
+                refusal = await self.private.before(method, args, claim=claim, clients=self.clients)
             if refusal is None and method in SENDING and claim is not None:
                 refusal = await asyncio.to_thread(ownership_refusal, claim)
             if refusal is not None:
-                if refusal.refusal and refusal.refusal.code != "ownership_revoked":
+                if refusal.refusal and refusal.refusal.code in {"browser_second_client", "browser_client_check_unavailable"}:
                     self.refused_second_client += 1
+                    if self.private:
+                        refusal = self.private.end()
                 reply = refusal
             else:
                 if method == "filmed_wheel":
@@ -494,6 +503,8 @@ class Holder:
                             )
                 else:
                     reply = await getattr(self.operations, method)(**args)
+                if self.private:
+                    reply = await self.private.after(method, reply)
         self.served[method] = self.served.get(method, 0) + 1
         self.last_request = time.monotonic()
         return {"ok": True, "reply": reply_to_wire(reply)}
@@ -531,8 +542,12 @@ class Holder:
             try:
                 result = await asyncio.wait_for(self.handle(request), REQUEST_TIMEOUT)
             except Exception as exc:  # noqa: BLE001 - an operation that raised may still have reached the page
-                result = {"ok": False, "code": "holder_response_unknown",
-                          "error": f"{type(exc).__name__}: {exc}"[:300]}
+                if self.private:
+                    refusal = self.private.end(uncertain=request.get("method") in SENDING)
+                    result = {"ok": True, "reply": reply_to_wire(refusal)}
+                else:
+                    result = {"ok": False, "code": "holder_response_unknown",
+                              "error": f"{type(exc).__name__}: {exc}"[:300]}
         try:
             encoded = json.dumps(result, separators=(",", ":"), default=str).encode() + b"\n"
             if len(encoded) > MAX_RESPONSE:
@@ -607,7 +622,8 @@ async def serve(
     return reason
 
 
-async def run(runtime: Path, *, url: str | None, idle_s: float, page_accessibility: bool = False) -> int:
+async def run(runtime: Path, *, url: str | None, idle_s: float, page_accessibility: bool = False,
+              private_grant: str | None = None) -> int:
     from jevdual.browser_driver import _incarnation, bind_footwork_chrome, chrome_pid
 
     wrapped: list[PrepareOnce] = []
@@ -616,7 +632,14 @@ async def run(runtime: Path, *, url: str | None, idle_s: float, page_accessibili
         wrapped.append(PrepareOnce(inner))
         return wrapped[-1]
 
-    driver, bridge = await bind_footwork_chrome(url, wrap_operations=wrap, page_accessibility=page_accessibility)
+    if private_grant is not None:
+        from . import private_browser
+
+        if url is not None:
+            raise private_browser.PrivateRefusal()
+        driver, bridge = await private_browser.bind_holder(private_grant, wrap)
+    else:
+        driver, bridge = await bind_footwork_chrome(url, wrap_operations=wrap, page_accessibility=page_accessibility)
     pid = bridge.pid
     incarnation = _incarnation(pid)
     binding = {
@@ -626,9 +649,15 @@ async def run(runtime: Path, *, url: str | None, idle_s: float, page_accessibili
     }
     from jevdual.browser_driver import PORT
 
-    await serve(runtime, driver=driver, operations=wrapped[-1], binding={**binding, "port": PORT},
-                idle_s=idle_s, chrome_alive=lambda: chrome_pid() == pid and _incarnation(pid) == incarnation,
-                clients=lambda: devtools_clients(PORT))
+    if private_grant is not None:
+        binding["private_pin"] = bridge.target_pin
+    try:
+        await serve(runtime, driver=driver, operations=wrapped[-1], binding={**binding, "port": PORT},
+                    idle_s=idle_s, chrome_alive=lambda: chrome_pid() == pid and _incarnation(pid) == incarnation,
+                    clients=lambda: devtools_clients(PORT))
+    finally:
+        if private_grant is not None:
+            private_browser.revoke(private_grant)
     return 0
 
 
@@ -636,12 +665,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="hold one browser driver for a footwork session")
     parser.add_argument("--runtime", required=True, help="this holder's private runtime directory")
     parser.add_argument("--url")
+    parser.add_argument("--private-grant")
     parser.add_argument("--idle", type=float, default=float(os.environ.get("FOOTWORK_BROWSER_HOLDER_IDLE_S", DEFAULT_IDLE_S)))
     parser.add_argument("--page-accessibility", action="store_true",
                         help="launch the browser with page accessibility forced (a filmed start)")
     args = parser.parse_args(argv)
     return asyncio.run(run(Path(args.runtime), url=args.url, idle_s=args.idle,
-                           page_accessibility=args.page_accessibility))
+                           page_accessibility=args.page_accessibility, private_grant=args.private_grant))
 
 
 # ---------------------------------------------------------------- client side
@@ -881,7 +911,7 @@ def _failure_line(log_text: str) -> str:
     return lines[-1].strip()[:240]
 
 
-def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any]:
+def spawn(*, url: str | None, page_accessibility: bool = False, private_grant: str | None = None) -> dict[str, Any]:
     """Start a holder in a new runtime directory and wait until it has bound the browser.
 
     Returns its identity record, which names its runtime. Raises when it does not become ready, after
@@ -889,6 +919,13 @@ def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any
     browser (a filmed start); without it the holder's command is as it was."""
     import subprocess
 
+    env = os.environ.copy()
+    if private_grant is not None:
+        from . import private_browser
+
+        if url is not None:
+            raise private_browser.PrivateRefusal()
+        env.update(private_browser.holder_environment(private_grant))
     runtime = new_runtime()
     # the release launcher runs isolated (-I); the holder runs the same way from the same interpreter
     command = [sys.executable, *(["-I"] if sys.flags.isolated else []), "-m", "jevdual.browser_session_holder",
@@ -897,9 +934,12 @@ def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any
         command += ["--url", url]
     if page_accessibility:
         command += ["--page-accessibility"]
-    log = (runtime / LOG_FILE).open("ab")
+    if private_grant is not None:
+        command += ["--private-grant", private_grant]
+    log_path = Path(os.devnull) if private_grant is not None else runtime / LOG_FILE
+    log = log_path.open("ab")
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                               start_new_session=True, env=os.environ.copy())
+                               start_new_session=True, env=env)
     deadline = time.monotonic() + READY_TIMEOUT_S
     poll_s = 0.02
     try:
@@ -917,6 +957,8 @@ def spawn(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any
         process.terminate()
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=10)
+    if private_grant is not None:
+        raise HolderUnavailable("private browser holder could not attach to the approved workspace")
     raw_log = (runtime / LOG_FILE).read_text(errors="replace")[-4096:]
     summary = _failure_line(raw_log)
     err = HolderUnavailable(f"the browser holder did not become ready: {summary} (log: {runtime / LOG_FILE})")
@@ -936,10 +978,12 @@ async def _settle(task: asyncio.Future[Any]) -> None:
             break
 
 
-async def spawn_owned(*, url: str | None, page_accessibility: bool = False) -> dict[str, Any]:
+async def spawn_owned(*, url: str | None, page_accessibility: bool = False,
+                      private_grant: str | None = None) -> dict[str, Any]:
     """``spawn`` that a cancelled caller cannot abandon: on cancellation, however repeated, it
     waits for the spawn to finish and for the holder it produced to be retired, then re-raises."""
-    task = asyncio.ensure_future(asyncio.to_thread(spawn, url=url, page_accessibility=page_accessibility))
+    options = {"private_grant": private_grant} if private_grant is not None else {}
+    task = asyncio.ensure_future(asyncio.to_thread(spawn, url=url, page_accessibility=page_accessibility, **options))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
