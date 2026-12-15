@@ -11,7 +11,8 @@ old file intact. No filesystem work runs per sample.
 
 Each line has `schema: "pointer_gesture/1"`. This is the D1 series subset of the
 pointer-motion plan's proposed record, not a claim that all of plan section 3.6
-is implemented (planner provenance and series hash remain future work).
+is implemented (planner provenance is now recorded as `planning`; the series hash
+remains future work).
 
 - `clock`: `CLOCK_UPTIME_RAW` on macOS (convertible to mach host ticks with the
   machine's timebase) and `CLOCK_MONOTONIC` on Linux (matching DemoGeek Linux
@@ -54,6 +55,18 @@ is implemented (planner provenance and series hash remain future work).
 - `outcome`, `posted`, `max_gap_s`, `lateness_s`, `causes` retain player results;
   `post_errors` means a call raised and delivery of that attempt is unknown.
   Partial successful calls are kept when playback aborts or raises.
+- `gesture_id`: a UUID4 unique to the gesture, also on the session's own gesture
+  record (`filmed.gestures`, the `point` log entry), on each `glide` leg and on the
+  `drag-points` report, so a timeline can name the same gesture.
+  `planning`: present when a planned path was played: the planner
+  (`cua_driver.plan_cursor_move` and its installed version), `timing`, `arc`, `seed`,
+  `target_rect` (the bounds handed to the planner, null when none), `reduced_motion`,
+  `planned_duration_s`, the planner's own `planner_target_known`/`planner_arrival_t`/
+  `planner_duration`, and for filmed moves the `profile`, `arcs_tried`, `arcs_rejected`
+  (with why), `protected_regions` and `cursor_footprint`. `dwell` on a filmed move is
+  `{planned_s, actual_s}`, the pause on the target as measured on the scheduler clock.
+  All three are additive: the schema string, `motion_telemetry` and the sample lists
+  are unchanged. See [motion profiles](motion-profiles.md).
 - `completeness:"complete"` means owned post capture is complete;
   `geometry_complete` independently identifies missing display metadata.
   `completeness:"post_error_outcome_unknown"` marks an uncertain failed post.

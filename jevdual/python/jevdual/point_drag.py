@@ -669,6 +669,7 @@ async def cmd_drag_points(args: Any) -> int:
                 return not_pressed(*found_elsewhere[:1], report["approach_moves"], found_elsewhere[1])
 
             trace = GestureTrace(trace_context, "drag", "drag-points", start, end, plan)
+            report["gesture_id"] = trace.gesture_id
             recording = trace.poster(poster)
             result, failure = None, None
             kept = True

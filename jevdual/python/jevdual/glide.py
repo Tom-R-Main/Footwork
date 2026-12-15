@@ -152,7 +152,13 @@ def _dwell_wait(
 async def cmd_glide(args: Any) -> int:
     from jevdual import drag as d
     from jevdual.coordination import CoordinationError, Coordinator, activated, conflicts, owned_thread
-    from jevdual.pointer_trace import CLOCK, GestureTrace, aggregate_motion_telemetry, motion_telemetry
+    from jevdual.pointer_trace import (
+        CLOCK,
+        GestureTrace,
+        aggregate_motion_telemetry,
+        motion_telemetry,
+        new_gesture_id,
+    )
 
     raw_coords = list(getattr(args, "coords", []) or [])
     report: dict[str, Any] = {
@@ -482,6 +488,7 @@ async def cmd_glide(args: Any) -> int:
                         loc_now = None
                     leg_entry: dict[str, Any] = {
                         "leg": idx,
+                        "gesture_id": new_gesture_id(),
                         "from": list(leg_start),
                         "to": list(leg_end),
                         "arc": 0.0,
@@ -508,6 +515,9 @@ async def cmd_glide(args: Any) -> int:
                         plan,
                     )
                     recording = trace.poster(poster)
+                    leg_extra: dict[str, Any] = {"gesture_id": trace.gesture_id}
+                    if plan.provenance is not None:
+                        leg_extra["planning"] = plan.provenance
                     result = None
                     try:
                         result = await owned_thread(
@@ -530,6 +540,7 @@ async def cmd_glide(args: Any) -> int:
                         report["legs"].append(
                             {
                                 "leg": idx,
+                                **leg_extra,
                                 "from": list(leg_start),
                                 "to": list(leg_end),
                                 "arc": arc_used,
@@ -560,6 +571,7 @@ async def cmd_glide(args: Any) -> int:
                     report["legs"].append(
                         {
                             "leg": idx,
+                            **leg_extra,
                             "from": list(leg_start),
                             "to": list(leg_end),
                             "arc": arc_used,
@@ -573,11 +585,18 @@ async def cmd_glide(args: Any) -> int:
                         return aborted(result.outcome.removeprefix("aborted:"), poster)
 
                 if dwell_s > 0:
+                    dwell_started = clock.now()
+
+                    def dwelt(started: float = dwell_started) -> None:
+                        report["legs"][-1]["dwell"] = {"planned_s": dwell_s, "actual_s": clock.now() - started}
+
                     try:
                         dwell_abort = await owned_thread(_dwell_wait, dwell_s, poster, clock, stopped, leg_end)
                     except Exception as exc:  # noqa: BLE001
+                        dwelt()
                         report["error"] = type(exc).__name__
                         return aborted(f"error:{type(exc).__name__}", poster)
+                    dwelt()
                     if dwell_abort is not None:
                         return aborted(dwell_abort, poster)
 

@@ -7,7 +7,9 @@ between commands:
 - a keep-out rectangle no planned path may enter (the product's own cursor is drawn there);
 - a rest position for ``footwork park``;
 - the last point a gesture ended at, so a pointer that moved between commands ends the take;
-- the take latch: once set, every filmed route refuses with ``take_ended`` until a new session starts.
+- the take latch: once set, every filmed route refuses with ``take_ended`` until a new session starts;
+- a performance profile (``jevdual.performance``; ``legacy`` by default) and, optionally, several
+  protected regions, a cursor footprint and rest candidates for voluntary parking.
 
 Delivery is unchanged: the approach only moves the pointer, then the existing route acts (an AX press,
 CUA's hover, type_text). Contention during an approach is ``jevdual.drag``'s first cut (session counters
@@ -17,9 +19,10 @@ and pointer location); the tagged event tap of the pointer-motion plan replaces 
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
+from jevdual import performance as perf
 from jevdual.coordination import owned_thread
 
 Point = tuple[float, float]
@@ -54,6 +57,64 @@ def _inside(p: Point, r: Rect, inset: float = 0.0) -> bool:
     return x + inset <= p[0] <= x + w - inset and y + inset <= p[1] <= y + h - inset
 
 
+def grow(region: Rect, footprint: Rect | None) -> Rect:
+    """The hotspot positions at which a cursor image ``footprint`` touches ``region``.
+
+    ``footprint`` is (dx, dy, w, h): the cursor image's box relative to its hotspot. With no footprint
+    the cursor is its hotspot and the region is returned unchanged (Minkowski sum)."""
+    if footprint is None:
+        return region
+    rx, ry, rw, rh = region
+    dx, dy, w, h = footprint
+    return (rx - dx - w, ry - dy - h, rw + w, rh + h)
+
+
+def segment_hits_rect(a: Point, b: Point, rect: Rect) -> bool:
+    """Whether the segment from ``a`` to ``b`` touches the closed rectangle ``rect`` (Liang-Barsky).
+
+    Boundaries count as touching, as ``_inside`` does for a single point."""
+    x, y, w, h = rect
+    t0, t1 = 0.0, 1.0
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    for p, q in ((-dx, a[0] - x), (dx, x + w - a[0]), (-dy, a[1] - y), (dy, y + h - a[1])):
+        if p == 0:
+            if q < 0:
+                return False
+            continue
+        r = q / p
+        if p < 0:
+            if r > t1:
+                return False
+            t0 = max(t0, r)
+        else:
+            if r < t0:
+                return False
+            t1 = min(t1, r)
+    return t0 <= t1
+
+
+def first_crossing(points: list[Point], regions: list[Rect]) -> tuple[int, int] | None:
+    """(segment index, region index) of the first segment of ``points`` touching a region, else None.
+    A single point is checked as a degenerate segment."""
+    if len(points) == 1:
+        points = [points[0], points[0]]
+    for i in range(len(points) - 1):
+        for j, region in enumerate(regions):
+            if segment_hits_rect(points[i], points[i + 1], region):
+                return i, j
+    return None
+
+
+def _rect(value: Any, what: str) -> Rect:
+    try:
+        x, y, w, h = (float(v) for v in value)
+    except (TypeError, ValueError) as exc:
+        raise FilmedRefusal("region_invalid", f"{what} {value!r} is not x, y, w, h") from exc
+    if not all(math.isfinite(v) for v in (x, y, w, h)) or w <= 0 or h <= 0:
+        raise FilmedRefusal("region_invalid", f"{what} {value!r} is not a finite, non-empty rect")
+    return (x, y, w, h)
+
+
 @dataclass
 class Filmed:
     window: Rect
@@ -72,6 +133,15 @@ class Filmed:
     last_pointer: Point | None = None
     gestures: list[dict[str, Any]] = field(default_factory=list)
     trace_path: str | None = None
+    #: the performance profile's name (``jevdual.performance``); ``legacy`` is the route as it was
+    profile: str = perf.DEFAULT_PROFILE
+    #: further regions no planned path, nor the cursor image over it, may touch (screen points). Unlike
+    #: ``keep_out`` they are checked segment by segment, grown by ``cursor_footprint``
+    protected: tuple[Rect, ...] = ()
+    #: the cursor image's box relative to its hotspot (dx, dy, w, h); None treats the cursor as a point
+    cursor_footprint: Rect | None = None
+    #: rest points a voluntary park may choose from, besides ``rest``
+    rest_candidates: tuple[Point, ...] = ()
 
     # ---- persistence
 
@@ -82,10 +152,47 @@ class Filmed:
 
     @classmethod
     def from_record(cls, rec: dict[str, Any]) -> Filmed:
+        nested = ("protected", "rest_candidates")
         fields = {
-            k: (tuple(v) if isinstance(v, list) and k not in ("gestures",) else v) for k, v in rec.items()
+            k: (
+                tuple(tuple(i) for i in v) if k in nested and isinstance(v, list)
+                else tuple(v) if isinstance(v, list) and k not in ("gestures",)
+                else v
+            )
+            for k, v in rec.items()
         }
         return cls(**fields)
+
+    # ---- profile
+
+    def performance(self) -> perf.MotionProfile:
+        """The take's resolved performance profile."""
+        return perf.resolve(self.profile)
+
+    def configure_profile(self, name: str | None) -> perf.MotionProfile:
+        """Apply the named profile (``jevdual.performance.PROFILE_NAMES``) to this take: its timing, arc
+        fallbacks, dwell and typing delay; the rest of it (target bounds, reduced motion, scroll and
+        reading pace, voluntary parking) is read from the profile when used. ``None`` is ``legacy``.
+        Raises ``performance.UnknownProfile`` for any other name, changing nothing."""
+        profile = perf.resolve(name)
+        self.profile = profile.name
+        self.timing = profile.timing
+        self.arcs = tuple(profile.arcs)
+        self.dwell_s = profile.dwell_s
+        self.type_delay_ms = profile.type_delay_ms
+        return profile
+
+    def protect(self, *regions: Any) -> None:
+        """Add protected regions (screen points, x, y, w, h)."""
+        self.protected = tuple(self.protected) + tuple(_rect(r, "protected region") for r in regions)
+
+    def _strict_regions(self) -> list[Rect]:
+        """The regions checked segment by segment with the footprint. The legacy keep-out joins them
+        only off the legacy profile; on it, it keeps its sample check alone."""
+        regions = [tuple(r) for r in self.protected]
+        if self.keep_out is not None and self.profile != perf.DEFAULT_PROFILE:
+            regions.insert(0, tuple(self.keep_out))
+        return regions  # type: ignore[return-value]
 
     def viewport(self, x: float, y: float) -> Point:
         """A point given in viewport CSS px (100% zoom) as global screen points."""
@@ -103,32 +210,71 @@ class Filmed:
 
     # ---- planning
 
-    def admit(self, start: Point, end: Point, *, planner: Any = None) -> Any:
-        """The first planned path, over the arc fallbacks, that stays in the window and out of the keep-out."""
+    def admit(self, start: Point, end: Point, *, planner: Any = None, target: Rect | None = None) -> Any:
+        """The first planned path, over the arc fallbacks, that stays in the window and out of the keep-out
+        and every protected region.
+
+        ``target`` is the real bounds of what the pointer travels to. It reaches the planner only when
+        the take's profile is target-aware; the path still ends exactly on ``end``, the point that was
+        hit-tested. The returned plan's ``provenance`` says how it was planned and which arcs were
+        refused, and why."""
         from jevdual import drag
 
+        profile = self.performance()
         if self.keep_out is not None and _inside(end, self.keep_out):
             raise FilmedRefusal("target_in_keepout", f"{end} is inside the keep-out {self.keep_out}")
         if not _inside(end, self.window, self.margin_pt):
             raise FilmedRefusal(
                 "target_outside_window", f"{end} is not inside the scene window {self.window}"
             )
+        regions = self._strict_regions()
+        grown = [grow(r, self.cursor_footprint) for r in regions]
+        for j, region in enumerate(regions):
+            if _inside(end, region):
+                raise FilmedRefusal("target_in_protected", f"{end} is inside protected region {j} {region}")
+            if _inside(end, grown[j]):
+                raise FilmedRefusal(
+                    "footprint_covers_protected",
+                    f"the cursor resting at {end} would cover protected region {j} {region}",
+                )
+        planned_target = None
+        if target is not None and profile.target_aware:
+            planned_target = _rect(target, "target bounds")
+            if not _inside(end, planned_target):
+                raise FilmedRefusal("target_rect_mismatch", f"{end} is not inside the target bounds {planned_target}")
         why = ""
+        rejected: list[dict[str, Any]] = []
         tried = drag.mirrored_arcs(self.arcs)
         for arc in tried:
             settings = drag.DragSettings(arc_size=arc)
-            plan = drag.plan_path(start, end, settings, seed="filmed", planner=planner, timing=self.timing)
+            try:
+                plan = drag.plan_path(start, end, settings, seed="filmed", planner=planner, timing=self.timing,
+                                      target=planned_target, reduced_motion=profile.reduced_motion)
+            except drag.DragRefused as exc:
+                if planned_target is None and not profile.reduced_motion:
+                    raise  # the legacy request: unchanged behaviour
+                raise FilmedRefusal(exc.code, str(exc).split(": ", 1)[-1]) from exc
             pts = [(s.x, s.y) for s in plan.samples]
             outside = [p for p in pts[1:] if not _inside(p, self.window, self.margin_pt)]
             crossing = [p for p in pts if self.keep_out is not None and _inside(p, self.keep_out)]
-            if not outside and not crossing:
-                return plan
-            why = (
-                "leaves the window"
-                if outside
-                else f"enters the keep-out at {crossing[0][0]:.0f},{crossing[0][1]:.0f}"
-            )
-        code = "path_crosses_keepout" if "keep-out" in why else "path_outside_window"
+            hit = first_crossing(pts, grown) if grown and not outside and not crossing else None
+            if not outside and not crossing and hit is None:
+                provenance = dict(plan.provenance or {})
+                provenance.update(profile=profile.name, arcs_tried=list(tried), arcs_rejected=rejected,
+                                  protected_regions=len(regions),
+                                  cursor_footprint=list(self.cursor_footprint) if self.cursor_footprint else None)
+                return replace(plan, provenance=provenance)
+            if outside:
+                why = "leaves the window"
+            elif crossing:
+                why = f"enters the keep-out at {crossing[0][0]:.0f},{crossing[0][1]:.0f}"
+            else:
+                assert hit is not None
+                a = pts[hit[0]]
+                why = f"crosses protected region {hit[1]} {regions[hit[1]]} after {a[0]:.0f},{a[1]:.0f}"
+            rejected.append({"arc": arc, "why": why})
+        code = ("path_crosses_keepout" if "keep-out" in why
+                else "path_crosses_protected" if "protected" in why else "path_outside_window")
         raise FilmedRefusal(code, f"every arc {tried} {why}; route it with footwork park X Y first")
 
     # ---- moving
@@ -170,19 +316,29 @@ class Filmed:
         with ``at`` (a position ``pointer`` read and the page was asked about), still at that position."""
         await owned_thread(self._hold, at)
 
-    def _move(self, end: Point, kind: str, label: str) -> dict[str, Any]:
+    def _move(self, end: Point, kind: str, label: str, target: Rect | None = None,
+              plan: Any = None) -> dict[str, Any]:
         from jevdual import drag
+        from jevdual.pointer_trace import new_gesture_id
 
         self.check()
         poster, clock = drag.default_poster(), drag.MonotonicClock()
         here = poster.location()
         self._continuity(here)
-        record: dict[str, Any] = {"kind": kind, "label": label, "from": here, "to": end}
+        gesture_id = new_gesture_id()
+        record: dict[str, Any] = {"kind": kind, "label": label, "from": here, "to": end, "gesture_id": gesture_id}
+        if target is not None:
+            record["target_rect"] = list(target)
         if math.dist(here, end) >= 1.0:
-            plan = self.admit(here, end)
+            if plan is None or tuple(plan.start) != tuple(here) or tuple(plan.end) != tuple(end):
+                # the legacy call shape when the profile does not use the target's bounds
+                aware = target is not None and self.performance().target_aware
+                plan = self.admit(here, end, target=target) if aware else self.admit(here, end)
+            if getattr(plan, "provenance", None) is not None:
+                record["planning"] = plan.provenance
             from jevdual.pointer_trace import GestureTrace
 
-            trace = GestureTrace(self, kind, label, here, end, plan) if self.trace_path else None
+            trace = GestureTrace(self, kind, label, here, end, plan, gesture_id=gesture_id) if self.trace_path else None
             result = None
             try:
                 result = drag.play_move(plan, trace.poster(poster) if trace else poster, clock,
@@ -228,7 +384,8 @@ class Filmed:
                     "pointer_contended",
                     f"the approach {result.outcome} after {result.posted_drags} pointer events; the take ended",
                 )
-            dwell_end = clock.now() + self.dwell_s
+            dwell_started = clock.now()
+            dwell_end = dwell_started + self.dwell_s
             dwell_outcome = result.outcome
             finished_trace = None
             try:
@@ -237,7 +394,13 @@ class Filmed:
                 dwell_outcome = "exception:dwell"
                 raise
             finally:
+                try:
+                    actual = clock.now() - dwell_started
+                except BaseException:  # noqa: BLE001 - a measurement must not mask the outcome
+                    actual = None
+                record["dwell"] = {"planned_s": self.dwell_s, "actual_s": actual}
                 if trace is not None:
+                    trace.record["dwell"] = record["dwell"]
                     finished_trace = trace.finish(poster, dwell_outcome, result)
             if trace is not None and finished_trace is not None:
                 try:
@@ -261,7 +424,7 @@ class Filmed:
             if self.trace_path:
                 from jevdual.pointer_trace import GestureTrace, motion_telemetry
 
-                zero_trace = GestureTrace(self, kind, label, here, end)
+                zero_trace = GestureTrace(self, kind, label, here, end, gesture_id=gesture_id)
                 zero_trace.record["clock_mapping_uncertainty_ns"] = 0
                 finished_trace = zero_trace.finish(poster, "arrived")
                 try:
@@ -285,9 +448,10 @@ class Filmed:
         return record
 
     async def approach(self, frame: Rect, label: str) -> dict[str, Any]:
-        """Travel to the centre of ``frame`` (screen points) before an action on it."""
+        """Travel to the centre of ``frame`` (screen points) before an action on it. On a target-aware
+        profile the planner is also given ``frame`` itself; the pointer still ends on the centre."""
         x, y, w, h = frame
-        return await owned_thread(self._move, (x + w / 2, y + h / 2), "approach", label)
+        return await owned_thread(self._move, (x + w / 2, y + h / 2), "approach", label, tuple(frame))
 
     def place(self, point: Point | None = None) -> dict[str, Any]:
         """Setup only, off camera: put the pointer at ``point`` (or the rest position) in one move,
@@ -300,9 +464,10 @@ class Filmed:
             raise FilmedRefusal("rest_unset", "no rest position; start the take with --rest X,Y")
         poster = drag.default_poster()
         here = poster.location()
-        from jevdual.pointer_trace import GestureTrace
+        from jevdual.pointer_trace import GestureTrace, new_gesture_id
 
-        trace = GestureTrace(self, "place", "setup", here, target) if self.trace_path else None
+        gesture_id = new_gesture_id()
+        trace = GestureTrace(self, "place", "setup", here, target, gesture_id=gesture_id) if self.trace_path else None
         if trace is not None:
             trace.record["clock_mapping_uncertainty_ns"] = 0
         outcome = "exception"
@@ -321,6 +486,7 @@ class Filmed:
             "to": target,
             "samples": 1,
             "outcome": "arrived",
+            "gesture_id": gesture_id,
         }
         if trace is not None and finished_trace is not None:
             try:
@@ -349,6 +515,76 @@ class Filmed:
         if target is None:
             raise FilmedRefusal("rest_unset", "no rest position; start the take with --rest X,Y")
         return await owned_thread(self._move, target, "park", "rest" if point is None else "waypoint")
+
+    # ---- voluntary parking
+
+    def _voluntary_park(self, result: Rect | None, candidates: Any, force: bool) -> dict[str, Any]:
+        decision: dict[str, Any] = {"kind": "voluntary_park", "moved": False, "profile": self.profile,
+                                    "result_rect": list(result) if result is not None else None,
+                                    "rejected": []}
+        if not force and not self.performance().voluntary_park:
+            return {**decision, "reason": "profile_disabled"}
+        if self.take_ended:
+            return {**decision, "reason": "take_ended"}
+        if result is None:
+            return {**decision, "reason": "no_result_rect"}
+        result = _rect(result, "result bounds")
+        here = self._where()  # refuses, ending the take, when someone moved the pointer
+        decision["from"] = list(here)
+        covering = grow(result, self.cursor_footprint)
+        if not _inside(here, covering):
+            return {**decision, "reason": "result_clear"}
+        pool: list[Point] = []
+        for c in (candidates if candidates is not None else (*self.rest_candidates, self.rest)):
+            if c is not None and tuple(c) not in pool:
+                pool.append((float(c[0]), float(c[1])))
+        if not pool:
+            return {**decision, "reason": "no_rest_candidates"}
+        regions = [grow(r, self.cursor_footprint) for r in self._strict_regions()]
+        for c in sorted(pool, key=lambda p: math.dist(here, p)):
+            why: str | None = None
+            if _inside(c, covering):
+                why = "covers_result"
+            elif any(_inside(c, r) for r in regions):
+                why = "covers_protected"
+            else:
+                from jevdual import drag
+
+                try:
+                    plan = self.admit(here, c) if math.dist(here, c) >= 1.0 else None
+                except (FilmedRefusal, drag.DragRefused) as refusal:
+                    why = refusal.code
+                else:
+                    if plan is not None:
+                        pts = [(s.x, s.y) for s in plan.samples]
+                        left = next((i for i, p in enumerate(pts) if not _inside(p, covering)), None)
+                        if left is None or first_crossing(pts[left:], [covering]) is not None:
+                            why = "path_reenters_result"
+            if why is not None:
+                decision["rejected"].append({"to": list(c), "why": why})
+                continue
+            record = self._move(c, "park", "voluntary", plan=plan)
+            return {**decision, "moved": True, "reason": "parked", "to": list(c),
+                    "gesture_id": record.get("gesture_id"), "gesture": record}
+        return {**decision, "reason": "no_admissible_rest"}
+
+    async def voluntary_park(self, result: Rect | None, *, hover_dependent: bool = False,
+                             candidates: Any = None, force: bool = False) -> dict[str, Any]:
+        """After an action, move the pointer off its result to a rest candidate, when that is safe.
+
+        ``result`` is the result's bounds (screen points). Nothing moves when the action's result
+        depends on the hover (a tooltip, a hover menu; checked before the pointer is even read), when
+        the profile does not park (unless ``force``), when the cursor is not over the result, or when no
+        candidate is admitted. A candidate is refused when the cursor resting there would cover the
+        result or a protected region, when its path is not admitted, or when its path leaves the result
+        and comes back. Candidates are ``candidates`` or ``rest_candidates`` then ``rest``, nearest
+        first. Returns a JSON-safe decision with ``moved``, ``reason``, the refused candidates and, after
+        a move, its ``gesture_id``."""
+        if hover_dependent:
+            return {"kind": "voluntary_park", "moved": False, "profile": self.profile,
+                    "result_rect": list(result) if result is not None else None, "rejected": [],
+                    "reason": "hover_dependency"}
+        return await owned_thread(self._voluntary_park, result, candidates, force)
 
     async def observe_sdk(self, kind: str, label: str, target: Point | None, call: Any) -> Any:
         """Report opaque SDK input honestly; the SDK does not expose its posted samples."""
