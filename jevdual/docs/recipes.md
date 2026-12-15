@@ -4,20 +4,22 @@
 [app-extenders.md](app-extenders.md). A recipe is JSON data. It plans existing `footwork do`
 operations against IDs taken from the current observation, ties that plan to the session, the
 observation and the recipe content, and checks a declared postcondition against a later observation.
-It never sends input, never observes the screen and grants no authority. Every command it plans
-runs through `footwork do`, so the usual grants, guards, judgment and receipts still apply.
+A recipe grants no authority and never sends input. The caller runs each planned action through
+`footwork do`, with the usual grants, guards, judgment and receipts. By default, verification uses
+saved observations. An explicit `--held-proof` requests a read-only comparison in the browser holder.
 
-The four bundled recipes remain **candidates**. The [headless Chromium experiment](experiments/recipe-chromium-v1.md)
-confirmed URL-based zoom on two layouts of one local map. It also shows which recipes could not
-complete and why. Start with a fresh observation on every new application.
+The five bundled recipes remain **candidates**. The [headless Chromium experiment](experiments/recipe-chromium-v1.md)
+confirmed URL-based zoom on two layouts of one local map. The [holder follow-up](experiments/held-recipe-proof-v1.md)
+tests visible map status, a dedicated pan button and exact text in disposable scratch editors.
+The [Linux guest](../results/portable-linux-recipe-v1-20261215/) also exercised a real CUA holder
+on an empty textarea. Start with a fresh observation on every new application.
 
 ## Wiring
 
 The package exposes `add_parser(sub)`, which registers `recipe` with its own subcommands, and
 `async cmd_recipe(args)`, which is the handler (`set_defaults(fn=cmd_recipe)`). It does not touch
 `cli.py` or `session.py`. The product parser calls `add_parser(sub)` the same way it registers
-`control`. The command is not a session command: it reads `SESSION/session.json` and writes only
-under `SESSION/recipes/`, a 0700 directory with 0600 files.
+`control`. Ordinary commands read `SESSION/session.json` and write plans only under `SESSION/recipes/`, a 0700 directory with 0600 files.
 
 Every subcommand prints one JSON object. Exit codes:
 
@@ -57,7 +59,8 @@ A typical run:
    exited successfully even though the receipt said `dispatched=false`. After a delivered action,
    run the generated `footwork look`.
 5. `footwork recipe verify --plan P --session S` evaluates the postcondition on the new observation.
-   It finds the target again by its selector, so a renumbered ID does not matter.
+   Ordinary verification resolves the selector again. Held verification requires the original
+   element and the original candidate ID with a fresh reference.
 
 A multi-stage recipe plans one stage at a time. Plan each later stage with
 `plan RECIPE --after PREVIOUS_PLAN` on a fresh observation; it keeps the run, inputs and baseline.
@@ -65,6 +68,46 @@ A multi-stage recipe plans one stage at a time. Plan each later stage with
 `select` lists the candidates of the saved observation that match a role, label, section and
 operation, with their IDs. It is read-only. Those IDs are valid only for that observation's
 generation.
+
+## One-shot comparison in an owned browser
+
+Use an ordinary browser session with a live Footwork holder. Start with `footwork look`.
+Choose one of these commands for the current surface. The draft input is a UTF-8 file inside
+the session directory. Only use non-sensitive sample text. The plan and command arguments
+include the requested input.
+
+```sh
+footwork recipe plan footwork.block-editor.replace-text --session S --held-proof --input text=draft.txt
+footwork recipe plan footwork.map.zoom-in-readout --session S --held-proof
+```
+
+Follow the generated command arrays, including the final `recipe verify ... --held-proof`.
+`recipe check` validates the saved commands against the recipe, input and observation. A successful
+plan arms a single comparison for up to three minutes. Proceed only with its matching `do`, one
+fresh `look` and one verification. A refusal, uncertain delivery or expired proof is a stop.
+Inspect the current state before deciding whether any further action is appropriate. Repeating
+an input can duplicate text or zoom twice.
+
+* **Editor.** The element must be the only textbox on the top-level page, visible, focused,
+  labelled with `aria-label` and initially empty. Supported shapes are a textarea and a
+  `contenteditable` textbox containing simple pre-wrapped paragraph or div blocks.
+  The input accepts up to 4,096 characters with LF line breaks. The check compares the full typed
+  value including spaces, final line breaks and empty lines. It cannot verify formatting or saving.
+  The normal `do` receipt can be `partial` because the browser preview folds whitespace. The
+  comparison requires a complete delivery count and reports that original `session_effect`
+  alongside its own `status` and `basis`. It never rewrites the receipt. Direct CDP text input
+  remains unsupported.
+* **Map status.** One visible, unobscured, plain-text `role=status` element must expose
+  coordinates and zoom, for example `40, -3 zoom 5`. The holder compares the same element
+  before and after the labelled zoom button action, even if the URL has no map coordinates.
+  Changing the readout can verify zoom. It cannot establish map tile quality or persistence.
+* **Scope.** The holder rechecks the session claim, process, pinned tab, full URL, document and
+  element. It matches the actual reference, action and input digest, then binds the journal
+  suffix at the final observation. The comparison returns no observed text or coordinates.
+  It accepts only these built-in recipes. Private grants, secret-bearing sessions, recording,
+  filmed actions, native sessions, custom files and section overrides are excluded.
+  Stored plans alone cannot authorize a comparison. As with all local session files, keep the
+  directory private and avoid concurrent changes.
 
 ## Invalidation
 
@@ -124,7 +167,7 @@ unknown key gives `unknown_field`. A key that would carry authority, a route or 
     `at_lat_lon_zoom` (`@LAT,LON,Zz`) and `text_lat_lon_zoom` (`LAT, LON … zoom N`; with more than
     one pair it is unreadable). Multiple `map=` claims in one fragment also make the viewport
     unreadable. `expect` gives `zoom` (increase, decrease, unchanged or any),
-    `center` (moved, unchanged or any) and `min_center_shift` in degrees, wrapping longitude at the
+    `center` (moved, east, unchanged or any) and `min_center_shift` in degrees, wrapping longitude at the
     antimeridian. The baseline is read at plan time. Pointer position and movement are never inputs
     (`pointer_considered: false`): a pointer that moved while the viewport stayed put is a `mismatch`
     with `no_viewport_change_at_bound`, and a viewport change confirms with no pointer record at all.
@@ -133,12 +176,15 @@ unknown key gives `unknown_field`. A key that would carry authority, a route or 
 
 | ID | Modes | Plans | Verifies |
 |---|---|---|---|
-| `footwork.block-editor.replace-text` | browser, native | `type EDITOR TEXT` on the single `textbox`/`AXTextArea` offering `type` (narrow with `--section editor=...`) | exact text where available, unreadable on current browser observations |
+| `footwork.block-editor.replace-text` | browser, native | `type EDITOR TEXT` on the single `textbox`/`AXTextArea` offering `type` (narrow with `--section editor=...`) | exact text where available, including a held scratch check. Saved browser previews alone are unreadable |
 | `footwork.map.zoom-in` | browser | `click` the unique button labelled "Zoom in" (case insensitive) | URL `#map=` zoom increased |
+| `footwork.map.pan-right` | browser | `click` the unique "Pan right" button | longitude moved east across less than half a turn, latitude and zoom unchanged |
 | `footwork.map.pan-scroll` | browser | `scroll right` on the region labelled "…map…" | center moved, zoom unchanged |
-| `footwork.map.zoom-in-readout` | browser, native | `click` "Zoom in" | readout label `LAT, LON … zoom N`, zoom increased |
+| `footwork.map.zoom-in-readout` | browser, native | `click` "Zoom in" | readout label or held status `LAT, LON … zoom N`, zoom increased |
 
-Their `limitations` lists are part of the data (`recipe show`).
+Their `limitations` lists are part of the data (`recipe show`). A missing map scroll reference
+stops the scroll recipe. The separate button recipe requires an explicit choice and a matching
+button. It never redirects a wheel event to the page.
 
 ## Advisory visual proposals
 
@@ -171,7 +217,7 @@ refuse with `secret_session`. Whether the image shows the live window is only th
 
 - A selector can use only the saved candidates. Ambiguous labels refuse. A visible map region
   or status line may have no addressable candidate, even if structural inspection can see it.
-- `verify` assumes the observation after the plan followed the planned action. It cannot rule out
+- Ordinary `verify` assumes the observation after the plan followed the planned action. It cannot rule out
   another actor's change in between. Use `check` right before `do` to narrow the window.
 - There is no global registry, loader or automatic learning. Recipes come either from this package
   or from an explicit `--file`.
