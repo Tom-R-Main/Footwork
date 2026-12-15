@@ -133,3 +133,21 @@ Test: Compare the default contact with 10, 15 and 50 percent plans on each platf
 Predicts: Shorter contacts keep the same start and stay inside the granted panel. Invalid distances and forged launcher locations do not dispatch. The default plans remain unchanged.
 Against: The start changes, a shorter contact leaves the panel, single-anchor evidence becomes sufficient or an untrusted command runs.
 Refs: tests/test_mobile.py
+
+## FWMBU3 · update · 2026-12-14 22:29
+Resolves: FWMB3 = held
+Observed: The 0.22.0 command fixtures in 0fc10cbd check pinned refs and stdin, negative binding and user-environment cases, malformed driver replies, cancellation and exact postconditions. The simulated CLI scenarios cover both app identity paths and the observed keyboard and status-bar regressions.
+Inferred: The revised grammar and dedicated simulator route support the bounded contract under the tested responses. Unit tests cannot establish a device is ready.
+Next: Keep host-specific observations and any unresolved delivery in the separate portable workflows qualification record.
+
+## FWMBU11 · update · 2026-12-14 22:29
+Resolves: FWMB11 = held
+Observed: test_short_contacts_preserve_start and test_distance_is_not_a_tap_option passed on both platform fixtures. test_t3_launcher_outside_managed_root refused the copied launcher before any call. The agent CLI, mobile, session scenario and notebook tests passed together at 0fc10cbd.
+Inferred: Requested contact distance can be selected without moving the admitted start or relaxing the readback policy. App inertia still decides how far content travels.
+Next: Keep conservative unknown outcomes whenever too few distinct descendants remain visible.
+
+## FWMBS1 · summary · 2026-12-14 22:29
+Established: 0fc10cbd adds opt-in scratch sessions, device-bound custody and explicit observation and delivery receipts. Offline contract and scenario checks passed. The initial pin prediction failed against the newer driver. The later cases narrow observed platform differences without a blind retry.
+Uncertain: Runtime readiness is per host, session, app and control. A runner foreground observation cannot establish exclusive ownership and unchanged viewport bounds cannot rule out every orientation change. A client timing bracket cannot locate the physical touch. This package exercised no live device itself.
+Decision: Hand off the adapter to the portable workflows session for live qualification with its scratch apps. Retain explicit support limits and review requirements in docs/mobile.md.
+Refs: 0fc10cbd; tests/test_mobile.py; tests/test_session_scenarios.py; docs/mobile.md; docs/notebook/2026-12-14-portable-workflows.md
