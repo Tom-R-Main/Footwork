@@ -62,3 +62,10 @@ Test: Use the existing isolated source wheel recipe, compare with the committed 
 Predicts: Identical wheel SHA, one complete acknowledged movement at the requested point, no button event or application mutation, no live claims and a clean halt.
 Against: A different digest, unavailable native library, refusal, extra action or any missing evidence.
 Refs: FWVGU4, docs/experiments/cua-linux-arm64-build-v1.md, results/cua-linux-arm64-build-20261214/verification.json
+
+## FWVG6 · prediction · 2026-12-15 04:52
+Hypothesis: With a working single-guest movement, the normal host dispatcher can send and verify two independently recorded glide jobs while both guest recorders are live.
+Test: Check the guest and host evidence projections against synthetic faults. Only after the rehearsal qualifies, launch two clean VMs with independent exchanges on the same registered revision. Wait for both recorder stages to report ready, then publish both releases. Check the one inherited command per guest, app pointer stream and end state, full recording interval, distinct guest boots, frozen digests, successful host collection, decoded H.264 motion and both guest shutdowns. Attempt duplicate dispatch and corrupt only a disposable copy in each arm.
+Predicts: Both boot identities differ from each other and the host. The two recording intervals contain the shared barrier. Both guests complete once, release custody, and shut down. Both originals verify and decode with visible motion, and both duplicate and altered controls refuse.
+Against: Any false acceptance, idle recorder, missing motion, shared desktop evidence, identity drift, duplicate input, host timeouts or incomplete cleanup.
+Refs: FWVG5, docs/experiments/parallel-vm-workers-v1.md, python/jevdual/workers/host.py, python/jevdual/workers/guest.py
