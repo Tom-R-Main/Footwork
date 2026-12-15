@@ -48,3 +48,17 @@ Test: Start a new isolated desktop. Read the full owned tree under the independe
 Predicts: The walk reaches over 2048 distinct nodes, with one document and one paragraph. Any repeated nodes or divergent parents are accounted for explicitly.
 Against: A shallow or cyclic tree, hidden additional document, incomplete traversal, or failed independent read.
 Refs: FWVM3, scripts/linux/portable_desktop.py, python/jevdual/linux_ax.py
+
+## FWVMU4 · update · 2026-12-15 04:20
+Resolves: FWVM4 = held
+Observed: The diagnostic at 24084dc2 traversed 2110 distinct nodes, one document text and one paragraph on gtk. All eight ancestry edges agreed. The focused, focusable, enabled, showing, visible and editable paragraph supplied Text and EditableText without SENSITIVE. Its showing, visible, editable and enabled document lacked SENSITIVE too. The nine panel slots had no visible state. No input was issued.
+Inferred: The existing search bound is inadequate for this real native tree. The earlier X11 asymmetric edge does not occur here. A separate, strict GTK case is testable on this precise shape.
+Next: Reproduce the failure through the actual CLI. Qualify a bounded single-paragraph case with all ancestry and focus checks then repeat the guest run.
+Refs: 24084dc2, scripts/linux/arm_vm/writer.py, FWVM3
+
+## FWVM5 · prediction · 2026-12-15 04:20
+Hypothesis: A finite Writer-specific frame traversal and a strict additional check for the observed native GTK document can admit this explicit scratch append while refusing changes in focus, tree or identity.
+Test: Model the observed hierarchy and large UI in a real wayland-writer CLI scenario. See it fail first. Exercise parents, modal and visibility, non-text contents, duplicate nodes, toolkit, focus loss before dispatch, stale text, excessive tree and unknown delivery. Then run FWVM2 again in a new guest.
+Predicts: The full-size synthetic native window permits a single correct append and the contradictory cases never claim confirmation. The fresh guest either confirms exactly one append and retrieves the independent digest or reports a specific refusal with no replay.
+Against: Unjustified admission, delivery after a guard failure, incomplete content counted as exact, silent fallback, hidden test failure or the real application rejecting the proposed path.
+Refs: FWVM4, tests/test_session_scenarios.py, tests/test_linux_wayland_writer.py, docs/experiments/portable-linux-vm-v1.md
