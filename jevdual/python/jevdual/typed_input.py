@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,6 +37,29 @@ _CADENCES = {name: p.typing for name, p in performance.PROFILES.items() if p.typ
 PROFILES = frozenset(_CADENCES)
 _PHRASE = frozenset(".,;:!?…—。！？、，；：؟،")
 _LINE = frozenset(("\n", "\r", "\r\n"))
+
+
+@dataclass
+class _CadenceScope:
+    name: str | None
+
+
+_CADENCE: ContextVar[_CadenceScope | None] = ContextVar("filmed_browser_typing_cadence", default=None)
+
+
+@contextmanager
+def typing_cadence(name: str) -> Iterator[None]:
+    """Use the registered natural phrase pace on efficient filmed browser journeys only."""
+    if type(name) is not str or name != "natural":
+        raise ValueError("unknown journey typing cadence")
+    scope = _CadenceScope(name)
+    token = _CADENCE.set(scope)
+    try:
+        yield
+    finally:
+        # A callback may have copied this context before the command returned.
+        scope.name = None
+        _CADENCE.reset(token)
 
 
 def plan_typing(text: str, profile: str) -> tuple[Burst, ...]:
@@ -287,7 +313,12 @@ async def type_filmed(
             return result("typing_unavailable")
         base = {"target_id": target, "tab_id": tab, "ref": ref, **bridge._filmed_point(at)}
         await inspect()  # Qualify the editing host and sensitivity before planning.
-        plan = plan_typing(text, profile)
+        # Keep profile bound to the actual take for every guard and exact-burst receipt.
+        scope = _CADENCE.get()
+        cadence = scope.name if scope is not None and profile == "efficient" else None
+        if cadence is not None:
+            record["cadence"] = cadence
+        plan = plan_typing(text, cadence or profile)
         if identity["kind"] == "contenteditable":
             plan = _editor_bursts(plan)
         record["planned"] = len(plan)
