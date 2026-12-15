@@ -256,3 +256,17 @@ Test: On a new refused Writer probe, classify each slot's stable reverse parent 
 Predicts: Stable same-owner button-like controls under the original frame can be distinguished from foreign objects. No Writer mutation occurs.
 Against: A parent outside the bound frame tree, unexplained aliasing, mismatched roles, drift or an attempted write.
 Refs: results/portable-linux-v1-20261214/x11-writer-6107c1c7.json
+
+## FWLQU18 · update · 2026-12-14 23:03
+Resolves: FWLQ19 = failed
+Observed: All nine reverse parents are distinct toggle buttons. Each has the same owner as the original application and states enabled, focusable, sensitive and visible, without showing, active, focused or checked. Each has a nonempty name, no children and no relations. None is in the forward tree. The controls group reports same_owner false for an absent forward path. The modal_nodes group separately confirms the actual Parent owner match.
+Inferred: The control role was predictable. A reciprocal path through the forward tree cannot be assumed.
+Next: Bound an upward-only walk to determine whether these controls are unparented, part of another wrapper or connected to an existing node.
+Refs: 1da7439d, results/portable-linux-v1-20261214/x11-writer-1da7439d.json
+
+## FWLQ20 · prediction · 2026-12-14 23:03
+Hypothesis: The off-tree toggle buttons are hidden popover anchors whose parents either resolve to the original frame or terminate at GTK's canonical null sentinel.
+Test: On the same refused read, bound the upward walk by depth, same owner, exact UID-qualified process identity and a cycle check. Export only role and state enums, nonsecret indices and reference equality flags. Keep every production guard.
+Predicts: All nine anchors are structurally alike, with no active, checked or showing toggle. The upward paths terminate at known references or the same-owner null sentinel.
+Against: Unbounded, foreign or uncertain ancestry, conflicting reverse paths or a visible active anchor.
+Refs: 1da7439d, scripts/linux/portable_desktop.py
