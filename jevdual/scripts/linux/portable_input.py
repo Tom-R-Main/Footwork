@@ -359,6 +359,17 @@ def _motion_check(index, trace, event):
 
     if (trace.get("kind") != "approach" or trace.get("completeness") != "complete" or trace.get("post_errors")
             or trace.get("outcome") != "arrived"):
+        outcome = trace.get("outcome")
+        if outcome == "aborted:playback_stall":
+            row["stop"] = "playback_stall"
+        elif outcome == "aborted:cancelled":
+            row["stop"] = "cancelled"
+        elif isinstance(outcome, str) and outcome.startswith("aborted:pointer_contended:"):
+            row["stop"] = "pointer_contended"
+        elif outcome == "exception:dwell":
+            row["stop"] = "dwell_interrupted"
+        else:
+            row["stop"] = "unclassified"
         return verdict("incomplete")
     if trace.get("geometry_complete") is not True:
         return verdict("geometry")
@@ -562,6 +573,16 @@ def _measure(result, chrome, url, server, *, warm=None):
 
             return rehearse(result, state, server, JOURNEYS[scenario])
         if scenario == "caption_check":
+            if os.environ.get("FOOTWORK_X11_MEASURE_SCENE") == "1":
+                from scripts.linux import portable_scene_timing
+
+                with stage(result, "scene_timing"):
+                    at = independent_pointer()
+                    before = journal("session.jsonl")
+                    timing = portable_scene_timing.measure(chrome.pid, xid, film, url)
+                    require(at == independent_pointer() and not journal("pointer-gestures.jsonl")
+                            and before == journal("session.jsonl") and active_holder(record), "probe_changed_state")
+                    evidence["scene_timing"] = timing
             return check_caption(result, url, sample)
         with stage(result, "initial"):
             evidence["startup"] = startup_kinds(sample)

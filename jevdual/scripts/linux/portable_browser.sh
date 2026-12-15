@@ -12,7 +12,10 @@ case "$1" in
 esac
 test -x "$3" || exit 2
 measure_checks=0
-if [ "$#" != 3 ]; then
+measure_scene=0
+if [ "$#" = 4 ] && [ "$4" = --measure-scene ] && [ "$1" = caption_check ]; then
+  measure_scene=1
+elif [ "$#" != 3 ]; then
   test "$#" = 4 && test "$4" = --measure-checks || exit 2
   case "$1" in capture_warm_harbor|capture_warm_folio|capture_once_harbor|capture_once_folio) measure_checks=1 ;; *) exit 2 ;; esac
 fi
@@ -32,6 +35,7 @@ esac
 env -i HOME="$home" XDG_RUNTIME_DIR="$home/runtime" XDG_SESSION_TYPE=x11 \
   LANG=C.UTF-8 PATH=/opt/runtime/bin:/usr/bin:/bin NO_AT_BRIDGE=0 GDK_BACKEND=x11 \
   FOOTWORK_CHROME_PROFILE="$home/chrome" FOOTWORK_CHROME_EXECUTABLE="$chrome" FOOTWORK_CHROME_OZONE=x11 \
+  FOOTWORK_X11_MEASURE_SCENE="$measure_scene" \
   FOOTWORK_X11_MEASURE_CHECKS="$measure_checks" PYTHONFAULTHANDLER=1 PYTHONDONTWRITEBYTECODE=1 \
   PYTHONPATH=/opt/footwork/python:/opt/footwork JEVDUAL_PURE_PY=1 \
   "$@" >"$home/startup.log" 2>&1 || {
