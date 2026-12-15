@@ -57,3 +57,14 @@ delivery. Do not replay any input.
 This is a test of one supported configuration. It provides no comparison
 of viewer preferences, profiles or production reliability. It cannot qualify
 typing, the longer form workflow or another host.
+
+## Pre-run clarification, 2026-12-15
+
+Review of the wheel implementation found that even when the anchor was
+located and entirely inside the recipient, the approach used the same
+one-point square as an untargeted viewport scroll. Before the registered
+arms, pass the measured anchor bounds on target-aware profiles. Keep the
+same geometric center, exact recheck, wheel and recipient. Require the
+resulting plan to carry the measured bounds. Keep viewport and legacy
+behavior and all existing timing coefficients unchanged. No live filter
+arms have run under this registration.

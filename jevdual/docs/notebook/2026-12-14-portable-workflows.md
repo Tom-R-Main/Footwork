@@ -933,3 +933,10 @@ Test: Add a guarded guest mode for each layout, sharing the original scroll, rea
 Predicts: Both actions use the actual target width, and all movement and capture criteria applicable to a single display are assessed and pass on both layouts. No failed or unjudged session gains an overall success verdict. Existing modes retain their contracts.
 Against: Missing or manufactured arrivals, unsupported timing, a new permissive route, a changed original result or any failure of the registered criteria.
 Refs: docs/experiments/film-filter-linux-efficient-v1.md, evals/film_take/workflow.py, scripts/linux/portable_capture.py, results/film-focus-transition-v1-20261215
+
+## FWPW67 · prediction · 2026-12-15 02:52
+Hypothesis: The targeted wheel branch throws away the measured control size when selecting the same center point as a viewport scroll. Passing the already admitted bounds lets the planner use the correct width while preserving every delivery guard.
+Test: Exercise the isolated browser bridge with a shifted window, a valid anchored panel, target-aware, legacy and viewport requests. Check frame and pointer, drift and missing-reply cases, then run local Chromium. Confirm the measured rect in the registered panel trace.
+Predicts: A measured 80 by 40 control now reaches the planner at that size on named profiles. Both axes match the old endpoint. Legacy and unanchored scroll keep the original one-point marker. A changed control still refuses before wheel delivery.
+Against: A changed dispatch point or recipient, accepting a moved field, resizing the synthetic viewport anchor or recording a width unrelated to the control.
+Refs: python/jevdual/filmed_scroll.py, tests/test_filmed_scroll.py, docs/experiments/film-filter-linux-efficient-v1.md
