@@ -870,3 +870,10 @@ Test: First reproduce the suspected no-op through the real CLI and simulated fil
 Predicts: Only an explicit focused wait for the same eligible field with fresh before and after measurements can confirm the transition. No pending marker, other operation, input retry or unverified focus becomes a success. Existing receipts remain unchanged on disk.
 Against: A positive transition on a different field, a click or matching label alone becomes proof, changing a failed delivery, persisted private content, additional input, changing a prior result or weakening the scene or readback checks.
 Refs: FWPW60, results/film-x11-command-reuse-v1-20261215, python/jevdual/target_wait.py, python/jevdual/effectors/field_identity.py, tests/test_session_scenarios.py
+
+## FWPWU66 · update · 2026-12-15 02:32
+Resolves: FWPW61 = held
+Observed: The Mac original contains 550 repeated source ticks and precisely 550 declared repeats across 1722 video frames. It yields 290 frames in four review ranges. All six checked X11 recordings retained their original assessments byte for byte after JSON parsing. Independent enumeration agreed on every retained frame. All 13 recording tests passed including the pinned H.264 positive, shifted and blank controls.
+Inferred: Equal ticks in a monotone source can safely travel together when independently accounted for. A repeated source is still one observation regardless of how many output frames show it.
+Next: Leave intervals advisory and retain the recorder count and clock requirements. No automatic edit or verdict change.
+Refs: DemoGeek app/src/proof_bundle/recording/review.rs, results/film-journey-local-v1-20261215, results/film-x11-command-reuse-v1-20261215
