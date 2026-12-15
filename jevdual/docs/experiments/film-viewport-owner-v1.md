@@ -48,3 +48,11 @@ queries in every pair, no missing non-owner probes, no change to
 admission, all refusal controls passing and clean release. Otherwise
 retain the original. A faster viewport read alone says nothing about
 motion quality or a viewer's experience.
+
+## Result
+
+[All twelve pairs](../../results/film-viewport-owner-v1-20261215/report.md)
+at `86fd2d85` met the rule. Median paired ratio 0.7612, owner calls
+477 to seven and no loss of other probes. The app had an initial resize
+before the pair series. Its state and events were identical at both
+measurement boundaries. Adopt on the isolated X11 browser path.

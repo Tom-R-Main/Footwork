@@ -1153,3 +1153,17 @@ Test: Exercise the owner map and rechecks against forged/malformed refs, changin
 Predicts: Only the redundant owner reads fall away. A new observation and a final recheck both require live ownership evidence. The paired median scene ratio is at most 0.90, and controls and cleanup pass.
 Against: Accepting a changed owner, skipping another probe, sharing evidence between walks or failing the time or coverage rule.
 Refs: FWPWU88, docs/experiments/film-viewport-owner-v1.md, python/jevdual/linux_ax.py, python/jevdual/linux_filmed.py
+
+## FWPWU89 · update · 2026-12-15 03:49
+Resolves: FWPW80 = held
+Observed: 551 offline tests passed. At 86fd2d85 the 24 real scene reads all passed with identical node counters. Median paired ratio 0.7612 and 477 to seven owner calls. An initial resize preceded the sample. Both measurement boundaries agreed and no action occurred.
+Inferred: Bracketing exact unique names is supported for one isolated X11 browser walk. Aggregate since-load activity includes startup and is a different interval.
+Next: Adopt this on that basis only and recheck the full recorded workflow.
+Refs: FWPW80, results/film-viewport-owner-v1-20261215/report.md, tests/test_linux_viewport_owners.py
+
+## FWPW81 · prediction · 2026-12-15 03:49
+Hypothesis: The scoped owner proof can serve the real isolated X11 browser reader while keeping the other desktop and injected boundaries unchanged.
+Test: Select each window basis, include injected readers on X11, and exercise successive default walks with changed document and process identity. Run the existing Linux and timing suites.
+Predicts: Only the uninjected isolated X11 browser uses the bracket. A later walk observes a changed document or owner. Comparison arms stay explicit and both members of the instrumentation check use the same default algorithm.
+Against: Any change of the other readers, a stale observation accepted, or a missing bracket at a successful X11 admission.
+Refs: FWPWU89, python/jevdual/linux_filmed.py, scripts/linux/portable_scene_timing.py

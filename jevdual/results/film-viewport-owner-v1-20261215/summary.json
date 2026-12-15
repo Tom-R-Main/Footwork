@@ -1,0 +1,717 @@
+{
+  "action_count": 0,
+  "checks": {
+    "accessibility": true,
+    "caption": true,
+    "cleanup": true,
+    "done": true,
+    "geometry": true,
+    "holder": true,
+    "initial": true,
+    "released": true,
+    "result": true,
+    "scene_timing": true,
+    "start": true
+  },
+  "commit": "86fd2d851e84d8098746d2a2edfb559ff1926fa0",
+  "final_event_count": 1,
+  "final_page_unchanged": true,
+  "guest_receipt_sha256": "68874436afc3e137ba41cfc3c6a69db70a5ece1f8064a60cf7b5404606840749",
+  "ledger": {
+    "action_end": 0,
+    "action_start": 0,
+    "gesture_unassessed": 0,
+    "pointer_arrived": 0,
+    "scrolled": 0,
+    "scrolling": 0,
+    "take_end": 1,
+    "take_start": 1,
+    "typed": 0,
+    "typing": 0
+  },
+  "measured_scene": {
+    "median_paired_ratio": 0.7611510229217658,
+    "owner_reduction_met": true,
+    "samples": [
+      {
+        "after_ns": 19875,
+        "before_ns": 16910958,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 307791,
+          "children": 10036538,
+          "document": 119042,
+          "owners": 36136161,
+          "property": 29446290,
+          "role": 28492839,
+          "setup": 292917,
+          "state": 30162048
+        },
+        "total_ns": 154438792,
+        "walk_ns": 137507959
+      },
+      {
+        "after_ns": 20917,
+        "before_ns": 19387042,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 295500,
+          "children": 10200584,
+          "document": 86042,
+          "owners": 528208,
+          "property": 30455117,
+          "role": 29382633,
+          "setup": 373000,
+          "state": 31233574
+        },
+        "total_ns": 124024292,
+        "walk_ns": 104616333
+      },
+      {
+        "after_ns": 23875,
+        "before_ns": 18468833,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 275334,
+          "children": 8997669,
+          "document": 124416,
+          "owners": 509793,
+          "property": 26376541,
+          "role": 25556831,
+          "setup": 357042,
+          "state": 26391989
+        },
+        "total_ns": 109027042,
+        "walk_ns": 90534334
+      },
+      {
+        "after_ns": 23375,
+        "before_ns": 16263000,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 282000,
+          "children": 10768956,
+          "document": 123875,
+          "owners": 38241073,
+          "property": 31050284,
+          "role": 29883487,
+          "setup": 324458,
+          "state": 31327792
+        },
+        "total_ns": 160767500,
+        "walk_ns": 144481125
+      },
+      {
+        "after_ns": 29500,
+        "before_ns": 17804000,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 222750,
+          "children": 10784334,
+          "document": 154375,
+          "owners": 34997246,
+          "property": 30930623,
+          "role": 31721739,
+          "setup": 283459,
+          "state": 33068243
+        },
+        "total_ns": 162721250,
+        "walk_ns": 144887750
+      },
+      {
+        "after_ns": 16250,
+        "before_ns": 17013792,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 283416,
+          "children": 8324334,
+          "document": 104125,
+          "owners": 460793,
+          "property": 24824589,
+          "role": 23967667,
+          "setup": 467626,
+          "state": 25350590
+        },
+        "total_ns": 102879209,
+        "walk_ns": 85849167
+      },
+      {
+        "after_ns": 26958,
+        "before_ns": 16298667,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 277459,
+          "children": 10321874,
+          "document": 123042,
+          "owners": 481041,
+          "property": 30759972,
+          "role": 29612129,
+          "setup": 360917,
+          "state": 31060000
+        },
+        "total_ns": 121421083,
+        "walk_ns": 105095458
+      },
+      {
+        "after_ns": 20958,
+        "before_ns": 18124708,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 304958,
+          "children": 10588663,
+          "document": 123667,
+          "owners": 37881366,
+          "property": 30893466,
+          "role": 29833036,
+          "setup": 323792,
+          "state": 31598837
+        },
+        "total_ns": 162251167,
+        "walk_ns": 144105501
+      },
+      {
+        "after_ns": 19916,
+        "before_ns": 17849208,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 298291,
+          "children": 10219418,
+          "document": 117541,
+          "owners": 37180119,
+          "property": 30121911,
+          "role": 29130204,
+          "setup": 336500,
+          "state": 30638420
+        },
+        "total_ns": 158471333,
+        "walk_ns": 140602209
+      },
+      {
+        "after_ns": 23584,
+        "before_ns": 16381584,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 283208,
+          "children": 10480252,
+          "document": 151708,
+          "owners": 609207,
+          "property": 31233377,
+          "role": 29926499,
+          "setup": 427917,
+          "state": 31295835
+        },
+        "total_ns": 122989709,
+        "walk_ns": 106584541
+      },
+      {
+        "after_ns": 18375,
+        "before_ns": 17116375,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 293000,
+          "children": 10262543,
+          "document": 123708,
+          "owners": 584291,
+          "property": 29964846,
+          "role": 29302417,
+          "setup": 410500,
+          "state": 30771290
+        },
+        "total_ns": 120898750,
+        "walk_ns": 103764000
+      },
+      {
+        "after_ns": 14167,
+        "before_ns": 16174917,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 264583,
+          "children": 10064249,
+          "document": 117958,
+          "owners": 37335332,
+          "property": 29305001,
+          "role": 28518468,
+          "setup": 315082,
+          "state": 29728083
+        },
+        "total_ns": 154255042,
+        "walk_ns": 138065958
+      },
+      {
+        "after_ns": 21000,
+        "before_ns": 16567417,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 267541,
+          "children": 11038629,
+          "document": 124417,
+          "owners": 39075203,
+          "property": 31246130,
+          "role": 29879494,
+          "setup": 332583,
+          "state": 31938546
+        },
+        "total_ns": 163198251,
+        "walk_ns": 146609834
+      },
+      {
+        "after_ns": 26583,
+        "before_ns": 15948792,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 311958,
+          "children": 9365664,
+          "document": 87125,
+          "owners": 518541,
+          "property": 27089374,
+          "role": 25394302,
+          "setup": 395418,
+          "state": 27066623
+        },
+        "total_ns": 108416792,
+        "walk_ns": 92441417
+      },
+      {
+        "after_ns": 24375,
+        "before_ns": 17508250,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 409458,
+          "children": 11308257,
+          "document": 187834,
+          "owners": 669212,
+          "property": 33381925,
+          "role": 31944662,
+          "setup": 440876,
+          "state": 33987150
+        },
+        "total_ns": 132229250,
+        "walk_ns": 114696625
+      },
+      {
+        "after_ns": 24458,
+        "before_ns": 17677750,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 282584,
+          "children": 10874247,
+          "document": 124167,
+          "owners": 37778510,
+          "property": 32021674,
+          "role": 30679617,
+          "setup": 297542,
+          "state": 32647918
+        },
+        "total_ns": 165114416,
+        "walk_ns": 147412208
+      },
+      {
+        "after_ns": 21750,
+        "before_ns": 18942709,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 290834,
+          "children": 10627835,
+          "document": 107375,
+          "owners": 39153585,
+          "property": 30791047,
+          "role": 29492633,
+          "setup": 455167,
+          "state": 31086372
+        },
+        "total_ns": 163731042,
+        "walk_ns": 144766583
+      },
+      {
+        "after_ns": 28167,
+        "before_ns": 17126083,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 337249,
+          "children": 12076000,
+          "document": 146334,
+          "owners": 584624,
+          "property": 35797247,
+          "role": 34091873,
+          "setup": 438416,
+          "state": 36950380
+        },
+        "total_ns": 140091375,
+        "walk_ns": 122937125
+      },
+      {
+        "after_ns": 39709,
+        "before_ns": 18630833,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 299833,
+          "children": 13080081,
+          "document": 154625,
+          "owners": 606039,
+          "property": 40340083,
+          "role": 36600046,
+          "setup": 612917,
+          "state": 43119756
+        },
+        "total_ns": 156194542,
+        "walk_ns": 137524000
+      },
+      {
+        "after_ns": 26333,
+        "before_ns": 21140375,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 312375,
+          "children": 12706000,
+          "document": 152458,
+          "owners": 45053828,
+          "property": 39748624,
+          "role": 36477831,
+          "setup": 430375,
+          "state": 42191878
+        },
+        "total_ns": 201814916,
+        "walk_ns": 180648208
+      },
+      {
+        "after_ns": 26875,
+        "before_ns": 18070958,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 374167,
+          "children": 11602873,
+          "document": 144000,
+          "owners": 41818051,
+          "property": 34127538,
+          "role": 33216500,
+          "setup": 431459,
+          "state": 34907218
+        },
+        "total_ns": 177766833,
+        "walk_ns": 159669000
+      },
+      {
+        "after_ns": 22625,
+        "before_ns": 19598584,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 391833,
+          "children": 10789380,
+          "document": 141916,
+          "owners": 644710,
+          "property": 31814377,
+          "role": 30498878,
+          "setup": 468251,
+          "state": 31859919
+        },
+        "total_ns": 128694667,
+        "walk_ns": 109073458
+      },
+      {
+        "after_ns": 22291,
+        "before_ns": 17266167,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 7,
+          "property": 238,
+          "role": 237,
+          "setup": 3,
+          "state": 237
+        },
+        "candidate": true,
+        "measured": true,
+        "method_ns": {
+          "bounds": 291042,
+          "children": 10891458,
+          "document": 131292,
+          "owners": 554875,
+          "property": 29625876,
+          "role": 28761673,
+          "setup": 428291,
+          "state": 30434580
+        },
+        "total_ns": 120428083,
+        "walk_ns": 103139625
+      },
+      {
+        "after_ns": 24125,
+        "before_ns": 17450208,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "candidate": false,
+        "measured": true,
+        "method_ns": {
+          "bounds": 312041,
+          "children": 12606710,
+          "document": 165791,
+          "owners": 43613455,
+          "property": 37095996,
+          "role": 35164206,
+          "setup": 340209,
+          "state": 37342464
+        },
+        "total_ns": 187293542,
+        "walk_ns": 169819209
+      }
+    ],
+    "schema": "footwork.scene-owner/1"
+  },
+  "posted_moves": 0,
+  "schema": "film-viewport-owner-v1",
+  "startup": [
+    "resize"
+  ],
+  "unchanged_since_load": false
+}
