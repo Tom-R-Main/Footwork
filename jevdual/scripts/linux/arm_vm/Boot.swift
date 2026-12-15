@@ -40,11 +40,12 @@ private enum Boot {
         }
         _ = try trusted(".", directory: true)
         let loader = VZLinuxBootLoader(kernelURL: try trusted("Image"))
+        let offline = " fb_tunnels=none bonding.max_bonds=0 dummy.numdummies=0 sch_teql.max_equalizers=0"
         loader.commandLine = [
             "console=hvc0", "root=/dev/vda", "rootfstype=ext4", "rootwait", "rw",
             "quiet", "loglevel=3", "systemd.show_status=no", "systemd.getty_auto=no",
             "systemd.unit=footwork-check.target", "panic=0",
-        ].joined(separator: " ") + (battery ? " fb_tunnels=none" : "")
+        ].joined(separator: " ") + (battery ? offline : "")
         let configuration = VZVirtualMachineConfiguration()
         configuration.bootLoader = loader
         configuration.cpuCount = 2

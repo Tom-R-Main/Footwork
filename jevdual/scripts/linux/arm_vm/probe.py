@@ -8,6 +8,8 @@ import json
 import os
 import platform
 import re
+import socket
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -69,6 +71,26 @@ def check_interfaces(report, names):
     raise Stop("network_device")
 
 
+def check_network(report, net=Path("/sys/class/net")):
+    # A built-in bonding driver can expose a class control file beside the links.
+    names = set()
+    try:
+        for entry in net.iterdir():
+            if entry.name == "bonding_masters" and stat.S_ISREG(entry.lstat().st_mode):
+                with os.fdopen(os.open(entry, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+                    require(stream.read(2) in (b"", b"\n"), "network_device")
+                continue
+            names.add(entry.name)
+        check_interfaces(report, names)
+        indexes = socket.if_nameindex()
+        require(
+            (net / "lo").is_dir() and len(indexes) == 1 and indexes[0][0] > 0 and indexes[0][1] == "lo",
+            "network_device",
+        )
+    except OSError as exc:
+        raise Stop("network_device") from exc
+
+
 def check_isolation(report, *, worker=False):
     report["uid"] = os.getuid()
     kernel = platform.release()
@@ -78,7 +100,7 @@ def check_isolation(report, *, worker=False):
         platform.machine() == "aarch64" and os.getuid() == 1000 and not Path("/.dockerenv").exists(),
         "wrong_guest",
     )
-    check_interfaces(report, {p.name for p in Path("/sys/class/net").iterdir()})
+    check_network(report)
     require(
         Path("/sys/block/vda/ro").read_text().strip() == "0"
         and Path("/sys/block/vdb/ro").read_text().strip() == "1",

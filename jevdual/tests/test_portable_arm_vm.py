@@ -332,3 +332,62 @@ def test_guest_requires_only_loopback_and_never_logs_unknown_names(names, catego
         with pytest.raises(probe.Stop, match="network_device"):
             probe.check_interfaces(report, names)
         assert report == {"loopback": "lo" in names, "extra_devices": categories}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "lo",
+        "empty",
+        "newline",
+        "populated",
+        "extra_file",
+        "symlink",
+        "interface",
+        "indexed",
+        "missing_index",
+        "bad_index",
+        "bad_loopback",
+        "sysfs_missing",
+        "file_denied",
+        "index_denied",
+    ],
+)
+def test_sysfs_attribute_cannot_hide_a_guest_adapter(tmp_path, monkeypatch, case):
+    from scripts.linux.arm_vm import probe
+
+    report = {}
+    network = tmp_path / "net"
+    network.mkdir()
+    if case == "bad_loopback":
+        (network / "lo").touch()
+    else:
+        (network / "lo").mkdir()
+    file = network / "bonding_masters"
+    if case == "interface":
+        file.mkdir()
+    elif case == "symlink":
+        (tmp_path / "blank").touch()
+        file.symlink_to(tmp_path / "blank")
+    elif case == "extra_file":
+        (network / "other").touch()
+    elif case != "lo":
+        file.write_bytes({"populated": b"bond0\n", "newline": b"\n"}.get(case, b""))
+
+    def denied(*args, **kwargs):
+        raise PermissionError("hidden private information")
+
+    if case == "file_denied":
+        monkeypatch.setattr(probe.os, "open", denied)
+    indexes = {
+        "indexed": [(1, "lo"), (2, "bonding_masters")],
+        "bad_index": [(0, "lo")],
+        "missing_index": [],
+    }.get(case, [(1, "lo")])
+    monkeypatch.setattr(probe.socket, "if_nameindex", denied if case == "index_denied" else lambda: indexes)
+    if case in ("lo", "empty", "newline"):
+        probe.check_network(report, network)
+    else:
+        with pytest.raises(probe.Stop, match="^network_device$"):
+            probe.check_network(report, network / "absent" if case == "sysfs_missing" else network)
+    assert "hidden" not in str(report)
