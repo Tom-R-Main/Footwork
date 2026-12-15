@@ -165,7 +165,9 @@ class _XWindowAttributes(ctypes.Structure):
 
 
 class _XClassHint(ctypes.Structure):
-    _fields_ = [("res_name", ctypes.c_char_p), ("res_class", ctypes.c_char_p)]
+    # c_char_p fields convert to Python bytes on access, losing the address
+    # that XGetClassHint allocated and that we must return to XFree.
+    _fields_ = [("res_name", ctypes.c_void_p), ("res_class", ctypes.c_void_p)]
 
 
 _IS_VIEWABLE = 2
@@ -201,14 +203,14 @@ def _read_x11_class(lib, display, win: int) -> str:
     hint = _XClassHint()
     if lib.XGetClassHint(display, win, ctypes.byref(hint)):
         try:
-            raw = hint.res_class or hint.res_name
-            if raw:
-                return raw.decode("utf-8", errors="replace").strip()
+            for address in (hint.res_class, hint.res_name):
+                if address and (raw := ctypes.string_at(address)):
+                    return raw.decode("utf-8", errors="replace").strip()
         finally:
             if hint.res_name:
-                lib.XFree(ctypes.cast(hint.res_name, ctypes.c_void_p))
-            if hint.res_class:
-                lib.XFree(ctypes.cast(hint.res_class, ctypes.c_void_p))
+                lib.XFree(hint.res_name)
+            if hint.res_class and hint.res_class != hint.res_name:
+                lib.XFree(hint.res_class)
     return ""
 
 

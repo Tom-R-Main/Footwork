@@ -5172,3 +5172,48 @@ def test_linux_writer_gtk_embedded_frame_qualifies_exact_focused_paragraph(world
     assert not bus.writes and not world.tool_calls
     for entry in _state(fw)["last_candidates"]:
         assert not {"type", "enter", "append"}.intersection(entry["operations"])
+
+
+@pytest.mark.parametrize(("name", "app_class", "expected"), [
+    (b"soffice", b"libreoffice-writer", "libreoffice-writer"),
+    (b"mousepad", None, "mousepad"),
+    (b"fallback", b"", "fallback"),
+    (None, b"x\xff", "x\ufffd"),
+    (None, None, ""),
+])
+def test_linux_x11_scene_frees_the_original_class_hint_buffers(monkeypatch, name, app_class, expected):
+    """Openbox startup must release exactly the addresses Xlib allocated, including empty strings."""
+    import ctypes
+    from unittest.mock import Mock
+
+    from jevdual import linux_ax, linux_filmed, linux_x11
+
+    lib = Mock()
+    monkeypatch.setenv("DISPLAY", ":99")
+    monkeypatch.setattr(linux_x11.ctypes, "CDLL", lambda name: lib)
+    monkeypatch.setattr(linux_x11, "_read_x11_prop", lambda *args: (77,))
+    lib.XOpenDisplay.return_value = 1
+    lib.XDefaultRootWindow.return_value = 2
+
+    def attributes(_, win, out):
+        out._obj.map_state = 2
+        return 1
+
+    buffers = [ctypes.create_string_buffer(s) if s is not None else None for s in (name, app_class)]
+    addresses = [ctypes.addressof(buf) if buf is not None else None for buf in buffers]
+
+    def get_class(_, win, out):
+        fields = ctypes.cast(out, ctypes.POINTER(ctypes.c_void_p))
+        fields[0], fields[1] = addresses
+        return 1
+
+    released = []
+    lib.XGetWindowAttributes.side_effect = attributes
+    lib.XGetClassHint.side_effect = get_class
+    lib.XFree.side_effect = lambda ptr: released.append(ctypes.cast(ptr, ctypes.c_void_p).value)
+    _, _, scene = linux_filmed._read_x11_window(
+        77, 77, x11_window_fn=lambda *_: linux_ax.WindowGeometry(linux_ax.Frame(80, 60, 1100, 760)),
+        x11_displays_fn=list, x11_scene_fn=linux_x11.query_scene_state,
+    )
+    assert scene["app_class"] == expected
+    assert released == [address for address in addresses if address]
