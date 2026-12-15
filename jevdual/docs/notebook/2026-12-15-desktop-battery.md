@@ -111,3 +111,38 @@ Test: Repeat FWDB6 from a new directory and revision. Verify the binary mode, fa
 Predicts: Both affected scenarios can launch. An existing directory, unverified binary or wrong request stops before boot. Changed evidence cannot yield an accepted host projection.
 Against: The source cannot be staged correctly, a failure is discarded, or an invalid projection is credited.
 Refs: FWDBU5, FWDB6, FWDB9
+
+## FWDBU6 · update · 2026-12-15 05:28
+Resolves: FWDB7 = held
+Observed: The simulated CLI reproduced typing_unverified before the change. Chromium showed the block break in innerText and the pinned semantic transformation collapsed it. Six scenarios and two headless cases distinguish a true exact value from the same preview after an intervening edit, stale read, missing proof, different node or other value. The fresh guest confirmed typing and reopened precisely the intended note once. A different failure remained in the application's intermediate event history.
+Inferred: The semantic preview needed an independent check. It still cannot prove success alone.
+Next: Keep the menu unchanged. Investigate the transient empty line separately.
+Refs: 12cdd274, 45e18acc, tests/test_typed_input_browser.py, tests/test_session_scenarios.py
+
+## FWDBU7 · update · 2026-12-15 05:28
+Resolves: FWDB10 = held
+Observed: The reader first failed the empty-host positive case. It now admits only the named empty root under the tested constraints, with the other eleven controls refused. The initial note click confirmed on a measured focus transition. Save was dispatched and observed by the local app but the generic CLI had no visible diff for it.
+Inferred: Focus proof and application outcome are separate claims.
+Next: Retain that distinction in the host verification.
+Refs: c8f13567, 45e18acc, tests/test_film_field_identity.py
+
+## FWDBU8 · update · 2026-12-15 05:28
+Resolves: FWDB8 = failed
+Observed: The local fixture tests overlooked that after.visible is the result's visibility. It was false during playback with after.active true. The first check therefore refused before the new wait.
+Inferred: A visible success message is necessary for qualification but cannot be a prerequisite to wait for it.
+Next: Check the active page and fixed file during playback. Require the message for the final result.
+Refs: 45e18acc, evals/film_battery/app.js, evals/film_battery/oracle.py
+
+## FWDB12 · prediction · 2026-12-15 05:28
+Hypothesis: Sending a nonempty line's first text with the preceding LF in a qualified block editing host will avoid publishing a transient extra empty line through innerText. The unchanged development observer can then see a monotonic edit, including the saved note.
+Test: In the existing CLI scenario and Chromium page capture a line-ending-only insert followed by more text. See the non-monotonic sequence before changing the typing plan. Combine only an interior single break and the immediately following text when the editing host is eligible. Require exact content, prior terminal block continuity, document, caret and claim. Test blank, leading and trailing lines and substitutions, then a new real guest.
+Predicts: An unambiguous single break between ordinary words produces only growing prefixes. Every saved line matches, append and structural controls still stop on drift, other fields keep their original pacing.
+Against: Intermediate text still shrinks, insertion changes the intended bytes, an extra write occurs or a replaced terminal block is accepted.
+Refs: FWDBU6, tests/test_typed_input_browser.py, python/jevdual/typed_input.py, evals/film_battery/app.js
+
+## FWDB13 · prediction · 2026-12-15 05:28
+Hypothesis: The original recover result appears after the same clip plays to completion, including a period with no visible success message.
+Test: Simulate an active page with a hidden result during playback, an inactive page, a result still missing at completion and a changed artifact. Re-run the committed guest once. Keep the original 15 second budget, result and reopened file requirements.
+Predicts: One successful save after the hidden period and exact playback completion. Inactive or changed evidence cannot qualify.
+Against: The same clip never reaches a visible saved state, or a missing result or changed clip is accepted.
+Refs: FWDBU8, scripts/linux/arm_vm/battery.py
