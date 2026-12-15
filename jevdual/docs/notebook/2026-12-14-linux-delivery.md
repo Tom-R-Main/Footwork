@@ -13,3 +13,10 @@ Test: Offline fakes exercise the film bridge, holder request validation, recipie
 Predicts: The Linux proof survives probe and send. A changed scene or grant blocks the first or next delta and invalidates any already posted prefix. An ordinary macOS holder needs no new field or grant.
 Against: A stripped, substituted or unreadable Linux scene reaches delivery, a prior delta is represented as unsent or a legacy macOS request changes shape.
 Refs: f0471514, python/jevdual/filmed_scroll.py, python/jevdual/browser_session_holder.py
+
+## FWLD3 · prediction · 2026-12-14 23:01
+Hypothesis: A Linux point command can reuse its bound surface and original filmed scene to find one exact visible label without using macOS AX or broadening input permissions.
+Test: Run cmd_point through simulated Linux browser and native observations. Vary duplicates, missing names, hidden or clipped frames, changed process and window hit, lost reservation, replaced page or element, and pointer displacement after arrival. Compare the existing macOS scenarios.
+Predicts: The stable exact match moves once and writes the existing point record. An ambiguous or unbound label does not move. Post-move identity loss records an interrupted take, retains movement evidence and never moves again.
+Against: Imprecise matching, stale geometry, unqualified pointer arrival, an accidental click, a macOS call from Linux, or a changed macOS label contract.
+Refs: python/jevdual/session.py cmd_point, python/jevdual/linux_filmed.py, python/jevdual/linux_ax.py, python/jevdual/browser_driver.py
