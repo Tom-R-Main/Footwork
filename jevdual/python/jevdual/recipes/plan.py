@@ -150,7 +150,7 @@ def make_plan(recipe: Recipe, source: str, directory: Path, *, inputs: dict[str,
     if held_proof:
         require(source == "builtin" and recipe.id in ("footwork.block-editor.replace-text",
                 "footwork.map.zoom-in-readout") and obs.mode == "browser" and not sections and after is None
-                and not obs.secret and not obs.raw.get("browser_target", {}).get("private_grant"),
+                and not obs.secret and not (obs.raw.get("browser_target") or {}).get("private_grant"),
                 "proof_scope_unsupported")
     sections = dict(sections or {})
     unknown = sorted(set(sections) - set(recipe.targets))
@@ -248,6 +248,20 @@ def check_plan(recipe: Recipe, plan: dict[str, Any], directory: Path) -> dict[st
     require(plan["generation"] == obs.generation, "generation_changed",
             "IDs belong to an earlier observation; plan again")
     obs.require_open()
+    if plan.get("held_proof"):
+        require(recipe.id in {"footwork.block-editor.replace-text", "footwork.map.zoom-in-readout"}
+                and plan["recipe"]["source"] == "builtin" and plan["stage"] == 0 and not plan["sections"]
+                and re.fullmatch("[0-9a-f]{32}", plan["run_id"]), "proof_record_invalid")
+        stage = recipe.stages[0]
+        name = stage["target"]
+        target = select_unique(obs, name, recipe.targets[name])
+        path = obs.directory / "recipes" / f"plan-{plan['run_id']}-0.json"
+        expected = [
+            _argv(obs, stage, {name: target["id"]}, _input_text(recipe, plan["inputs"])),
+            ["footwork", "look", "--session", str(obs.directory)],
+            ["footwork", "recipe", "verify", "--plan", str(path), "--session", str(obs.directory), "--held-proof"],
+        ]
+        require(plan["commands"] == expected, "proof_record_invalid")
     return {"status": "current", "stage": plan["stage"], "commands": plan["commands"]}
 
 

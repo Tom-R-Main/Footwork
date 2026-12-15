@@ -2,7 +2,8 @@
 
 Wire with ``add_parser(sub)`` from the product parser; the handler is ``cmd_recipe``. Every
 subcommand prints one JSON object. Exit codes: 0 done (or ``confirmed``), 1 verified ``mismatch``,
-3 ``unreadable``, 4 refused with a typed ``code``. No subcommand sends input or observes the screen.
+3 ``unreadable``, 4 refused with a typed ``code``. No subcommand sends input. Only the explicit
+``--held-proof`` path requests an in-memory comparison from the running browser holder.
 """
 
 from __future__ import annotations
