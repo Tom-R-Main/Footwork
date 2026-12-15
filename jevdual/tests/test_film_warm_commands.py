@@ -569,3 +569,87 @@ def test_host_and_real_worker_share_only_registered_evidence(rehearsal, monkeypa
         assert len(evidence) == len(read(w.root / warm.STAMPS)["commands"]) - 4
         assert warm.verify_stamps(w.root)
         assert w.one_shots == ["start", "take begin", "take end", "done"]
+
+
+@pytest.mark.parametrize("fault", ["stamp", "preflight", "preflight-bytes", "missing", "link"])
+def test_late_evidence_change_before_export_blocks_host_success(rehearsal, monkeypatch, fault):
+    from evals.film_take import Refused
+
+    w = rehearsal(journey=False, scenario="visible_filter")
+    original = main.notice
+
+    def notice(script, mode):
+        original(script, mode)
+        if mode != "done":
+            return
+        assert w.workers[0].finished and w.pid is w.live is None
+        stamp = w.root / warm.STAMPS
+        if fault == "stamp":
+            contents = read(stamp)
+            # Even a plausible interval with intact joins must match the first saved bytes.
+            contents["commands"][0]["request_ns"] -= 1
+            stamp.write_text(json.dumps(contents))
+        if fault == "missing":
+            stamp.unlink()
+        if fault == "link":
+            original_stamp = stamp.rename(w.root / "other.json")
+            stamp.symlink_to(original_stamp)
+        if fault in ("preflight", "preflight-bytes"):
+            preflight = w.root / "preflight-1.json"
+            result = read(preflight)
+            if fault == "preflight":
+                result["ready"] = False
+            preflight.write_text(json.dumps(result))
+
+    monkeypatch.setattr(main, "notice", notice)
+    result = main.main(w.args_for_take)
+    with pytest.raises(Refused, match="warm_stamps_invalid"):
+        warm.verify_stamps(w.root)
+    assert result == 1 and not (w.root / "export").exists()
+    assert (w.root / "capture" / "take.mp4").exists() and len(w.inputs) == 1
+    assert w.one_shots == ["start", "take begin", "take end", "done"]
+    report = read(w.root / "report.json")
+    assert report["returned"] and report["recording_finalized"] and not report["exported"]
+
+
+@pytest.mark.parametrize("fail_at", [None, "preflight", 1, 2])
+def test_existing_mark_checks_and_operator_files_are_preserved(rehearsal, monkeypatch, fail_at):
+    from jevdual.session import SessionState
+
+    from evals.film_recorder import RecordingRefused, mark
+    from tests.test_film_operator_take import original_files, tool
+
+    w = rehearsal(app="folio", fault="no-backend")
+    w.args_for_take.extend(["--starting-mark", *tool(w)])
+    checks = []
+    placed = (800.0, 600.0) if fail_at == "preflight" else (500.0, 400.0)
+
+    def start(session, url, cancelled):
+        assert url == w.page.info()["url"] and w.workers and not w.requests
+        state = SessionState.load(session)
+        state.filmed["last_pointer"] = placed
+        state.save()
+        w.page.send("sample")
+        return placed
+
+    def verify(session, point):
+        assert point == placed and "preflight" in w.events and "take begin" not in w.events
+        checks.append((w.root / "capture").exists())
+        if len(checks) == fail_at:
+            raise RecordingRefused("setup_displaced")
+
+    monkeypatch.setattr(mark, "starting_mark", start)
+    monkeypatch.setattr(mark, "verify_mark", verify)
+    if fail_at == "preflight":
+        assert _failed(w, 0, opened=False)["error"] == "preflight_refused"
+        assert read(w.root / "preflight-1.json")["first_blocker"]["code"] == "pointer_moved_idle"
+        assert not checks
+        return
+    if fail_at:
+        assert _failed(w, 0, opened=False)["error"] == "setup_displaced"
+    else:
+        assert main.main(w.args_for_take) == 0
+        assert warm.verify_stamps(w.root)
+        assert read(w.root / "report.json")["form_backend_identity"] == "unestablished"
+        original_files(w)
+    assert checks == ([False] if fail_at == 1 else [False, True])

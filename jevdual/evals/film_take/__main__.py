@@ -132,6 +132,10 @@ def _run(options, root, report, check):
         report["stage"] = "checked"
         return
     report["stage"] = "export"
+    if getattr(options, "warm_commands", False):
+        from .warm_commands import verify_stamps
+
+        verify_stamps(root, report=report)
     if options.capture_mcp is not None:
         require(getattr(options, "operator_seal", None) is not None, "operator_not_finalized")
         export(root, operator_seal=options.operator_seal)

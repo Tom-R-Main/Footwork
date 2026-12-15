@@ -15,6 +15,12 @@ STAMPS = "command-stamps.json"
 SCHEMA = "film-command-stamps/1"
 
 
+def _saved_digest(value):
+    """Hash the exact bytes expected from save(), independently of any subsequent disk read."""
+    raw = (json.dumps(value, sort_keys=True, allow_nan=False) + "\n").encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
 class WarmCommands:
     def __init__(self, browser, options, report):
         require(not browser.preflight_only and options.profile != "legacy", "warm_route_invalid")
@@ -62,10 +68,12 @@ class WarmCommands:
             row.update(started_ns=start, ended_ns=end)
             if name == "do" and not code:
                 row["action_id"] = data["receipt"]["action_id"]
-            if name == "preflight" and code:
-                # Only a genuine focus blocker can be handled by the journey's probe.
-                require(code == 4 and data["ready"] is False
-                        and reply["error"]["code"] == data["first_blocker"]["code"], "warm_reply_invalid")
+            if name == "preflight":
+                row["preflight_sha256"] = _saved_digest(data)
+                if code:
+                    # Only a genuine focus blocker can be handled by the journey's probe.
+                    require(code == 4 and data["ready"] is False
+                            and reply["error"]["code"] == data["first_blocker"]["code"], "warm_reply_invalid")
         row.update(return_ns=uptime_raw_ns(), exit_code=code)
         self.rows.append(row)
         return code, reply
@@ -79,10 +87,10 @@ class WarmCommands:
         if exc_type is None:
             require(self.status["reaped"] and self.browser._intact(), "warm_cleanup_incomplete")
             root = self.browser.root
-            save(root / STAMPS, {"schema": SCHEMA, "clock": CLOCK, "route": self.route,
-                                 "ledger_sha256": hashlib.sha256(_ledger(root)).hexdigest(),
-                                 "commands": self.rows})
-            self.status["stamps_sha256"] = _verify(root)
+            stamps = {"schema": SCHEMA, "clock": CLOCK, "route": self.route,
+                      "ledger_sha256": hashlib.sha256(_ledger(root)).hexdigest(), "commands": self.rows}
+            self.status["stamps_sha256"] = _saved_digest(stamps)
+            save(root / STAMPS, stamps)
 
 
 def _ledger(root):
@@ -91,12 +99,13 @@ def _ledger(root):
     return take_export._read(root / "session" / take_events.NAME, take_export.MAX_SIDECAR, private=True)
 
 
-def verify_stamps(root):
-    """Independently check a finished take, including the hash published in its host report."""
+def verify_stamps(root, *, report=None):
+    """Check against the in-memory report before export, or its private copy for offline review."""
     from jevdual.take_export import _read
 
     try:
-        report = json.loads(_read(root / "report.json", 65_536, private=True))
+        if report is None:
+            report = json.loads(_read(root / "report.json", 65_536, private=True))
         status = report["warm_commands"]
         checksum = _verify(root)
         require(status["started"] is status["reaped"] is True and checksum == status["stamps_sha256"],
@@ -124,7 +133,12 @@ def _verify(root):
             and stamps["schema"] == SCHEMA and stamps["route"] == route and state["status"] == "done"
             and stamps["clock"] == take["clock"] == CLOCK
             and stamps["ledger_sha256"] == hashlib.sha256(ledger).hexdigest(), "warm_stamps_invalid")
-    _, actions = take_export._ledger(take_export._jsonl(ledger, "take"), take)
+    rows = take_export._jsonl(ledger, "take")
+    _, actions = take_export._ledger(rows, take)
+    require(not state["pending"] and rows[-1]["pending"] is rows[-1]["interrupted"] is False
+            and all(row["command"] == "do" for row in rows if row["what"] == "action_start")
+            and all(a["end"]["status"] == "returned" and a["end"]["dispatched"] is True
+                    and a["end"]["exit_code"] == 0 for a in actions.values()), "warm_stamps_invalid")
     entries = iter(stamps["commands"])
     last = 1
 
@@ -139,6 +153,8 @@ def _verify(root):
         keys = {"command", "exit_code", *fields}
         if command == "do":
             keys.add("action_id")
+        if command == "preflight":
+            keys.add("preflight_sha256")
         require(set(row) == keys, "warm_stamps_invalid")
         for key in fields:
             require(type(row[key]) is int and last <= row[key], "warm_stamps_invalid")
@@ -156,7 +172,8 @@ def _verify(root):
             require(begin["request_ns"] <= take["start_ns"] <= begin["return_ns"], "warm_stamps_invalid")
         ready = True
         if name == "preflight":
-            preflight = json.loads(read(f"preflight-{shot.suffix}.json"))
+            raw = read(f"preflight-{shot.suffix}.json")
+            preflight = json.loads(raw)
             ready = preflight["ready"]
             require(preflight["schema"] == "shot_preflight/1" and preflight["route"] == "owned-browser"
                     and preflight["dispatched"] is preflight["authorized"] is False
@@ -166,6 +183,8 @@ def _verify(root):
                 require(ready is False and shot.probe and preflight["first_blocker"]["code"] == "target_unfocused",
                         "warm_stamps_invalid")
         row = read_row(name, warm=True, code=0 if ready else 4)
+        if name == "preflight":
+            require(row["preflight_sha256"] == hashlib.sha256(raw).hexdigest(), "warm_stamps_invalid")
         if name == "do":
             aid = row["action_id"]
             action = actions[aid]
