@@ -1,0 +1,51 @@
+# Command reuse in the recorded X11 workflow
+
+Registered on 2026-12-15 before the first paired command run. The earlier
+missing-session checks measured CLI startup only. The original, non-reuse
+recordings on `20546f2e` are context and are excluded from this comparison.
+
+## Hypothesis
+
+Reusing an isolated CLI child reduces elapsed time between actions without
+changing the route, claims, observations, result checks or explicit holds. If
+holder and scene checks dominate, the speed difference may be negligible.
+Retained state or a failed binding may also block a warm take.
+
+## Design
+
+Use the same isolated Linux guest and recorder as the corrected
+[recording experiment](film-journey-linux-capture-v1.md). Keep the task
+budget at 512, CPU ceiling at four and memory ceiling at 4 GiB. Use a
+single recorded source revision for each pair. Run cold Harbor, warm
+Harbor, warm Folio, cold Folio in that order. Each is a new disposable
+display, application, browser, private home, command environment and take.
+Use the same natural profile, fixture checks and nine-action sequence.
+Keep media in a private directory, exclude user accounts, credentials,
+external judging and all other displays. No unrelated benchmarks or builds
+during recordings. Verify each original operation and the imported members
+using the same pinned media tools after recording. Use ordinary cold
+commands for independent setup and closure in both arms.
+
+Sum the eight nonoverlapping intervals from an action's end through the
+next action's start, calculated from the ordered, closed take ledger.
+Report other durations separately, using the same definitions as the
+[Mac analysis](film-journey-local-v1.md). Gaps can include observations
+and readiness checks. No cut or time edit is implied.
+
+## Decision
+
+The sole primary metric is the median paired ratio of warm to cold total
+inter-action time across both layouts. Treat reuse as worth retaining in
+this route if both pairs finish, the ratio is below 0.90, neither layout
+slows down, both arms produce exactly one confirmed save, and no guardrail
+fails. The fixed comparison is a development check on one guest and
+provides no basis for changing defaults or claiming viewer preference.
+
+Require all nine dispatches, seven moving arrivals, two stationary typing
+operations, unchanged planned reading holds, no additional field mutation,
+no new ambiguous outcome, no lost child or holder, no skipped preflight,
+no task denial, intact bytes and an independent project reopen. Keep every
+attempt in the report. Halt an interrupted attempt and diagnose it. A new
+preregistered recovery remains distinct from the original pair. Do not
+replay uncertain commands. Report pointer and video quality separately
+even if the duration decision passes.

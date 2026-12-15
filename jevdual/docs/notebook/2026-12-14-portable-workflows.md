@@ -730,3 +730,10 @@ Test: Use the three predeclared Xcursor hashes, synthetic calibration, human-ind
 Predicts: All fourteen moving arrivals are independently located within the existing one-frame rule, without changing proof integrity or counting stationary typing as motion.
 Against: Any ambiguity accepted, excessive calibration error, unlocated arrival or missed lag bound, changes to existing verdicts outside cursor evidence, or an unregistered template admitted.
 Refs: FWPWU55, docs/experiments/film-x11-cursor-v1.md
+
+## FWPW53 · prediction · 2026-12-15 01:53
+Hypothesis: A private CLI child can reuse imports across the nine-step recording without carrying an earlier target, observation, authority or stale session into another command.
+Test: Compare matched, freshly reset warm and cold captures with the constraints and independent proof checks in film-x11-command-reuse-v1. Exercise synthetic late reply, identity, guard and shutdown faults first.
+Predicts: Both layouts finish with the same nine dispatches, one save, two exact field results, seven moving arrivals and intended holds. All workers exit. The median paired ratio of the intervening gaps is below 0.90.
+Against: A slower pair, a broken safeguard, a surviving worker, an altered source member, omitted action or command reuse without a verified application result.
+Refs: FWPW44, FWPW46, docs/experiments/film-x11-command-reuse-v1.md, results/film-warm-commands-dev-v1-85b9d212/summary.json
