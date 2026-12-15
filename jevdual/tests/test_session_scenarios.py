@@ -6672,6 +6672,9 @@ def test_filmed_focus_only_click_proves_same_field_transition(tmp_path, monkeypa
 
     async def locate(bridge, ref, point=None):
         box, reason, block = await base_locate(bridge, ref)
+        if not in_click and block["focused"] and fault in ("moved", "unmeasured"):
+            # A background helper status can arrive between invocation and readback.
+            w.protocol("status", {"result": {}})
         if fault != "page-absent" and (fault != "page-unknown-after" or in_click):
             block["page_focused"] = not (fault == "page-blurred-before" and in_click)
         if in_click:
@@ -6679,7 +6682,7 @@ def test_filmed_focus_only_click_proves_same_field_transition(tmp_path, monkeypa
                 block["focused"] = True
             if fault == "silent":
                 block.pop("focused")
-        elif block["focused"] and w.page.view == "projects" and w.events[-1] == "do click":
+        elif block["focused"] and w.page.view == "projects" and w.current_command == "do click":
             if fault == "moved":
                 box = (80, *box[1:])
             if fault == "unmeasured":

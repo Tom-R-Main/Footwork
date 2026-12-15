@@ -158,6 +158,12 @@ class World:
         self.scratch.mkdir(mode=0o700)
         return self.scratch
 
+    @property
+    def current_command(self):
+        # All three transports log the command before dispatch. The recorder can append
+        # a status event on another thread during dispatch, including during readback.
+        return next((event for event in reversed(self.events) if not event.startswith("helper-")), None)
+
     def invoke(self, env, command, args):
         self.events.append(" ".join((command, *args[:1])) if command in {"do", "take"} else command)
         assert env["FOOTWORK_CHROME_PORT"] == str(PORT)

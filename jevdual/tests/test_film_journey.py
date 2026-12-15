@@ -74,7 +74,7 @@ class Visit(Page):
         self.send("sample")
         snapshot = f"snap-{w.snapshots}"
         labels = list(self.current.after["targets"])
-        if w.fault == "duplicate-field" and self.view == "projects" and w.events[-1] == "look":
+        if w.fault == "duplicate-field" and self.view == "projects" and w.current_command == "look":
             labels.append("Name")
         refs = []
         for n, label in enumerate(labels, 1):
@@ -107,7 +107,7 @@ class Visit(Page):
     async def locate(self, bridge, ref):
         label = bridge.last.menu.candidate(int(ref.split(":")[-1])).label
         focused = self.focus == label
-        if self.world.fault == "focus-drift" and self.world.events[-1] == "preflight":
+        if self.world.fault == "focus-drift" and self.world.current_command == "preflight":
             focused = False
         if self.world.fault == "covered" and label == "Name":
             return None, "covered", {}
