@@ -42,3 +42,19 @@ def test_scratch_guide_uses_bounded_directions_and_explicit_grants():
                 assert cmd.direction == ("up" if cmd.action == "swipe" else "down")
                 assert cmd.wait_ms == 10000 and cmd.distance_percent == 15
                 assert cmd.target == cmd.expect_id == prefix + "scroll_panel"
+        paced, = (cmd for cmd in actions if cmd.operation_id == "board-paced-1")
+        assert (paced.action, paced.lane, paced.pan_duration_ms) == ("scroll", "right", 1800)
+        assert all(cmd.lane is None and cmd.pan_duration_ms is None for cmd in actions if cmd is not paced)
+
+
+def test_pan_information_and_deadline_are_discoverable(capsys):
+    assert agent_cli.route(["--json", "mobile", "capabilities"], cli._legacy_main) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["pan_duration_ms"] == {"minimum": 100, "maximum": 5000, "default": 450,
+                                      "actions": ["scroll"], "basis": "requested_not_measured"}
+    assert data["lanes"]["vertical"] == ["left", "center", "right"]
+    assert data["lanes"]["horizontal"] == ["top", "center", "bottom"]
+    assert agent_cli.route(["mobile", "do", "--help"], cli._legacy_main) == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    for phrase in ("--lane", "--pan-duration-ms", "total readback budget", "the first observation"):
+        assert phrase in help_text

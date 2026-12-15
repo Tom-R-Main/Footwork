@@ -7,6 +7,7 @@ footwork tools                         # brief catalog by default (--detail full
 footwork schema                        # envelope and command schemas (`schema do` lists all 12 do operations)
 footwork doctor                        # brief readiness by default (--detail full for paths & artifact pins)
 footwork --json look --session DIR     # structured observation data (elements, receipt, page_text)
+footwork --json mobile capabilities    # offline Android Emulator and iOS Simulator support
 footwork --json apps                   # running desktop apps grouped by PID (--all includes non-running/background)
 footwork --json glide X0 Y0 X1 Y1 --mode exclusive_desktop --app NAME  # smooth multi-waypoint pointer glide (no button)
 ```
@@ -243,6 +244,23 @@ do not prove server persistence; a saved form needs a separate save-and-reload c
 `doctor` also includes `host_prerequisites`: OS, architecture, Python, available memory, visible Linux cgroup limits, executable presence and session indicators. The same probe runs before installation with `python3 python/jevdual/host_probe.py` from `jevdual/`, or after installation with `python -m jevdual.host_probe`. It does not launch programs, contact providers, or expose environment-variable values. A present executable or display variable does not qualify a working browser or desktop. Linux native workflows remain unqualified; see [Linux qualification](linux-support.md).
 
 The dedicated browser launcher recognizes installed Linux Chrome/Chromium binaries, including distro shell wrappers (such as `/usr/bin/chromium` or `/usr/bin/google-chrome-stable`) resolved to their underlying browser executable. Set `FOOTWORK_CHROME_EXECUTABLE` to the actual browser executable for a nonstandard installation such as Chrome for Testing. The running process must match the resolved executable, the exact owned profile and debugging port, and the current user; arbitrary unrelated wrapper targets do not qualify. These legacy launch checks do not supply missing desktop permissions or durable browser admission; the explicit CDP route above uses its own holder and authority protocol.
+
+## Mobile scratch apps
+
+Use [the mobile guide](mobile.md) to bind an already open, disposable test
+app on an Android Emulator or iOS Simulator. `mobile start` grants individual
+actions by accessibility ID. Each `mobile do` consumes a fresh `mobile look`
+generation and a distinct operation ID. Confirm the requested change in a
+new observation before advancing. Inspect uncertain delivery with
+`mobile status` and review it without replay.
+
+`mobile do scroll` accepts `--pan-duration-ms 100` through `5000`
+(default 450). This is a request to the driver. Both scroll and swipe
+accept a fixed contact lane, such as `--lane right` for vertical travel
+or `--lane bottom` for horizontal travel. `--wait-ms` includes settling
+and the first readback. The [private mobile export](mobile-interchange.md)
+contains host intervals and requested gestures. It cannot establish
+frame-accurate physical contact.
 
 ## Auxiliary families
 

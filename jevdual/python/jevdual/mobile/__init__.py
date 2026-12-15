@@ -94,7 +94,8 @@ def add_parser(sub):
     do.add_argument("--expect-state", choices=EXPECT, help="required except for text, must change")
     do.add_argument("--text-stdin", action="store_true", help="single line for text or exact label/value")
     do.add_argument("--wait-ms", type=int, default=0,
-                    help="poll only unchanged postconditions for up to 1–10000 ms (default one observation)")
+                    help="total readback budget including settling and the first observation, "
+                         "1–10000 ms (default 0 for one observation)")
     command("status", "inspect retained receipts offline").add_argument("--operation-id")
     add_export_options(command("export", "write a private, redacted timing and intent timeline offline"))
     command("cancel", "permanently revoke this session without closing the device").add_argument(

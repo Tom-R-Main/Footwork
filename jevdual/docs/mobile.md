@@ -144,9 +144,30 @@ on the original scratch layout intersects a control and can refuse with
 `actionable_contact`. A list of full-width buttons may have no safe contact.
 A field inside an actionable wrapper can also be refused.
 
-Text is sent as one fill. The requested scroll pan defaults to 450 ms. A
-finger swipe uses the driver's swipe timing. A command duration does not
-measure movement in the video.
+To avoid a known control on the center line, select a clear starting
+lane explicitly with `--lane`. Up and down gestures accept `left`, `center`
+or `right` at 25%, 50% or 75% across the panel. Left and right gestures
+accept `top`, `center` or `bottom` at the same fractions of its height.
+The default is `center`. This moves only the cross-axis position. Footwork
+still checks the bounds, keyboard, actionable controls and foreign overlays.
+A refused contact ends the attempt. It never searches for another lane.
+
+For a slower demonstration, request a pan with `--pan-duration-ms` on
+`scroll` only. Accepted values are integers from 100 to 5000 ms. The default
+is 450 ms. Here is an independent example for a clear right-hand lane with
+content below. Start with a fresh `look` and confirm the lane is suitable.
+
+```sh
+footwork --json mobile do scroll "${P}scroll_panel" --session "$S" \
+  --operation-id board-paced-1 --generation "$G" --direction down \
+  --lane right --pan-duration-ms 1800 --distance-percent 15 \
+  --expect-id "${P}scroll_panel" --expect-state moved --wait-ms 10000
+```
+
+The [timeline](mobile-interchange.md) identifies an explicit pan duration
+as `intent.requested_duration_ms`. Actual contact timing is unknown. The
+driver controls finger swipe timing. Text is sent as one fill. The lane
+and duration controls have been tested on simulated driver replies.
 
 For `moved`, the observer must be the same panel. At least two distinct visible child positions
 must support one consistent displacement in the requested direction. Repeated labels without
@@ -160,8 +181,9 @@ finger path, an exact scroll offset or whether an off-screen destination was rea
 By default there is one post-action observation. `--wait-ms` from 1 to 10000 sets a total
 monotonic readback budget after acknowledgement, including the first complete
 observation and any settling time. Only an unchanged, scoped observation can
-be polled again. A tap with an already-visible iOS keyboard and at least 1000 ms of budget
-uses 500 ms before the first read to allow dismissal. An iOS swipe with at least 2000 ms of budget
+be polled again. An iOS tap with an admitted visible or docked-tree derived
+keyboard and at least 1000 ms of budget uses 500 ms before the first read
+to allow dismissal. An iOS swipe with at least 2000 ms of budget
 uses 1000 ms before the first read for inertia. The thresholds enable a pause.
 They can leave too little time for the observation. The scratch examples use
 10000 ms to allow for both. An expired readback leaves the operation uncertain
@@ -230,7 +252,9 @@ a hidden keyboard. An unknown iOS presentation requires a stricter scene check
 first. A missing keyboard, visibility-only reply or derived band cannot establish
 that scene. If the driver's reference resolution is present for a tap or fill, it must
 say the exact ref resolved before dispatch. A warning that XCTest failed the tap cannot be
-overridden by a changed screen. Record that result as unknown and review it without replaying.
+overridden by a changed screen. A contradictory driver message can also
+invalidate a claim that it sent nothing. Record that result as unknown
+and review it without replaying.
 
 An empty iOS field can expose its placeholder as its accessibility value. When the expected
 field value equals that placeholder, Footwork refuses before sending, or records an unknown
