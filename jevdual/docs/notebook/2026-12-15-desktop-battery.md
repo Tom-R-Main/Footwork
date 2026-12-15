@@ -62,3 +62,17 @@ Test: Stage the exact committed source and verified ARM64 wheel with the pinned 
 Predicts: The launcher refuses mismatched inputs, and verified runs retain fresh private evidence. A stale, edited, absent, truncated or contradictory source cannot qualify the corresponding case.
 Against: Any incomplete run qualifies, any unsafe reuse or the host discards a failed attempt.
 Refs: FWDBU3, docs/experiments/film-desktop-battery-v1.md, scripts/linux/arm_vm/run_pair.sh
+
+## FWDBU4 · update · 2026-12-15 05:19
+Resolves: FWDB4 = failed
+Observed: The panel, form and menu finished on Harbor. In the note case the insertion reader checked all six bursts but the field in the next observation contradicted the expected value. The CLI refused to confirm and the attempt ended before Save. This guest also logged a kernel fault during shutdown after delivering its failed-CLI report. Exclude that boot; keep its records.
+Inferred: The field projection for a multi-block contenteditable needs independent examination. The app, producer and menu may each expose different views.
+Next: Reproduce in a simulated session and headless development case before repairing any production path. Continue other independent probes once each.
+Refs: ac2e2510, python/jevdual/performance_receipt.py, evals/film_battery/app.js
+
+## FWDB7 · prediction · 2026-12-15 05:19
+Hypothesis: A generic browser menu flattens block separators in a plain contenteditable even though the isolated reader and the actual saved note agree about newlines. The discrepancy is a lossy projection and not an edit in this example.
+Test: Compare the real pinned browser projection with the independent reader in a disposable development page. Reproduce through the simulated CLI first. Require a fresh exact observation of the same focused recipient after the generic view, with negative tests for actual drift, identity, missing evidence, stale observations and secrets. Try a fresh Harbor note case on the committed change.
+Predicts: The baseline stops after a verified multiburst edit. With specific independent proof the note saves once and exactly, but no unrelated, stale, shifted or unchecked field is confirmed.
+Against: The projections agree; the bug is a different producer error; a wrong value can confirm; or the new attempt fails.
+Refs: FWDBU4, tests/test_session_scenarios.py, tests/test_paced_receipts.py, python/jevdual/effectors/typed_input.py
