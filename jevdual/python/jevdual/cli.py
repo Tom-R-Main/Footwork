@@ -850,7 +850,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="filmed (exclusive_desktop; native or --browser): the real pointer travels to each target like a person's",
     )
     from jevdual.performance import PROFILE_NAMES
+    from jevdual.take_events import cmd_take
 
+    st.add_argument("--timeline", action="store_true", help="write an action ledger from filmed session start")
+    tk = sub.add_parser("take", help="bound a private action ledger to an existing filmed session")
+    common(tk)
+    tk.add_argument("boundary", choices=("begin", "end"))
+    tk.set_defaults(fn=cmd_take)
     st.add_argument("--performance-profile", choices=PROFILE_NAMES,
                     help="opt in to session motion, typing, wheel and reading pace with --pointer-motion filmed")
     st.add_argument("--keep-out", action="append", metavar="X,Y,W,H",

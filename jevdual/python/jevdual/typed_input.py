@@ -16,6 +16,7 @@ from .effectors.base import BrowserRefusal, BrowserReply
 from .effectors.typed_input import MAX_UNITS, valid_identity
 from .filmed import FilmedRefusal
 from .menu import Candidate
+from .take_events import note_burst
 
 
 @dataclass(frozen=True)
@@ -283,6 +284,7 @@ async def type_filmed(
             event = {"index": i, "pause_ms": burst.pause_ms, "boundary": burst.boundary,
                      "start_ns": time.monotonic_ns() - started, "status": "unknown"}
             record["events"].append(event)
+            note_burst(event["index"])
             sending = True
             try:
                 reply = await bridge.operations.type_text(**base, text=burst.text, replace=False)

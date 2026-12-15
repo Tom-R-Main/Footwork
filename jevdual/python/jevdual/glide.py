@@ -371,7 +371,9 @@ async def cmd_glide(args: Any) -> int:
         if stopped():
             return refused("cancelled", f"told to stop ({stop['by']}) before anything was posted")
 
-        with activated(claim):
+        from .take_events import coordinate_action
+
+        with activated(claim), coordinate_action(trace_context, "glide"):
             poster, clock = d.default_poster(), d.MonotonicClock()
             poster_cls = type(poster).__name__
             if poster_cls == "WlrVirtualPointerPoster":

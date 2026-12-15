@@ -84,6 +84,11 @@ class GestureTrace:
             'displays': [], 'backing_scale': None,
             'posted_basis': 'poster_call_entry; post_returned_ns bounds the call; not OS delivery',
         }
+        from .take_events import active
+
+        self.action = active()
+        if self.action is not None:
+            self.record.update(action_id=self.action.id, take=self.action.take["id"], label=self.action.target)
         provenance = getattr(plan, 'provenance', None)
         if provenance is not None:
             self.record['planning'] = dict(provenance)
@@ -174,7 +179,19 @@ class GestureTrace:
         if result is not None:
             self.record.update(posted=result.posted_drags, max_gap_s=result.max_gap_s,
                                lateness_s=result.lateness_s, causes=result.causes)
-        if self.path:
+        if self.path and self.action is not None:
+            from .take_events import _append
+
+            try:
+                path = Path(self.path)
+                if path != self.action.path / "pointer-gestures.jsonl":
+                    self.action.failed = True
+                else:
+                    _append(path, [self.record], create=not path.exists())
+                    self.action.gesture(self.record)
+            except Exception:  # noqa: BLE001 - finish button release before reporting an evidence fault
+                self.action.failed = True
+        elif self.path:
             try:
                 with Path(self.path).open('a') as stream:
                     stream.write(json.dumps(self.record, separators=(',', ':')) + '\n')

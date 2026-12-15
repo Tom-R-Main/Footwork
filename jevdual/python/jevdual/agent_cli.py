@@ -20,6 +20,7 @@ LEGACY = (
     "worker",
     "inspect-surface",
     "preflight",
+    "take",
     "control",
     "park",
     "point",
@@ -47,6 +48,7 @@ LEGACY = (
 )
 DESKTOP_COMMANDS = tuple(item for item in LEGACY if item != "mobile")
 SESSION = {
+    "take",
     "preflight",
     "look",
     "inspect-target",

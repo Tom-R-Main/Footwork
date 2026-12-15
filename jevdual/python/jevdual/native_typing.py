@@ -19,6 +19,7 @@ from . import coordination
 from .filmed import FilmedRefusal
 from .menu import Candidate
 from .native import AppendPrecondition, NativeBridge, NativeBridgeError, NativeEffect, NativeMenu
+from .take_events import note_burst
 from .typed_input import MAX_UNITS, PROFILES, plan_typing
 
 _SENSITIVE = re.compile(r"\b(?:password|passcode|pin|otp|one[- ]time code|card number|cvv|cvc)\b", re.IGNORECASE)
@@ -210,6 +211,7 @@ async def type_filmed(
         event = {"index": index, "pause_ms": burst.pause_ms, "boundary": burst.boundary,
                  "start_ns": time.monotonic_ns() - started, "status": "unknown"}
         record["events"].append(event)
+        note_burst(event["index"])
         sending = True
         try:
             _insert(target.element, burst.text)

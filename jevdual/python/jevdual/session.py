@@ -390,6 +390,7 @@ class SessionState:
     ticket_scope: dict[str, Any] = field(default_factory=dict)
     #: filmed pointer mode (``jevdual.filmed.Filmed.to_record``); empty when off
     filmed: dict[str, Any] = field(default_factory=dict)
+    take: dict[str, Any] = field(default_factory=dict)
     coordination_token: str = ""
     last_browser_fingerprints: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -419,6 +420,13 @@ class SessionState:
         return cls(**raw)
 
     def log(self, rec: dict[str, Any]) -> None:
+        if self.take:
+            from jevdual.take_events import active
+
+            action = active()
+            rec = {"take": self.take["id"], **rec}
+            if action is not None:
+                rec.setdefault("action_id", action.id)
         with (self.path / "session.jsonl").open("a") as fh:
             fh.write(json.dumps({"t": time.time(), "step": self.step, **rec}, default=str) + "\n")
 
@@ -547,7 +555,24 @@ async def run_command(args: Any) -> int:
 
                         _held_operations(SessionState.load(directory), read_only=True)
                         await resolve(raw["pid"], expected=raw["browser_target"])
-                    result = await _run_authority_command(args)
+                    if raw.get("take") and args.cmd in ("do", "park", "point", "s1", "look") and (
+                        (args.cmd != "look" or getattr(args, "until", None))
+                        and (args.cmd != "s1" or getattr(args, "act", False))
+                    ):
+                        from jevdual.take_events import action
+
+                        with action(directory, raw, args.cmd) as current:
+                            result = await _run_authority_command(args)
+                            if current is not None:
+                                current.code = result
+                    else:
+                        result = await _run_authority_command(args)
+                    if args.cmd == "done" and raw.get("take") and not raw["take"].get("end_ns"):
+                        from jevdual.take_events import end
+
+                        updated = SessionState.load(directory)
+                        if updated.status == "done":
+                            end(updated)
                 if result and getattr(args, "_created_reservation", ""):
                     registry.revoke(args._created_reservation)
                 return result
@@ -1899,6 +1924,8 @@ def _start_cli_data(state: SessionState, nm: Any) -> dict[str, Any]:
         "coordination_token": state.coordination_token or None,
         "filmed": state.filmed,
     }
+    if state.take:
+        payload["take"] = state.take["id"]
     if state.mode == "browser":
         payload["browser_tab"] = state.browser_tab or None
         payload["browser_target"] = state.browser_target or None
@@ -1948,6 +1975,12 @@ def finish_observation(
         word = receipt["effect"]
         line = state.pending.get("line", "action")
         state.memory.append(f"step {state.step}: {line} -> {word}")
+        if state.pending.get("action_id"):
+            from jevdual.take_events import active
+
+            receipt["action_id"] = state.pending["action_id"]
+            if (current := active()) and current.id == state.pending["action_id"]:
+                current.effect = word
         state.log({"kind": "receipt", "action": state.pending, **receipt})
         state.pending = None
         state.row_intent = None
@@ -2395,6 +2428,8 @@ async def cmd_start(args: Any) -> int:
 
     try:
         validate_start(args)
+        if getattr(args, "timeline", False) and getattr(args, "pointer_motion", "off") != "filmed":
+            raise ValueError("--timeline requires --pointer-motion filmed")
         if getattr(args, "pointer_motion", "off") == "filmed":
             _filmed_options(getattr(args, "mode", None), args)
         elif any(getattr(args, k, None) is not None for k in (
@@ -2405,7 +2440,7 @@ async def cmd_start(args: Any) -> int:
         print(f"not starting: {exc}", file=sys.stderr)
         return 2
     directory = session_dir(args.session)
-    names = ("session.json", "session.jsonl", "pointer-gestures.jsonl", carry.CARRIES, carry.SNAPSHOTS, grants.GRANTS)
+    names = ("session.json", "session.jsonl", "pointer-gestures.jsonl", "take-events.jsonl", carry.CARRIES, carry.SNAPSHOTS, grants.GRANTS)
     prior = directory / "session.json"
     durable = bool(getattr(args, "authority", None)) or (prior.exists() and SessionState.load(directory).authority)
     try:
@@ -2606,7 +2641,7 @@ async def _start_new(args: Any) -> int:
     d.mkdir(parents=True, exist_ok=True)
     # a new session inherits nothing: no carried value or destination snapshot from an older one in
     # the same directory can be used as if it were read in this one (secondary audit: stale carries)
-    for old in ("session.json", "session.jsonl", "pointer-gestures.jsonl", carry.CARRIES, carry.SNAPSHOTS, grants.GRANTS):
+    for old in ("session.json", "session.jsonl", "pointer-gestures.jsonl", "take-events.jsonl", carry.CARRIES, carry.SNAPSHOTS, grants.GRANTS):
         (d / old).unlink(missing_ok=True)
     if getattr(args, "browser", False):
         return await _start_browser(args, d)
@@ -2783,6 +2818,10 @@ async def _start_new(args: Any) -> int:
                 print(f"the address bar reads {shown[:80]!r}, not {host}; not starting", file=sys.stderr)
                 return 2
             print(f"opened {args.url} in a new tab")
+        if getattr(args, "timeline", False):
+            from jevdual.take_events import begin
+
+            begin(state)
         state.log({"kind": "start", "task": args.task, "requirements": state.requirements, "app": args.app})
         if initial is not None and not args.url:
             nm, _ = finish_observation(state, initial, observed_interval=initial_interval)
@@ -2912,6 +2951,10 @@ async def _start_browser(args: Any, d: Path) -> int:
                 raise CoordinationError("filming requires the coordinated command entrypoint")
             state.coordination_token = claim.registry.reserve(claim, claim.resources)
             args._created_reservation = state.coordination_token
+        if getattr(args, "timeline", False):
+            from jevdual.take_events import begin
+
+            begin(state)
         state.log({"kind": "start", "task": args.task, "requirements": state.requirements, "mode": "browser"})
         initial, initial_interval = await _observe_initial(bridge, state, capture_screenshot=True)
         from jevdual.browser_target import resolve
@@ -2972,6 +3015,11 @@ async def cmd_look(args: Any) -> int:
             timed_out = not waited.satisfied
             matches = range(waited.matches)
             await waited.hold(args, getattr(bridge, "filmed", None))
+            if state.take:
+                from jevdual.take_events import active
+
+                if current := active():
+                    current.wait(waited)
             if condition != "appeared" or getattr(args, "hold_ms", None) is not None:
                 state.log({"kind": "wait", **waited.record()})
         menus = None
@@ -4399,6 +4447,12 @@ async def cmd_do(args: Any) -> int:
             state.pending = operations.projection(finished)
             driver_effect = state.pending["driver_effect"]
             error = state.pending.get("error")
+        if state.take:
+            from jevdual.take_events import active
+
+            if current := active():
+                state.pending["action_id"] = current.id
+                current.delivery(state.pending)
         state.log({"kind": "do", **state.pending})
         state.save()
         verb = "not dispatched" if dispatched is False else "dispatched"
@@ -4453,6 +4507,11 @@ async def cmd_do(args: Any) -> int:
             return 6
         if waited is not None:
             await waited.hold(args, getattr(bridge, "filmed", None))
+            if state.take:
+                from jevdual.take_events import active
+
+                if current := active():
+                    current.wait(waited)
             if waited.hold_end_ns is not None:
                 state.log({"kind": "reading_hold", **waited.record()})
             _record_cli_data({"wait": waited.record(), "receipt": receipt, "snapshot_id": nm.snapshot_id})

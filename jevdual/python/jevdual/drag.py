@@ -253,6 +253,7 @@ def plan_path(
         "arc": settings.arc_size,
         "seed": seed,
         "target_rect": [float(v) for v in target] if target is not None else None,
+        "effective_width_pt": max(4.0, min(target[2:])) if target is not None else None,
         "reduced_motion": bool(reduced_motion),
         "planned_duration_s": samples[-1].t,
     }

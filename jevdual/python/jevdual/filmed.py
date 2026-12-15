@@ -261,7 +261,8 @@ class Filmed:
             if not outside and not crossing and hit is None:
                 provenance = dict(plan.provenance or {})
                 provenance.update(profile=profile.name, arcs_tried=list(tried), arcs_rejected=rejected,
-                                  protected_regions=len(regions),
+                                  protected_regions=len(regions), keep_outs=[list(r) for r in regions],
+                                  arc_admitted=arc,
                                   cursor_footprint=list(self.cursor_footprint) if self.cursor_footprint else None)
                 return replace(plan, provenance=provenance)
             if outside:
@@ -339,6 +340,8 @@ class Filmed:
             from jevdual.pointer_trace import GestureTrace
 
             trace = GestureTrace(self, kind, label, here, end, plan, gesture_id=gesture_id) if self.trace_path else None
+            if trace and target is not None:
+                trace.record["target_rect"] = list(target)
             result = None
             try:
                 result = drag.play_move(plan, trace.poster(poster) if trace else poster, clock,
@@ -384,6 +387,9 @@ class Filmed:
                     "pointer_contended",
                     f"the approach {result.outcome} after {result.posted_drags} pointer events; the take ended",
                 )
+            from .pointer_trace import uptime_raw_ns
+
+            dwell_ns = uptime_raw_ns()
             dwell_started = clock.now()
             dwell_end = dwell_started + self.dwell_s
             dwell_outcome = result.outcome
@@ -400,6 +406,8 @@ class Filmed:
                     actual = None
                 record["dwell"] = {"planned_s": self.dwell_s, "actual_s": actual}
                 if trace is not None:
+                    if trace.action is not None:
+                        record["dwell"].update(start_ns=dwell_ns, end_ns=uptime_raw_ns())
                     trace.record["dwell"] = record["dwell"]
                     finished_trace = trace.finish(poster, dwell_outcome, result)
             if trace is not None and finished_trace is not None:
