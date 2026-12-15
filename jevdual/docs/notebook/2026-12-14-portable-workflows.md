@@ -1146,3 +1146,10 @@ Observed: At 479801db all 16 scene checks, caption preflight and cleanup passed.
 Inferred: Repeating proof of the same unique bus owner in a single viewport walk is worth measuring separately. Display and extent guards did not block this guest.
 Next: Exercise an observation-local ownership proof and keep the live state, extent, role, identity and child probes.
 Refs: FWPW79, 479801db, results/film-viewport-cost-v1-20261215/report.md
+
+## FWPW80 · prediction · 2026-12-15 03:43
+Hypothesis: Repeated AT-SPI owner checks of the same unique bus name within a single observed browser scene can be bracketed without dropping any node or trusting an alias on another observation.
+Test: Exercise the owner map and rechecks against forged/malformed refs, changing process and bus identity, aliases, disappearance, cycles, deadlines and a second observation. Compare both variants on fresh scene checks in the registered isolated X11 caption preflight.
+Predicts: Only the redundant owner reads fall away. A new observation and a final recheck both require live ownership evidence. The paired median scene ratio is at most 0.90, and controls and cleanup pass.
+Against: Accepting a changed owner, skipping another probe, sharing evidence between walks or failing the time or coverage rule.
+Refs: FWPWU88, docs/experiments/film-viewport-owner-v1.md, python/jevdual/linux_ax.py, python/jevdual/linux_filmed.py
