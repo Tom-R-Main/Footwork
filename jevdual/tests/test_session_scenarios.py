@@ -5974,3 +5974,36 @@ def test_filmed_linux_rehearsal_requires_document_focus_even_with_an_active_wind
         guest.rehearse(report, state, None, "folio")
     assert events == ["document", "preflight"] and not report["checks"]["initial"]
     assert report["evidence"]["journey"]["steps"] == 0
+
+
+def test_filmed_type_preflight_admits_the_already_focused_point(tmp_path, monkeypatch):
+    from jevdual import browser_driver, preflight
+    from jevdual.filmed import Filmed
+
+    from tests.test_film_journey import rehearsal_visit
+
+    admit = Filmed.admit
+    w = rehearsal_visit(tmp_path, monkeypatch)
+    locate = browser_driver.BrowserBridge._locate
+    at = (358.8359375, 464.5859375)
+    checks = []
+
+    async def located(bridge, ref):
+        rect, why, info = await locate(bridge, ref)
+        if info.get("focused"):
+            return (7.0, 288.5390625, 503.671875, 52.09375), why, info
+        return rect, why, info
+
+    def pointer():
+        if w.page.focus in ("Name", "City"):
+            checks.append(w.page.focus)
+            return at
+        return (500, 400)
+
+    monkeypatch.setattr(browser_driver.BrowserBridge, "_locate", located)
+    monkeypatch.setattr(preflight, "_read_pointer", pointer)
+    monkeypatch.setattr(Filmed, "admit", admit)
+    w.run(fault="stationary")
+    assert "Name" in checks and "City" in checks
+    assert w.report["fixture_verified"] and w.sent[5:8:2] == [("type", "Name"), ("type", "City")]
+    assert [step["arrival"] for step in w.report["journey_steps"]][5:8:2] == ["gesture_unassessed"] * 2

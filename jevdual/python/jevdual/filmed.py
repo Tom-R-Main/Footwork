@@ -217,16 +217,7 @@ class Filmed:
 
     # ---- planning
 
-    def admit(self, start: Point, end: Point, *, planner: Any = None, target: Rect | None = None) -> Any:
-        """The first planned path, over the arc fallbacks, that stays in the window and out of the keep-out
-        and every protected region.
-
-        ``target`` is the real bounds of what the pointer travels to. It reaches the planner only when
-        the take's profile is target-aware; the path still ends exactly on ``end``, the point that was
-        hit-tested. The returned plan's ``provenance`` says how it was planned and which arcs were
-        refused, and why."""
-        from jevdual import drag
-
+    def _admit_position(self, end: Point, target: Rect | None) -> tuple[Rect | None, list[Rect], list[Rect]]:
         profile = self.performance()
         if self.keep_out is not None and _inside(end, self.keep_out):
             raise FilmedRefusal("target_in_keepout", f"{end} is inside the keep-out {self.keep_out}")
@@ -249,6 +240,34 @@ class Filmed:
             planned_target = _rect(target, "target bounds")
             if not _inside(end, planned_target):
                 raise FilmedRefusal("target_rect_mismatch", f"{end} is not inside the target bounds {planned_target}")
+        return planned_target, regions, grown
+
+    def stationary(self, here: Point, end: Point, *, target: Rect | None = None) -> bool:
+        """Admit a no-post approach at the measured position, or request a real path.
+
+        A focused field may already be under the pointer. Planning a zero-length
+        trajectory can leave a timed pause but no motion samples. Both the requested
+        and actual positions must be legal before preflight or execution can stay put.
+        """
+        if math.dist(here, end) >= 1.0:
+            return False
+        self._admit_position(end, target)
+        if here != end:
+            self._admit_position(here, target)
+        return True
+
+    def admit(self, start: Point, end: Point, *, planner: Any = None, target: Rect | None = None) -> Any:
+        """The first planned path, over the arc fallbacks, that stays in the window and out of the keep-out
+        and every protected region.
+
+        ``target`` is the real bounds of what the pointer travels to. It reaches the planner only when
+        the take's profile is target-aware; the path still ends exactly on ``end``, the point that was
+        hit-tested. The returned plan's ``provenance`` says how it was planned and which arcs were
+        refused, and why."""
+        from jevdual import drag
+
+        profile = self.performance()
+        planned_target, regions, grown = self._admit_position(end, target)
         why = ""
         rejected: list[dict[str, Any]] = []
         tried = drag.mirrored_arcs(self.arcs)
@@ -341,7 +360,8 @@ class Filmed:
         record: dict[str, Any] = {"kind": kind, "label": label, "from": here, "to": end, "gesture_id": gesture_id}
         if target is not None:
             record["target_rect"] = list(target)
-        if math.dist(here, end) >= 1.0:
+        stationary = self.stationary(here, end, target=target)
+        if not stationary:
             if plan is None or tuple(plan.start) != tuple(here) or tuple(plan.end) != tuple(end):
                 # the legacy call shape when the profile does not use the target's bounds
                 aware = target is not None and self.performance().target_aware
@@ -444,6 +464,8 @@ class Filmed:
                 from jevdual.pointer_trace import GestureTrace, motion_telemetry
 
                 zero_trace = GestureTrace(self, kind, label, here, end, gesture_id=gesture_id)
+                if target is not None:
+                    zero_trace.record["target_rect"] = list(target)
                 zero_trace.record["clock_mapping_uncertainty_ns"] = 0
                 finished_trace = zero_trace.finish(poster, "arrived")
                 try:
@@ -462,7 +484,7 @@ class Filmed:
                 except Exception as exc:  # noqa: BLE001
                     record["motion_telemetry"] = {"error": type(exc).__name__}
             record.update(samples=0, outcome="arrived")
-        self.last_pointer = end
+        self.last_pointer = here if stationary else end
         self.gestures.append(record)
         return record
 
@@ -572,7 +594,11 @@ class Filmed:
                 from jevdual import drag
 
                 try:
-                    plan = self.admit(here, c) if math.dist(here, c) >= 1.0 else None
+                    if self.stationary(here, c):
+                        why = "covers_result"  # the pointer would stay where it is
+                        plan = None
+                    else:
+                        plan = self.admit(here, c)
                 except (FilmedRefusal, drag.DragRefused) as refusal:
                     why = refusal.code
                 else:

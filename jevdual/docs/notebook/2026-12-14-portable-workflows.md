@@ -425,7 +425,7 @@ Resolves: FWPW29 = held
 Observed: In the simulated CLI, changing the snapshot reference defeated the old form binding on the first focus. With a8b19d9e a matching node and document survive renumbering, and missing, replaced and changed documents fail. The real Harbor rehearsal accepted both controls after focusing Name. Its next preflight refused path_unavailable before any insertion.
 Inferred: The newly measured identity solves the original binding problem. The last gesture ended exactly at the next control's centre. The planner is asked for a path even though execution would stay still.
 Next: FWPW34. Reproduce before changing either path.
-Refs: 75c13d0e, a8b19d9e, tests/test_session_scenarios.py, tests/test_field_identity.py, docs/experiments/film-journey-local-v1.md
+Refs: 75c13d0e, a8b19d9e, tests/test_session_scenarios.py, tests/test_film_field_identity.py, docs/experiments/film-journey-local-v1.md
 
 ## FWPWU31 · update · 2026-12-15 00:44
 Resolves: FWPW31 = held

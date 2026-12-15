@@ -581,7 +581,8 @@ async def _film(state, bridge, nm, step, cand):
     if film.last_pointer and math.dist(here, film.last_pointer) > film.continuity_pt:
         raise Issue("pointer_moved_idle")
     try:
-        film.admit(here, at, target=frame)
+        if not film.stationary(here, at, target=frame):
+            film.admit(here, at, target=frame)
     except FilmedRefusal as exc:
         raise Issue("path_unavailable") from exc
 

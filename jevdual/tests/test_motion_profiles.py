@@ -481,3 +481,53 @@ def test_start_schema_describes_the_actual_wheel_and_phrase_plans(profile):
     for burst in plan[1:]:
         assert burst.pause_ms == pace[burst.boundary + "_ms"]
     assert {b.boundary for b in plan} >= {"start", "within", "word", "phrase", "line"}
+
+
+@pytest.mark.parametrize("delta", [0.0, 0.125, 0.999])
+def test_stationary_guard_records_the_actual_point_without_a_trajectory(desk, tmp_path, delta):
+    trace = tmp_path / "gestures.jsonl"
+    take = Filmed(WINDOW, WINDOW, trace_path=str(trace))
+    take.configure_profile("natural")
+    frame = (75.0 + delta, 90.0, 50.0, 20.0)
+    record = asyncio.run(take.approach(frame, "field"))
+    assert not desk.events and record["samples"] == 0
+    assert take.last_pointer == desk.pointer
+    row, = _rows(trace)
+    assert row["target_rect"] == list(frame)
+    assert row["final_location"] == list(desk.pointer)
+    assert row["posted_samples"] == [] and "planning" not in row
+    assert not take.stationary(desk.pointer, (101, 100), target=frame)
+
+
+@pytest.mark.parametrize(("defect", "refusal"), [
+    ("target", "target_rect_mismatch"), ("window", "target_outside_window"),
+    ("keep", "target_in_keepout"), ("footprint", "footprint_covers_protected"),
+    ("measured", "target_in_protected"), ("continuity", "pointer_moved_idle"),
+])
+def test_stationary_guard_uses_both_measured_and_requested_positions(desk, defect, refusal):
+    take = Filmed(WINDOW, WINDOW)
+    take.configure_profile("natural")
+    frame = (90.5, 90.0, 20.0, 20.0)
+    if defect == "target":
+        frame = (100.25, 90.0, 0.5, 20.0)
+    elif defect == "window":
+        take.window = (96.25, 50.0, 600.0, 600.0)
+    elif defect == "keep":
+        take.keep_out = (100.4, 99.0, 0.2, 2.0)
+    elif defect == "footprint":
+        take.cursor_footprint = ARROW
+        take.protect((112.25, 105.0, 1.0, 2.0))
+    elif defect == "measured":
+        take.protect((99.9, 99.0, 0.2, 2.0))
+    else:
+        take.last_pointer = (300, 300)
+    with pytest.raises(FilmedRefusal, match=refusal):
+        asyncio.run(take.approach(frame, "field"))
+    assert not desk.events and not take.gestures
+
+
+def test_a_stationary_rest_cannot_claim_to_have_cleared_the_result(desk):
+    take = _parking_take((100.0, 100.0))
+    decision = asyncio.run(take.voluntary_park((90.0, 90.0, 10.0, 20.0), candidates=[(100.5, 100.0)]))
+    assert not decision["moved"] and not desk.events
+    assert decision["rejected"][0]["why"] == "covers_result"
