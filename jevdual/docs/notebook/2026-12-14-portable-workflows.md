@@ -884,3 +884,10 @@ Test: Exercise the transferred proof validator with contradictory counts and inv
 Predicts: All four new receipts have a specific field_focus_changed code and agree with the session, ledger and separate readback. An original seven-confirmation run still reports failed. Clean nine-confirmation runs remain unverifiable at the session level without an external judgement.
 Against: A focus claim without the matching code, confirmed action or field checks, a skipped or repeated action, changed earlier verdict, missing evidence, invalid recording, or false full proof.
 Refs: FWPW62, docs/experiments/film-focus-transition-v1.md, scripts/linux/portable_proof.py
+
+## FWPW64 · prediction · 2026-12-15 02:37
+Hypothesis: A simulated Linux launch leaks three guest environment values into the parent test process. The next pinned-driver extraction then tries to create a file under the obsolete temporary directory.
+Test: In the combined suite the patch command failed after 750 passing tests with a path in the earlier test_filmed_guest_journey_starts_on_a_blank_surface_then_visits_the_fixture_once. Run the two tests in sequence, assert the caller's environment survives the simulated command, then test both a normal return and an exception. Repeat the larger test group.
+Predicts: The guest uses its own three values during execution only. The caller retains absent, empty, and populated settings. Native-source extraction runs without the leaked path.
+Against: Any leaked value, the guest failing to use its own environment, or another failure of extraction after restoration.
+Refs: tests/test_session_scenarios.py, tests/test_filmed_click_invariant.py, scripts/linux/portable_input.py
