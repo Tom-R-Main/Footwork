@@ -1,0 +1,107 @@
+{
+  "arm": "cdp-control",
+  "commit": "b2ddd293ce89a8d3c912385684392afc8dea3ac6",
+  "host": [
+    "Ubuntu 24.04.5 LTS",
+    "7.0.14-linuxkit",
+    "aarch64"
+  ],
+  "packages": {
+    "openbox": "3.6.1-12build5",
+    "xvfb": "2:21.1.12-1ubuntu1.9",
+    "at-spi2-core": "2.52.0-1build1",
+    "libxtst6": "2:1.2.3-1.1ubuntu0.1"
+  },
+  "python": "3.12.3",
+  "libraries": {
+    "jeepney": "0.9.0",
+    "psutil": "7.2.2",
+    "websockets": "15.0.1",
+    "playwright": "1.66.0",
+    "cua-driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1"
+  },
+  "checks": {
+    "accessibility": true,
+    "launch": true,
+    "window": true,
+    "wrong_pid": true,
+    "geometry": true,
+    "setup": true,
+    "target": true,
+    "scene": true,
+    "dispatch": true,
+    "readback": true,
+    "moved_scene": true,
+    "cleanup": true
+  },
+  "errors": {},
+  "evidence": {
+    "IsEnabled": true,
+    "ScreenReaderEnabled": true,
+    "registry_active": true,
+    "x11_client": [
+      10,
+      10,
+      1200,
+      900
+    ],
+    "x11_decorated": [
+      10,
+      10,
+      1200,
+      900
+    ],
+    "client_matches": true,
+    "basis": "x11_isolated",
+    "web_basis": "atspi_document_web",
+    "content": [
+      14.0,
+      210.0,
+      1192.0,
+      696.0
+    ],
+    "window": [
+      10.0,
+      10.0,
+      1200.0,
+      900.0
+    ],
+    "displays": [
+      [
+        0.0,
+        0.0,
+        1440.0,
+        960.0
+      ]
+    ],
+    "viewport": [
+      1192,
+      696,
+      1
+    ],
+    "target": [
+      389.296875,
+      384.421875,
+      71.296875,
+      39.1875
+    ],
+    "has_locate": false,
+    "dispatched": true,
+    "effect": "unverifiable",
+    "event_count": 1,
+    "verified": true,
+    "filtered_rows": true,
+    "ordered_once": true,
+    "rows_after": 4,
+    "no_state_change": false,
+    "moved_client": [
+      180,
+      20,
+      1200,
+      900
+    ]
+  },
+  "chromium": "160.0.8195.19",
+  "qualified": false,
+  "arm_passed": true
+}

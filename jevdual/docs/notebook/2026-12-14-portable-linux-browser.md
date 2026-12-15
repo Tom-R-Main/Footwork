@@ -64,3 +64,31 @@ Test: Through the container session bus, enable toolkit and screen-reader status
 Predicts: GetNameOwner succeeds on the registry, the browser application is present and one visible document has the exact fixture viewport.
 Against: No service owner, no Chromium AT-SPI client, mismatched geometry, refusal or ambiguity in the document tree.
 Refs: 11664592, docs/experiments/portable-linux-browser-v1.md
+
+## FWLBU4 · update · 2026-12-14 23:19
+Resolves: FWLB6 = held
+Observed: The registry and both desktop status flags were confirmed. Four independent profiles passed headful X11 geometry, setup and matching unit-scale web area at b2ddd293.
+Inferred: The accessibility service is an observable prerequisite on this minimal Openbox image.
+Next: Keep the service initialization and all geometry guards unchanged.
+Refs: b2ddd293, results/portable-linux-browser-v1-20261214/
+
+## FWLBU5 · update · 2026-12-14 23:19
+Resolves: FWLB3 = held
+Observed: The direct filmed attempt refused target_unlocated with no page changes or pointer posts. The ordinary CDP control reported an unverifiable dispatch and the fixture independently verified one correct filter action. The move-only arm recorded 70 XTest posts and 47 trusted page movements with matching X11 readback and no state change.
+Inferred: The direct adapter lacks the filmed locate capability. Pointer delivery and ordinary activation can be established separately.
+Next: Retain all controls and distinguish their evidence from the full pinned driver.
+Refs: b2ddd293, results/portable-linux-browser-v1-20261214/cdp-filmed-b2ddd293.json, results/portable-linux-browser-v1-20261214/motion-b2ddd293.json, results/portable-linux-browser-v1-20261214/cdp-control-b2ddd293.json
+
+## FWLBU6 · update · 2026-12-14 23:19
+Resolves: FWLB2 = inconclusive
+Observed: The pinned CUA driver found the button on the correct page. The initial and current fixture views differed at the pre-action check. The harness stopped without attempting input.
+Inferred: The read-only observation may span an initial browser layout or focus change. No integrated delivery is established.
+Next: Examine bounded summaries of the changes before deciding whether the browser should finish opening before the page starts.
+Refs: results/portable-linux-browser-v1-20261214/cua-filmed-b2ddd293.json
+
+## FWLB7 · prediction · 2026-12-14 23:19
+Hypothesis: A Chromium launch UI change can alter the initial fixture viewport while the named order data and event list remain unchanged. It may be timing dependent.
+Test: Add a restricted summary of initial-to-current screen changes at geometry and after the production observation. Keep exact screen equality as a guard. Retry the named integrated arm with a new profile.
+Predicts: A changed viewport, header or button position can occur independently of app events and filter data changes.
+Against: An unsolicited app event, a real data change, an ambiguous page target, or no visible layout shift in the repeated integrated attempt.
+Refs: b2ddd293, docs/experiments/portable-linux-browser-v1.md
