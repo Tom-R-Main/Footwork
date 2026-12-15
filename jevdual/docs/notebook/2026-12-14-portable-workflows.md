@@ -1385,3 +1385,17 @@ Test: Compare both post-cleanup audits against their frozen batch summaries. Bin
 Predicts: The two frozen audit counts remain unchanged. The gallery contains 20 distinct verified originals with 7438 video frames, the expected per-case operation counts and four explicit suspected-noop qualifications. Fixture simulations remain marked.
 Against: An incorrect hash, a private overlay, missing recording, unreported assessment gap, incorrect app identity, lost or added frames, layout overflow or remote dependency.
 Refs: 6d96ee6b, results/film-desktop-battery-v1-20261215, scripts/linux/arm_vm/battery_batch.py, FWDB23
+
+## FWPWU108 · update · 2026-12-15 06:31
+Resolves: FWPW94 = held
+Observed: Both audit files after disk removal equal their published summaries. The replacement gallery admitted only the 20 expected, individually hashed silent H.264 videos. The independent decoder found 7438 frames. Five malformed input sets were refused. The browser played each pair together and independently, reached every final frame and rejected a corrupted stream. Initial and final views showed only the expected fixtures. The 320 to 1440 pixel layouts passed, though native transport controls cover some lower pixels while paused.
+Inferred: A two-layout comparison helps show how movement and path length change with the app. The test cannot establish human preference or exact synchronization between guests.
+Next: Keep transport controls outside the frame for inspection of the map and lower controls.
+Refs: dc7640e6, results/film-desktop-battery-v1-20261215, scripts/linux/arm_vm/battery_evidence.py
+
+## FWPW95 · prediction · 2026-12-15 06:31
+Hypothesis: Putting each gallery transport below its player will expose the entire result and permit replay after an end-frame jump while keeping keyboard navigation and independent playback.
+Test: Check every case under the same offline browser test with independent seek, reset, replay from the last frame, pause, corrupted input, rapid layout switches and narrow screens. Inspect the transport bounds against the uncropped video.
+Predicts: The paired control starts both clips again from the result, each individual slider and play control operates only on its own video and the full canvas remains visible without a transport overlay in the normal view.
+Against: An added source, network dependency, incorrect restart, lost independent control, forced playback, covered content or unreachable mobile layout.
+Refs: FWPWU108, results/film-desktop-battery-v1-20261215/replacement.json
