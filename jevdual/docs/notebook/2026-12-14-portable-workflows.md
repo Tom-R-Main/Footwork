@@ -786,3 +786,10 @@ Test: With the existing observer and simulated owned browser, hold the actual ca
 Predicts: No observer accepts unaudited connection ownership. The original holder alone is required. The new diagnostic series can finish both pairs without an extra client, holder change, missing stamp or replay.
 Against: A real additional controller escapes the guard, any dispatch is replayed, the observer waits without a deadline, command checks are skipped or another diagnostic series fails a safeguard.
 Refs: FWPWU59, docs/experiments/film-x11-command-reuse-v1.md, python/jevdual/browser_target.py
+
+## FWPW57 · prediction · 2026-12-15 02:10
+Hypothesis: A placeholder exposed as the iOS accessibility value, an unmeasurable keyboard, or a driver warning that converts a failed tap to success on unrelated tree change can defeat otherwise exact readback.
+Test: Reproduce with the mobile CLI's simulated devices. Use value and placeholder equality, different keyboard states from the installed 0.22.0 contract, and a matching postcondition alongside a corroborated-failure warning or contradictory resolution. Check exact refs, ordinary silent replies, the verified iOS keyboard, Android hint state, stale-view guards, persisted unknown outcomes, private exports and no replays. No device commands.
+Predicts: Indeterminate contact surfaces refuse before posting. A missing unambiguous field value or driver contradiction after sending stays unknown and blocks the next input. Unambiguous text and readable focus remain supported with no content in public records.
+Against: Any misleading confirmation, an overlapping target admitted, reissue of uncertain input, exposing literal text or losing a previously verified clean shape without contrary evidence.
+Refs: python/jevdual/mobile/gestures.py, python/jevdual/mobile/driver.py, tests/test_mobile.py, installed agent-device 0.22.0 interaction2.js and RunnerTests+SnapshotAcquisition.swift
