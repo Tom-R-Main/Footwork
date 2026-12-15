@@ -1,0 +1,37 @@
+{
+  "architecture": "aarch64",
+  "compositor": {
+    "blocker": "compositor_exited",
+    "exit_code": -5,
+    "log_markers": [],
+    "started": false
+  },
+  "isolation": {
+    "docker_guest": true,
+    "drm_device_present": false,
+    "non_root": true,
+    "offline_routes_only": true
+  },
+  "kernel": "7.0.14-linuxkit",
+  "os": "Ubuntu 24.04.5 LTS",
+  "packages": [
+    "mutter 46.2-1ubuntu0.24.04.18",
+    "xdg-desktop-portal 1.18.4-1ubuntu2.24.04.3",
+    "xdg-desktop-portal-gnome 46.2-0ubuntu1",
+    "libei1 1.2.1-1",
+    "dbus"
+  ],
+  "portal_daemons": {},
+  "revision": "823e211c2e890d25b5803bcb0af8d9a5a57b8a98",
+  "safety_invariants": {
+    "consent_automated": false,
+    "keyboard_events_posted": 0,
+    "pointer_events_posted": 0,
+    "recording_started": false,
+    "restore_tokens_exported": 0
+  },
+  "schema_version": 1,
+  "scope": "portable_linux_portal_pregrant",
+  "stack": "gnome",
+  "verdict": "blocked_prerequisite"
+}

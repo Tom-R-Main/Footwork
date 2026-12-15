@@ -1,0 +1,292 @@
+{
+  "architecture": "aarch64",
+  "compositor": {
+    "copied_without_capabilities": true,
+    "running_after_socket": true,
+    "started": true,
+    "wayland_socket_created": true
+  },
+  "dbus_portal": {
+    "backend_impls": {
+      "org.freedesktop.impl.portal.desktop.kde": {
+        "available_device_types_mask": 7,
+        "connect_to_eis_method_present": false,
+        "introspection": {
+          "remote_desktop_methods": [
+            "CreateSession",
+            "NotifyKeyboardKeycode",
+            "NotifyKeyboardKeysym",
+            "NotifyPointerAxis",
+            "NotifyPointerAxisDiscrete",
+            "NotifyPointerButton",
+            "NotifyPointerMotion",
+            "NotifyPointerMotionAbsolute",
+            "NotifyTouchDown",
+            "NotifyTouchMotion",
+            "NotifyTouchUp",
+            "SelectDevices",
+            "Start"
+          ],
+          "remote_desktop_present": true,
+          "remote_desktop_properties": [
+            "AvailableDeviceTypes",
+            "version"
+          ],
+          "screencast_methods": [
+            "CreateSession",
+            "SelectSources",
+            "Start"
+          ],
+          "screencast_present": true,
+          "screencast_properties": [
+            "AvailableCursorModes",
+            "AvailableSourceTypes",
+            "version"
+          ],
+          "valid_xml": true
+        },
+        "remote_desktop_version": 1
+      }
+    },
+    "dbus_connected": true,
+    "introspection": {
+      "remote_desktop_methods": [
+        "ConnectToEIS",
+        "CreateSession",
+        "NotifyKeyboardKeycode",
+        "NotifyKeyboardKeysym",
+        "NotifyPointerAxis",
+        "NotifyPointerAxisDiscrete",
+        "NotifyPointerButton",
+        "NotifyPointerMotion",
+        "NotifyPointerMotionAbsolute",
+        "NotifyTouchDown",
+        "NotifyTouchMotion",
+        "NotifyTouchUp",
+        "SelectDevices",
+        "Start"
+      ],
+      "remote_desktop_present": true,
+      "remote_desktop_properties": [
+        "AvailableDeviceTypes",
+        "version"
+      ],
+      "screencast_methods": [
+        "CreateSession",
+        "OpenPipeWireRemote",
+        "SelectSources",
+        "Start"
+      ],
+      "screencast_present": true,
+      "screencast_properties": [
+        "AvailableCursorModes",
+        "AvailableSourceTypes",
+        "version"
+      ],
+      "valid_xml": true
+    },
+    "remote_desktop": {
+      "available_device_types": [
+        "keyboard",
+        "pointer",
+        "touchscreen"
+      ],
+      "available_device_types_mask": 7,
+      "connect_to_eis_method_present": true,
+      "keyboard_supported": true,
+      "notify_pointer_absolute_method_present": true,
+      "pointer_supported": true,
+      "version": 2
+    },
+    "screencast": {
+      "available_cursor_modes": [
+        "hidden",
+        "embedded",
+        "metadata"
+      ],
+      "available_cursor_modes_mask": 7,
+      "available_source_types": [
+        "monitor",
+        "window"
+      ],
+      "available_source_types_mask": 3,
+      "version": 5
+    },
+    "well_known_names": [
+      "org.freedesktop.portal.Desktop",
+      "org.freedesktop.impl.portal.desktop.kde",
+      "org.kde.KWin",
+      "org.kde.kglobalaccel"
+    ]
+  },
+  "isolation": {
+    "docker_guest": true,
+    "drm_device_present": false,
+    "non_root": true,
+    "offline_routes_only": true
+  },
+  "kernel": "7.0.14-linuxkit",
+  "libei": {
+    "loaded": true,
+    "missing_region_symbols": [],
+    "missing_required_symbols": [],
+    "region_symbols_present": true,
+    "required_symbols_present": true
+  },
+  "linux_dev_qualify_portal": {
+    "host_status": "ready",
+    "libei_available": true,
+    "missing": [],
+    "overall": "ready",
+    "portal_remote_desktop_available": true,
+    "status": "ready"
+  },
+  "os": "Ubuntu 24.04.5 LTS",
+  "packages": [
+    "kwin-wayland 4:5.27.11-0ubuntu3",
+    "xdg-desktop-portal 1.18.4-1ubuntu2.24.04.3",
+    "xdg-desktop-portal-kde 5.27.11-0ubuntu3",
+    "libei1 1.2.1-1",
+    "dbus-daemon 1.14.10-4ubuntu4.2",
+    "pipewire 1.0.5-1ubuntu3.3",
+    "wireplumber"
+  ],
+  "portal_daemons": {
+    "backend_exit_code": null,
+    "backend_log_markers": [],
+    "backend_running": true,
+    "compositor_log_markers": [
+      "kwin_core"
+    ],
+    "compositor_still_running": true,
+    "frontend_exit_code": null,
+    "frontend_log_markers": [
+      "portal"
+    ],
+    "frontend_running": true,
+    "pipewire_requested": true,
+    "pipewire_running": true,
+    "pipewire_socket_present": true
+  },
+  "pregrant_independent_default": {
+    "create_session": {
+      "cancel_dispatch_ms": null,
+      "early_response_before_reply": false,
+      "elapsed_ms": 2.03,
+      "interface": "org.freedesktop.portal.RemoteDesktop",
+      "method": "CreateSession",
+      "method_error": null,
+      "method_replied": true,
+      "request_close_attempted": false,
+      "request_close_error": null,
+      "request_close_replied_ok": false,
+      "request_path_matched_expected": true,
+      "request_path_valid_shape": true,
+      "response_code": 0,
+      "restore_token_present": false,
+      "result_keys": [
+        "session_handle"
+      ],
+      "session_handle_valid_shape": true
+    },
+    "persist_mode": 2,
+    "post_close_refused": false,
+    "select_devices": {
+      "cancel_dispatch_ms": null,
+      "early_response_before_reply": false,
+      "elapsed_ms": 0.75,
+      "interface": "org.freedesktop.portal.RemoteDesktop",
+      "method": "SelectDevices",
+      "method_error": null,
+      "method_replied": true,
+      "request_close_attempted": false,
+      "request_close_error": null,
+      "request_close_replied_ok": false,
+      "request_path_matched_expected": true,
+      "request_path_valid_shape": true,
+      "response_code": 0,
+      "restore_token_present": false,
+      "result_keys": []
+    },
+    "select_screencast": true,
+    "select_sources": {
+      "cancel_dispatch_ms": null,
+      "early_response_before_reply": false,
+      "elapsed_ms": 1.0,
+      "interface": "org.freedesktop.portal.ScreenCast",
+      "method": "SelectSources",
+      "method_error": null,
+      "method_replied": true,
+      "request_close_attempted": false,
+      "request_close_error": null,
+      "request_close_replied_ok": false,
+      "request_path_matched_expected": true,
+      "request_path_valid_shape": true,
+      "response_code": 0,
+      "restore_token_present": false,
+      "result_keys": []
+    },
+    "session_close_ok": true,
+    "start_and_cancel": {
+      "cancel_dispatch_ms": null,
+      "early_response_before_reply": false,
+      "elapsed_ms": 2.74,
+      "interface": "org.freedesktop.portal.RemoteDesktop",
+      "method": "Start",
+      "method_error": null,
+      "method_replied": true,
+      "request_close_attempted": false,
+      "request_close_error": null,
+      "request_close_replied_ok": false,
+      "request_path_matched_expected": true,
+      "request_path_valid_shape": true,
+      "response_code": 0,
+      "restore_token_present": false,
+      "result_keys": [
+        "devices",
+        "streams"
+      ]
+    }
+  },
+  "pregrant_independent_no_screencast": null,
+  "pregrant_production_default": {
+    "create_session_ms": 5.11,
+    "create_session_ok": true,
+    "errors": {},
+    "pre_cancelled_create_refused": true,
+    "restore_token_received": false,
+    "select_devices_ms": 1.94,
+    "select_devices_ok": true,
+    "select_screencast_sources": true,
+    "session_closed": true,
+    "session_handle_valid_shape": true,
+    "start_cancelled_by_client": false,
+    "start_elapsed_ms": 3.46,
+    "start_outcome": "unexpected_grant"
+  },
+  "pregrant_production_no_screencast": null,
+  "production_portal_available": true,
+  "revision": "5a49062d883bd6a75a60875ef8a1853ecae25e07",
+  "safety_invariants": {
+    "consent_automated": false,
+    "keyboard_events_posted": 0,
+    "pointer_events_posted": 0,
+    "recording_started": false,
+    "restore_tokens_exported": 0
+  },
+  "schema_version": 1,
+  "scope": "portable_linux_portal_pregrant",
+  "stack": "kde",
+  "verdict": "blocked_prerequisite",
+  "wayland": {
+    "connected": true,
+    "global_count": 40,
+    "org_kde_kwin_fake_input_present": false,
+    "socket_present": true,
+    "wl_compositor_version": 5,
+    "wl_output_present": true,
+    "wl_seat_present": true,
+    "zwlr_virtual_pointer_manager_v1_present": false,
+    "zwp_virtual_keyboard_manager_v1_present": false
+  }
+}
