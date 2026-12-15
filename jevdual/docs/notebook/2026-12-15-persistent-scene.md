@@ -1,0 +1,17 @@
+# Persistent event-invalidated Linux scene session for isolated X11 browser takes
+
+## PSS1 · prediction · 2026-12-15 17:53
+Question: how much of each isolated X11 browser scene check is connection setup and repeated tree walking rather than the fresh checks themselves?
+Hypothesis: Each `linux_filmed_scene_change` opens a new AT-SPI connection and walks registry, application, frame and document again, although the pinned web-area leaf has not changed. A take-scoped session that keeps one connection open can pin the verified leaf after a full validated walk. It can then answer later checks with one pipelined batch on that leaf (bus id, owner, PID, state, leaf and frame extents, optionally DocURL), together with the unchanged fresh X11 reading and hit test.
+Alternatives: The saving is in the owner and PID reads, which fast verification already batches, rather than the walk; or the X11 reading and hit test dominate and AT-SPI reuse changes little.
+Test: Offline, count connection opens and client waits on a simulated blocking connection across 60 consecutive scene checks of one take. Compare the default serial path with the session (1 full walk and 59 leaf checks), with the same window, document and URL.
+Predicts: Opens fall from 60 to 1. Synchronous waits on the AT-SPI connection fall by more than 80%. Every check returns the same verdict as the default path.
+Against: More than one open in the healthy sequence, a wait reduction of 80% or less, or any check whose verdict differs from the default path.
+Refs: results/film-visible-pacing-v1-20261215/report.md (run 25 scene spans), python/jevdual/linux_filmed.py _web_area_identity
+
+## PSS2 · prediction · 2026-12-15 17:53
+Hypothesis: The pin can only ever shorten a passing check. A disagreement on the leaf (state, extents, frame, owner, PID, bus, incarnation, layout, desktop, URL) or a tapped invalidation signal drops the pin and the same check takes the full validated walk, so its verdict is the default path's verdict by construction. A transport fault (EOF, malformed reply, unsolicited serial, timeout) fails the check closed with the walk's refusal text, closes the connection and forces a full walk on a new connection next time. Cancellation propagates unchanged and closes the connection.
+Test: Inject each fault between checks in the simulated world: window moved, resized, unfocused, covered by another X11 window or by an override-redirect surface; leaf moved, resized, defunct, stale or hidden; DocURL changed with `delivered=False`; process incarnation changed, PID reused, unique name reassigned or gone; D-Bus error reply, EOF, malformed reply, unsolicited serial and invalidation signal; CoordinationError and asyncio.CancelledError mid-batch; exit and a copied context. Compare each verdict with the default path on the same world.
+Predicts: No session check passes where the default path refuses, and each refusal text equals the default path's for the same world. Transport faults refuse with `linux_web_area_unavailable: AT-SPI web area query failed (accessibility_reply_unavailable)`. After exit, and from a copied context on another thread, checks open their own connection as before.
+Against: A fault the session passes while the default path refuses, a differing refusal text, a pin kept after a disagreement or signal, a connection left open after exit, or a session used from another thread or after exit.
+Refs: PSS1, tests/test_linux_fast_verify.py, tests/test_linux_atspi_pipeline.py
