@@ -1083,3 +1083,10 @@ Test: Reproduce the overlap in the simulated session scenarios with the real rea
 Predicts: The observer cannot inspect during the short connection teardown, still refuses uncertain ownership and never accepts a partial match. The guard remains available throughout the long middle of the read. Disabled guests retain their normal discovery behavior.
 Against: Ignoring an unidentified socket, holding the guard through an interaction, replaying an action, accepting a negative control or leaking a reader after an exception.
 Refs: FWPWU83, python/jevdual/effectors/typed_input.py, python/jevdual/browser_session_holder.py, tests/test_session_scenarios.py
+
+## FWPW76 · prediction · 2026-12-15 03:35
+Hypothesis: The reader lifetime correction can retain the established-controller requirement on both layouts while leaving the full command and observer schedules in place.
+Test: After negative and positive synthetic controls, run the registered two new Linux guest attempts on fresh sessions. Independently reconcile the media, private command and guard stamps, application state and project receipts.
+Predicts: Two complete exports with 63 in-gap foreground checks each, no incomplete controller census and seven decoded arrivals per take.
+Against: A second or unknown client accepted, a guard refusal or missing check, any interrupted session, a failed project or a replay.
+Refs: FWPW75, docs/experiments/film-holder-readers-v1.md, results/film-command-guards-v1-20261215
