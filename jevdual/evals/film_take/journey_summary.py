@@ -106,7 +106,8 @@ def _operation(base, state):
     return members, meta["recorder"], _count(len(frames["rows"]))
 
 
-def _reopened(doc, members, binaries, event_count):
+def _reopened(doc, members, binaries, event_count, *, panel_filter=False):
+    actions, arrivals = (2, 2) if panel_filter else (len(STEPS), 7)
     recorded = {item["name"]: item["sha256"] for item in binaries}
     require(len(members) == 8 and set(members) == set(PROOF) | set(operator.SUFFIXES)
             and len(binaries) == 2 and set(recorded) == {"capture-mcp", "capture-helper"}
@@ -114,14 +115,14 @@ def _reopened(doc, members, binaries, event_count):
             and doc["schema"] == "demogeek.footwork-reopen/1" and doc["members"] == members
             and doc["capture_helper_sha256"] == recorded["capture-helper"]
             and doc["capture_mcp_sha256"] == recorded["capture-mcp"]
-            and _count(doc["actions"]) == _count(doc["dispatched"]) == len(STEPS)
-            and _count(doc["events"]) == event_count and _count(doc["arrivals"]) == 7
+            and _count(doc["actions"]) == _count(doc["dispatched"]) == actions
+            and _count(doc["events"]) == event_count and _count(doc["arrivals"]) == arrivals
             and doc["interrupted"] is False
             and sorted(doc["rejected_edits"]) == ["take", "take-binding", "take-events"], "registration_mismatch")
     return {"reopened": True, "sha256": members, "recorder_sha256": recorded, "rejected_edits": 3}
 
 
-def _time_spans(ledger, gestures):
+def _time_spans(ledger, gestures, *, panel_filter=False):
     """Partition the closed ledger. A gap says nothing about readiness or safe cuts."""
     require(ledger[0]["what"] == "take_start" and ledger[-1]["what"] == "take_end", "not_closed")
     start = ledger[0]["host_ns"]
@@ -165,7 +166,8 @@ def _time_spans(ledger, gestures):
                 spans.append(t - now)
                 cursor, current = t, None
     end = ledger[-1]["host_ns"]
-    require(current is None and end >= cursor and len(spans) == len(gestures) == len(STEPS), "unclosed_action")
+    require(current is None and end >= cursor and len(spans) == len(gestures) == (2 if panel_filter else len(STEPS)),
+            "unclosed_action")
     require(end - start == sum(gaps) + sum(spans) + end - cursor, "accounting_error")
     return {"take_ns": end - start, "before_ns": gaps[0], "after_ns": end - cursor,
             "inside_actions_ns": sum(spans), "between_actions_ns": gaps[1:],

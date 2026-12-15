@@ -31,6 +31,7 @@ from scripts.linux.portable_browser import (
     start_accessibility,
 )
 from scripts.linux.portable_desktop import Blocked, command, digest, owned_process, require, until
+from scripts.linux.portable_supervisor import FILTER_MODES
 
 JOURNEYS = {"journey_harbor": "harbor", "journey_folio": "folio"}
 SCENARIOS = ("panel_filter", "multi_field", "panel_row", "caption_check", *JOURNEYS)
@@ -423,7 +424,7 @@ def summarize_session(result, url):
         for r in trace
     )
     timeline = journal(NAME)
-    if result.get("scenario") in JOURNEYS:
+    if result.get("scenario") in JOURNEYS or result.get("record_mode") in FILTER_MODES:
         evidence["motion"] = motion_evidence(trace, timeline)
     events = [r["what"] for r in timeline]
     evidence["ledger"] = {
@@ -485,7 +486,8 @@ def measure(result, chrome, url, *, server=None):
 
 def _measure(result, chrome, url, server, *, warm=None):
     scenario = result["scenario"]
-    profile = "natural" if scenario in JOURNEYS else "precise"
+    standalone = result.get("record_mode") in FILTER_MODES
+    profile = "efficient" if standalone else "natural" if scenario in JOURNEYS else "precise"
     evidence = result["evidence"]
     recording = result.get("record_mode")
     seal = None
@@ -497,7 +499,7 @@ def _measure(result, chrome, url, server, *, warm=None):
                 "start",
                 "Check the disposable local fixture",
                 "--browser",
-                *(("--url", url) if scenario in JOURNEYS else ()),
+                *(("--url", url) if standalone or scenario in JOURNEYS else ()),
                 "--mode",
                 "exclusive_desktop",
                 "--pointer-motion",
@@ -551,7 +553,8 @@ def _measure(result, chrome, url, server, *, warm=None):
         if recording:
             from scripts.linux import portable_capture
 
-            seal = portable_capture.rehearse(result, state, server, JOURNEYS[scenario], warm=warm)
+            app = FILTER_MODES[recording] if standalone else JOURNEYS[scenario]
+            seal = portable_capture.rehearse(result, state, server, app, warm=warm)
             return seal
         if scenario in JOURNEYS:
             from scripts.linux.portable_journey import rehearse
@@ -588,6 +591,8 @@ def _measure(result, chrome, url, server, *, warm=None):
                 require(boundary(result, "done") == 0, "done_failed")
                 require(not active_holder(record), "holder_still_active")
                 summarize_session(result, url)
+                if standalone and result["checks"].get("result"):
+                    portable_capture.verify_filter_ledger(evidence)
                 if scenario in JOURNEYS and result["checks"].get("result"):
                     ledger = evidence["ledger"]
                     require(evidence["verified"] and ledger["take_start"] == ledger["take_end"] == 1
@@ -615,7 +620,8 @@ def run(scenario, commit):
         from scripts.linux.portable_capture import MODES
 
         require(scenario in MODES, "unknown_capture")
-        recording, scenario = scenario, "journey_" + MODES[scenario]
+        recording = scenario
+        scenario = "panel_filter" if recording in FILTER_MODES else "journey_" + MODES[recording]
     require(scenario in SCENARIOS and re.fullmatch("[0-9a-f]{40}", commit), "invalid_arguments")
     env = {"FOOTWORK_SESSION": str(ROOT.resolve()), "FOOTWORK_BROWSER_HOLDER": "1",
            "TMPDIR": str(Path.home() / "runtime")}
@@ -659,11 +665,12 @@ def _run_scratch(scenario, commit, recording):
             with stage(result, "accessibility"):
                 start_accessibility(result["evidence"])
             fixture_name = {"multi_field": "multi_field", "caption_check": "visible_filter"}
-            with serving(fixture_name.get(scenario, "panel_filter"), app=JOURNEYS.get(scenario, "harbor"),
+            app = FILTER_MODES.get(recording, JOURNEYS.get(scenario, "harbor"))
+            with serving(fixture_name.get(scenario, "panel_filter"), app=app,
                          journey=scenario in JOURNEYS) as server:
                 url = server.info()["url"]
                 try:
-                    with chrome_process(url, defer_navigation=scenario in JOURNEYS) as chrome:
+                    with chrome_process(url, defer_navigation=recording is not None or scenario in JOURNEYS) as chrome:
                         measure(result, chrome, url, server=server)
                 finally:
                     with stage(result, "cleanup"):
@@ -679,7 +686,11 @@ def _run_scratch(scenario, commit, recording):
             tb = tb.tb_next
         result["evidence"]["sites"] = lines
     result["arm_passed"] = qualifies(scenario, result["checks"])
-    if recording == "capture_probe":
+    if recording in FILTER_MODES:
+        need = COMMON + ("filter", "operator", "export")
+        result["arm_passed"] = (scenario == "panel_filter" and all(result["checks"].get(k) is True for k in need)
+                                and all(value is True for value in result["checks"].values()))
+    elif recording == "capture_probe":
         result["arm_passed"] = all(result["checks"].get(k) is True for k in
                                    ("operator", "done", "released", "cleanup")) and all(result["checks"].values())
     elif recording:

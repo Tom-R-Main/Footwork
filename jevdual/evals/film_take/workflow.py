@@ -232,11 +232,49 @@ def recorder(options, browser, evidence, report, check_cancelled):
         options.operator_seal = recording.seal
 
 
+def filter_actions(browser, evidence, report, check, prepared):
+    """Execute a standalone filter shot inside an already guarded recording and take."""
+    root = browser.root
+    panel = evidence.scenario == "panel_filter"
+    result = SCENARIOS[evidence.scenario].result
+    actions = []
+    check()
+    evidence.settled("before")
+    if panel:
+        report["stage"] = "scroll"
+        check()
+        sent = time.monotonic_ns()
+        moved = _perform(browser, "scroll", prepared, "Closed", actions)
+        check()
+        revealed = evidence.settled("panel", since=sent)
+        save(root / "panel.json", revealed)
+        require(revealed["after"]["data"]["panel"] == moved, "panel_distance_mismatch")
+        report["stage"] = "reacquire"
+        check()
+        prepared = _prepare(browser, 2, "click", "Closed", previous=prepared[1])
+        check()
+        require(evidence.settled("panel", since=sent)["events"] == revealed["events"],
+                "panel_changed")
+    report["stage"] = "click"
+    check()
+    sent = time.monotonic_ns()
+    _perform(browser, "click", prepared, result, actions)
+    check()
+    report["stage"] = "readback"
+    after = evidence.settled("after", since=sent)
+    view = _look(browser)
+    check()
+    require(view["page_text"]["shown"].splitlines().count(result) == 1, "result_missing")
+    # A new post-read sample guards against a fleeting match and late duplicate effects.
+    held = evidence.settled("after", since=sent, newer_than=after["last_received_ns"])
+    require(held["events"] == after["events"] and held["after"] == after["after"], "result_changed")
+    check()
+    return sent, held
+
+
 def _record(options, browser, evidence, report, check_cancelled):
     root = browser.root
     panel = options.scenario == "panel_filter"
-    result = SCENARIOS[options.scenario].result
-    actions = []
     report["stage"] = "setup"
     before = evidence.settled("before")
     save(root / "before.json", before)
@@ -260,37 +298,7 @@ def _record(options, browser, evidence, report, check_cancelled):
     with recorder(options, browser, evidence, report, check_cancelled) as check:
         report["stage"] = "begin"
         with browser.ledger():
-            check()
-            evidence.settled("before")
-            if panel:
-                report["stage"] = "scroll"
-                check()
-                sent = time.monotonic_ns()
-                moved = _perform(browser, "scroll", prepared, "Closed", actions)
-                check()
-                revealed = evidence.settled("panel", since=sent)
-                save(root / "panel.json", revealed)
-                require(revealed["after"]["data"]["panel"] == moved, "panel_distance_mismatch")
-                report["stage"] = "reacquire"
-                check()
-                prepared = _prepare(browser, 2, "click", "Closed", previous=prepared[1])
-                check()
-                require(evidence.settled("panel", since=sent)["events"] == revealed["events"],
-                        "panel_changed")
-            report["stage"] = "click"
-            check()
-            sent = time.monotonic_ns()
-            _perform(browser, "click", prepared, result, actions)
-            check()
-            report["stage"] = "readback"
-            after = evidence.settled("after", since=sent)
-            view = _look(browser)
-            check()
-            require(view["page_text"]["shown"].splitlines().count(result) == 1, "result_missing")
-            # A new post-read sample guards against a fleeting match and late duplicate effects.
-            held = evidence.settled("after", since=sent, newer_than=after["last_received_ns"])
-            require(held["events"] == after["events"] and held["after"] == after["after"], "result_changed")
-            check()
+            sent, held = filter_actions(browser, evidence, report, check, prepared)
         report["stage"] = "capture_stop"
         check()
     report["recording_finalized"] = True

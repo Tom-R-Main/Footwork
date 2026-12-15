@@ -26,7 +26,7 @@ from evals.film_take import Refused, journey, workflow
 from scripts.linux import portable_journey as local
 from scripts.linux.portable_browser import active_window, isolated, scene_guard, stage
 from scripts.linux.portable_desktop import Blocked
-from scripts.linux.portable_supervisor import MODES, WARM_MODES
+from scripts.linux.portable_supervisor import FILTER_MODES, MODES, WARM_MODES
 
 BIN = Path("/opt/record")
 
@@ -111,8 +111,10 @@ def _only_controller(port, pid):
 class _Window:
     """Watch the XID, AT-SPI document, holder and exact fixture during recorder activity."""
 
-    def __init__(self, browser, app):
+    def __init__(self, browser, app, *, standalone=False):
         self.browser = browser
+        self.standalone = standalone
+        self.profile = "efficient" if standalone else "natural"
         self.app = app
         self.display = _display()
         self.url = browser.owner["last_url"]
@@ -135,7 +137,7 @@ class _Window:
         browser = self.browser
         state = load_session(browser.session)
         require(state.dir == str(browser.session) and state.mode == "browser" and state.status == "open"
-                and state.posture == "exclusive_desktop" and state.filmed["profile"] == "natural"
+                and state.posture == "exclusive_desktop" and state.filmed["profile"] == self.profile
                 and not (state.pending or {}).get("secret") and not state.secret_names
                 and not state.filmed.get("take_ended") and not state.browser_target.get("private_grant")
                 and all(getattr(state, k) == browser.owner[k] for k in (
@@ -161,7 +163,8 @@ class _Window:
             _only_controller(pin["port"], record["pid"])
         data = scope._get(self.port, f"/{self.token}/evidence")
         setup, viewport, seen = scope._fixture(data, self.token, self.assets, opening)
-        require(data["setup"]["app"] == self.app and data["setup"]["journey"] is True and seen >= self.seen,
+        require(data["setup"]["app"] == self.app and data["setup"]["journey"] is (not self.standalone)
+                and data["setup"]["scenario"] == "panel_filter" and seen >= self.seen,
                 "wrong_fixture")
         film = Filmed.from_record(state.filmed)
         scene_guard(state.pid, state.window_id, film, self.url, None)
@@ -180,6 +183,8 @@ class _Browser(local.Guest):
     def __init__(self, state, result):
         require(state is None or not state["take"], "take_already_started")
         super().__init__(state, result, before_take=True)
+        if result.get("record_mode") in FILTER_MODES:
+            self.profile = "efficient"
         self.channel = threading.Lock()
         self.recorder = None
 
@@ -253,11 +258,39 @@ def destination(result):
     return Path("/tmp") / f"fw-operator-{mode}-{revision}"
 
 
+def verify_filter_ledger(evidence):
+    ledger = evidence["ledger"]
+    require(evidence["verified"] is True and evidence["final_page_unchanged"] is True
+            and evidence["all_approaches_complete"] is True and evidence["approaches"] == 2
+            and ledger["take_start"] == ledger["take_end"] == 1
+            and ledger["action_start"] == ledger["action_end"] == ledger["pointer_arrived"] == 2
+            and ledger["scrolled"] == ledger["scrolling"] == 1
+            and ledger["typing"] == ledger["typed"] == ledger["gesture_unassessed"] == 0
+            and [r["status"] for r in evidence["motion"]] == ["arrived", "arrived"], "incomplete_ledger")
+
+
+def _filter_result(result, observer, sent, held):
+    with stage(result, "result"):
+        final = observer.settled("after", since=sent, newer_than=held["last_received_ns"])
+        require(final["events"] == held["events"] and final["after"] == held["after"], "result_changed")
+        events = final["events"]
+        require(final["verified"] is True and final["checks"] and all(v is True for v in final["checks"].values())
+                and final["after"]["data"]["panel"] == workflow.WHEEL_PX
+                and final["after"]["data"]["filter"] == "Closed"
+                and len(events) >= 2 and events[-1]["kind"] == "filter"
+                and all(e["kind"] == "panel" for e in events[:-1]), "filter_unconfirmed")
+        result["evidence"]["filter"] = {
+            "profile": "efficient", "displacement_px": workflow.WHEEL_PX, "selection_count": 1,
+            "panel_events": len(events) - 1, "post_capture_readback": True,
+        }
+
+
 def _record(browser, observer, first, report, guard, root, probe):
     with operator._record_guarded(guard=guard, output=root / "capture", helper=BIN / "capture-helper",
                                   mcp=BIN / "capture-mcp") as recording:
         browser.recorder = recording
         recording.check()
+        standalone = not probe and browser.result["record_mode"] in FILTER_MODES
         observer.settled("before")
         if probe:
             for _ in range(6):
@@ -271,22 +304,34 @@ def _record(browser, observer, first, report, guard, root, probe):
                 recording.check()
 
             with browser.ledger():
-                with stage(browser.result, "journey"):
-                    journey._run(browser, observer, report, check, first)
-                    local.complete(local.summarize(report))
-                with stage(browser.result, "result"):
-                    final = observer.settled("same")
-                    require(final["verified"] is True and all(final["checks"].values()), "save_unconfirmed")
-                    require(sum(e["kind"] == "save-project" for e in final["events"]) == 1, "duplicate_save")
+                if standalone:
+                    with stage(browser.result, "filter"):
+                        sent, held = workflow.filter_actions(browser, observer, report, check, first)
+                else:
+                    _journey(browser, observer, report, check, first)
     require(recording.seal is not None, "capture_not_sealed")
+    if standalone:
+        _filter_result(browser.result, observer, sent, held)
     return recording.seal
+
+
+def _journey(browser, observer, report, check, first):
+    with stage(browser.result, "journey"):
+        journey._run(browser, observer, report, check, first)
+        local.complete(local.summarize(report))
+    with stage(browser.result, "result"):
+        final = observer.settled("same")
+        require(final["verified"] is True and all(final["checks"].values()), "save_unconfirmed")
+        require(sum(e["kind"] == "save-project" for e in final["events"]) == 1, "duplicate_save")
 
 
 def rehearse(result, state, server, app, *, warm=None):
     mode, report = result["record_mode"], {}
     probe = mode == "capture_probe"
     require(app == MODES[mode], "layout_mismatch")
-    options = SimpleNamespace(journey=True, app=app, scenario="panel_filter", profile="natural")
+    standalone = mode in FILTER_MODES
+    options = SimpleNamespace(journey=not standalone, app=app, scenario="panel_filter",
+                              profile="efficient" if standalone else "natural")
     require((mode in WARM_MODES) == (warm is not None), "warm_mode_mismatch")
     browser = warm.browser if warm else _Browser(state, result)
     with stage(result, "initial"):
@@ -295,17 +340,27 @@ def rehearse(result, state, server, app, *, warm=None):
         if warm:
             root.mkdir(mode=0o700)
             browser.bind(state, warm, root)
-        journey._registered(options, server)
-        observer = journey.Evidence(server, options)
+        if standalone:
+            require(result["scenario"] == "panel_filter" and state["filmed"]["profile"] == "efficient",
+                    "filter_scope")
+            observer = workflow.Evidence(server, options)
+        else:
+            journey._registered(options, server)
+            observer = journey.Evidence(server, options)
         require(observer.url == state["last_url"], "url_mismatch")
         before = observer.settled("before")
         if warm:
             with (browser.root / "setup.json").open("xb") as stream:
                 stream.write(setup_bytes(before["setup"]))
-        if not probe:
-            local.prepare_document(browser, observer)
-        first = workflow._prepare(browser, 1, "click", "Orders")
-        guard = _Window(browser, app)
+        if standalone:
+            local.prepare_document(browser, observer, standalone=True)
+            first = workflow._prepare(browser, 1, "scroll", workflow.ANCHOR)
+            guard = _Window(browser, app, standalone=True)
+        else:
+            if not probe:
+                local.prepare_document(browser, observer)
+            first = workflow._prepare(browser, 1, "click", "Orders")
+            guard = _Window(browser, app)
         if not warm:
             root.mkdir(mode=0o700)
     try:
@@ -326,7 +381,8 @@ def rehearse(result, state, server, app, *, warm=None):
         code = str(exc)
         raise Blocked(code if re.fullmatch("[a-z][a-z0-9_]{1,63}", code) else "capture_refused") from None
     finally:
-        result["evidence"]["journey"] = local.summarize(report)
+        if not standalone:
+            result["evidence"]["journey"] = local.summarize(report)
 
 
 def export(result, session, seal):

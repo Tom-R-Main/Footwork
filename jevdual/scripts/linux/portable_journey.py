@@ -69,11 +69,12 @@ class Guest:
         self.take_id = None if before_take else state["take"]["id"]
         self.result = result
         self.warm = None
+        self.profile = "natural"
 
     def _state(self):
         now = load_session(self.session)
         require(now.take.get("id") == self.take_id and not now.take.get("end_ns"), "take_changed")
-        require(now.mode == "browser" and now.posture == "exclusive_desktop" and now.filmed["profile"] == "natural"
+        require(now.mode == "browser" and now.posture == "exclusive_desktop" and now.filmed["profile"] == self.profile
                 and all(getattr(now, key) == self.owner[key] for key in (
                     "pid", "window_id", "last_url", "coordination_token", "browser_holder", "browser_target"
                 )), "binding_changed")
@@ -162,7 +163,7 @@ def _guest_page(state, url):
     require(holder.holder_live(runtime) == live, "document_binding")
 
 
-def prepare_document(browser, evidence):
+def prepare_document(browser, evidence, *, standalone=False):
     isolated()
     state = browser._state()
     pid, xid, url = state.pid, state.window_id, state.last_url
@@ -195,7 +196,7 @@ def prepare_document(browser, evidence):
 
                 def validate():
                     require(document() == ref, "document_changed")
-                    evidence.settled("same")
+                    evidence.settled("before" if standalone else "same")
 
                 _prepare_once(ref, validate, browser.result["evidence"])
 

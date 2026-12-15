@@ -11,7 +11,9 @@ from pathlib import Path
 
 PR_SET_CHILD_SUBREAPER = 36
 WARM_MODES = {"capture_warm_harbor": "harbor", "capture_warm_folio": "folio"}
-MODES = {"capture_probe": "harbor", "capture_harbor": "harbor", "capture_folio": "folio", **WARM_MODES}
+FILTER_MODES = {"capture_filter_harbor": "harbor", "capture_filter_folio": "folio"}
+MODES = {"capture_probe": "harbor", "capture_harbor": "harbor", "capture_folio": "folio",
+         **WARM_MODES, **FILTER_MODES}
 
 
 def denied():
