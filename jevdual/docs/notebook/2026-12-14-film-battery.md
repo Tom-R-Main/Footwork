@@ -66,3 +66,18 @@ Test: Inspect the callback, selection and settled geometry separately. Exercise 
 Predicts: The callback can report a false hit test even when the click-time and result checks are positive. Deferring the exposure requirement to selection admits the observed successful actions and rejects clipped, stale, wrong, reordered and duplicate effects.
 Against: The failure has another cause, the clipped selection is accepted, the exposure check misses a fully visible row, or any of the other positive or negative controls is wrong.
 Refs: evals/film_battery/app.js, evals/film_battery/oracle.py, tests/test_film_battery_browser.py
+
+## FWBTU5 · update · 2026-12-14 22:14
+Resolves: FWBT5 = failed
+Observed: Callback exposure was false on a successful wheel attempt whose later sample and selection both read true. Both full routes then passed three clean repetitions. The bridge test waited only for positive displacement, dispatched before a positive exposure reading and recorded exposure false at selection, true after settling.
+Inferred: Displacement alone is too weak a gate for that test. Without a settled hit test it cannot distinguish a transient scroll overlay from the expected result.
+Next: FWBT6. Preserve selection-time checks, leave room for a persistent scrollbar and require positive exposure before the bridge reobserves.
+Refs: tests/test_film_battery_browser.py::test_footwork_observes_and_activates_fresh_filter, test_combined_workflow_recycles_rows_and_resets
+
+## FWBT6 · prediction · 2026-12-14 22:14
+Revises: FWBT5
+Hypothesis: Giving the filter buttons a clear right margin and waiting for a fully exposed Closed before reacquiring its semantic identity is sufficient for the project bridge and raw wheel paths, including the two-layout route.
+Test: Run the positive scenarios, explicit clipped activation, duplicate effects, reversed field order, wrong values, stale or corrupted artifacts and resets. Verify that an old reused DOM identity cannot qualify as a fresh target, and check both the bridge's response and the independently reopened result.
+Predicts: The positive routes reach their expected result. A clipped, out-of-order or stale request does not earn the verdict and repeated saves still fail.
+Against: The settled positive control is rejected, the wrong row is activated, or any incomplete, hidden, stale or duplicated evidence qualifies.
+Refs: tests/test_film_battery_browser.py, tests/test_film_battery.py
