@@ -65,7 +65,7 @@ and access to the shared folder are part of the operator's provisioning.
 | `apps` | Allowlisted application names. A job's `app` and every `@apps` parameter must be in this list. |
 | `env` | The complete environment of every tool, plus `FOOTWORK_WORKER_JOB_ID`, `FOOTWORK_WORKER_ARTIFACTS` and `FOOTWORK_WORKER_GUEST`. Nothing is inherited. `PATH` defaults to `/usr/bin:/bin`. |
 | `limits` | Lowers the defaults, never above the ceilings in `spec.py`: steps, job and step seconds, wait length, file count and size, total bytes, `custody_wait_s`. |
-| `tools` | Named argv templates. `argv[0]` is an absolute, executable, regular file that is not group- or world-writable. `{name}` placeholders use declared `params` (a regex the whole value must match, or `@apps`) or the built-ins `{artifact_dir}`, `{job_id}` and `{app}`. |
+| `tools` | Named argv templates. `argv[0]` is an absolute, executable, regular file that is not group- or world-writable. `{name}` placeholders use declared `params` (a regex the whole value must match, or `@apps`) or the built-ins `{artifact_dir}`, `{job_id}` and `{app}`. `"custody": "inherit"` authorizes a tool that is a Footwork command to act under the job's custody (see [Footwork stages](#footwork-stages-inside-a-job)); the default is `"none"`. |
 | `recorder` | Optional argv template with `{output}`, an output file name, a stop signal (`SIGINT` or `SIGTERM`), a settle delay and a stop timeout. |
 
 A manifest is refused if it:
@@ -133,6 +133,52 @@ for `stand_in` guests. A second agent on the same `state` directory is refused.
 
 `footwork control yield TOKEN` inside the guest revokes the claim. The job stops before its next
 step and is sealed as `stopped` with the reason `custody_revoked`.
+
+## Footwork stages inside a job
+
+A step whose tool is itself a Footwork command (`glide`, `drag-points`, `do` and others) needs the
+`desktop` the worker already holds. Without help it is refused at once as busy, because the
+worker's claim is another owner. The operator can authorize such a tool in the guest manifest:
+
+```json
+"glide-to": {"argv": ["/opt/footwork/bin/footwork", "glide", "--app", "{app}", "..."],
+             "custody": "inherit", "timeout_s": 60}
+```
+
+For each step of an authorized tool the agent issues a **grant** in the guest's registry:
+
+- It covers the job's `desktop` and app resources, never `worker/recorder` or `worker/guest/ID`.
+- It lasts no longer than the step's timeout, measured on the guest's monotonic clock.
+- It is bound to the step's own process group and session. The agent starts every step as a new
+  session, and no other process can join that group.
+- It stays valid only while the worker's own claim is active and its holder is alive.
+
+The step receives only an opaque reference in `FOOTWORK_CUSTODY_GRANT`. The manifest's `env`
+cannot set this variable. Inside the step, the normal acquisition path (`Coordinator.claim`)
+passes the worker's request only for covered resources and keeps the worker's place in the queue.
+It refuses a process outside the bound group, resources outside the grant (another app, the
+recorder), an expired, ended or unbound grant, and a grant whose parent was yielded or died. Each
+refusal names its reason. A stage that already holds custody is fenced at its next checkpoint when
+the grant expires or the worker's claim is revoked or dies. A stage cannot turn a grant into a
+reservation, and a grant cannot be passed on.
+
+When the step ends, the agent ends the grant and checks whether any request acquired under it is
+still in the registry:
+
+| After the step | Result |
+|---|---|
+| Nothing left | The step's record says `custody: inherited`. The journal shows `custody_lent` and `custody_returned`. |
+| A request is still held, or its process died holding it (for example killed at its timeout) | The job fails with `stage_custody_left_held` and the step's effect is `uncertain`. The worker abandons its own claim instead of releasing it, so the whole family stays orphaned and every later job is refused until `worker guest recover`. |
+| The worker died during the step | The stage is fenced at its next checkpoint. On restart the job is sealed `interrupted`, and `stage_process` reports whether the stage was still running. The stage is never signalled. |
+
+`worker guest recover` releases the job's request together with every stage request borrowed
+under it, and only if all of them are orphaned. It is refused while any of them is still live.
+The grant reference never appears in the journal, `result.json` or the bundle, and
+`footwork control status` reports only `inherited: true` for a borrowed request.
+
+A stage computes its desktop id from its own environment. On Linux the manifest `env` must
+therefore pass the same `DISPLAY` or `WAYLAND_DISPLAY` as the agent's session. Otherwise the
+grant is refused as belonging to another desktop.
 
 ## Results, clocks and evidence
 
@@ -209,9 +255,12 @@ to exercise the protocol.
 - Nothing here has run against a real VM, desktop or recorder. The tests in
   `tests/test_workers.py` use Python fixture scripts and stand-ins. The example recorders are
   unqualified.
-- A step tool that itself calls a Footwork command needing `desktop` (`glide`, `do` and others)
-  will wait on the worker's own claim and then be refused. Handing the worker's custody to a
-  Footwork session inside a job is not supported yet.
+- A step tool that calls a Footwork command needing `desktop` is refused unless the manifest marks
+  it `"custody": "inherit"`. Inherited custody has been tested only with fixture stages that
+  acquire through `Coordinator.claim` the way pointer commands do
+  (`tests/test_worker_custody_handoff.py`). It has not been tested with real `glide`, `do` or
+  session commands on a desktop. A Footwork session started inside a stage cannot keep a
+  reservation beyond the stage.
 - Jobs are local: no URLs, no secrets and no sign-in. Interactive sign-in belongs off camera,
   before the job.
 - A stop never interrupts a running tool step, and a step timeout marks the step's effect
