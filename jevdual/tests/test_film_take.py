@@ -348,6 +348,13 @@ def rehearsal_world(tmp_path, monkeypatch):
     monkeypatch.setattr(holders, "devtools_clients", lambda _: [{"pid": 82}])
     monkeypatch.setattr(browser_target, "resolve", w.resolve)
     monkeypatch.setattr(session, "_filmed_setup", w.film)
+
+    async def no_alternative(*args, **kwargs):
+        from jevdual.effectors.base import BrowserReply
+
+        return BrowserReply("ok", "", False, {"choice": None}, dispatched=False)
+
+    monkeypatch.setattr(holders.RemoteBrowserOperations, "inspect_caption", no_alternative)
     monkeypatch.setattr(platform_identity, "boot_identity", lambda: "simulated")
     monkeypatch.setattr(scope, "_scene", lambda *_: (1, 2))
     monkeypatch.setattr(scope, "_get", w.get)

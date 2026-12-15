@@ -5395,3 +5395,37 @@ def test_filmed_rehearsal_keeps_primary_recorder_refusal_when_close_also_fails(
     assert not w.inputs and "take begin" not in w.events
     assert not (w.root / "capture").exists() and all(report["cleanup"].values())
 
+
+
+@pytest.mark.parametrize("profile,choice", [("legacy", 0), ("natural", 0), ("presenter", None)])
+def test_filmed_preflight_keeps_a_measured_button_caption_clear(tmp_path, monkeypatch, capsys, profile, choice):
+    from jevdual import browser_session_holder, filmed
+    from jevdual.effectors.base import BrowserReply
+
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import rehearsal_world
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+    probes, plans = [], []
+
+    async def inspect(self, **kw):
+        probes.append(kw["rect"])
+        return BrowserReply("ok", "", False, {"choice": choice}, dispatched=False)
+
+    def admit(self, start, end, **kw):
+        plans.append((end, kw["target"]))
+
+    monkeypatch.setattr(browser_session_holder.RemoteBrowserOperations, "inspect_caption", inspect, raising=False)
+    monkeypatch.setattr(filmed.Filmed, "admit", admit)
+    code = rehearsal.main(w.args(profile=profile))
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0, result
+    assert len(plans) == 1
+    (x, y), (left, top, width, height) = plans[0]
+    if profile == "legacy" or choice is None:
+        assert (x, y) == (left + width / 2, top + height / 2)
+    else:
+        # The reference hand extends four points above the hot spot. The caption is 18pt tall.
+        assert y - 4 > top + height / 2 + 9 and left + 5 < x < left + width - 5
+    assert probes == ([] if profile == "legacy" else [[60, 70, 100, 45]])
+

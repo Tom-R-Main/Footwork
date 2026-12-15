@@ -1575,8 +1575,15 @@ class BrowserBridge:
                 raise FilmedRefusal("target_unfocused", f"{c.label!r}: {gap}")
             centre = (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
             x, y = self.filmed.viewport(rect[0], rect[1])
-            await self.filmed.approach((x, y, rect[2], rect[3]), c.label)
-            # where the pointer is, not where it was sent: a start within a point of the centre posts nothing
+            from .caption import aim
+
+            inset = await aim(self, operation, c, ref, url, rect)
+            destination = {}
+            if inset is not None:
+                destination["at"] = self.filmed.viewport(*inset)
+                await self._scene(url, destination["at"])
+            await self.filmed.approach((x, y, rect[2], rect[3]), c.label, **destination)
+            # Read the pointer itself, including the no-movement path.
             here = await self.filmed.pointer()
             origin = self.filmed.viewport(0.0, 0.0)
             again, why, block = await self._locate(ref, (here[0] - origin[0], here[1] - origin[1]))
@@ -1585,6 +1592,8 @@ class BrowserBridge:
             drift = math.dist((again[0] + again[2] / 2, again[1] + again[3] / 2), centre)
             if drift > DRIFT_TOLERANCE_PX:
                 raise FilmedRefusal("target_moved", f"{c.label!r} moved {drift:.1f} px while the pointer travelled")
+            if inset is not None and (again != rect or await aim(self, operation, c, ref, url, again) != inset):
+                raise FilmedRefusal("target_moved", "button geometry changed during the approach")
             if typing and (gap := unfocused(block)):
                 raise FilmedRefusal("target_unfocused", f"{c.label!r} lost focus while the pointer travelled: {gap}")
             await self._scene(url, here)

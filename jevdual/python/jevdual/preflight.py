@@ -550,6 +550,12 @@ async def _film(state, bridge, nm, step, cand):
     if not _usable_frame(frame) or (cand and cand.offscreen):
         raise Issue("target_unlocated")
     at = (frame[0] + frame[2] / 2, frame[1] + frame[3] / 2)
+    if state.mode == "browser" and cand is not None and step.op == "click":
+        from .caption import aim
+
+        inset = await aim(bridge, step.op, cand, nm.refs[cand.id], nm.menu.url, rect)
+        if inset is not None:
+            at = film.viewport(*inset)
     if step.op == "scroll":
         frame = (at[0] - 0.5, at[1] - 0.5, 1, 1)
     if state.mode == "browser":

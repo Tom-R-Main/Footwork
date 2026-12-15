@@ -267,7 +267,9 @@ class Filmed:
             hit = first_crossing(pts, grown) if grown and not outside and not crossing else None
             if not outside and not crossing and hit is None:
                 provenance = dict(plan.provenance or {})
-                avoided = ([self.keep_out] if self.keep_out is not None else []) + list(regions)
+                avoided = list(regions)
+                if self.keep_out is not None and tuple(self.keep_out) not in avoided:
+                    avoided.insert(0, tuple(self.keep_out))
                 provenance.update(profile=profile.name, arcs_tried=list(tried[:len(rejected) + 1]),
                                   arcs_rejected=rejected, protected_regions=len(regions),
                                   keep_outs=[list(r) for r in avoided],
@@ -464,11 +466,13 @@ class Filmed:
         self.gestures.append(record)
         return record
 
-    async def approach(self, frame: Rect, label: str) -> dict[str, Any]:
-        """Travel to the centre of ``frame`` (screen points) before an action on it. On a target-aware
-        profile the planner is also given ``frame`` itself; the pointer still ends on the centre."""
+    async def approach(self, frame: Rect, label: str, *, at: Point | None = None) -> dict[str, Any]:
+        """Travel to the centre or an independently hit-tested interior point, retaining the actual bounds."""
         x, y, w, h = frame
-        return await owned_thread(self._move, (x + w / 2, y + h / 2), "approach", label, tuple(frame))
+        end = (x + w / 2, y + h / 2) if at is None else at
+        if at is not None and (not self.performance().target_aware or not _inside(at, frame, 1.0)):
+            raise FilmedRefusal("target_rect_mismatch", "the requested alternative must be inside its target")
+        return await owned_thread(self._move, end, "approach", label, tuple(frame))
 
     def place(self, point: Point | None = None) -> dict[str, Any]:
         """Setup only, off camera: put the pointer at ``point`` (or the rest position) in one move,
