@@ -1237,3 +1237,17 @@ Test: Run the full non-live Footwork suite, disposable Chromium suite, Ruff, not
 Predicts: All applicable tests pass at an integrated revision. The changed file set is clean of whitespace errors. Default offline workflows and the unchanged three-member legacy proof remain supported.
 Against: A regression, an undisclosed skipped prerequisite represented as coverage, a contract drift or a working tree mixed with unrelated project changes.
 Refs: CONTRIBUTING.md, tests/contract/test_recorded_take.py, tests/test_notebook.py, docs/take-export.md
+
+## FWPWU95 · update · 2026-12-15 04:20
+Resolves: FWPW86 = failed
+Observed: At ef9aaa5b the private-umask run passed 8341 and skipped 510. The runtime audit test alone failed at its supposedly public directory. DemoGeek's default check, operator library, media library, agent, Clippy and thirteen explicit recording cases passed, including independent decoding. The browser opt-in and final packaging checks still need completion.
+Inferred: The audit fixture requests 0755 through mkdir. A restrictive umask is expected to turn this into a valid private directory, the opposite of this negative control.
+Next: Reproduce both modes explicitly. Set the intended permissions in the fixture and recheck the integrated package.
+Refs: ef9aaa5b, tests/test_capability_install_isolation.py, tests/contract/test_recorded_take.py
+
+## FWPW87 · prediction · 2026-12-15 04:20
+Hypothesis: The installed-runtime audit refusal works under either default umask when the fixture actually presents a public directory.
+Test: Run the single audit test with umask 077 and 022 before changing the fixture. Set mode 0755 explicitly and repeat both, then run the entire integrated offline and opt-in disposable browser suites, notebook, lint, whitespace and package checks with the local pinned dependencies.
+Predicts: Only the private-umask case fails before correction. Both pass afterwards without a production permission change. All available checks pass and new harness changes do not regress default behavior.
+Against: The audit writes to genuinely public storage, either mode continues to fail, the integrated build breaks, or the opt-in checks expose a regression.
+Refs: FWPW86, tests/test_capability_install_isolation.py, python/jevdual/capability/runtime.py
