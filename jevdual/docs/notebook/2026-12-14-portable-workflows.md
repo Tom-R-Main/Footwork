@@ -1209,3 +1209,10 @@ Test: Drive Recording and OperatorRecording with controlled monotonic time and s
 Predicts: Before correction, a delayed observer can renew an expired interval or return from a revoked check. Afterward those checks refuse, abort once and never release a successful health report, while successful overlapping checks count only the gaps between completed observations.
 Against: No initial reproduction, any late success, a hung cancellation, double abort, unredacted health data or a change to the actual limits.
 Refs: FWPWU91, evals/film_recorder/__init__.py, scripts/linux/portable_capture.py
+
+## FWPW85 · prediction · 2026-12-15 03:57
+Hypothesis: The efficient profile with a declared 30 fps moving dwell can retain verifiable timing across the full nine-action X11 workflows and the synchronous guard can qualify observation spacing on each.
+Test: Reject missing, edited and relabeled rate, stationary and observer evidence offline. Run one registered capture per layout, then independently decode and reopen the original files and attempt the existing edits.
+Predicts: Both first attempts pass all required moving-motion gates, keep two stationary approaches unassessed and satisfy the full registered application, release, observer and original-file controls.
+Against: Any required gate failing or lacking evidence, dropped frames, a missing project or any attempt that stops short of a required check.
+Refs: FWPW84, FWPWU91, docs/experiments/film-journey-frame-dwell-v1.md
