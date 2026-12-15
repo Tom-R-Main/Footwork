@@ -51,7 +51,9 @@ def test_cli_repeated_labels_join_once_and_exactly_to_posts(fw, world, filmed, m
         assert event["host_ns"] == item["posted_samples"][-1]["t_ns"]
         assert item["dwell"]["end_ns"] >= item["dwell"]["start_ns"] >= event["host_ns"]
         assert event["rect"]["w"] == item["planning"]["target_rect"][2]
-        assert item["planning"]["effective_width_pt"] >= 4 and event["uncertainty_ns"] <= 2_000_000
+        plan = item["planning"]
+        assert plan["effective_width_pt"] >= 4 and event["uncertainty_ns"] <= 2_000_000
+        assert plan["arcs_tried"] == [r["arc"] for r in plan["arcs_rejected"]] + [plan["arc_admitted"]]
     log = rows(fw.session, "session.jsonl")
     assert [row["action_id"] for row in log if row["kind"] == "receipt"] == actions
     assert all(r["what"] != "pressed" for r in ledger)

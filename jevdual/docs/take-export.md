@@ -5,6 +5,24 @@ proof parsers can read. It writes no text from the session: no labels, URLs, pag
 answers, diagnostics or device names. The video and the recorder's own files stay where they
 are; only their SHA-256 hashes are exported.
 
+## Export a take
+
+Start a fresh filmed session. Start recording the selected application window and wait for its
+first frame. Bound the performance with `footwork take begin --session "$session"` and
+`footwork take end --session "$session"`, stop the recorder, and finish the session. Keep the
+recording and the export in separate, private directories.
+
+```sh
+footwork take export --session "$session" --media "$capture/take.mp4" \
+  --capture "$capture/take.capture.json" --frames "$capture/take.frames.json" \
+  --output "$new_directory"
+```
+
+Export requires a new directory and at least one gesture. A timeline on its own cannot verify a
+recorded pointer path. A successful export only establishes structural consistency. DemoGeek
+must still decode the video. A digest checks that the supplied bytes agree with one another.
+It does not prove custody or operator identity.
+
 ## API
 
 - `add_arguments(parser)` adds `--media FILE`, `--frames FILE`, `--capture FILE` and
@@ -55,9 +73,15 @@ The take must be closed (`take.end_ns` set, matching the ledger's `take_end`), o
 Every action row in `session.jsonl` and every pointer gesture must carry this take's id and an
 action the ledger knows. A row or gesture from before the take refuses the export.
 
-## Known gaps
+## Compatibility
 
-- A take with no pointer gestures exports an empty `pointer-gestures.jsonl`. DemoGeek's
-  `parse_pointer_gestures` rejects empty input, so the consumer must treat that file as absent.
-- The DemoGeek rules are mirrored in `tests/test_take_export.py`. The Rust parsers are not run
-  here.
+[The shared contract fixture](../tests/contract/recorded-take-v1.json) contains the exact
+producer bytes and an intentionally undecodable media placeholder. The Python contract test
+rebuilds it with a deterministic clock and synthetic geometry. The editor's tests use the same
+fixture and independently test decoded pixels, incorrect bindings and shifted or absent cursors.
+The fixture never substitutes for a real recording.
+
+A browser click receives a `pressed` row only when the driver acknowledges the exact reference
+and the call bracket is at most 2 ms. A wider acknowledged bracket is a `click_returned` event.
+The returned time is an upper bound on delivery. A drag arrival uses the last motion sample
+and requires a separate clean release. No post, click or release establishes an application effect.

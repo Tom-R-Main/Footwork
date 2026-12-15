@@ -267,8 +267,10 @@ class Filmed:
             hit = first_crossing(pts, grown) if grown and not outside and not crossing else None
             if not outside and not crossing and hit is None:
                 provenance = dict(plan.provenance or {})
-                provenance.update(profile=profile.name, arcs_tried=list(tried), arcs_rejected=rejected,
-                                  protected_regions=len(regions), keep_outs=[list(r) for r in regions],
+                avoided = ([self.keep_out] if self.keep_out is not None else []) + list(regions)
+                provenance.update(profile=profile.name, arcs_tried=list(tried[:len(rejected) + 1]),
+                                  arcs_rejected=rejected, protected_regions=len(regions),
+                                  keep_outs=[list(r) for r in avoided],
                                   arc_admitted=arc,
                                   cursor_footprint=list(self.cursor_footprint) if self.cursor_footprint else None)
                 return replace(plan, provenance=provenance)

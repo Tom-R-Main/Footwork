@@ -354,6 +354,46 @@ def _plain(v: Any) -> Any:
 _DROP = object()
 
 
+def _planning(plan: dict) -> dict:
+    from .drag import TIMING_CHOICES
+    from .performance import PROFILE_NAMES
+
+    out = {}
+    for key in ("arc", "arc_admitted", "effective_width_pt", "planned_duration_s",
+                "planner_arrival_t", "planner_duration", "protected_regions"):
+        if key in plan and (plan[key] is None or _finite(plan[key])):
+            out[key] = plan[key]
+    for key in ("reduced_motion", "planner_target_known"):
+        if type(plan.get(key)) is bool:
+            out[key] = plan[key]
+    for key in ("target_rect", "cursor_footprint", "arcs_tried"):
+        value = plan.get(key)
+        if key in plan and (value is None or isinstance(value, list) and all(_finite(x) for x in value)):
+            out[key] = value
+    if "keep_outs" in plan:
+        if not isinstance(plan["keep_outs"], list) or not all(_rect(box) for box in plan["keep_outs"]):
+            _refuse("The planned keep-outs are invalid.")
+        out["keep_outs"] = plan["keep_outs"]
+    if isinstance(plan.get("arcs_rejected"), list):
+        out["arcs_rejected"] = [{"arc": item["arc"]} for item in plan["arcs_rejected"]
+                                if isinstance(item, dict) and _finite(item.get("arc"))]
+    for key, allowed in (("timing", TIMING_CHOICES), ("profile", PROFILE_NAMES),
+                         ("planner", ("cua_driver.plan_cursor_move", "fixture"))):
+        if plan.get(key) in allowed:
+            out[key] = plan[key]
+    version = plan.get("planner_version")
+    if isinstance(version, str) and re.fullmatch(r"[0-9]+(?:[.][0-9]+)+(?:[+]footwork[.][a-z0-9.]+)?", version):
+        out["planner_version"] = version
+    seed = plan.get("seed")
+    number = r"-?\d+(?:\.\d+)?(?:e[+-]?\d+)?"
+    pair = rf"{number},{number}"
+    if isinstance(seed, str) and re.fullmatch(
+        rf"filmed|(?:glide\|\d+|drag-points)\|{pair}\|{pair}(?:\|approach)?", seed
+    ):
+        out["seed"] = seed
+    return out
+
+
 def _gesture(r: dict, take: dict, actions: dict[str, dict], seen: set[str]) -> dict:
     gid, aid = r.get("gesture_id"), r.get("action_id")
     if r.get("take") != take["id"] or aid not in actions:
@@ -482,7 +522,7 @@ def _gesture(r: dict, take: dict, actions: dict[str, dict], seen: set[str]) -> d
     if "planning" in r:
         if not isinstance(r["planning"], dict):
             _refuse("A pointer gesture planning record is malformed.")
-        out["planning"] = _plain(r["planning"])
+        out["planning"] = _planning(r["planning"])
     return out
 
 
