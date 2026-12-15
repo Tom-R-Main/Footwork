@@ -926,3 +926,10 @@ Observed: Both accepted takes reopened each of the eight original members, rejec
 Inferred: The prior overrun was intermittent. Its cause is unknown. A real focus transition can be proven even when a later or unrelated recording fails. Complete review intervals preserve all intended holds but may contain useful activity.
 Next: Keep the original failed first-attempt decision. Evaluate an independent movement-only example under a profile whose timing registers G7.
 Refs: 078aabb4, 9ef138d5, results/film-focus-transition-v1-20261215, docs/experiments/film-focus-transition-v1.md
+
+## FWPW66 · prediction · 2026-12-15 02:48
+Hypothesis: The standalone panel fixture can use the Linux operator and the existing isolated filter action sequence with the efficient profile. The guest can distinguish this operation from a form journey with no extra controls, label shortcuts or weaker evidence.
+Test: Add a guarded guest mode for each layout, sharing the original scroll, reacquisition and late observation code. Exercise mode mixups, wrong profile, changed scene, stale result, incomplete markers and altered proof evidence. Run the film, Linux and browser suites. Then run the registered first attempts on a clean committed revision.
+Predicts: Both actions use the actual target width, and all movement and capture criteria applicable to a single display are assessed and pass on both layouts. No failed or unjudged session gains an overall success verdict. Existing modes retain their contracts.
+Against: Missing or manufactured arrivals, unsupported timing, a new permissive route, a changed original result or any failure of the registered criteria.
+Refs: docs/experiments/film-filter-linux-efficient-v1.md, evals/film_take/workflow.py, scripts/linux/portable_capture.py, results/film-focus-transition-v1-20261215
