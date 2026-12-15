@@ -792,6 +792,27 @@ def classify_verdict(
     return "blocked_prerequisite"
 
 
+def _capability_free_executable(binary: str, work: Path) -> tuple[str, bool]:
+    """Return a byte-identical user copy without file capabilities if ``security.capability`` is set."""
+    src = Path(binary)
+    listxattr = getattr(os, "listxattr", None)
+    if not callable(listxattr):
+        return binary, False
+    try:
+        xattrs = listxattr(src)
+    except OSError:
+        return binary, False
+    if "security.capability" not in xattrs:
+        return binary, False
+    dest = work / f"{src.name}-nocap"
+    data = src.read_bytes()
+    dest.write_bytes(data)
+    dest.chmod(0o700)
+    if dest.read_bytes() != data or "security.capability" in listxattr(dest):
+        raise ValueError(f"ordinary copy of {src.name} failed byte-equality or capability-free verification")
+    return str(dest), True
+
+
 def _find_libexec(*candidates: str) -> str | None:
     search_dirs = [
         Path("/usr/libexec"),
@@ -1009,12 +1030,14 @@ def run_container_stack(
             return proc
 
         existing_sockets = set(runtime.glob("wayland-*"))
+        copied_without_caps = False
         if stack == "gnome":
             comp_bin = _find_libexec("mutter")
             if not comp_bin:
                 receipt["compositor"] = {"started": False, "blocker": "mutter_binary_missing"}
                 assert_receipt_sanitized(receipt)
                 return receipt
+            comp_bin, copied_without_caps = _capability_free_executable(comp_bin, work)
             comp_cmd = [
                 comp_bin,
                 "--headless",
@@ -1029,6 +1052,7 @@ def run_container_stack(
                 receipt["compositor"] = {"started": False, "blocker": "kwin_wayland_binary_missing"}
                 assert_receipt_sanitized(receipt)
                 return receipt
+            comp_bin, copied_without_caps = _capability_free_executable(comp_bin, work)
             comp_cmd = [
                 comp_bin,
                 "--virtual",
@@ -1057,6 +1081,7 @@ def run_container_stack(
             comp_log = logs["compositor"].read_text(errors="replace")
             receipt["compositor"] = {
                 "started": False,
+                "copied_without_capabilities": copied_without_caps,
                 "exit_code": compositor.poll(),
                 "blocker": "compositor_exited" if compositor.poll() is not None else "no_wayland_socket",
                 "log_markers": extract_log_markers(comp_log),
@@ -1091,6 +1116,7 @@ def run_container_stack(
 
         receipt["compositor"] = {
             "started": True,
+            "copied_without_capabilities": copied_without_caps,
             "wayland_socket_created": True,
             "running_after_socket": compositor.poll() is None,
         }

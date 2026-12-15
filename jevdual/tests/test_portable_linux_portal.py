@@ -237,3 +237,26 @@ def test_exercise_production_pregrant_lifecycle_cancels_before_grant(
     assert res["session_closed"] is True
     assert len(closed_sessions) == 1
     probe.assert_receipt_sanitized(res)
+
+
+def test_capability_free_executable_copies_only_when_file_caps_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "kwin_wayland"
+    src.write_bytes(b"\x7fELF-mock-binary")
+    work = tmp_path / "work"
+    work.mkdir()
+
+    def fake_listxattr(path: Path) -> list[str]:
+        return ["security.capability"] if Path(path) == src else []
+
+    monkeypatch.setattr(probe.os, "listxattr", fake_listxattr, raising=False)
+    exec_path, copied = probe._capability_free_executable(str(src), work)
+    assert copied is True
+    assert Path(exec_path).read_bytes() == src.read_bytes()
+    assert Path(exec_path).parent == work
+
+    monkeypatch.setattr(probe.os, "listxattr", lambda _p: [], raising=False)
+    same_path, copied2 = probe._capability_free_executable(str(src), work)
+    assert copied2 is False
+    assert same_path == str(src)
