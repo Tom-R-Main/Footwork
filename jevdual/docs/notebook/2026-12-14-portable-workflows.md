@@ -863,3 +863,10 @@ Observed: Prior to correction ten incomplete worker receipts were accepted. The 
 Inferred: The host can verify membership, order and timing of the warm sequence. Only the guest can reread original preflights and the pre-projection ledger. The median diagnostic ratio was 0.7104.
 Next: Preserve the guest-only evidence boundary in the runbook and keep the diagnostic separate from the stopped primary comparison.
 Refs: 97ae854a, results/film-x11-command-reuse-v1-20261215, tests/test_portable_linux_proof.py, docs/linux-warm-capture.md
+
+## FWPW62 · prediction · 2026-12-15 02:30
+Hypothesis: A filmed click that only focuses a field can legitimately produce no menu diff. Two unfocused isolated reads during the approach, the exact delivery acknowledgement and a fresh focused observation on the same document and backend node can prove a specific focus change without relying on the label or click alone.
+Test: First reproduce the suspected no-op through the real CLI and simulated film journey. Check an already focused field, missing backend proof, a replacement field or document, stale or ambiguous snapshots, geometry drift, an incomplete press, an unrelated wait, a private input and an unfilmed action. Run the browser holder, readback, export and isolated Chromium development tests. No desktop input or accounts.
+Predicts: Only an explicit focused wait for the same eligible field with fresh before and after measurements can confirm the transition. No pending marker, other operation, input retry or unverified focus becomes a success. Existing receipts remain unchanged on disk.
+Against: A positive transition on a different field, a click or matching label alone becomes proof, changing a failed delivery, persisted private content, additional input, changing a prior result or weakening the scene or readback checks.
+Refs: FWPW60, results/film-x11-command-reuse-v1-20261215, python/jevdual/target_wait.py, python/jevdual/effectors/field_identity.py, tests/test_session_scenarios.py
