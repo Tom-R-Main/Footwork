@@ -405,3 +405,17 @@ Test: Reproduce the guest launcher exposing the app too early in the simulated M
 Predicts: The new browser and its blank tab are ready before any request for the fixture. The measured scene does not include a startup change and still rejects a later size or visibility change. The checks can reach form submission or identify a separate blocker.
 Against: A second visit, preflight or input before binding the held session, ignoring scene changes, publishing a test URL, or a startup that cannot establish the initial scene.
 Refs: FWPWU28, docs/experiments/film-journey-linux-v1.md, tests/test_session_scenarios.py
+
+## FWPWU29 · update · 2026-12-15 00:38
+Resolves: FWPW32 = held
+Observed: The simulated launcher exposed the application on its process command line before startup. With 1bdb30b3 the launch opened a blank page, followed by one ordinary held start navigation by standard input. Folio established an unchanged initial scene and recorded zero application events. The first read-only preflight then stopped with caption_focus before any dispatch. All resources were released.
+Inferred: The scene guard held with an initial blank browser. Reaching preflight does not establish keyboard focus in the document.
+Next: FWPW33. Exercise a guarded focus request on the uniquely identified guest web document. Preserve this second failed attempt.
+Refs: 1bdb30b3, tests/test_session_scenarios.py, scripts/linux/portable_browser.py
+
+## FWPW33 · prediction · 2026-12-15 00:38
+Hypothesis: On the detached X11 guest Chromium may leave focus on its own controls after blank-page startup. AT-SPI can request keyboard focus on the unique visible document before preflight under the existing exclusive claim.
+Test: Reproduce an unfocused document with the guest journey wrapper in the simulated session first. Require the current reservation, one bound URL, exact window and document identity, no inputs yet and no previously attempted transition. Exercise focusable, already focused, replacement, denial and uncertainty controls. If safe, use a fresh Folio guest and verify unchanged application state, preflight and the complete measured journey.
+Predicts: Setup needs at most one document focus request before any action. The real isolated script check must independently see document focus. No pointer displacement, keystroke or page input is sent for the setup. A refusal leaves the guest unqualified.
+Against: Unowned focus, application events during preparation, a second request, substituting focused-window identity for document focus or continuing after document loss.
+Refs: FWPWU29, scripts/linux/portable_journey.py, python/jevdual/linux_filmed.py, python/jevdual/caption.py
