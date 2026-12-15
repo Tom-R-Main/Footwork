@@ -849,3 +849,17 @@ Test: Require observed repeats to match the recorder count exactly, unique ascen
 Predicts: An uncorroborated or non-monotone clock never supplies review ranges. The Mac source can yield a range while all existing X11 intervals stay identical. No group is split and no timestamp, gate, cut or media is changed.
 Against: A retained frame straddles either neighbor's uncertainty, a single repeated group is split, a malformed source is admitted, a prior valid result is lost, or a review range is treated as a proposed cut.
 Refs: FWPWU63, DemoGeek app/direction/src/take_log.rs, DemoGeek app/src/proof_bundle/recording/review.rs
+
+## FWPWU64 · update · 2026-12-15 02:28
+Resolves: FWPW56 = held
+Observed: 5adf51c8 serialized a controlled target-list/census overlap without admitting another client. Busy and missing identity cases refused. The new Harbor and Folio pairs all completed and verified on that build. The original interrupted Harbor attempt still has one dispatch, a closed ledger and no completed export.
+Inferred: Short reads are one plausible explanation for the original refusal. That attempt did not identify a client and the primary comparison failed.
+Next: Keep reuse opt-in. Preserve refusal on any extra client or unavailable census.
+Refs: FWPWU59, results/film-x11-command-reuse-v1-20261215, docs/experiments/film-x11-command-reuse-v1.md
+
+## FWPWU65 · update · 2026-12-15 02:28
+Resolves: FWPW60 = held
+Observed: Prior to correction ten incomplete worker receipts were accepted. The corrected host verifier checked 37 command intervals per warm run, including 11 preflights, two focus probes and nine dispatched actions. All 256 targeted tests passed, including rehashed negative cases. Each completed project reopened all eight members and rejected three individual edits.
+Inferred: The host can verify membership, order and timing of the warm sequence. Only the guest can reread original preflights and the pre-projection ledger. The median diagnostic ratio was 0.7104.
+Next: Preserve the guest-only evidence boundary in the runbook and keep the diagnostic separate from the stopped primary comparison.
+Refs: 97ae854a, results/film-x11-command-reuse-v1-20261215, tests/test_portable_linux_proof.py, docs/linux-warm-capture.md

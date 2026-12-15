@@ -70,3 +70,12 @@ On one frozen correction run a new diagnostic series in the same four-arm
 order. The two Folio attempts are still first attempts. Do not pool the
 new Harbor attempts with the stopped pair. Report all failures and compare
 only intact pairs from one revision.
+
+## Result
+
+The primary comparison failed after an interrupted Harbor pair on
+`518943fd`. Both diagnostic pairs at `5adf51c8` completed with a median
+warm to cold gap ratio of 0.7104. All five completed takes reopened with
+unchanged project members and seven moving arrivals apiece. No complete
+take earned full capture verification. Keep command reuse opt-in.
+See the [attempts and measurements](../../results/film-x11-command-reuse-v1-20261215/report.md).
