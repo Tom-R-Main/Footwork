@@ -314,3 +314,10 @@ Test: Run the same two X11 archives from 5074681c against new disposable documen
 Predicts: Both initial reads pass. Writer refuses the bad precondition and the append with unchanged text. Mousepad qualifies for all checks. Both reject the moved scene and element.
 Against: A failed initial read, missed refusal, incorrect edit or content, native crash, stale acceptance or Mousepad regression.
 Refs: 5074681c, docs/experiments/portable-linux-v1.md
+
+## FWLQU23 · update · 2026-12-14 23:09
+Resolves: FWLQ22 = held
+Observed: Both 5074681c desktop archives verified initial exact text, a stale append precondition, original window geometry and moved-scene and element refusals. Writer refused the authorized attempt with not_writable. Its independent post-attempt digest matched the original content. Mousepad alone met every workflow check.
+Inferred: The narrow Writer fix supports an exact read on this GTK build. It leaves the original writable-document prediction unsatisfied.
+Next: Close the document comparison and preserve both qualified and unqualified evidence.
+Refs: 5074681c, results/portable-linux-v1-20261214/x11-writer-5074681c.json, results/portable-linux-v1-20261214/x11-mousepad-5074681c.json
