@@ -988,3 +988,16 @@ Test: Add opt-in instrumentation local to the private X11 guest. Test scheduling
 Predicts: The measured phases sum to each check. Checks in all eight gaps fit entirely between the command brackets. Verification and the release decisions remain unchanged. No private content crosses into the totals.
 Against: Altered verification behavior, false attribution to a different thread or an unsound, partial or overlapping interval, extra input or exposure of private evidence.
 Refs: docs/experiments/film-guard-timing-v1.md, scripts/linux/portable_gaps.py, evals/film_recorder/__init__.py
+
+## FWPWU75 · update · 2026-12-15 03:08
+Observed: A combined test run stopped after 1461 passes. The catalog interleaving scenario bypasses the guest window constructor and its simulated observer lacked the newly explicit profile. The new live modes constructed the real observer successfully.
+Inferred: The fixture no longer matches the production observer. A default in the production guard would hide uninitialized state.
+Next: Construct the observer through the real initializer and rerun the concurrency assertion.
+Refs: FWPW66, FWPW69, af0ebccf, tests/test_session_scenarios.py
+
+## FWPW71 · prediction · 2026-12-15 03:08
+Hypothesis: Using the normal observer constructor with a synthetic loopback URL will retain the exact catalog interleaving contract and initialize the guarded profile correctly.
+Test: Rerun the reader versus observer scenario with the existing mock Chromium census and unchanged expected close then scan sequence, plus the broader suites.
+Predicts: The simulated target read closes before the recorder scans. A second controller is still refused by the negative controls.
+Against: A new production exception, bypass, reordered census or acceptance of a second controller.
+Refs: FWPWU75, tests/test_session_scenarios.py, tests/test_portable_linux_capture.py
