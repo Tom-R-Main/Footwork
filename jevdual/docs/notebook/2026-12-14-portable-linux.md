@@ -292,3 +292,25 @@ Observed: The nine reverse paths all converge on the exact retained root pane af
 Inferred: There is a consistent GTK signature for this revision, with an explicit final asymmetry. An arbitrary reverse link would still be insufficient evidence.
 Next: Return this diagnostic to the production owner and retain the read-only scope.
 Refs: 8eeb642e, results/portable-linux-v1-20261214/x11-writer-8eeb642e.json
+
+## FWLQU21 · update · 2026-12-14 23:08
+Resolves: FWLQ17 = held
+Observed: A plain byte-identical copy of Sway started a headless parent with a v6 compositor and real output but no DMA-BUF. The unprivileged Hyprland child again exited on missing protocols, allocator and seat availability.
+Inferred: Correcting the parent protocol version cannot supply the missing graphics backend.
+Next: Keep the optional Wayland arm unassessed and preserve the startup receipts.
+Refs: 683bfa00, results/portable-linux-v1-20261214/hyprland-sway-683bfa00.json, results/portable-linux-v1-20261214/arch-container.json
+
+## FWLQU22 · update · 2026-12-14 23:08
+Resolves: FWLQ2 = inconclusive
+Observed: The packaged compositor failed directly and with real unprivileged Weston and Sway parents. None exposed a native Hyprland Writer client.
+Inferred: This host cannot establish the native document result inside the registered isolation limits.
+Next: Leave Wayland document and portal qualification to an authorized desktop with suitable graphics support.
+Refs: docs/experiments/portable-linux-v1.md, results/portable-linux-v1-20261214/
+
+## FWLQ22 · prediction · 2026-12-14 23:08
+Revises: FWLQ16
+Hypothesis: The final reverse-ownership checks on the inactive toolbar popup anchors now identify the exact split-parent Writer paragraph for readback, without conferring write authority.
+Test: Run the same two X11 archives from 5074681c against new disposable documents with all original guards and deadlines.
+Predicts: Both initial reads pass. Writer refuses the bad precondition and the append with unchanged text. Mousepad qualifies for all checks. Both reject the moved scene and element.
+Against: A failed initial read, missed refusal, incorrect edit or content, native crash, stale acceptance or Mousepad regression.
+Refs: 5074681c, docs/experiments/portable-linux-v1.md
