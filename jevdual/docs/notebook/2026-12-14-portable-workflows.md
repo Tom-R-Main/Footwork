@@ -1036,3 +1036,10 @@ Observed: The opt-in Linux modes and producer passed 371 focused controls. Re-re
 Inferred: A declared 30 fps planning floor makes these efficient approaches measurable on the tested recorder. The declaration does not establish any clock or frame evidence.
 Next: Keep the explicit request optional and keep decoding actual dwell windows. The first pair cannot establish viewer preference.
 Refs: FWPW72, fe96ee14, 0329ee35, results/film-filter-frame-dwell-v1-20261215/report.md
+
+## FWPW73 · prediction · 2026-12-15 03:21
+Hypothesis: In the Linux warm recording guest, the command wrapper already checks the same recorder before every look, preflight and do. A custody-only outer check at the two immediately repeated sites can preserve the mandatory guard ordering and shorten gaps.
+Test: Exercise the opt-in mode with an absent recorder, injected refusals, client census, warm subprocess, timing and cleanup controls. Run the registered paired comparison with independent project reopens, application and video checks.
+Predicts: Each candidate retains a successful foreground inspection before every in-take command, both post-dispatch checks and the independent background observer. In the eight gaps this accounts for 45 calls. Both layouts improve, reaching the registered pooled ratio of at most 0.90.
+Against: Admission without a fresh inspection, duplicate dispatch, accepted incomplete evidence, any guard failure, unchanged or increased pauses or a missed timing criterion.
+Refs: FWPWU78, docs/experiments/film-command-guards-v1.md, evals/film_take/journey.py, scripts/linux/portable_capture.py
