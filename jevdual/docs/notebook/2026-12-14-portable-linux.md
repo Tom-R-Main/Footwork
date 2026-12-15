@@ -72,3 +72,17 @@ Test: On the same registered Writer fixture, after production refusal, run a sep
 Predicts: At least one edge is consistently asymmetric and the title uses a non-ASCII separator. No additional append is attempted.
 Against: A fully symmetric live chain, unexplained title variation, or evidence of drift instead of consistent asymmetry.
 Refs: docs/experiments/portable-linux-v1.md, python/jevdual/linux_ax.py, python/jevdual/linux_wayland_writer.py
+
+## FWLQU5 · update · 2026-12-14 22:47
+Resolves: FWLQ6 = held
+Observed: The second panel lists the root pane once. Its Parent property points to a different frame outside the forward path and that frame also lists the root pane once. The remaining edges agree. The title used an em dash. Writer received no input and Mousepad again passed.
+Inferred: The GTK wrapper and internal Writer frame expose different ancestry. Accepting arbitrary mismatches would lose the retained identity guarantee.
+Next: Characterize the hidden frame and the reverse path before deciding whether there is a narrow verifiable exception.
+Refs: 77095ca1, results/portable-linux-v1-20261214/x11-writer-77095ca1.json
+
+## FWLQ7 · prediction · 2026-12-14 22:47
+Hypothesis: The root pane's alternative Parent is a stable frame in the same AT-SPI owner as the listed panel. Its child list, states, geometry or relation to the real frame may narrowly distinguish this structure from unrelated reparenting.
+Test: In a fresh scratch Writer attempt retain role codes, safe state flags, frame coordinates, owner and title equality flags, child indices, repeated Parent equality and bounded reverse links. Stop at the original chain, null, different owner, loop or depth guard. Keep admission unchanged.
+Predicts: The pane's Parent repeats exactly, names a frame of the same process and bus owner, and reciprocally lists the pane. The listed route still rejects mutation.
+Against: A different owner, unstable or non-reciprocal relation, different initial refusal, or an undetected write.
+Refs: results/portable-linux-v1-20261214/x11-writer-77095ca1.json
