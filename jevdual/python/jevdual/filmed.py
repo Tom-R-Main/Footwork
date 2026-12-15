@@ -146,6 +146,8 @@ class Filmed:
     #: Linux-only recorded scene identity (process start, compositor address, workspace, monitor, layout);
     #: omitted from ``to_record()`` when None so non-Linux records stay unchanged
     linux_scene: dict[str, Any] | None = None
+    #: Optional presentation rate for moving approaches. No recorder or display rate is inferred.
+    capture_fps: float | None = field(default=None, kw_only=True)
 
     # ---- persistence
 
@@ -154,10 +156,13 @@ class Filmed:
         out["gestures"] = self.gestures[-50:]
         if out.get("linux_scene") is None:
             out.pop("linux_scene", None)
+        if self.capture_fps is None:
+            out.pop("capture_fps")
         return out
 
     @classmethod
     def from_record(cls, rec: dict[str, Any]) -> Filmed:
+        perf.CaptureDwell.from_record(rec)
         nested = ("protected", "rest_candidates")
         keep_list = ("gestures", "linux_scene")
         fields = {
@@ -176,16 +181,19 @@ class Filmed:
         """The take's resolved performance profile."""
         return perf.resolve(self.profile)
 
-    def configure_profile(self, name: str | None) -> perf.MotionProfile:
+    def configure_profile(self, name: str | None, *, capture_fps: float | None = None) -> perf.MotionProfile:
         """Apply the named profile (``jevdual.performance.PROFILE_NAMES``) to this take: its timing, arc
         fallbacks, dwell and typing delay; the rest of it (target bounds, reduced motion, scroll and
         reading pace, voluntary parking) is read from the profile when used. ``None`` is ``legacy``.
-        Raises ``performance.UnknownProfile`` for any other name, changing nothing."""
+        A declared capture rate can extend the approach dwell. Resolve both settings before
+        changing anything so that an invalid combination leaves the previous settings intact."""
         profile = perf.resolve(name)
+        dwell_s = profile.dwell_s if capture_fps is None else perf.CaptureDwell(profile, capture_fps).planned_s
         self.profile = profile.name
         self.timing = profile.timing
         self.arcs = tuple(profile.arcs)
-        self.dwell_s = profile.dwell_s
+        self.dwell_s = dwell_s
+        self.capture_fps = capture_fps
         self.type_delay_ms = profile.type_delay_ms
         return profile
 
@@ -353,6 +361,7 @@ class Filmed:
         from jevdual.pointer_trace import new_gesture_id
 
         self.check()
+        capture = perf.CaptureDwell.from_record(vars(self)) if self.capture_fps is not None else None
         poster, clock = drag.default_poster(), drag.MonotonicClock()
         here = poster.location()
         self._continuity(here)
@@ -420,9 +429,14 @@ class Filmed:
                 )
             from .pointer_trace import uptime_raw_ns
 
+            dwell_s = self.dwell_s
+            if capture and (kind != "approach" or not result.posted_drags):
+                # A park or a path with no move posts keeps the ordinary profile pause.
+                dwell_s = capture.profile.dwell_s
+                capture = None
             dwell_ns = uptime_raw_ns()
             dwell_started = clock.now()
-            dwell_end = dwell_started + self.dwell_s
+            dwell_end = dwell_started + dwell_s
             dwell_outcome = result.outcome
             finished_trace = None
             try:
@@ -435,7 +449,9 @@ class Filmed:
                     actual = clock.now() - dwell_started
                 except BaseException:  # noqa: BLE001 - a measurement must not mask the outcome
                     actual = None
-                record["dwell"] = {"planned_s": self.dwell_s, "actual_s": actual}
+                record["dwell"] = {"planned_s": dwell_s, "actual_s": actual}
+                if capture:
+                    record["dwell"].update(capture.metadata())
                 if trace is not None:
                     if trace.action is not None:
                         record["dwell"].update(start_ns=dwell_ns, end_ns=uptime_raw_ns())

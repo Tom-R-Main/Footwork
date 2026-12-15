@@ -849,7 +849,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="off",
         help="filmed (exclusive_desktop; native or --browser): the real pointer travels to each target like a person's",
     )
-    from jevdual.performance import PROFILE_NAMES
+    from jevdual.performance import MAX_CAPTURE_FPS, MIN_CAPTURE_FPS, MINIMUM_DWELL_FRAMES, PROFILE_NAMES
     from jevdual.take_events import cmd_take
     from jevdual.take_export import add_arguments as add_export_arguments
 
@@ -861,6 +861,13 @@ def build_parser() -> argparse.ArgumentParser:
     tk.set_defaults(fn=cmd_take)
     st.add_argument("--performance-profile", choices=PROFILE_NAMES,
                     help="opt in to session motion, typing, wheel and reading pace with --pointer-motion filmed")
+    st.add_argument(
+        "--capture-fps", type=float, metavar="RATE",
+        help=f"declare {MIN_CAPTURE_FPS} to {MAX_CAPTURE_FPS} fps (fractional rates allowed) with "
+             "--mode exclusive_desktop, --pointer-motion filmed and an explicit non-legacy --performance-profile. "
+             f"Allow at least {MINIMUM_DWELL_FRAMES} frame periods after a moving approach. "
+             "This does not start or verify a recording.",
+    )
     st.add_argument("--keep-out", action="append", metavar="X,Y,W,H",
                     help="filmed: protected viewport rectangle in CSS px, repeatable")
     st.add_argument("--rest-candidate", action="append", metavar="X,Y",

@@ -19,15 +19,19 @@ Integration API (for the session and other consumers):
 - ``MotionProfile.to_record()``: a JSON-safe dict of every setting, for logs and ``--json`` output.
 - ``describe()``: every profile's record, keyed by name.
 
-``Filmed.configure_profile(name)`` applies a profile to a filmed take and persists its name in the
-take's record; ``Filmed.performance()`` returns the take's resolved profile.
+``Filmed.configure_profile(name, capture_fps=...)`` can extend a moving approach's dwell for a
+declared recording rate. ``Filmed.performance()`` always returns the original profile.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from typing import Any
 
 DEFAULT_PROFILE = "legacy"
+MIN_CAPTURE_FPS = 12
+MAX_CAPTURE_FPS = 240
+MINIMUM_DWELL_FRAMES = 3
 
 
 class UnknownProfile(ValueError):
@@ -157,3 +161,46 @@ def resolve(name: str | None) -> MotionProfile:
 
 def describe() -> dict[str, dict[str, object]]:
     return {name: p.to_record() for name, p in PROFILES.items()}
+
+
+@dataclass(frozen=True)
+class CaptureDwell:
+    """A presentation request. Only decoded samples can establish the recorded dwell."""
+
+    profile: MotionProfile
+    capture_fps: float
+
+    def __post_init__(self) -> None:
+        if self.profile.name == DEFAULT_PROFILE:
+            raise ValueError("--capture-fps requires an explicit non-legacy --performance-profile")
+        rate = self.capture_fps
+        # Check the type before the bounds. Booleans, strings, NaN and infinities are all invalid.
+        if type(rate) not in (int, float) or not MIN_CAPTURE_FPS <= rate <= MAX_CAPTURE_FPS:
+            raise ValueError(f"--capture-fps needs a finite rate from {MIN_CAPTURE_FPS} to {MAX_CAPTURE_FPS}")
+
+    @property
+    def planned_s(self) -> float:
+        return max(self.profile.dwell_s, MINIMUM_DWELL_FRAMES / self.capture_fps)
+
+    def metadata(self) -> dict[str, float | int]:
+        return {"capture_fps": self.capture_fps, "base_dwell_s": self.profile.dwell_s,
+                "minimum_frames": MINIMUM_DWELL_FRAMES}
+
+    @classmethod
+    def from_record(cls, film: dict[str, Any]) -> CaptureDwell | None:
+        """Validate the declaration and its derived dwell before reusing a filmed session."""
+        if "capture_fps" not in film:
+            return None
+        if film.get("profile") not in PROFILE_NAMES:
+            raise ValueError("invalid recorded --capture-fps profile")
+        profile = resolve(film["profile"])
+        plan = cls(profile, film["capture_fps"])
+        # Different profiles can share a dwell when the frame minimum dominates. Check
+        # the other settings configure_profile persisted before attributing a baseline.
+        arcs = film.get("arcs")
+        if (film.get("dwell_s") != plan.planned_s or film.get("timing") != profile.timing
+                or type(film.get("type_delay_ms")) is not int or film["type_delay_ms"] != profile.type_delay_ms
+                or not isinstance(arcs, (list, tuple)) or tuple(arcs) != profile.arcs
+                or any(type(v) not in (float, int) for v in arcs)):
+            raise ValueError("recorded settings disagree with --capture-fps and the performance profile")
+        return plan

@@ -417,6 +417,10 @@ class SessionState:
             ) from None
         raw["requirements"] = tuple(raw.get("requirements") or ())
         raw["authorized"] = tuple(raw.get("authorized") or ())
+        if "capture_fps" in (raw.get("filmed") or {}):
+            from jevdual.performance import CaptureDwell
+
+            CaptureDwell.from_record(raw["filmed"])
         return cls(**raw)
 
     def log(self, rec: dict[str, Any]) -> None:
@@ -476,6 +480,14 @@ async def run_command(args: Any) -> int:
     """Serialize state updates and own shared resources through readback and cleanup."""
     from jevdual.coordination import CoordinationError, Coordinator, activated, app_resource
 
+    # cmd_start normally runs inside both the session and desktop claims. Resolve any
+    # declared recording rate before requesting either resource, even on a busy desktop.
+    if args.cmd == "start" and getattr(args, "capture_fps", None) is not None:
+        try:
+            _start_motion_options(args)
+        except ValueError as exc:
+            print(f"not starting: {exc}", file=sys.stderr)
+            return 2
     registry = Coordinator()
     if not getattr(args, "_session_command", False):
         if args.cmd not in {"run", "menu"}:
@@ -2113,6 +2125,19 @@ def _web_area_when_shown(pid: int, window_id: int) -> tuple[Any, str, str | None
         time.sleep(WEB_AREA_POLL_S)
 
 
+def _start_motion_options(args: Any) -> None:
+    if getattr(args, "pointer_motion", "off") == "filmed":
+        _filmed_options(getattr(args, "mode", None), args)
+    elif getattr(args, "timeline", False):
+        raise ValueError("--timeline requires --pointer-motion filmed")
+    elif getattr(args, "capture_fps", None) is not None:
+        raise ValueError("--capture-fps requires --pointer-motion filmed")
+    elif any(getattr(args, k, None) is not None for k in (
+        "performance_profile", "cursor_footprint", "rest_candidate",
+    )):
+        raise ValueError("performance options require --pointer-motion filmed")
+
+
 def _filmed_options(posture: str, args: Any) -> tuple[tuple[float, ...] | None, tuple[float, ...] | None]:
     """A filmed take's keep-out and rest position as given, in viewport CSS px, or ValueError saying why
     the take cannot start. Everything a filmed start refuses that the arguments alone decide, so it can be
@@ -2121,6 +2146,12 @@ def _filmed_options(posture: str, args: Any) -> tuple[tuple[float, ...] | None, 
 
     if posture != "exclusive_desktop":
         raise ValueError("--pointer-motion filmed moves the real pointer; it needs --mode exclusive_desktop")
+    if (rate := getattr(args, "capture_fps", None)) is not None:
+        from jevdual.performance import CaptureDwell, resolve
+
+        if sys.platform not in ("darwin", "linux"):
+            raise ValueError("--capture-fps is supported on Linux and macOS")
+        CaptureDwell(resolve(getattr(args, "performance_profile", None)), rate)
 
     regions, alternatives, _ = _extra_geometry(args)
     keep = regions[0] if regions else None
@@ -2158,7 +2189,11 @@ def _extra_geometry(args: Any) -> tuple[list, list, tuple | None]:
 
 
 def _configure_performance(filmed: Any, args: Any) -> None:
-    if profile := getattr(args, "performance_profile", None):
+    profile = getattr(args, "performance_profile", None)
+    rate = getattr(args, "capture_fps", None)
+    if rate is not None:
+        filmed.configure_profile(profile, capture_fps=rate)
+    elif profile:
         filmed.configure_profile(profile)
     regions, candidates, footprint = _extra_geometry(args)
     filmed.protect(*[(*filmed.viewport(x, y), w, h) for x, y, w, h in regions[1:]])
@@ -2441,14 +2476,7 @@ async def cmd_start(args: Any) -> int:
 
     try:
         validate_start(args)
-        if getattr(args, "timeline", False) and getattr(args, "pointer_motion", "off") != "filmed":
-            raise ValueError("--timeline requires --pointer-motion filmed")
-        if getattr(args, "pointer_motion", "off") == "filmed":
-            _filmed_options(getattr(args, "mode", None), args)
-        elif any(getattr(args, k, None) is not None for k in (
-            "performance_profile", "cursor_footprint", "rest_candidate",
-        )):
-            raise ValueError("performance options require --pointer-motion filmed")
+        _start_motion_options(args)
     except ValueError as exc:
         print(f"not starting: {exc}", file=sys.stderr)
         return 2
@@ -2870,12 +2898,12 @@ async def _start_browser(args: Any, d: Path) -> int:
     # whose effect this start can refuse on. A browser this start has to launch (or open a window for)
     # opens on a blank page: given the URL as well, it loaded the page and the navigation loaded it again
     launch_url = START_LAUNCH_PAGE if args.url else None
-    if filmed:
+    if filmed or getattr(args, "capture_fps", None) is not None:
         # what a filmed take's own options refuse is refused here, before a browser is launched, bound or
         # navigated: the window is read after the navigation (SN4), and a start that cannot begin should
         # not have replaced the page of a browser that was already running (SN8)
         try:
-            _filmed_options(posture, args)
+            _start_motion_options(args)
         except ValueError as exc:
             print(f"not starting: {exc}", file=sys.stderr)
             return 2

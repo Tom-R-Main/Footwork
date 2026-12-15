@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from . import take_events
+from .performance import CaptureDwell
 
 SCHEMA = "footwork.binding/1"
 MAX_MEDIA = 32 * 1024 * 1024
@@ -79,7 +80,10 @@ def add_arguments(parser) -> None:
 
 
 def _finite(v: Any) -> bool:
-    return type(v) in (int, float) and math.isfinite(v)
+    try:
+        return type(v) in (int, float) and math.isfinite(v)
+    except OverflowError:  # JSON integers can exceed the range of a float.
+        return False
 
 
 def _coord(v: Any) -> bool:
@@ -394,7 +398,8 @@ def _planning(plan: dict) -> dict:
     return out
 
 
-def _gesture(r: dict, take: dict, actions: dict[str, dict], seen: set[str]) -> dict:
+def _gesture(r: dict, take: dict, actions: dict[str, dict], seen: set[str], *,
+             capture: CaptureDwell | None = None) -> dict:
     gid, aid = r.get("gesture_id"), r.get("action_id")
     if r.get("take") != take["id"] or aid not in actions:
         _refuse("A pointer gesture was recorded outside the take's actions.")
@@ -509,11 +514,30 @@ def _gesture(r: dict, take: dict, actions: dict[str, dict], seen: set[str]) -> d
         out["lateness_s"] = v
     if "causes" in r:
         out["causes"] = _plain(r["causes"]) if isinstance(r["causes"], (list, dict)) else None
+    if capture and r["kind"] == "approach":
+        moved = any(p["event"] == "move" for p in out.get("posted_samples") or ())
+        dwelt = moved and r["outcome"] in ("arrived", "exception:dwell")
+        if dwelt != ("dwell" in r):
+            _refuse("A pointer gesture dwell disagrees with the recorded approach.")
+    else:
+        capture = None
     if "dwell" in r:
         d = r["dwell"]
         if not isinstance(d, dict) or not all(d.get(k) is None or _finite(d[k]) for k in ("planned_s", "actual_s")):
             _refuse("A pointer gesture dwell is malformed.")
         kept = {k: d[k] for k in ("planned_s", "actual_s") if k in d}
+        if capture:
+            # These fields describe the operator's plan only. Preserve the independently
+            # measured time even when the sleep was interrupted or ran long.
+            expected = capture.metadata()
+            if (not _int(d.get("minimum_frames"))
+                    or any(not _finite(d.get(k)) or d[k] != v for k, v in expected.items())
+                    or d.get("planned_s") != capture.planned_s or d.get("actual_s") is None
+                    or d["actual_s"] < 0 or "start_ns" not in d):
+                _refuse("A pointer gesture dwell disagrees with the declared capture settings.")
+            kept.update({k: d[k] for k in expected})
+        elif any(k in d for k in ("capture_fps", "base_dwell_s", "minimum_frames")):
+            _refuse("A pointer gesture has undeclared capture dwell fields.")
         if "start_ns" in d or "end_ns" in d:
             if not (within(d.get("start_ns")) and within(d.get("end_ns")) and d["start_ns"] <= d["end_ns"]):
                 _refuse("A pointer gesture dwell interval is outside its action.")
@@ -522,6 +546,8 @@ def _gesture(r: dict, take: dict, actions: dict[str, dict], seen: set[str]) -> d
     if "planning" in r:
         if not isinstance(r["planning"], dict):
             _refuse("A pointer gesture planning record is malformed.")
+        if capture and r["planning"].get("profile") != capture.profile.name:
+            _refuse("A pointer gesture profile disagrees with its capture dwell.")
         out["planning"] = _planning(r["planning"])
     return out
 
@@ -709,6 +735,10 @@ def export_take(state, args, *, capture_hashes: dict[str, str] | None = None) ->
     if state.secret_names:
         _refuse("The session typed secrets; its take is not exported.")
     film = state.filmed or {}
+    try:
+        capture = CaptureDwell.from_record(film)
+    except ValueError:
+        _refuse("The session's capture dwell settings are invalid.")
     window, content = list(film.get("window") or ()), list(film.get("content") or ())
     if not (_rect(window) and _rect(content)):
         _refuse("The session has no filmed window geometry.")
@@ -737,10 +767,12 @@ def export_take(state, args, *, capture_hashes: dict[str, str] | None = None) ->
         _refuse_secrets(what, raw, rows)
 
     events, actions = _ledger(ledger_rows, take)
+    if capture and events[0].get("profile") != capture.profile.name:
+        _refuse("The ledger profile disagrees with the declared capture dwell.")
     if not gesture_rows:
         _refuse("This take has no pointer records. Its timeline alone cannot establish recorded pointer motion.")
     seen: set[str] = set()
-    gestures = [_gesture(r, take, actions, seen) for r in gesture_rows]
+    gestures = [_gesture(r, take, actions, seen, capture=capture) for r in gesture_rows]
     if seen != {g for a in actions.values() for g in a["gestures"]}:
         _refuse("A gesture assessed in the take ledger has no pointer record.")
     session_out = _session(session_rows, take, actions)

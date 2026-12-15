@@ -25,6 +25,39 @@ the planner's simplified path. The dwell comes before dispatch. Reading holds be
 after an explicit wait observes its result. `--hold-ms` overrides the reading hold.
 Neither pause implies a successful application action.
 
+## Declaring a recording rate
+
+On Linux and macOS, add `--capture-fps RATE` when you know the intended recording
+rate. For example, this starts a filmed browser session for a 30 fps recording.
+
+```sh
+footwork browser start "Show the filter" --session ./filter-take \
+  --mode exclusive_desktop --pointer-motion filmed \
+  --performance-profile efficient --capture-fps 30
+```
+
+The rate must be a finite number from 12 through 240, including fractional rates
+such as `29.97`. Choose a profile explicitly. The default and `legacy` reject the
+option. Omit the rate to keep the original profile dwell. The bounds and required
+options are available in `data.capture_fps` from `footwork --json schema start`.
+
+After a moving approach, the planned pause in seconds is
+`max(profile.dwell_s, 3 / capture_fps)`. At 30 fps this extends the efficient
+pause from 60 to 100 ms and leaves the natural pause at 180 ms. A pointer
+already on the target stays still and its arrival remains unassessed. Parking,
+reading holds, typing, wheel pacing and permissions keep their usual behavior.
+
+The flag neither starts a recorder nor verifies any frames. A
+[30 fps recording](../results/film-filter-linux-efficient-v1-20261215/report.md)
+contained just one distinct display timestamp during a 60 ms pause. Reserving
+three frame periods gives the recorder more time. The existing checks still
+need decoded positions to assess drift.
+
+With the option set, a moving approach's `dwell` in the gesture record and
+private pointer export adds `capture_fps`, `base_dwell_s` and `minimum_frames`
+(3) alongside `planned_s` and the elapsed `actual_s`. The frame count describes
+the request. The measured time can differ, for example after an interruption.
+
 ## Wheel and phrase pacing
 
 | Profile | Relative wheel increments | Minimum interval in ms | Graphemes per burst | Within word / word / phrase / line pauses in ms |
@@ -57,9 +90,12 @@ is enabled only for `presenter`.
 
 ## `Filmed`
 
-- `configure_profile(name) -> MotionProfile`: sets `profile`, `timing`, `arcs`, `dwell_s`,
-  `type_delay_ms`; an unknown name raises and changes nothing. Persisted in `to_record()`;
-  `from_record()` of an older record loads as `legacy`.
+- `configure_profile(name, *, capture_fps=None) -> MotionProfile` sets `profile`,
+  `timing`, `arcs`, effective `dwell_s`, `type_delay_ms` and the optional rate.
+  Omitting the rate clears a previous declaration. Invalid settings leave the
+  take unchanged. `to_record()` omits an unset rate and `from_record()` checks a
+  declared rate against the profile and effective pause. Records from before
+  profiles load as `legacy`.
 - `performance() -> MotionProfile`: the take's resolved profile.
 - `approach(frame, label, at=...)` defaults to the center of a visible target. A named
   profile can supply an interior landing point. The planner still gets the original

@@ -583,9 +583,15 @@ def _schema(args: list[str]) -> dict:
         "subcommands": sorted(children[0].choices) if children else [],
     }
     if not cdp_schema and not lightpanda_schema and selected == ["start"]:
-        from .performance import describe
+        from . import performance
 
-        result["performance_profiles"] = describe()
+        result["performance_profiles"] = performance.describe()
+        result["capture_fps"] = {
+            "type": "number", "minimum": performance.MIN_CAPTURE_FPS, "maximum": performance.MAX_CAPTURE_FPS,
+            "minimum_frames": performance.MINIMUM_DWELL_FRAMES,
+            "requires": {"mode": "exclusive_desktop", "pointer_motion": "filmed",
+                         "performance_profile": list(performance.PROFILE_NAMES[1:])},
+        }
     if not cdp_schema and not lightpanda_schema and selected in (["do"], ["grant"]):
         from .session import DO_OPERATIONS
 
