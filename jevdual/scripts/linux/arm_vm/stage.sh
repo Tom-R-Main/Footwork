@@ -2,15 +2,15 @@
 # Run only in a fresh offline, unmounted Arch ARM build container after package setup.
 set -euo pipefail
 umask 022
-test -f /.dockerenv && test "$(uname -m)" = aarch64 && test "$(id -u)" = 0
+test -f /.dockerenv && test "$(uname -m)" = aarch64 && test "$(id -u)" = 0 || exit 2
 test "$(wc -l </proc/net/route)" = 1
-test ! -e /dev/dri && test -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}"
-test ! -e /tmp/fw-guest.raw
-test -f /boot/Image && test -e /usr/bin/Hyprland && test -x /usr/bin/libreoffice
+test ! -e /dev/dri && test -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}" || exit 2
+test -f /boot/Image && test -e /usr/bin/Hyprland && test -x /usr/bin/libreoffice || exit 2
+test "$#" -le 1
 case "${1:-}" in
     "") root=/tmp/fw-rootfs; image=/tmp/fw-guest.raw ;;
     --worker)
-        test -x /usr/lib/chromium/chromium && test -x /usr/bin/ffmpeg
+        test -x /usr/lib/chromium/chromium && test -x /usr/bin/ffmpeg || exit 2
         root=/tmp/fw-workerfs
         image=/tmp/fw-worker.raw
         ;;
