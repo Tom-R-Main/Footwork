@@ -55,3 +55,15 @@ a correction before a fresh recovery. No retries inside a take, cut, stitched
 scene, synthetic operation or reconstructed pointer. Only release a redacted
 receipt. Keep the earlier macOS decision and the unrecorded X11 results intact.
 No inference about human preference, host portals or macOS capture quality.
+
+## Amendment 2026-12-15 before scheduled workflows
+
+The setup-only probe at `d9ea2da1` reached a real Linux recording, but the
+original helper at DemoGeek `6115d0d6` emits an empty clock-pair array. The
+existing contract refuses it. Keep both that refusal and the preceding class
+refusal. Exercise a development build that measures the Linux host and wall
+clocks around the recording as the macOS helper does. Document the exact source
+and binary digests. Test the unchanged frame and export checks. Do not estimate
+past timestamps or modify an earlier operation. The first two scheduled
+journeys still require the original acceptance conditions and a qualified
+setup-only probe.

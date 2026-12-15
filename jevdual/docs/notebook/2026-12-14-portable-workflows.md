@@ -647,3 +647,24 @@ Test: Inspect just the XID identity and centre hit of a new blank local test cli
 Predicts: The process and topmost hit match. The new class, if present, is from the installed test binary and the other-owner checks continue to refuse. Only then may the native recorder initialize.
 Against: Another owner, title, live app, broad class matching, or a substituted recorder identity.
 Refs: FWPWU48, scripts/linux/portable_browser.py, python/jevdual/linux_x11.py, tests/test_session_scenarios.py
+
+## FWPWU49 · update · 2026-12-15 01:36
+Resolves: FWPW47 = held
+Observed: A fresh no-input client gave Chromium-browser for the same XID and PID, independently confirmed by the executable and the centre hit. The simulated Mac case failed with x11_owner before d9ea2da1. The correction pins the binary, profile and exact native class, and the owner and overlay negative controls pass. The second probe was stopped normally but the adapter refused the frame record.
+Inferred: The class spelling was the first issue. The original Linux helper leaves clock_pairs empty. It does not supply the two independent clock domains needed for the complete evidence format.
+Next: FWPW48. Preserve this operation as refused. Do not infer any missing clock measurement.
+Refs: d9ea2da1, tests/test_session_scenarios.py, DemoGeek capture/crates/capture-helper/src/linux/backend.rs
+
+## FWPWU50 · update · 2026-12-15 01:36
+Resolves: FWPW45 = failed
+Observed: The unchanged offline native build selected and recorded the exact Chromium window. Its output contained no clock pairs. The existing frame checks rejected that operation and no accepted marker was created. Both setup-only attempts had no input, and both cleaned up.
+Inferred: Build, ownership and silent recording are possible but an unchanged native recorder does not yet produce the required complete evidence.
+Next: Test explicitly measured live clock pairs at the producer, without weakening the checks or editing the old recording.
+Refs: FWPWU49, docs/experiments/film-journey-linux-capture-v1.md
+
+## FWPW48 · prediction · 2026-12-15 01:36
+Hypothesis: Sampling the same native CLOCK_MONOTONIC around a wall reading on either side of the recording supplies real, bounded Linux clock evidence. The recorder can meet the existing export checks without compensating for missing data after capture.
+Test: Reproduce the original empty-pair case in the simulated suite and the Linux helper test before implementing. Bracket wall reads, reject invalid clock values and require the pairs to enclose the original frame times. Test the loss of either anchor, inverted and implausibly wide source brackets, rerun the native synthetic helper and a new setup-only recording.
+Predicts: The original probe stays refused. The corrected helper emits two measured pairs with ordered positive host ticks bounding every frame. The new isolated probe can finalize.
+Against: Backfilling or accepting an empty sample list, substituting a wall time for a host position, assigning a capture pass from this clock check alone or accepting a non-unit Linux timebase.
+Refs: FWPW45, docs/experiments/film-journey-linux-capture-v1.md, evals/film_recorder/protocol.py, DemoGeek capture/crates/capture-helper/src/linux/clock.rs
