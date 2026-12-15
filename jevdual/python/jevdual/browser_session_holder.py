@@ -63,6 +63,8 @@ OPERATIONS: dict[str, frozenset[str]] = {
     "type_text": frozenset({"target_id", "tab_id", "ref", "text", "replace"}),
     "navigate": frozenset({"target_id", "tab_id", "url"}),
     "scroll": frozenset({"target_id", "tab_id", "direction", "amount"}),
+    "filmed_wheel": frozenset({"pin", "url", "point", "viewport", "window", "content",
+                                "direction", "amount", "profile", "expected"}),
 }
 #: fields a request may carry beyond its operation's own. A request without them is the request an
 #: older holder already serves; one with them is rejected by a holder started before they existed.
@@ -72,7 +74,7 @@ OPTIONAL: dict[str, frozenset[str]] = {
     "scroll": frozenset({"ref", "page_target_id"}),
 }
 #: operations that may have reached the page; a lost response to one of these is unknown, not unsent
-SENDING = frozenset({"click", "type_text", "navigate", "scroll"})
+SENDING = frozenset({"click", "type_text", "navigate", "scroll", "filmed_wheel"})
 CONTROL = frozenset({"status", "stop"})
 #: the coordination claim fields a sending request carries (coordination.Claim)
 CLAIM_FIELDS = frozenset({"token", "owner", "reservation", "desktop"})
@@ -419,7 +421,30 @@ class Holder:
                     self.refused_second_client += 1
                 reply = refusal
             else:
-                if method == "scroll" and not callable(getattr(self.operations, "scroll", None)):
+                if method == "filmed_wheel":
+                    from jevdual.coordination import Coordinator
+                    from jevdual.filmed_scroll import wheel_request
+
+                    reservation = (Coordinator().reservation_record(claim["reservation"])
+                                   if claim and claim.get("reservation") else None)
+                    if not reservation or "desktop" not in reservation["resources"] or self.clients is None:
+                        message = "filmed wheel requires a reserved desktop and client check"
+                        refusal = BrowserRefusal("wheel_unavailable", message, {"delivery": "not_sent"})
+                        reply = BrowserReply("refused", message, True, refusal=refusal, dispatched=False)
+                        return {"ok": True, "reply": reply_to_wire(reply)}
+
+                    def still_owned() -> bool:
+                        return not self.stopping.is_set() and ownership_refusal(claim) is None
+
+                    def client_check() -> str | None:
+                        denial = second_client_refusal(self.clients())
+                        if denial and denial.refusal:
+                            self.refused_second_client += 1
+                            return denial.refusal.code
+                        return None
+
+                    reply = await wheel_request(self.identity, args, still_owned, client_check=client_check)
+                elif method == "scroll" and not callable(getattr(self.operations, "scroll", None)):
                     if args.get("ref") is not None:
                         msg = (
                             "explicit element scroll is not supported on this browser adapter; "
@@ -776,6 +801,9 @@ class RemoteBrowserOperations:
 
     async def navigate(self, *, target_id: str, tab_id: str | None, url: str) -> BrowserReply:
         return await self._op("navigate", target_id=target_id, tab_id=tab_id, url=url)
+
+    async def filmed_wheel(self, **request: Any) -> BrowserReply:
+        return self._older_holder(await self._op("filmed_wheel", **request), "filmed wheel")
 
     async def scroll(
         self,

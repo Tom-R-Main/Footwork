@@ -791,7 +791,7 @@ class BrowserEffect:
     summary: str = ""
     error_code: str | None = None
     #: False when the posture refused the step before anything reached the browser
-    dispatched: bool = True
+    dispatched: bool | None = True
     #: the effector's own delivery word on a refusal ("unknown" after an acknowledged input), and
     #: whether it says a retry is safe. Carried for the record; a refusal alone never means not sent.
     delivery: str | None = None
@@ -801,6 +801,8 @@ class BrowserEffect:
     next_call: dict[str, Any] | None = None
     #: the effector's escalation advice (target, reason); diagnostic data, never a next step
     escalation: dict[str, Any] | None = None
+    #: Actual wheel sends and offset observations. Never a captured-frame assertion.
+    wheel_timeline: dict[str, Any] | None = None
 
 
 #: effector effect words carried through unchanged. Each reads the target's state around the action
@@ -1136,6 +1138,11 @@ class BrowserBridge:
         )
         if refused_target is not None:
             return refused_target
+        if operation == "scroll" and getattr(self.filmed, "profile", "legacy") != "legacy":
+            from jevdual.filmed_scroll import filmed_scroll
+
+            label = c.label if c is not None else "viewport"
+            return await filmed_scroll(self, nm.menu.url, id, ref, label, self._parse_scroll(text))
         await self._validate_pin(nm.menu.url)
         if operation == "scroll":
             parsed = self._parse_scroll(text)
