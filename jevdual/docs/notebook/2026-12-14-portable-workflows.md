@@ -247,3 +247,10 @@ Test: Exercise the public harness against synthetic peers on both layouts, inclu
 Predicts: Each registered action runs at most once, with independent field and result checks. Legacy, wrong scenario or a scope mismatch is refused. Only fully observed outcomes proceed to export.
 Against: Broadening recorder scope, inferring a press from a focus change, repeating input or dropping any incomplete dispatch to obtain a complete result.
 Refs: evals/film_take/__main__.py, evals/film_take/host.py, evals/film_recorder/scope.py, evals/film_battery/catalog.py
+
+## FWPW23 · prediction · 2026-12-14 23:57
+Hypothesis: A disposable Linux window can resize between the first fixture render and the persistent holder's initial observation. Preflight can diagnose a real held button on the settled current screen even when this invalidates a scored first frame.
+Test: Keep the panel control's initial_shift refusal (observed at 4cfe769e before wheel dispatch). Add a separate read-only visible-filter check of Open. Record a closed list of startup event categories, require no change over the probe, no posted input or receipt, reservation release and holder shutdown. Never qualify a shifted panel as a baseline.
+Predicts: The independent probe determines which geometry check is supported without replaying any action. Public diagnostics exclude page content, profile paths and URLs. A resize is distinguishable from an app action.
+Against: The probe moves the cursor or changes application state, a non-resize app event is discarded as startup noise or the original baseline is silently replaced.
+Refs: scripts/linux/portable_input.py, scripts/linux/portable_browser.sh, tests/test_portable_linux_input.py
