@@ -1223,3 +1223,10 @@ Observed: All ten delayed expiry and concurrent revoke cases failed before the c
 Inferred: The polling thread can remain independent of a stalled guard without allowing an expired observation to reset its clock. A foreground interval alone cannot tell whether another thread completed a check.
 Next: Validate the emitted aggregate in the new full journey study.
 Refs: FWPW84, tests/test_film_recorder_deadline.py, scripts/linux/portable_proof.py
+
+## FWPWU94 · update · 2026-12-15 04:05
+Resolves: FWPW85 = held
+Observed: After teaching the test recorder to model the declared rate and actual dwell, 564 offline checks passed. Both first attempts at 590d8b7a confirmed all nine effects and reopened eight members. G1–5 and G7–9 passed, with G6 inapplicable. All fourteen moving arrivals aligned at zero frames of lag. Maximum observer gaps were 536.19 and 479.83 ms. Each three-edit set was rejected.
+Inferred: The 30 fps efficient route has support on both layouts. Two stationary typing steps remain unassessed per take. The independent full proof stays unjudged. Both layouts still have substantial reviewable time between actions.
+Next: Keep the raw timing and the opt-in profile. Do not draw viewer conclusions.
+Refs: FWPW85, results/film-journey-frame-dwell-v1-20261215/report.md, docs/linux-warm-capture.md

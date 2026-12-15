@@ -49,3 +49,11 @@ unassessed required gate counts against the prediction. Keep stationary
 gestures unassessed, the full capture flag and local-only completion
 verdict independent, and all thresholds unchanged. No profile will
 become a new default from this run.
+
+## Result
+
+At `590d8b7a` the [registered test](../../results/film-journey-frame-dwell-v1-20261215/report.md)
+passed 2/2. All 14 moving arrivals aligned at zero frames of lag and all
+applicable gates passed. The longest completed observer gap was 536.19 ms.
+The full recordings retained unassessed stationary approaches and the
+independent local-only verdict.
