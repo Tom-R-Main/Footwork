@@ -50,3 +50,14 @@ series if a guardrail fails, retaining completed receipts and counting any
 remaining runs as missing. Do not replace any failed run. The primary result
 still describes only the two original first attempts. No video quality or
 other operating-system claim follows from this check.
+
+## Amendment 2026-12-15 • evidence diagnostics
+
+The separate three-pair recovery check stopped at its first run with an
+unassessed movement. Exercise one new pair after adding per-action evidence
+diagnostics. Preserve the two registered acceptance requirements above.
+Require exact ledger joins for all nine steps and independently established
+arrivals on all non-typing steps. The only step allowed to be stationary is
+a type into the already focused control. Publish both diagnostic outcomes,
+regardless of qualification. There is no change to the motion or clock
+limits. Do not initiate the next run if authority or cleanup is in doubt.

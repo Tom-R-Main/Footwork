@@ -510,3 +510,31 @@ Test: Use the six fresh, paired rehearsals specified by the registered amendment
 Predicts: Each layout completes three times with exactly one independently observed save and no unresolved dispatch. Every failed attempt stays in the denominator.
 Against: Any interrupted, missing, repeated, wrongly attributed or incomplete effect, guard refusal or leaked resource.
 Refs: FWPWU36, FWPW30, docs/experiments/film-journey-linux-v1.md
+
+## FWPWU37 · update · 2026-12-15 00:57
+Resolves: FWPW30 = held
+Observed: Harbor completed the original nine-action script. The first Folio run refused before input. After the separately recorded setup corrections, Folio at 431a1044 preserved all nine distinct actions, including one panel scroll, two matching field readbacks and a single independently verified save. No failed run received a pass. Both application journeys are possible on X11.
+Inferred: This confirms the interaction path and refusal behavior. The registered first-attempt measure remains one of two. It does not establish repeatability, recording or human perception.
+Next: Keep the later repetition diagnostic distinct.
+Refs: FWPWU28, FWPWU36, docs/experiments/film-journey-linux-v1.md
+
+## FWPWU38 · update · 2026-12-15 00:57
+Resolves: FWPW39 = failed
+Observed: All 323 archived files in the guest matched 431a1044. The first new Harbor run completed nine actions. The application verified the result. All nine pointer records were complete and 553 motions were posted. Six arrivals were established and three approaches were unassessed. The journey failed qualification. The series stopped with five missing slots as registered.
+Inferred: The evidence did not distinguish clock uncertainty, location error or unavailable geometry. The total of six arrivals cannot show which of seven expected moves was affected. Counting only arrivals would also let a moving typing approach hide an unrelated unassessed movement.
+Next: FWPW40. Add bounded diagnostics and verify the expected moving steps individually. Keep all previous denominators frozen.
+Refs: a0191bdf, scripts/linux/portable_input.py, python/jevdual/take_events.py, docs/experiments/film-journey-linux-v1.md
+
+## FWPW40 · prediction · 2026-12-15 00:57
+Hypothesis: A per-approach join between the private pointer journal and ledger can explain missing evidence without granting credit for an unobserved arrival. The two type commands may legitimately be stationary. Every other approach in this registered sequence should be independently established.
+Test: Simulate a missing arrival and a compensating typing movement first. Check wide or missing clock evidence, incomplete geometry, wide last-post intervals, location disagreement, stationary records, missing or repeated joins, and receipt privacy. Require every moving leg and no fabricated stationary motion. Run the new separate pair of diagnostic rehearsals on the same guest after this change.
+Predicts: A missing mandatory arrival refuses even when the overall count is seven. The redacted receipt shows only controlled reasons, ordinal position, counts and bounded timing measures. Unknown or contradictory evidence cannot promote a result.
+Against: Inferring a reason for an old aggregate, counting a failed move as stationary, omitting a failed run, outputting page data, or widening any gate.
+Refs: FWPWU38, scripts/linux/portable_journey.py, tests/test_session_scenarios.py
+
+## FWPW41 · prediction · 2026-12-15 00:57
+Hypothesis: The registered operator journey can be independently summarized from the original recorder operation, exported members, application oracle and separately run decoder without publishing customer content. Registration and reopening require separate evidence.
+Test: Check one new private local project per successful operation and retain the actual member and decoder checks. Verify source hashes and application state mechanically. Refuse damaged inputs or contradictory counts. Exercise arrival, dwell and partial evidence on the unmodified media. When the first operation is reconciled, perform the planned second layout under the same notice and idle restrictions.
+Predicts: Counts for input, app effects, media, registration, motion and unresolved evidence remain independent. Failed predecessors are kept. No new operation is needed to retry a media read.
+Against: Replacing a failed predecessor, promoting stationary gestures, treating the output as a viewer judgment, or including private identifiers, field contents, URLs or recordings in the published summary.
+Refs: FWPW28, FWPW37, docs/experiments/film-journey-local-v1.md, evals/film_take/filter_summary.py
