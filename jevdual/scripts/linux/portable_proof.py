@@ -63,7 +63,7 @@ def _guest(receipt):
             **({"focus_transitions": focus} if focus else {})}
 
 
-def _command_stamps(base, guest, events):
+def _command_stamps(base, guest, events, *, gaps=False):
     """Check the guest's exact stamp bytes against the exported action intervals.
 
     Original preflights and the pre-projection ledger were checked on the guest.
@@ -71,6 +71,7 @@ def _command_stamps(base, guest, events):
     """
     path = base / warm_commands.STAMPS
     if not guest["record_mode"].startswith("capture_warm_"):
+        require(not gaps, "gap_measurements_unavailable")
         require(not path.exists() and not path.is_symlink(), "unexpected_worker")
         return None
     try:
@@ -99,8 +100,13 @@ def _command_stamps(base, guest, events):
         warm_commands.verify_intervals(commands, obj["route"], take, actions, read=None)
         probes = [row for row in commands if row["command"] == "preflight"]
         require(all(re.fullmatch("[a-f0-9]{64}", row["preflight_sha256"]) for row in probes), "warm_stamps_invalid")
-        return {"commands": len(commands), "preflights": len(probes), "dispatches": len(actions),
-                "focus_probes": sum(row["exit_code"] == 4 for row in probes), "stamps_sha256": digest}
+        summary = {"commands": len(commands), "preflights": len(probes), "dispatches": len(actions),
+                   "focus_probes": sum(row["exit_code"] == 4 for row in probes), "stamps_sha256": digest}
+        if gaps:
+            from scripts.linux.portable_gaps import split_verified
+
+            summary["accounting"] = split_verified(commands, actions)
+        return summary
     except (KeyError, TypeError, IndexError, ValueError, OSError, AttributeError):
         raise Refused("warm_stamps_invalid") from None
 
@@ -272,7 +278,7 @@ def _analysis(doc, members, event_count, samples, focus=0, *, panel=False):
             "detected_shapes": detected, "decoded_lag_frames": lag}
 
 
-def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path) -> dict:
+def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path, *, gaps=False) -> dict:
     guest = _object(receipt)
     summary = _guest(guest)
     evidence = guest["evidence"]
@@ -282,7 +288,10 @@ def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path) -> dict
     focus = summary.get("focus_transitions", 0)
     panel = guest["record_mode"] in FILTER_MODES
     timing = _actions(session, events, gestures, binding, focus, panel=panel)
-    if stamps := _command_stamps(base, guest, events):
+    if stamps := _command_stamps(base, guest, events, gaps=gaps):
+        if gaps:
+            require([r["total_ns"] for r in stamps["accounting"]["gaps"]] == timing["between_actions_ns"],
+                    "gap_accounting_error")
         summary["worker"] = stamps
     members, recorder, frames = _verify_recording(base / "capture", binding, evidence, events)
     members.update({k: _sha(v) for k, v in raw.items()})
@@ -299,6 +308,8 @@ def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path) -> dict
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gaps", action="store_true",
+                        help="break down inter-action time using a warm X11 journey's verified command stamps")
     for argument in ("base", "receipt", "assessment", "reopen"):
         parser.add_argument(argument, type=Path)
     try:

@@ -262,3 +262,53 @@ def test_focus_qualification_preserves_unjudged_outcome():
     summary.update(verdict="unverifiable", reasons=[])
     with pytest.raises(Refused):
         proof._analysis(doc, members, 59, 99, 2)
+
+
+def test_verified_gap_durations_partition_without_ids_or_absolute_times(tmp_path):
+    stamps, events = stamped_take()
+    receipt = arm()
+    save_stamps(tmp_path, receipt, stamps)
+    ordinary = proof._command_stamps(tmp_path, receipt, events)
+    measured = proof._command_stamps(tmp_path, receipt, events, gaps=True)
+    parts = measured.pop("accounting")
+    assert ordinary == measured
+    gaps = parts["gaps"]
+    assert len(gaps) == 8 and gaps[0] == {
+        "after_action": 1, "action_overhead_ns": 25, "return_ns": 30, "host_ns": 30, "preparation_ns": 30,
+        "look_ns": 70, "preflight_ns": 70, "total_ns": 255,
+    }
+    assert [row["after_action"] for row in gaps if row["preflight_ns"] == 140] == [4, 6]
+    assert parts["total_ns"] == sum(row["total_ns"] for row in gaps) == sum(parts["totals"].values())
+    assert parts["totals"] == {key: sum(row[key] for row in gaps) for key in parts["totals"]}
+    assert not any(k in str(parts) for k in ("act_", "PRIVATE_TOKEN", "started_ns", "host_ticks", "sha256"))
+    for row in stamps["commands"] + events:
+        for k in ("request_ns", "started_ns", "ended_ns", "return_ns", "host_ns"):
+            if k in row:
+                row[k] += 12_345_678_900
+    save_stamps(tmp_path, receipt, stamps)
+    assert proof._command_stamps(tmp_path, receipt, events, gaps=True)["accounting"] == parts
+
+
+@pytest.mark.parametrize("fault", ["cold", "digest", "overlap", "missing", "orphan", "misordered", "mismatch"])
+def test_gap_analysis_rejects_invalid_or_missing_evidence(tmp_path, fault):
+    stamps, events = stamped_take()
+    receipt = arm()
+    commands = stamps["commands"]
+    if fault == "cold":
+        receipt["record_mode"] = "capture_harbor"
+    elif fault == "overlap":
+        commands[5]["request_ns"] = commands[4]["return_ns"] - 1
+    elif fault == "missing":
+        commands.pop(5)
+    elif fault == "orphan":
+        events[1]["action_id"] = "unknown"
+    elif fault == "misordered":
+        commands[5:7] = commands[5:7][::-1]
+    elif fault == "mismatch":
+        commands[4]["action_id"] = commands[7]["action_id"]
+    if fault != "cold":
+        save_stamps(tmp_path, receipt, stamps)
+        if fault == "digest":
+            receipt["evidence"]["warm_commands"]["stamps_sha256"] = "e" * 64
+    with pytest.raises(Refused):
+        proof._command_stamps(tmp_path, receipt, events, gaps=True)
