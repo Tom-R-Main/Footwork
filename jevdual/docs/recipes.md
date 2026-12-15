@@ -7,8 +7,9 @@ observation and the recipe content, and checks a declared postcondition against 
 It never sends input, never observes the screen and grants no authority. Every command it plans
 runs through `footwork do`, so the usual grants, guards, judgment and receipts still apply.
 
-Status: the four first-party recipes are **candidates**. The tests exercise them against synthetic
-saved observations (`tests/test_recipes.py`). No live application has qualified them.
+The four bundled recipes remain **candidates**. The [headless Chromium experiment](experiments/recipe-chromium-v1.md)
+confirmed URL-based zoom on two layouts of one local map. It also shows which recipes could not
+complete and why. Start with a fresh observation on every new application.
 
 ## Wiring
 
@@ -47,10 +48,14 @@ A typical run:
 2. `footwork recipe plan RECIPE --session S ...` resolves each target in that observation and prints
    `commands`: the `footwork do` argv, then `footwork look`, then the verify (or next-stage plan)
    argv. Each argv is a list, so run it without shell re-quoting. Typed text is passed as one
-   argument and a leading `-` is protected with `--`.
-3. Optionally, `footwork recipe check --plan P` immediately before running the `do`. It refuses if
-   anything has drifted (below).
-4. Run the `do` argv, then `footwork look`.
+   argument and a leading `-` is protected with `--`. The generated `--snapshot-id` tells `do` to
+   refuse if another observation has replaced the saved snapshot.
+3. Run `footwork recipe check --plan P --session S` immediately before `do`. A change in the
+   stored session, generation or recipe hash retires the plan. The check reads saved state only.
+4. Run the `do` argv and read its receipt. Stop on refusal or uncertain delivery. In the
+   [direct editor trial](../results/recipe-chromium-v1-20261214/summary.json), the legacy command
+   exited successfully even though the receipt said `dispatched=false`. After a delivered action,
+   run the generated `footwork look`.
 5. `footwork recipe verify --plan P --session S` evaluates the postcondition on the new observation.
    It finds the target again by its selector, so a renumbered ID does not matter.
 
@@ -65,8 +70,11 @@ generation.
 
 A plan records:
 
-- **Scope**: session directory and ID, app, pid, window ID, mode, browser tab, native scope, posture,
-  authority, and the origin in browser mode. Its SHA-256 must match.
+- **Scope** includes session directory and ID, app, pid, window ID, mode, native scope, posture,
+  authority and browser origin. The scope hash covers the complete persistent browser pin,
+  including process incarnation, profile, port and page. A connection-local CUA tab handle can
+  rotate while that pin stays stable. For legacy observations without a pin, a changed handle
+  still invalidates the plan. A recipe cannot enable actions on an unpinned browser session.
 - **Generation**: the session's `visual_generation` and `last_snapshot`.
 - **Recipe**: ID, version and canonical content SHA-256. A file recipe is re-read and re-validated on
   every `check` and `verify`, so an edited file is detected.
@@ -108,12 +116,14 @@ unknown key gives `unknown_field`. A key that would carry authority, a route or 
     by line with the typed input. Only CRLF and CR are changed to LF. Nothing is stripped. A mismatch
     gets a category: `blank_lines_lost`, `outer_whitespace_changed`, `line_whitespace_changed`,
     `truncated` or `content_differs`, plus `first_difference_line`. A truncated value
-    (`value_truncated`), a missing value, or a browser-route value clipped at 200 characters is
-    `unreadable`, never a match.
+    (`value_truncated`) or a missing value is `unreadable`. Both current browser semantic
+    adapters collapse whitespace. Saved browser values therefore return `unreadable` even when
+    they appear to match. A separate lossless read can check the comparison in isolation.
   - `viewport_change` `{readout, format, expect}`: the readout is the page URL (browser) or a
     target's label or value. The formats are `hash_zoom_lat_lon` (`#map=Z/LAT/LON`),
     `at_lat_lon_zoom` (`@LAT,LON,Zz`) and `text_lat_lon_zoom` (`LAT, LON … zoom N`; with more than
-    one pair it is unreadable). `expect` gives `zoom` (increase, decrease, unchanged or any),
+    one pair it is unreadable). Multiple `map=` claims in one fragment also make the viewport
+    unreadable. `expect` gives `zoom` (increase, decrease, unchanged or any),
     `center` (moved, unchanged or any) and `min_center_shift` in degrees, wrapping longitude at the
     antimeridian. The baseline is read at plan time. Pointer position and movement are never inputs
     (`pointer_considered: false`): a pointer that moved while the viewport stayed put is a `mismatch`
@@ -123,8 +133,8 @@ unknown key gives `unknown_field`. A key that would carry authority, a route or 
 
 | ID | Modes | Plans | Verifies |
 |---|---|---|---|
-| `footwork.block-editor.replace-text` | browser, native | `type EDITOR TEXT` on the single `textbox`/`AXTextArea` offering `type` (narrow with `--section editor=...`) | exact structured readback |
-| `footwork.map.zoom-in` | browser | `click` the button whose label starts with "Zoom in" | URL `#map=` zoom increased |
+| `footwork.block-editor.replace-text` | browser, native | `type EDITOR TEXT` on the single `textbox`/`AXTextArea` offering `type` (narrow with `--section editor=...`) | exact text where available, unreadable on current browser observations |
+| `footwork.map.zoom-in` | browser | `click` the unique button labelled "Zoom in" (case insensitive) | URL `#map=` zoom increased |
 | `footwork.map.pan-scroll` | browser | `scroll right` on the region labelled "…map…" | center moved, zoom unchanged |
 | `footwork.map.zoom-in-readout` | browser, native | `click` "Zoom in" | readout label `LAT, LON … zoom N`, zoom increased |
 
@@ -159,8 +169,8 @@ refuse with `secret_session`. Whether the image shows the live window is only th
 
 ## Limitations
 
-- Recipe knowledge is only as good as the saved observation. Label ambiguity is refused, not
-  resolved. Values clipped by the browser route make long text unverifiable there.
+- A selector can use only the saved candidates. Ambiguous labels refuse. A visible map region
+  or status line may have no addressable candidate, even if structural inspection can see it.
 - `verify` assumes the observation after the plan followed the planned action. It cannot rule out
   another actor's change in between. Use `check` right before `do` to narrow the window.
 - There is no global registry, loader or automatic learning. Recipes come either from this package

@@ -118,6 +118,12 @@ script argument, unsolicited attachment, retry or fallback to another observatio
 
 ## Development qualification
 
+The [local map experiment](experiments/recipe-chromium-v1.md) exercised the production CLI parser,
+session claims and holder with headless Chromium. Reusing a row under a different declared index
+retired its old path. A new scoped read found both buttons, while the session files and page input
+counters stayed unchanged. The [receipt](../results/recipe-chromium-v1-20261214/summary.json) records
+this separately from the subsequent recipe trials. Recipe actions use IDs from `look` only.
+
 [Browser tests](../tests/test_surface_inspect_browser.py) run the real holder socket with a
 simulated CUA window and client census. With `JEVDUAL_BROWSER_TESTS=1` they use disposable
 headless Chromium, two loopback fixture origins and the real page connection. The test substitutes

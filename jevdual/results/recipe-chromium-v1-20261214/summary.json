@@ -1,0 +1,132 @@
+{
+  "schema": "footwork.recipe_chromium/v1",
+  "source": "6392d6ccc09aa44ec0168e2038e47f6b4cdfabf7",
+  "chrome_major": 159,
+  "headless": true,
+  "loopback_only": true,
+  "external_judge": false,
+  "override_grants": false,
+  "complete": [
+    "zoom",
+    "reflow"
+  ],
+  "attempted": 5,
+  "direct_cdp": [
+    {
+      "case": "zoom",
+      "outcome": "confirmed",
+      "dispatched": true,
+      "events": 1,
+      "changed": true,
+      "receipt": "confirmed",
+      "wrong_target_events": 0
+    },
+    {
+      "case": "reflow",
+      "outcome": "confirmed",
+      "dispatched": true,
+      "events": 1,
+      "changed": true,
+      "receipt": "confirmed",
+      "wrong_target_events": 0
+    },
+    {
+      "case": "pan",
+      "outcome": "target_missing",
+      "events": 0,
+      "dispatched": false
+    },
+    {
+      "case": "readout",
+      "outcome": "viewport_unreadable",
+      "events": 0,
+      "dispatched": false
+    },
+    {
+      "case": "editor",
+      "outcome": "refused",
+      "dispatched": false,
+      "events": 0,
+      "exit": 0,
+      "reason": "browser_mutation_unqualified"
+    }
+  ],
+  "controls": [
+    {
+      "case": "inspect",
+      "outcome": "scope_missing",
+      "events": 0,
+      "fresh": true,
+      "session_unchanged": true,
+      "private_omitted": true
+    },
+    {
+      "case": "inert",
+      "outcome": "mismatch",
+      "dispatched": true,
+      "events": 1,
+      "changed": false,
+      "receipt": "suspected_noop",
+      "wrong_target_events": 0
+    },
+    {
+      "case": "stale",
+      "outcome": "stale_ref",
+      "dispatched": false,
+      "events": 0
+    },
+    {
+      "case": "mislabel",
+      "outcome": "target_missing",
+      "events": 0,
+      "dispatched": false
+    },
+    {
+      "case": "duplicate",
+      "outcome": "target_ambiguous",
+      "events": 0,
+      "dispatched": false
+    },
+    {
+      "case": "two_hashes",
+      "outcome": "viewport_unreadable",
+      "events": 0,
+      "dispatched": false
+    }
+  ],
+  "simulated_cua_diagnostics": [
+    {
+      "case": "textarea",
+      "outcome": "unreadable",
+      "diagnostic": "confirmed",
+      "reason": "value_normalized_by_route",
+      "comparison": "exact",
+      "exact": true,
+      "observed_blanks": 3,
+      "expected_blanks": 3,
+      "events": 10
+    },
+    {
+      "case": "blocks",
+      "outcome": "unreadable",
+      "diagnostic": "confirmed",
+      "reason": "value_normalized_by_route",
+      "comparison": "exact",
+      "exact": true,
+      "observed_blanks": 3,
+      "expected_blanks": 3,
+      "events": 10
+    },
+    {
+      "case": "collapsed",
+      "outcome": "unreadable",
+      "diagnostic": "mismatch",
+      "reason": "value_normalized_by_route",
+      "comparison": "blank_lines_lost",
+      "exact": false,
+      "observed_blanks": 1,
+      "expected_blanks": 3,
+      "events": 10
+    }
+  ]
+}
