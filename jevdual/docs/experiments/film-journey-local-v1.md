@@ -46,3 +46,24 @@ correction. Refuse partial editor readback. An observed focus change can
 satisfy the keyboard prerequisite while its own receipt remains unverified.
 A click return does not establish a physical press. Never fabricate an
 operation or overwrite a prior attempt. Publish only redacted measurements.
+
+## Result
+
+The [six-attempt report](../../results/film-journey-local-v1-20261215/report.md)
+and [measurements](../../results/film-journey-local-v1-20261215/summary.json)
+give **0/2 first attempts**. The primary criterion failed. Harbor stopped on
+field identity. Folio detected a change from the measured starting position.
+
+One subsequent Harbor operation saved the project exactly once. The original
+recorder files and four proof files all survived a fresh DemoGeek project
+reopen. Three independent edits were rejected. Two focus clicks retained
+their original suspected-no-op receipts. All seven moving arrivals aligned
+in the decoded media, but the timing checks and session verdict still failed.
+The second Folio attempt passed both mark checks and confirmed the first
+navigation. The next preflight detected a changed pointer before any scroll.
+Each interruption ended the recorder through client EOF and left no accepted
+recording. No more attempts are scheduled in this experiment.
+
+All counts are engineering observations. No blinded preference, human
+reference, unassisted reliability or interactive application verdict follows
+from the measured motion.

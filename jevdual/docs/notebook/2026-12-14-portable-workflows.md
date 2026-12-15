@@ -585,3 +585,38 @@ Test: Reconcile the exact closed source ledger and the recorded media timebase o
 Predicts: The action intervals and intervening quiet periods sum to the ledger duration. A preview of available time never expands into a movement, a requested hold, an unresolved action or media outside the registered take. No turn or unregistered interval becomes automatic permission to edit.
 Against: Inferring app readiness from a gap alone, moving a cut into a required hold, rewriting a source, negative durations or presenting a viewer score from engineering evidence.
 Refs: FWPW41, evals/film_take/journey.py, docs/experiments/film-journey-local-v1.md, DemoGeek app/src/director/timing.rs
+
+## FWPWU43 · update · 2026-12-15 01:22
+Resolves: FWPW43 = held
+Observed: The second Folio operation passed both fresh mark checks and independently verified the first navigation. At the next preflight continuity failed before the wheel. The first measured final position agreed with the saved intended endpoint to much less than one thousandth of a point, below the unchanged two-point guard. One input, one navigation and no scroll or save were recorded. The recorder confirmed client EOF, no accepted marker remained and all four resources were released.
+Inferred: Both gates helped distinguish setup from a later interruption. There is no evidence of an initial landing error large enough to explain the later change. Desktop cause is unknown. Keep this separate from simulated displaced marks and do not infer user intent.
+Next: End the scheduled local attempts with the original denominator. Respect the input guard and the limited scope of the recording.
+Refs: 30b5df03, results/film-journey-local-v1-20261215/report.md, FWPWU42
+
+## FWPWU44 · update · 2026-12-15 01:22
+Resolves: FWPW41 = held
+Observed: The private projection regenerated the four exported members and checked all four original recorder members, the project reopen hashes, three corruption checks, the fixture oracle, frame report and action records. Its negative controls and the filter controls passed. The first-attempt decision is negative. Across six attempts one operation reopened, five were interrupted.
+Inferred: The summary can report the successful application result and failed cinema checks without erasing either, including the distinct suspected no-ops and the two stationary typing approaches.
+Next: Use the separate timing evidence only for engineering diagnosis.
+Refs: 6fd52fc8, results/film-journey-local-v1-20261215/report.md, docs/experiments/film-journey-local-v1.md
+
+## FWPWU45 · update · 2026-12-15 01:22
+Resolves: FWPW22 = held
+Observed: The integrated journey harness retained each interrupted operation and only exported the complete one. The closed observer report verifies initial blank fields, the filtered rows, both edits, one save and the reopened fixture. Both focus clicks retained suspected-no-op receipts. The simulated harness checks for incompatible options and interrupted steps passed.
+Inferred: Independent form readback proved that one workflow without turning an observed focus into an inferred physical press. This does not show first-attempt reliability.
+Next: Preserve the engineering-only label and leave the human comparison separate.
+Refs: tests/test_film_journey.py, evals/film_take/JOURNEY.md, results/film-journey-local-v1-20261215/report.md
+
+## FWPWU46 · update · 2026-12-15 01:22
+Resolves: FWPW28 = held
+Observed: A private project registered the original operator take, reopened it and checked the eight stored members byte for byte. Changing the journal, ledger or binding one by one broke project verification. The original restored objects verified again. The journal-free scratch captures have a distinct route and none of the five interrupted operations received an acceptance marker.
+Inferred: The operator path works on genuine recorder evidence. Neither a controller receipt nor editorial registration establishes good capture timing.
+Next: Keep the direct helper route for technical measurements only.
+Refs: FWPW41, results/film-journey-local-v1-20261215/summary.json, results/film-filter-local-v1-20261214/report.md, DemoGeek app/src/mission/project_tests.rs
+
+## FWPWU47 · update · 2026-12-15 01:22
+Resolves: FWPW42 = held
+Observed: A two-sprite control exposed an ambiguous first match. The revised localizer rejects separated credible answers within a template and across templates. The fractional-scale positive, duplicated, shifted and blank controls passed. All eight recording tests passed including the pinned H.264 round trip. The same Harbor media now localizes both text fields with an I-beam and aligns all seven moving arrivals. The two stationary gestures, failed G2 and G8 and unassessed G7 remain explicit.
+Inferred: A missing appearance model accounted for the text-field misses. The classifier supplies evidence only from measured pixels. It does not prove reliable timing, viewer preference or recovery of every possible OS cursor.
+Next: Keep the shape and fit controls in the consumer regression.
+Refs: DemoGeek app/src/proof_bundle/recording/tests.rs, capture/crates/verify-media/src/cursor.rs, results/film-journey-local-v1-20261215/summary.json

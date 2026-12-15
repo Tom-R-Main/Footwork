@@ -1,0 +1,158 @@
+{
+  "schema": "film-journey-summary/1",
+  "projection_revision": "6fd52fc8484b7f827d5f47efe6bbc1eefe7e37e5",
+  "scheduled": 2,
+  "passed_first": 0,
+  "qualified_first": false,
+  "layouts_reopened": 1,
+  "attempts": [
+    {
+      "app": "harbor",
+      "attempt": 1,
+      "revision": "29e1c077",
+      "setup_sha256": "62464694c7d660ab42f674d34729597383bab58235152ad689f24eadf762ebc0",
+      "fixture_verified": false,
+      "fixture_events": 9,
+      "saves": 0,
+      "dispatched": 5,
+      "reopened": false,
+      "stopped": "field_changed",
+      "capture_stop": "client_eof"
+    },
+    {
+      "app": "harbor",
+      "attempt": 2,
+      "revision": "a8b19d9e",
+      "setup_sha256": "62464694c7d660ab42f674d34729597383bab58235152ad689f24eadf762ebc0",
+      "fixture_verified": false,
+      "fixture_events": 0,
+      "saves": 0,
+      "dispatched": 0,
+      "reopened": false,
+      "stopped": "pointer_moved_idle",
+      "capture_stop": "client_eof"
+    },
+    {
+      "app": "harbor",
+      "attempt": 3,
+      "revision": "a8b19d9e",
+      "setup_sha256": "62464694c7d660ab42f674d34729597383bab58235152ad689f24eadf762ebc0",
+      "fixture_verified": false,
+      "fixture_events": 9,
+      "saves": 0,
+      "dispatched": 5,
+      "reopened": false,
+      "stopped": "preflight_refused",
+      "capture_stop": "client_eof"
+    },
+    {
+      "app": "harbor",
+      "attempt": 4,
+      "revision": "3d82f7f3",
+      "setup_sha256": "62464694c7d660ab42f674d34729597383bab58235152ad689f24eadf762ebc0",
+      "fixture_verified": true,
+      "fixture_events": 14,
+      "saves": 1,
+      "dispatched": 9,
+      "reopened": true,
+      "confirmed": 7,
+      "focus_suspected_noop": 2,
+      "stationary_typing": 2,
+      "browser_acks_within_2ms": 0,
+      "click_returns_only": 6,
+      "max_click_bracket_ns": 566767667,
+      "timing": {
+        "take_ns": 56549662667,
+        "before_ns": 410599708,
+        "after_ns": 1186871875,
+        "inside_actions_ns": 30827201918,
+        "between_actions_ns": [
+          2046392583,
+          1961262791,
+          3208318417,
+          5002626875,
+          2451355084,
+          4227298666,
+          2449473333,
+          2778261417
+        ],
+        "reading_holds_ns": 5309156333,
+        "movement_posting_ns": 4671764457
+      },
+      "sha256": {
+        "video": "ceeeb57bb240616d25ff8f58c53d7b7e2a0cd0a8c7ce0e81bb819f9025d76ed6",
+        "capture": "e974e108821bed9110bb36d88583941496b6452d86736faff92617ba36782bfe",
+        "frames": "c58442b35840f6866bac0a2176e1c9e7ef9dfcd799d39b9e656ccc440adcbb75",
+        "take": "2e6e006466ff834d837c4f5c850e9bea31d0ef95e52c293d96106380bf807769",
+        "proof-session": "e9f2edfc185961a6649c56897d4a3d7d0827f29fd997f110b8bf27f67efc6075",
+        "pointer-gestures": "a89b51dc590681c3a3972954018fa5b70fcede7b12f7d02895208e4a17babb54",
+        "take-events": "d84e781a15f18af84ea48d9474ccdd04574d46a9f5addf89c47ca6d7e3b260eb",
+        "take-binding": "d7ab1ce6f755ee804d6a0a113621bd6e11ea29bbb584285f5f3d7b13dd86632e"
+      },
+      "recorder_sha256": {
+        "capture-mcp": "86079371f55dce6a2245cc2b6555d7aa979a9f2475521161cd7be68823547060",
+        "capture-helper": "18f6b656414bf4f2102cc6b29b46f337cfb8158e689525a1a591dc97cfb7508e"
+      },
+      "rejected_edits": 3,
+      "decoder": {
+        "frames": 1722,
+        "arrivals": 7,
+        "aligned": 7,
+        "decoded_samples": 211,
+        "shapes": {
+          "arrow": 65,
+          "i_beam": 45,
+          "pointing_hand": 100,
+          "reference_arrow": 1
+        },
+        "lag_frames": 0,
+        "cadence_ok": false,
+        "capture_gates": {
+          "G1": true,
+          "G5": true,
+          "G7": null,
+          "G8": false,
+          "G9": true
+        },
+        "poster_gates": {
+          "G1": true,
+          "G2": false,
+          "G3": true,
+          "G4": true,
+          "G6": null
+        },
+        "proof_verdict": "failed",
+        "capture_verified": false,
+        "poster_p99_gap_ms": 20.42,
+        "poster_samples": 570
+      }
+    },
+    {
+      "app": "folio",
+      "attempt": 1,
+      "revision": "3d82f7f3",
+      "setup_sha256": "30d9ffd9bc70bacfc0ab991293af65ddad359f9f7670f8f8d440d357a33c54b5",
+      "fixture_verified": false,
+      "fixture_events": 0,
+      "saves": 0,
+      "dispatched": 0,
+      "reopened": false,
+      "stopped": "pointer_moved_idle",
+      "capture_stop": "client_eof"
+    },
+    {
+      "app": "folio",
+      "attempt": 2,
+      "revision": "30b5df03",
+      "setup_sha256": "30d9ffd9bc70bacfc0ab991293af65ddad359f9f7670f8f8d440d357a33c54b5",
+      "fixture_verified": false,
+      "fixture_events": 1,
+      "saves": 0,
+      "dispatched": 1,
+      "reopened": false,
+      "stopped": "pointer_changed_before_scroll",
+      "capture_stop": "client_eof"
+    }
+  ],
+  "viewer_judgment": "not_measured"
+}

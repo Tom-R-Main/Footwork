@@ -71,3 +71,25 @@ the records to inspect if a step could not be joined to a completed observation.
 Offline checks run with `uv run --no-sync pytest -q tests/test_film_journey.py`. They use the real
 CLI, fixture observer, recorder protocol and exporter with simulated host and browser endpoints.
 They do not establish that a particular desktop, layout size or capture helper is ready to record.
+
+## Reconcile the registered local study
+
+The frozen inventory and its
+[report](../../results/film-journey-local-v1-20261215/report.md) include
+all interrupted attempts. Recreate that specific projection from the private
+parent containing the original run directories and the separate local
+verifier and project reopen receipts. The output directory must be new.
+
+```sh
+python -m evals.film_take.journey_summary "$PRIVATE_PARENT" "$NEW_RESULT" \
+  --revision "$(git rev-parse HEAD)"
+```
+
+The projection verifies the original recorder members and regenerates the
+redacted proof in a temporary directory. It partitions the closed ledger
+into lead, action, between-command and tail durations. Holds and pointer
+posting are contained inside the action intervals. An interval between two
+commands can contain visible application work. Inspect the recorded window
+and narration before proposing a cut. Keep the independent project receipt
+and decoder report from the same local verification run. They are evidence
+from that run, without a cryptographic attestation of the verifier.
