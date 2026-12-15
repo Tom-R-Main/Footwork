@@ -95,3 +95,17 @@ def test_writer_fixture_is_an_odt_with_one_paragraph(tmp_path, monkeypatch):
         assert "META-INF/manifest.xml" in archive.namelist()
         xml = ET.fromstring(archive.read("content.xml"))
         assert [p.text for p in xml.findall(".//{*}p")] == [probe.INITIAL]
+
+
+def test_refusal_diagnostic_keeps_static_source_site_only():
+    class Stale:
+        @staticmethod
+        def call(*_):
+            return ([1 << 27, 0],)
+
+    with pytest.raises(AXError) as exc:
+        probe.linux_ax._state(Stale(), ("private", "/private"))
+    sites = probe.ax_sites(exc.value)
+    assert len(sites) == 1
+    assert sites[0] == {"function": "_state", "line": sites[0]["line"]}
+    assert isinstance(sites[0]["line"], int) and sites[0]["line"] > 0

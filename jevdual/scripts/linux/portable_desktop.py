@@ -57,6 +57,18 @@ def code_for(exc):
     return type(exc).__name__
 
 
+def ax_sites(exc):
+    """Restrict refusal diagnostics to static source locations, never frame values or text."""
+    locations = []
+    current = exc.__traceback__
+    while current:
+        code = current.tb_frame.f_code
+        if code.co_filename == linux_ax.__file__:
+            locations.append({"function": code.co_name, "line": current.tb_lineno})
+        current = current.tb_next
+    return locations
+
+
 def command(*args, timeout=5):
     return subprocess.run(args, capture_output=True, text=True, check=True, timeout=timeout).stdout
 
@@ -191,22 +203,29 @@ def observe_native(pid, role):
     stack = until(owner)
     targets = []
     visited = 0
+    stale_nodes = 0
     while stack:
         node = stack.pop()
         visited += 1
         require(visited <= 4096, "observer_bound")
+        state = node.get_state_set()
+        stale = state.contains(Atspi.StateType.DEFUNCT) or state.contains(Atspi.StateType.STALE)
+        stale_nodes += int(stale)
         if node.get_role_name() == role:
             frame = node.get_extents(Atspi.CoordType.SCREEN)
             if min(frame.width, frame.height) > 0 and frame.x >= 0 and frame.y >= 0:
                 targets.append(
                     {
                         **read_text(node, Atspi.Text),
+                        "defunct_or_stale": stale,
+                        "focusable": state.contains(Atspi.StateType.FOCUSABLE),
+                        "focused": state.contains(Atspi.StateType.FOCUSED),
                         "frame": [frame.x, frame.y, frame.width, frame.height],
                     }
                 )
         stack.extend(children(node))
     require(len(targets) == 1, "observer_missing" if not targets else "observer_ambiguous")
-    return targets[0]
+    return {**targets[0], "visited": visited, "defunct_or_stale_nodes": stale_nodes}
 
 
 def observe(pid, role):
@@ -243,6 +262,8 @@ def probe(app, group, filename, result):
         except Exception as exc:  # noqa: BLE001 - record the precise blocked stage, suppress private detail
             checks[name] = False
             result["errors"][name] = code_for(exc)
+            if isinstance(exc, AXError):
+                evidence["ax_sites"] = ax_sites(exc)
             return None
         checks[name] = True
         return value
@@ -258,6 +279,11 @@ def probe(app, group, filename, result):
     time.sleep(1)
     client, outer = frames(xid)
     evidence.update(x11_client=client, x11_decorated=outer)
+    if writer:
+        evidence["title_matches_writer_suffix"] = any(
+            line.endswith(filename + linux_wayland_writer._WRITER_TITLE_SUFFIX)
+            for line in command("wmctrl", "-lp").splitlines()
+        )
 
     def geometry():
         geo = linux_filmed.resolve_linux_filmed_geometry(pid, xid)
