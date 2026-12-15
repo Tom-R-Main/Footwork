@@ -4273,6 +4273,7 @@ def test_reserved_native_session_can_observe_while_competing_subject_waits(world
     assert not thread.is_alive()
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_filmed_point_retains_failed_gap_without_delivering_a_late_event(world, fw, monkeypatch):
     """A recorded stall must identify its failed interval, not only earlier successful gaps."""
     from jevdual import ax, drag
@@ -4301,6 +4302,7 @@ def test_filmed_point_retains_failed_gap_without_delivering_a_late_event(world, 
     assert Poster.events == [] and world.presses == []
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_filmed_point_waits_for_delayed_native_delivery_before_claiming_arrival(world, fw, monkeypatch):
     """Public point must not classify our queued move as foreign or save an undelivered endpoint."""
     from jevdual import ax, drag
@@ -7470,6 +7472,7 @@ def test_web_field_click_without_explicit_foreground_click_stays_refused(world, 
 
 
 @pytest.mark.parametrize("case", ["yielded", "reveal", "suppressed", "no_link_chmod", "proposal", "pre_proposal"])
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_closed_recording_export_is_offline_and_keeps_action_links(world, fw, tmp_path, monkeypatch, case):
     import os
 

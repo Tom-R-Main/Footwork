@@ -390,6 +390,7 @@ async def test_glide_and_drag_points_session_inherit_geometry_default_record_and
     assert wl_line["extra_release"] is False
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_start_pid_without_app_infers_before_filmed_reservation_and_single_observe(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

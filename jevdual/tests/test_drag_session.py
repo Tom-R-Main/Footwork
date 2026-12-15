@@ -208,6 +208,7 @@ def test_session_drag_keeps_desktop_claimed_when_button_still_reads_down(world, 
     assert len(held) == 1 and held[0]["state"] == "orphaned", Coordinator().status()["requests"]
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_session_drag_trace_finalizer_error_does_not_mask_button_may_be_down(world, fw, poster, monkeypatch):
     """CT1: A failing GestureTrace.finish() must not mask ButtonMayBeDown or release desktop custody."""
     from jevdual import ax

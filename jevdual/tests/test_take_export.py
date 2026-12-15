@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -156,6 +157,10 @@ def demogeek_gestures(data: bytes):
 
 @pytest.mark.parametrize("clock", ["CLOCK_UPTIME_RAW", "CLOCK_MONOTONIC"])
 def test_closed_take_exports_four_private_text_free_files(tmp_path, monkeypatch, clock):
+    # Exercise both wire labels on hosts that expose only a monotonic clock.
+    if not hasattr(pointer_trace.time, clock):
+        monkeypatch.setattr(pointer_trace, "time", SimpleNamespace(
+            CLOCK_UPTIME_RAW=time.CLOCK_MONOTONIC, clock_gettime_ns=time.clock_gettime_ns))
     monkeypatch.setattr(pointer_trace, "CLOCK", clock)
     monkeypatch.setattr(take_events, "CLOCK", clock)
     state = closed_take(tmp_path, monkeypatch)

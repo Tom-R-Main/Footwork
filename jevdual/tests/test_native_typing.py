@@ -152,7 +152,7 @@ async def reserved():
 
 
 @pytest.fixture
-def scene(monkeypatch):
+def scene(monkeypatch, mac_native_contract):
     def make(initial="", *, cid=1, profile="natural"):
         snapshot = doc_snapshot(initial)
         menu = native.menu_from_snapshot(snapshot)

@@ -421,6 +421,7 @@ async def test_r2_4_telemetry_failure_never_changes_exit_code(
     assert said["motion_telemetry"] == {"error": "RuntimeError"}
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_r2_4_park_and_point_json_and_envelope_error_mirror(
     isolated_desk: _FakePoster,
     monkeypatch: pytest.MonkeyPatch,
@@ -765,6 +766,7 @@ async def test_r2_remediation_glide_partial_exception_exits_5(
     assert said["motion_telemetry"]["gates_v1_passed"] is None
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_r2_remediation_point_secret_scrub_every_boundary_and_park_place(
     isolated_desk: _FakePoster,
     monkeypatch: pytest.MonkeyPatch,

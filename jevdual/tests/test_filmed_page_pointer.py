@@ -916,6 +916,7 @@ def _scene(monkeypatch, *, front=42, main=True, window=WINDOW, area=(CONTENT, UR
     return browser_scene_change(42, 7, Filmed(window=WINDOW, content=CONTENT), url, point, delivered=delivered)
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_the_reading_after_a_delivery_looks_at_the_frames_and_under_the_pointer_and_nothing_else(monkeypatch):
     """FP26, FP35: after a delivery the action's own effects may have changed the address, the main
     window and the frontmost application; where the page is and what is under the pointer still say
@@ -936,6 +937,7 @@ def test_the_reading_after_a_delivery_looks_at_the_frames_and_under_the_pointer_
     assert "without a frame" in _scene(monkeypatch, window=None, delivered=True)
 
 
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_the_recorded_scene_holds_while_nothing_changed(monkeypatch):
     assert _scene(monkeypatch) is None
     # a fragment is not another page; float noise is not another place
@@ -971,6 +973,7 @@ def test_the_recorded_scene_holds_while_nothing_changed(monkeypatch):
     ({"point": GO_SCREEN, "over": (None, False)}, "something that is not the page"),
     ({"point": GO_SCREEN, "over": (None, True)}, "something that is not the page"),
 ])
+@pytest.mark.usefixtures("mac_filmed_contract")
 def test_a_changed_scene_is_named(monkeypatch, changed, why):
     reason = _scene(monkeypatch, **changed)
     assert reason and why in reason, reason
