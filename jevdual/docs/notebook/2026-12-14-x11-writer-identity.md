@@ -56,3 +56,18 @@ Test: Compare the evaluator's role-only full-window diagnostic with the line 448
 Predicts: A dormant role accounts for the remaining refusal. A genuinely blocking modal or ambiguous recipient never qualifies.
 Against: No such element, actual modal evidence, or a failure due to one of the other predicates.
 Refs: 401f99c0, e7b64ab6, python/jevdual/linux_ax.py resolve, docs/notebook/2026-12-14-portable-linux.md FWLQ13.
+
+## FWXIU5 · update · 2026-12-14 22:58
+Resolves: FWXI4 = failed
+Observed: The isolated full-window diagnostic reported a single exact document and paragraph, the expected unlisted reverse frame and a matching null-sentinel owner. No dialog, alert or file chooser was present. Nine leaf panels directly beneath the primary frame had the MODAL bit. None were showing, visible or active.
+Inferred: A role-only diagnosis was wrong. The newly introduced read-only gate treats every inactive GTK modal placeholder as a live overlay. The direct sibling relationship, state, absence of children and independent window and paragraph focus can be checked together.
+Next: Reproduce this exact leaf-panel layout and prove that activating or populating any of them prevents a read.
+Refs: fafba4c0, results/portable-linux-v1-20261214/x11-writer-fafba4c0.json.
+
+## FWXI5 · prediction · 2026-12-14 22:58
+Revises: FWXI4
+Hypothesis: On the read-only split-pane path, inactive, hidden, unfocused, childless same-owner panel siblings of the content panel can be positively distinguished from blocking overlays. A modal bit elsewhere or a blocking role anywhere remains disqualifying. An identity or state change during the read prevents completion.
+Test: Add the observed nine leaves to a simulated CLI scenario before changes. Test active, visible, showing, focused, nonempty, reparented, dialog, nested, replaced and mid-read changes, and require no write capability. Verify a new named Ubuntu archive through the evaluator under the existing workflow rule.
+Predicts: The scenario initially fails with no exact value. Retaining the exact sibling IDs and rechecking both topology and inactive state permits the stable read alone. Every conflict stops exposure. Writer refuses append as not_writable and Mousepad still completes its isolated workflow.
+Against: A successful read with a possibly active overlay, a state change or contradictory owner, a mutation, an unexplained refusal or a regression on the symmetric control.
+Refs: results/portable-linux-v1-20261214/x11-writer-fafba4c0.json, tests/test_session_scenarios.py, tests/test_linux_ax_writer.py.
