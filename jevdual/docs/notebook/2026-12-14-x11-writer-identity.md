@@ -22,3 +22,16 @@ Test: Keep the existing CLI expectation. Match the synthetic topology and flags 
 Predicts: The real and simulated Writer paragraph is readable with two agreeing complete reads and the same bindings before and after them. The stale precondition refuses and no mutation is possible. A changed link or uncertain state remains unqualified. Mousepad still verifies mutation.
 Against: A wrong or uncertain read, stale binding, any Writer mutation on the new route, a valid read still failing, or a regression on a symmetric X11 control.
 Refs: results/portable-linux-v1-20261214/x11-writer-98dda13b.json, results/portable-linux-v1-20261214/atspi-states.json, results/portable-linux-v1-20261214/atspi-modal.json.
+
+## FWXIU2 · update · 2026-12-14 22:55
+Observed: The original simulated CLI and exact read now pass, with no candidate mutation offered. The 632 passing offline checks include drift, cancellation, repeated content, existing symmetric delivery and the merged scene guard. The first isolated 401f99c0 launch exited before a receipt. The merged X11 scene reader uses c_char_p for two Xlib-owned class-hint fields. Reading either field constructs a Python byte string.
+Inferred: The native scene guard may be passing a copied Python buffer to XFree. Without a completed isolated run the new Writer route remains unassessed there.
+Next: Test native pointer ownership using a fake allocator and disposer. Reverify the named source with the isolated evaluator.
+Refs: 0f1d4cff, f0471514, 401f99c0, python/jevdual/linux_x11.py _read_x11_class.
+
+## FWXI3 · prediction · 2026-12-14 22:55
+Hypothesis: Accessing a c_char_p structure field converts an allocated class hint to Python bytes, so the current XFree receives a different address. Retaining each original pointer as c_void_p and decoding only a separate copy can free the real Xlib buffers exactly once.
+Test: Drive a simulated scene class query in tests/test_session_scenarios.py using non-freeing Xlib stubs and compare returned addresses with the allocated addresses before any production change. Include missing, empty, malformed and fallback property cases. Rerun the isolated Ubuntu probe through the evaluator on a committed source archive.
+Predicts: The original simulated addresses differ. Both original pointers, including an empty allocation, are released exactly once after the fix. The fresh isolated launch reaches a receipt without an invalid free at the query.
+Against: The original implementation frees the correct two pointers, an address is lost or freed twice, or the corrected reader still aborts at this location.
+Refs: f0471514, python/jevdual/linux_x11.py _XClassHint and _read_x11_class, docs/notebook/2026-12-14-portable-linux.md FWLQ10.
