@@ -804,7 +804,9 @@ def _capability_free_executable(binary: str, work: Path) -> tuple[str, bool]:
         return binary, False
     if "security.capability" not in xattrs:
         return binary, False
-    dest = work / f"{src.name}-nocap"
+    bin_dir = work / "bin"
+    bin_dir.mkdir(mode=0o700, exist_ok=True)
+    dest = bin_dir / src.name
     data = src.read_bytes()
     dest.write_bytes(data)
     dest.chmod(0o700)
@@ -1000,7 +1002,6 @@ def run_container_stack(
         "NO_AT_BRIDGE": "1",
     }
     if stack == "kde":
-        base_env["QT_QPA_PLATFORM"] = "wayland"
         base_env["KWIN_COMPOSE"] = "Q"
 
     with ExitStack() as exit_stack:
@@ -1135,7 +1136,8 @@ def run_container_stack(
             assert_receipt_sanitized(receipt)
             return receipt
 
-        backend_proc = start_proc("portal_backend", [backend_bin, "--replace"])
+        backend_extra = {"QT_QPA_PLATFORM": "wayland"} if stack == "kde" else None
+        backend_proc = start_proc("portal_backend", [backend_bin, "--replace"], extra_env=backend_extra)
         time.sleep(0.8)
         portal_proc = start_proc("portal_frontend", [portal_bin, "--replace"])
 

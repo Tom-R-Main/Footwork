@@ -254,7 +254,8 @@ def test_capability_free_executable_copies_only_when_file_caps_present(
     exec_path, copied = probe._capability_free_executable(str(src), work)
     assert copied is True
     assert Path(exec_path).read_bytes() == src.read_bytes()
-    assert Path(exec_path).parent == work
+    assert Path(exec_path).name == "kwin_wayland"
+    assert Path(exec_path).parent == work / "bin"
 
     monkeypatch.setattr(probe.os, "listxattr", lambda _p: [], raising=False)
     same_path, copied2 = probe._capability_free_executable(str(src), work)
