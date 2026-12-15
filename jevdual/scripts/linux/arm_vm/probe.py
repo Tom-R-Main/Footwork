@@ -138,12 +138,12 @@ def main():
             mode = (ROOT / "mode").read_text().strip()
             if mode == "probe":
                 report["status"] = "active_output"
-            elif mode == "writer":
+            elif mode in {"writer", "inspect"}:
                 from scripts.linux.arm_vm import writer
 
                 report["writer"] = {}
-                if writer.run(report["writer"], runtime):
-                    report["status"] = "native_writer_confirmed"
+                if writer.run(report["writer"], runtime, inspect_only=mode == "inspect"):
+                    report["status"] = "inspected" if mode == "inspect" else "native_writer_confirmed"
             else:
                 raise Stop("unknown_mode")
         require(not report.get("forced"), "forced_exit")

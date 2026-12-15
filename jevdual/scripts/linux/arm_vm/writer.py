@@ -211,7 +211,44 @@ def exercise(report, path, client):
     report["stage"] = "complete"
 
 
-def run(report, runtime):
+def inspect_tree(report, client):
+    """Read-only diagnosis, independent of the bounded production document search."""
+    from jevdual import linux_ax as ax
+
+    pid = client["pid"]
+    report["initial"] = _observe(pid)
+    require(report["initial"]["sha256"] == digest(INITIAL), "initial_mismatch")
+    with ax._Bus() as bus:
+        bus.deadline = time.monotonic() + 45
+        root = ax._application(bus, pid)
+        stack = [(root,)]
+        seen, hits, modal = set(), [], []
+        count = {"paragraph": 0, "document text": 0, "document frame": 0}
+        while stack:
+            chain = stack.pop()
+            node = chain[-1]
+            require(node not in seen and len(seen) < 4096 and len(chain) <= 64, "diagnostic_bound")
+            seen.add(node)
+            role = ax._role(bus, node)
+            state = ax._state(bus, node)
+            if role in count:
+                count[role] += 1
+            if state & (1 << 16) or role in {"dialog", "alert"}:
+                require(len(modal) < 24, "modal_bound")
+                modal.append({"panel": role == "panel", "depth": len(chain), "state": state})
+            if role == "paragraph":
+                hits.append(chain)
+            stack.extend((*chain, bus.unique(child, pid)) for child in bus.children(node))
+        report.update(visited=len(seen), roles=count, modal=modal)
+        require(len(hits) == 1, "diagnostic_ambiguous")
+        report["edges"] = fixture.describe_chain(bus, pid, hits[0])
+        links = fixture.inspect_links(bus, pid, hits[0], client["title"])
+        for node in links["nodes"]:
+            node["title_matches"] = node.pop("name_matches_x11")
+        report["links"] = links
+
+
+def run(report, runtime, *, inspect_only=False):
     report["stage"] = "accessibility"
     try:
         require(not os.environ.get("DISPLAY") and (runtime / "bus").is_socket(), "session_bus")
@@ -224,7 +261,12 @@ def run(report, runtime):
         report["stage"] = "launch"
         with _scratch(report) as (path, group):
             client = _window(path, group, report)
-            exercise(report, path, client)
+            if inspect_only:
+                report["stage"] = "inspect"
+                inspect_tree(report, client)
+                report["stage"] = "inspected"
+            else:
+                exercise(report, path, client)
         require(not report["forced_writer"], "forced_writer")
         return True
     except Exception as exc:  # noqa: BLE001 - private diagnostic, export fixed codes only
