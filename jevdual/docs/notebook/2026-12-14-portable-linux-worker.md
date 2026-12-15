@@ -20,3 +20,17 @@ Observed: The simulated app_at scenario reproduced incorrect ownership in the or
 Inferred: The clean negative control must be tested on corrected code. The offline address check is independent of the native worker.
 Next: Run the full FWLG1 pair in the isolated stand-in with a named corrected archive. Include isolated fault tests for the trace validator.
 Refs: 53f8d66d, tests/test_session_scenarios.py
+
+## FWLGU2 · update · 2026-12-14 23:32
+Resolves: FWLG1 = failed
+Observed: The first named pair failed in the initial independent observer before any job or pointer input. The worker used a footwork-worker private home while the reused child observer expressly requires a footwork-x11 prefix. The accessibility registry and owned client were present.
+Inferred: The observer's isolation precondition is independent of the worker and can be satisfied without loosening it.
+Next: Align the stand-in's private directory with the existing observer scope, then check the custody pair on a new archive.
+Refs: fe8ff107, scripts/linux/portable_desktop.py, scripts/linux/portable_worker.sh
+
+## FWLG3 · prediction · 2026-12-14 23:32
+Hypothesis: A fresh child under the established X11 scratch prefix will read the same target and allow both stages of the original registered pair to be tested.
+Test: Reuse the same disconnected, ordinary-user container and X11 launcher with a new private subdirectory name. Run one negative and one explicitly granted job and inspect only the fixed-field receipt. Fault-test the custody and trace checks.
+Predicts: Both jobs have independent document readback, an ungranted desktop_busy refusal and an inherited single verified move with no button events, residual claims or scratch changes.
+Against: An unavailable observer, a missing refusal, a partial run or an incorrect endpoint. Preserve each result separately.
+Refs: docs/experiments/portable-linux-worker-v1.md, scripts/linux/portable_worker.py
