@@ -33,3 +33,10 @@ Test: Inspect document.hasFocus and the active element independently. If needed 
 Predicts: The first element is active and the document initially reports no focus. With emulation the same guard succeeds and moving focus to the sibling still stops subsequent input.
 Against: The document is already focused, emulation leaves that refusal unchanged, or the new focus is accepted as the original recipient.
 Refs: tests/test_typed_input_browser.py Page.setup and test_changed_recipient_caret_or_structure_stops_real_chromium_input.
+
+## FWTP-U3 · update · 2026-12-14 22:07
+Resolves: FWTP3 = held
+Observed: The active-element assertion held before test-only emulation, the fixture reported missing document focus, and all six input, textarea and contenteditable positive controls passed after enabling emulation in headless Chrome. Focusing the sibling stopped input after the first burst. The hostile page prototype control also stopped after one burst but its page-world sibling assertion read the forged value.
+Inferred: No production focus exception is warranted. The page-world sibling assertion cannot independently establish the sibling's content when the fixture deliberately overrides all input getters.
+Next: Read the sibling in the fixture's isolated world and rerun the negative controls. Keep emulation confined to the disposable fixture.
+Refs: tests/test_typed_input_browser.py Page.setup and test_changed_recipient_caret_or_structure_stops_real_chromium_input.
