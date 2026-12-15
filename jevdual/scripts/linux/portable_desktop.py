@@ -430,13 +430,14 @@ def panel_controls(bus, pid, targets, paths, root):
     def upward(ref):
         visited = set()
         result = []
-        for _ in range(12):
+        for _ in range(linux_ax._MAX_DEPTH):
             if ref in visited:
                 return result + [{"cycle": True}]
             visited.add(ref)
             flags = linux_ax._state(bus, ref)
             row = {
                 "node": aliases.setdefault(ref, len(aliases)),
+                "role_matches_enum": linux_ax._role(bus, ref).replace(" ", "-") == role(ref),
                 "role": role(ref),
                 "states": [enum_name(Atspi.StateType, bit) for bit in range(64) if flags & (1 << bit)],
                 "index": bus.call(ref, linux_ax._ACCESSIBLE, "GetIndexInParent")[0],
