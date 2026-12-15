@@ -552,9 +552,8 @@ def test_pending_mark_can_only_recheck_its_original_scene(world):
     assert guard.check_preparing() is None
     with pytest.raises(scope.RecordingRefused):
         guard.check(opening=True)
-    with pytest.raises(scope.RecordingRefused):
-        with record_scratch(**world.options):
-            pytest.fail("premature recorder")
+    with pytest.raises(scope.RecordingRefused), record_scratch(**world.options):
+        pytest.fail("premature recorder")
     assert not world.peer.opened
     world.state.filmed["last_pointer"] = [1, 2]
     world.state.save()
