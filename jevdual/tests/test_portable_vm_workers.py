@@ -233,3 +233,20 @@ def test_host_requires_console_success_pinned_to_same_boot(tmp_path):
     log.write_bytes(b"guest_started\n")
     with pytest.raises(Blocked):
         host.shutdown(tmp_path, REV, "abc")
+
+
+@pytest.mark.parametrize(
+    "app,events,why",
+    [
+        ("harbor", [], "wrong_layout"),
+        ("folio", [{"kind": "resize"}], "startup_geometry"),
+        ("folio", [{"kind": "filter"}], "startup_mutation"),
+    ],
+)
+def test_guest_rejects_a_changed_setup(monkeypatch, app, events, why):
+    monkeypatch.setattr(guest, "active_window", lambda pid: 17)
+    monkeypatch.setattr(guest, "command", lambda *args: 'WM_CLASS = "local", "Chromium-browser"')
+    monkeypatch.setattr(guest, "screen_bounds", lambda xid: ((0, 0, 1440, 960), None))
+    monkeypatch.setattr(guest, "fixture", lambda url: {"after": {"app": app}, "events": events})
+    with pytest.raises(Blocked, match=why):
+        guest.window(11, 17, "url", "folio")

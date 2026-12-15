@@ -195,7 +195,10 @@ def window(pid, xid, url, layout):
     client, _ = screen_bounds(xid)
     page = fixture(url)
     screen = page["after"]
-    require(screen["app"] == layout and not page["events"], "wrong_fixture")
+    require(screen["app"] == layout, "wrong_layout")
+    if page["events"]:
+        kinds = {entry.get("kind") for entry in page["events"]}
+        raise Blocked("startup_geometry" if kinds <= {"resize", "visibility"} else "startup_mutation")
     x, y, w, h = client
     require((x, y, w, h) == (0, 0, 1440, 960) and screen["viewport"] == [w, h, 1], "not_full_client")
     a, b, c, d = rect(screen)
@@ -346,7 +349,7 @@ def operate(report, layout, revision=None):
             profile.mkdir(mode=0o700)
             (Path.home() / ".profile-in-use").touch(exist_ok=False)
             report["stage"] = "launch"
-            with owned_process(
+            process = owned_process(
                 "/usr/lib/chromium/chromium",
                 "--user-data-dir=" + str(profile),
                 "--kiosk",
@@ -361,13 +364,21 @@ def operate(report, layout, revision=None):
                 "--disable-extensions",
                 "--disable-dev-shm-usage",
                 url,
-            ) as chrome:
+            )
+            with contextlib.ExitStack() as stack:
+                # The HTTP handler takes this same lock. Keep the page blank until
+                # Openbox has put the owned client into its fullscreen position.
+                with server.lock:
+                    chrome = stack.enter_context(process)
 
-                def active():
-                    require(chrome.poll() is None, "chrome_exited")
-                    return active_window(chrome.pid)
+                    def active():
+                        require(chrome.poll() is None, "chrome_exited")
+                        client = active_window(chrome.pid)
+                        if client and screen_bounds(client)[0] == (0, 0, 1440, 960):
+                            return client
+                        return None
 
-                xid = until(active)
+                    xid = until(active)
                 report["stage"] = "page"
                 target, page = window(chrome.pid, xid, url, layout)
                 before = pointer()
