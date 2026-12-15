@@ -259,6 +259,39 @@ def inspect_tree(report, client):
             node["title_matches"] = node.pop("name_matches_x11")
         report["links"] = links
         report["controls"] = fixture.panel_controls(bus, pid, targets, paths, hits[0][4])
+        for entry in modal:
+            entry["descendants"] = 0
+            entry["foreign"] = entry["active"] = entry["broken"] = 0
+            entry["depths"] = {}
+        roles = {
+            "panel",
+            "menu",
+            "menu item",
+            "filler",
+            "label",
+            "separator",
+            "check menu item",
+            "push button",
+            "toggle button",
+            "radio menu item",
+            "window",
+            "scroll pane",
+            "list",
+            "list item",
+        }
+        for ref, chain in paths.items():
+            if len(chain) < 4 or chain[2] == hits[0][2]:
+                continue
+            offset = bus.children(chain[1]).index(chain[2])
+            entry = next(e for e in modal if e.get("listed_positions") == [offset])
+            actual = ax._role(bus, ref)
+            entry["descendants"] += 1
+            entry["foreign"] += int(ref[0] != root[0])
+            entry["active"] += int(bool(ax._state(bus, ref) & ((1 << 1) | (1 << 12) | (1 << 16) | (1 << 25))))
+            entry["broken"] += int(bus.unique(bus.prop(ref, ax._ACCESSIBLE, "Parent"), pid) != chain[-2])
+            level = entry["depths"].setdefault(str(len(chain) - 3), {})
+            key = actual if actual in roles else "other"
+            level[key] = level.get(key, 0) + 1
 
 
 def run(report, runtime, *, inspect_only=False):
