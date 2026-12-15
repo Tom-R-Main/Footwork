@@ -774,3 +774,120 @@ def test_writer_em_dash_title_allowed_without_weakening_identity_or_ancestry() -
             desktop_dirs=[],
         )
     assert exc_ancestry.value.code == "atspi_identity_lost"
+
+
+def native_gtk_window(*, large: bool = False):
+    """The native GTK Writer hierarchy and states from the 24084dc2 VM probe."""
+    title = "Scratch.odt — LibreOffice Writer"
+    client = _writer_client(title=title)
+    bus = _FakeWriterBus(toolkit="gtk", frame_title=title, paragraphs=["Footwork scratch 481"])
+    container_state = (1 << 8) | (1 << 24) | (1 << 25) | (1 << 30)
+    content_state = (1 << 7) | (1 << 8) | (1 << 25) | (1 << 30)
+    bus.nodes["/frame"]["state"] = container_state | (1 << 1)
+    bus.nodes["/panel"]["state"] = container_state
+    previous = "/panel"
+    for name in ("inner", "root pane", "outer", "editor"):
+        path = "/" + name.replace(" ", "_")
+        bus.nodes[path] = {"role": "root pane" if name == "root pane" else "panel",
+                           "parent": previous, "children": ["/doc"], "state": container_state,
+                           "frame": (0, 0, 1200, 800), "name": title if name == "root pane" else ""}
+        bus.nodes[previous]["children"] = [path]
+        previous = path
+    bus.nodes["/doc"].update(parent=previous, state=content_state)
+    bus.nodes["/p0"]["state"] = content_state | (1 << 11) | (1 << 12)
+    if large:
+        for i in range(9):
+            slot = f"/slot{i}"
+            bus.nodes["/frame"]["children"].append(slot)
+            bus.nodes[slot] = {"role": "panel", "children": [], "parent": "/frame", "state": 16843008}
+        for i in range(2):
+            menu = f"/menu{i}"
+            bus.nodes["/root_pane"]["children"].append(menu)
+            bus.nodes[menu] = {"role": "menu", "children": [], "parent": "/root_pane", "state": 1 << 8}
+            for n in range(1045):
+                name = f"{menu}/item{n}"
+                bus.nodes[name] = {"role": "menu item", "children": [], "parent": menu, "state": 1 << 8}
+                bus.nodes[menu]["children"].append(name)
+    return client, bus
+
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "focus", "active", "hidden", "disabled", "no_editable", "popover", "modal", "child", "sibling",
+        "parent", "toolkit", "duplicate", "title", "handle", "workspace", "size", "recycled", "unreadable",
+    ],
+)
+def test_native_gtk_evidence_changed_immediately_before_write_refuses_without_dispatch(fault):
+    from dataclasses import replace
+
+    client, bus = native_gtk_window()
+    original = _snapshot([client])
+    options = {"process_identity_fn": _proc_identity, "bus_factory": lambda: bus, "desktop_dirs": []}
+    binding = bind_writer(hypr_snapshot_fn=lambda: original, **options)
+    calls = 0
+
+    def scene():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return original
+        if fault == "focus":
+            bus.nodes["/p0"]["state"] &= ~(1 << 12)
+        elif fault == "active":
+            bus.nodes["/frame"]["state"] &= ~(1 << 1)
+        elif fault == "hidden":
+            bus.nodes["/inner"]["state"] &= ~(1 << 25)
+        elif fault == "disabled":
+            bus.nodes["/doc"]["state"] &= ~(1 << 8)
+        elif fault == "no_editable":
+            bus.writable = False
+        elif fault == "popover":
+            bus.nodes["/frame"]["children"].append("/popover")
+            bus.nodes["/popover"] = {"parent":"/frame", "role":"panel", "state":16843008 | (1 << 30)}
+        elif fault == "modal":
+            bus.nodes["/inner"]["state"] |= 1 << 16
+        elif fault in ("sibling","child"):
+            parent = "/doc" if fault == "sibling" else "/p0"
+            bus.nodes[parent]["children"].append("/other")
+            bus.nodes["/other"] = {"role":"table", "parent": parent}
+        elif fault == "parent":
+            bus.nodes["/p0"]["parent"] = "/frame"
+        elif fault == "toolkit":
+            bus.toolkit = "qt6"
+        elif fault == "duplicate":
+            bus.nodes["/doc"]["children"].append("/p0")
+        elif fault == "title":
+            bus.nodes["/frame"]["name"] = "Another.odt — LibreOffice Writer"
+        elif fault == "handle":
+            return _snapshot([replace(client, stable_id="other")])
+        elif fault == "workspace":
+            return _snapshot([replace(client, workspace_id=3)],active_workspaces={1:3})
+        elif fault == "size":
+            return _snapshot([replace(client, width=1100)])
+        elif fault == "recycled":
+            bus.nodes["/p1"] = bus.nodes.pop("/p0")
+            bus.nodes["/doc"]["children"] = ["/p1"]
+            bus.paragraphs.append(bus.paragraphs[0])
+        elif fault == "unreadable":
+            bus.nodes["/app"]["children"].append("/unknown")
+        return original
+
+    result = guarded_scratch_edit(
+        binding, " checked", WriterScratchAuthorization(True, "Scratch.odt", bus.paragraphs[0]),
+        hypr_snapshot_fn=scene, **options
+    )
+    assert result.outcome == "refused" and not result.dispatched and not bus.writes
+    assert calls >= 2
+
+
+def test_oversized_writer_frame_never_becomes_a_partial_scan():
+    client, bus = native_gtk_window(large=True)
+    bus.nodes["/frame"]["children"].extend(f"/node{i}" for i in range(2000))
+    for i in range(2000):
+        bus.nodes[f"/node{i}"] = {"role": "menu item", "children": [], "parent": "/frame", "state": 1 << 8}
+    with pytest.raises(WaylandWriterRefusal, match="atspi_tree_incomplete"):
+        bind_writer(hypr_snapshot_fn=lambda: _snapshot([client]), process_identity_fn=_proc_identity,
+                    bus_factory=lambda: bus, desktop_dirs=[])
+    assert not bus.writes

@@ -6884,3 +6884,35 @@ def test_film_census_does_not_treat_an_unattributed_socket_as_holder_only(tmp_pa
     (directory / "8").symlink_to("socket:[10]")
     # No EACCES is necessary. A connection can simply close before the FD listing.
     assert holder._linux_proc_devtools_clients(1234, proc_root=tmp_path) is None
+
+
+@pytest.mark.parametrize("large", [True, False])
+def test_native_gtk_writer_on_hyprland_requires_exact_full_tree_and_one_scratch_append(
+    world, monkeypatch, tmp_path, capsys, large
+):
+    from jevdual import linux_ax, linux_wayland_writer
+
+    from tests.test_linux_wayland_writer import _proc_identity, _snapshot, native_gtk_window
+
+    client, bus = native_gtk_window(large=large)
+
+    class FixtureBus(linux_ax._Bus):
+        def __new__(cls):
+            return bus
+
+    monkeypatch.setattr(linux_ax, "_Bus", FixtureBus)
+    monkeypatch.setattr(linux_wayland_writer, "_default_hyprland_snapshot", lambda: _snapshot([client]))
+    monkeypatch.setattr(linux_wayland_writer, "_default_process_identity", _proc_identity)
+    doc = tmp_path / "Scratch.odt"
+    doc.write_text("fixture")
+    code = cli.main([
+        "wayland-writer", "append", "--address", client.address, "--document-name", doc.name,
+        "--authorize-scratch-edit", "--scratch-dir", str(tmp_path), "--document-path", str(doc),
+        "--text", " checked", "--expect-text", "Footwork scratch 481",
+    ])
+    result = capsys.readouterr()
+    assert code == 0, (result.out, result.err)
+    assert json.loads(result.out)["result"]["outcome"] == "confirmed"
+    assert bus.paragraphs == ["Footwork scratch 481 checked"]
+    assert bus.writes == [("InsertText", (20, " checked", 8))]
+    assert not world.tool_calls

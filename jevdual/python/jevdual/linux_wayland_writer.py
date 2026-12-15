@@ -42,6 +42,8 @@ _RECOVERY_TOKENS = ("document recovery", "recovery", "recover")
 _LOCK_OVERLAY_TOKENS = ("hyprlock", "swaylock", "gtklock", "lock")
 _MAX_TEXT = linux_ax._MAX_TEXT
 _MAX_PARAGRAPHS = 2048
+# Native GTK Writer exposes thousands of menu items even with one line of text.
+_MAX_FRAME_NODES = 4096
 _DEFAULT_DEADLINE_S = 10.0
 
 # AT-SPI 2.52 StateType bits (verified on Ubuntu 24.04 at-spi2-core 2.52; bit 0 is INVALID)
@@ -548,11 +550,8 @@ def _atspi_interfaces(bus: Any, ref: tuple[str, str]) -> frozenset[str]:
 def _check_no_modal_or_recovery_dialogs(bus: Any, app_ref: tuple[str, str], pid: int) -> None:
     for child in bus.children(app_ref):
         ref = bus.unique(child, pid)
-        try:
-            role = linux_ax._role(bus, ref)
-            name = _atspi_name(bus, ref)
-        except (AXError, WaylandWriterRefusal):
-            continue
+        role = linux_ax._role(bus, ref)
+        name = _atspi_name(bus, ref)
         name_cf = name.casefold()
         if role in _MODAL_ROLES or any(tok in name_cf for tok in _RECOVERY_TOKENS):
             raise WaylandWriterRefusal(
@@ -635,17 +634,27 @@ def _locate_writer_document(
     docs: list[tuple[tuple[str, str], str, tuple[tuple[str, str], ...]]] = []
     while stack:
         ref, chain = stack.pop()
-        if ref in seen or len(chain) > linux_ax._MAX_DEPTH or len(seen) >= linux_ax._MAX_NODES:
+        if ref in seen or len(chain) > linux_ax._MAX_DEPTH or len(seen) >= _MAX_FRAME_NODES:
             raise WaylandWriterRefusal(
                 "atspi_tree_incomplete", "LibreOffice AT-SPI tree is cyclic or exceeded traversal bounds"
             )
         seen.add(ref)
-        linux_ax._state(bus, ref)
+        if len(seen) % 64 == 0:
+            checkpoint()
+        state = linux_ax._state(bus, ref)
         role = linux_ax._role(bus, ref)
+        if role in _MODAL_ROLES or (state & linux_ax._MODAL and (
+            role != "panel" or len(chain) != 3 or state != (_STATE_ENABLED | _STATE_SENSITIVE | linux_ax._MODAL)
+            or bus.children(ref)
+        )):
+            raise WaylandWriterRefusal("recovery_or_modal_dialog_present", "unexpected modal in Writer frame")
         if role in _WRITER_DOC_ROLES:
             docs.append((ref, role, chain))
             continue
-        for child in bus.children(ref):
+        children = bus.children(ref)
+        if len(seen) + len(stack) + len(children) > _MAX_FRAME_NODES:
+            raise WaylandWriterRefusal("atspi_tree_incomplete", "Writer frame exceeds the node limit")
+        for child in children:
             child_ref = bus.unique(child, pid)
             stack.append((child_ref, (*chain, child_ref)))
     if not docs:
@@ -709,6 +718,51 @@ def _read_exact_node_text(bus: Any, ref: tuple[str, str]) -> tuple[str, int]:
     return text, count
 
 
+def _gtk_focused_paragraph(
+    bus: Any, doc: WriterDocumentIdentity, pid: int, paragraph: tuple[str, str], state: int
+) -> bool:
+    """Qualify the native GTK tree where the two text nodes omit SENSITIVE.
+
+    This case requires a visible, actively focused single paragraph and
+    a matching editable document. The frame and panels must be sensitive.
+    """
+    visible = (1 << 25) | (1 << 30) | _STATE_ENABLED
+    editable = visible | _STATE_EDITABLE
+    focused = editable | _STATE_FOCUSABLE | _STATE_FOCUSED
+    chain = (*doc.document_chain, paragraph)
+    if (doc.toolkit_name != "gtk" or state & focused != focused or state & linux_ax._MODAL
+            or len(chain) != len(linux_ax._WRITER_ROLES)
+            or any(ref[0] != doc.app_ref[0] for ref in chain)
+            or linux_ax._toolkit_name(bus, doc.app_ref) != "gtk"
+            or tuple(linux_ax._role(bus, node) for node in chain) != linux_ax._WRITER_ROLES
+            or bus.children(paragraph)):
+        return False
+    # Require the chain to still be unique and attached to the sole top-level
+    # frame. Inactive GTK menu popovers are empty, off-screen panel slots.
+    if (linux_ax._application(bus, pid) != doc.app_ref
+            or [bus.unique(v, pid) for v in bus.children(doc.app_ref)] != [doc.frame_ref]):
+        return False
+    for node in chain[1:-1]:
+        flags = linux_ax._state(bus, node)
+        required = editable if node == doc.document_ref else visible | _STATE_SENSITIVE
+        if node == doc.frame_ref:
+            required |= _STATE_ACTIVE
+        if flags & required != required or flags & linux_ax._MODAL:
+            return False
+        for child in bus.children(node):
+            ref = bus.unique(child, pid)
+            bits = linux_ax._state(bus, ref)
+            role = linux_ax._role(bus, ref)
+            if role in _MODAL_ROLES:
+                return False
+            if bits & linux_ax._MODAL and (
+                node != doc.frame_ref or role != "panel" or bus.children(ref)
+                or bits != (_STATE_ENABLED | _STATE_SENSITIVE | linux_ax._MODAL)
+            ):
+                return False
+    return True
+
+
 def _read_paragraphs(
     bus: Any,
     doc: WriterDocumentIdentity,
@@ -725,8 +779,8 @@ def _read_paragraphs(
         ref = bus.unique(child, pid)
         state = linux_ax._state(bus, ref)
         role = linux_ax._role(bus, ref)
-        if role != "paragraph":
-            continue
+        if role != "paragraph" or any(item.ref == ref for item in paragraphs):
+            raise WaylandWriterRefusal("document_incomplete", "unknown or repeated Writer document child")
         parent = bus.unique(bus.prop(ref, linux_ax._ACCESSIBLE, "Parent"), pid)
         if parent != doc.document_ref:
             raise WaylandWriterRefusal("atspi_identity_lost", f"paragraph {ref} parent mismatch")
@@ -739,7 +793,10 @@ def _read_paragraphs(
             raise WaylandWriterRefusal(
                 "value_incomplete", f"Writer document total text exceeds {_MAX_TEXT} characters"
             )
-        editable = linux_ax._EDITABLE in ifaces and (state & _WRITABLE_BITS) == _WRITABLE_BITS
+        editable = linux_ax._EDITABLE in ifaces and (
+            (state & _WRITABLE_BITS) == _WRITABLE_BITS or
+            (len(children) == 1 and _gtk_focused_paragraph(bus, doc, pid, ref, state))
+        )
         focused = bool(state & _STATE_FOCUSED)
         paragraphs.append(
             WriterParagraph(
@@ -805,6 +862,10 @@ def _revalidate_compositor_and_process(
         require_active_workspace=require_active_workspace,
         require_focus=require_focus,
     )
+    if (client.stable_id != binding.handle.stable_id or client.monitor != binding.handle.monitor_id
+            or client.workspace_id != binding.handle.workspace_id or client.bounds != binding.handle.bounds
+            or client.title.strip() not in (binding.handle.title, "*" + binding.handle.title)):
+        raise WaylandWriterRefusal("window_identity_lost", "Writer window identity or bounds changed")
     proc = _qualify_writer_process(process_identity_fn(binding.process.pid))
     if proc != binding.process:
         raise WaylandWriterRefusal(
@@ -819,6 +880,9 @@ def _validate_bus_binding(bus: Any, binding: WriterBinding) -> None:
         raise WaylandWriterRefusal("atspi_identity_lost", "AT-SPI bus identity changed")
     _check_no_modal_or_recovery_dialogs(bus, binding.document.app_ref, binding.process.pid)
     _validate_ancestry_chain(bus, binding.document.document_chain, binding.process.pid)
+    title = _atspi_name(bus, binding.document.frame_ref).strip()
+    if title not in (binding.document.frame_title, "*" + binding.document.frame_title):
+        raise WaylandWriterRefusal("atspi_identity_lost", "Writer frame title changed")
     role = linux_ax._role(bus, binding.document.document_ref)
     if role != binding.document.document_role:
         raise WaylandWriterRefusal(
@@ -1160,7 +1224,12 @@ def guarded_scratch_edit(
                 desktop_dirs=desktop_dirs,
             )
             _validate_bus_binding(bus, binding)
-            fresh_before, _ = _read_exact_node_text(bus, target.ref)
+            fresh = _read_paragraphs(bus, binding.document, binding.process.pid)
+            if tuple(p.ref for p in fresh) != tuple(p.ref for p in paragraphs):
+                return _refused("atspi_identity_lost", "Writer paragraph identity changed", before=before)
+            if not fresh[target.index].editable:
+                return _refused("not_writable", "Writer edit evidence was lost", before=before)
+            fresh_before = fresh[target.index].text
             if fresh_before != before:
                 return _refused(
                     "precondition_changed",
@@ -1204,8 +1273,11 @@ def guarded_scratch_edit(
 
             # Independent exact post-write readback (no silent strip/normalization)
             try:
-                after, _ = _read_exact_node_text(bus, target.ref)
                 _validate_bus_binding(bus, binding)
+                reread = _read_paragraphs(bus, binding.document, binding.process.pid)
+                if tuple(p.ref for p in reread) != tuple(p.ref for p in paragraphs):
+                    raise WaylandWriterRefusal("atspi_identity_lost", "Writer paragraph identity changed")
+                after = reread[target.index].text
             except (AXError, WaylandWriterRefusal) as exc:
                 return WriterEditResult(
                     operation=operation,
