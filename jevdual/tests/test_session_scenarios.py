@@ -5943,11 +5943,30 @@ def test_filmed_guest_journey_starts_on_a_blank_surface_then_visits_the_fixture_
     monkeypatch.setattr(launch, "subprocess", SimpleNamespace(Popen=spawn, DEVNULL=-1))
     monkeypatch.setattr(launch, "fixture", observe)
     monkeypatch.setattr(guest, "cli", start)
+    import os
+
+    keys = ("FOOTWORK_SESSION", "FOOTWORK_BROWSER_HOLDER", "TMPDIR")
+    monkeypatch.delenv(keys[0], raising=False)
+    monkeypatch.setenv(keys[1], "")
+    monkeypatch.setenv(keys[2], str(tmp_path))
+    original = {k: os.getenv(k) for k in keys}
     guest.run("journey_folio", "a" * 40)
+    assert {k: os.getenv(k) for k in keys} == original
     assert len(visits) == 2 and visits[0][0] == "launch" and visits[1] == ("start", url)
     initial = visits[0][1]
     assert initial != "about:blank", "Chromium can keep focus in the omnibox on this special page"
     assert unquote(initial) == "data:text/html,<title>Footwork</title>"
+
+    def cannot_start(package):
+        assert os.environ["FOOTWORK_SESSION"] == str(guest.ROOT.resolve())
+        assert os.environ["FOOTWORK_BROWSER_HOLDER"] == "1"
+        assert os.environ["TMPDIR"] == str(tmp_path / "runtime")
+        raise RuntimeError("fixture startup error")
+
+    monkeypatch.setattr(guest, "version", cannot_start)
+    with pytest.raises(RuntimeError, match="fixture startup error"):
+        guest.run("journey_folio", "a" * 40)
+    assert {k: os.getenv(k) for k in keys} == original
 
 
 def test_filmed_linux_rehearsal_requires_document_focus_even_with_an_active_window(tmp_path, monkeypatch):

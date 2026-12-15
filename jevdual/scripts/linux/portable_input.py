@@ -617,9 +617,21 @@ def run(scenario, commit):
         require(scenario in MODES, "unknown_capture")
         recording, scenario = scenario, "journey_" + MODES[scenario]
     require(scenario in SCENARIOS and re.fullmatch("[0-9a-f]{40}", commit), "invalid_arguments")
-    os.environ.update(
-        FOOTWORK_SESSION=str(ROOT.resolve()), FOOTWORK_BROWSER_HOLDER="1", TMPDIR=str(Path.home() / "runtime")
-    )
+    env = {"FOOTWORK_SESSION": str(ROOT.resolve()), "FOOTWORK_BROWSER_HOLDER": "1",
+           "TMPDIR": str(Path.home() / "runtime")}
+    previous = {name: os.environ.get(name) for name in env}
+    try:
+        os.environ.update(env)
+        return _run_scratch(scenario, commit, recording)
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def _run_scratch(scenario, commit, recording):
     result = {
         "scenario": scenario,
         "commit": commit,
