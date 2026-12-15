@@ -1015,3 +1015,10 @@ Observed: The real observer constructor fixed the catalog fixture. The 33 focuse
 Inferred: The fixture was stale. No change to ownership or admission was needed.
 Next: Retain both exclusion and close-order controls when measuring the foreground guard.
 Refs: FWPW71, 09158449, tests/test_session_scenarios.py, tests/test_portable_linux_capture.py
+
+## FWPW72 · prediction · 2026-12-15 03:15
+Hypothesis: An explicit nominal rate can extend the two measured movement dwells in a standalone filter rehearsal while retaining the original route and independent clock and frame checks.
+Test: Register two new guest modes with an explicit rate. Verify the declaration, profile floor, evidence and independent timestamps in both positive and negative tests, including absent, mislabeled or conflicting records, and recheck earlier unmarked proofs. Reopen and independently decode both registered recordings.
+Predicts: Both new guest modes demand 30 fps and 0.10 s, with a 0.06 s base and three-frame planning floor. Existing modes stay at their base. Each measured interval on the new recordings has at least two distinct in-range display instants, meets G5 and passes the other registered requirements.
+Against: An altered default, an accepted missing or inconsistent field, a failed guard, an unverified application, a single-instant dwell or any missed gate.
+Refs: docs/experiments/film-filter-frame-dwell-v1.md, scripts/linux/portable_proof.py, results/film-filter-linux-efficient-v1-20261215/report.md
