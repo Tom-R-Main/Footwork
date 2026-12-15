@@ -4807,3 +4807,303 @@ def test_native_fullscreen_ordinary_receipt_binds_independent_session(world, fw,
     receipt = next(row for row in rows if row['kind'] == 'receipt')
     assert code == 0 and len(attempts) == 1, (out, err)
     assert receipt['effect'] == 'unverifiable'
+
+
+@pytest.mark.parametrize("fault", ["none", "second_app", "foreign_window", "sheet", "unhealthy",
+                                    "no_hit_evidence", "covered", "unhittable"])
+def test_mobile_ios_observe_only_single_scene(tmp_path, monkeypatch, capsys, fault):
+    """The local simulator's healthy tree can report unknown presentation on the scratch screen."""
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import FakeDevice, node, tap
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake = FakeDevice("ios", tmp_path)
+    monkeypatch.setattr(driver, "_invoke", fake.invoke)
+    monkeypatch.setattr(driver, "boot_identity", lambda: "test-boot")
+    view = {"x": 0, "y": 0, "width": 400, "height": 800}
+    scene = [
+        {"type": "Application", "kind": "application", "enabled": True, "depth": 0, "index": 0,
+         "rect": view, "ref": "e10"},
+        {"type": "Other", "enabled": True, "hittable": True, "depth": 1, "index": 1,
+         "parentIndex": 0, "rect": view, "ref": "e11"},
+        {"type": "Other", "enabled": True, "hittable": True, "depth": 2, "index": 2,
+         "parentIndex": 1, "rect": view, "ref": "e12"},
+    ]
+    fake.tree.update(presentedSurface="unknown", snapshotQuality={"state": "healthy", "backend": "tree"},
+                     visibility={"partial": True, "reasons": ["scroll-hidden-above", "scroll-hidden-below"]},
+                     nodes=scene + fake.tree["nodes"])
+    fake.button.pop("bundleId")
+    if fault == "second_app":
+        fake.tree["nodes"].append(dict(scene[0], index=20, ref="e20"))
+    if fault == "foreign_window":
+        fake.tree["nodes"].append(node("other", "e20", type="Window", bundleId="com.other.app"))
+    if fault == "sheet":
+        fake.tree["nodes"].append(node("sheet", "e21", type="Sheet"))
+    if fault == "unhealthy":
+        fake.tree["snapshotQuality"]["state"] = "sparse"
+    if fault == "no_hit_evidence":
+        fake.button.pop("hittable")
+        fake.button["clickable"] = True
+    if fault == "covered":
+        fake.button["interactionBlocked"] = "covered"
+    if fault == "unhittable":
+        fake.button["hittable"] = False
+
+    def mobile_cli(*args):
+        code = cli.main(["--json", "mobile", *args, "--session", "demo"])
+        return code, json.loads(capsys.readouterr().out)["data"]
+
+    assert mobile_cli(*fake.start)[0] == 0
+    code, result = mobile_cli("look")
+    if fault in ("second_app", "foreign_window", "sheet", "unhealthy"):
+        assert code == 4 and not fake.sent
+        return
+    assert code == 0, result
+    code, result = mobile_cli(*tap(result["generation"]))
+    if fault == "none":
+        assert code == 0 and result["receipt"]["verified"] and len(fake.sent) == 1, result
+    else:
+        assert code == 4 and not fake.sent, result
+
+
+def _mobile_case(capsys, *args):
+    code = cli.main(["--json", "mobile", *args, "--session", "demo"])
+    return code, json.loads(capsys.readouterr().out)["data"]
+
+
+@pytest.mark.parametrize("extra", ["none", "app", "geometry", "package", "role", "resource", "value"])
+def test_mobile_android_status_caption_drift(tmp_path, monkeypatch, capsys, extra):
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import FakeDevice, node, tap
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake = FakeDevice("android", tmp_path)
+    monkeypatch.setattr(driver, "_invoke", fake.invoke)
+    monkeypatch.setattr(driver, "boot_identity", lambda: "test-boot")
+    system = [node(f"com.android.systemui:id/{name}", f"e{index}", systemBar="status",
+                   type="TextView", bundleId="com.android.systemui", label="first",
+                   contentDescription="before", rect={"x": 24, "y": 8, "width": 40, "height": 18})
+              for index, name in enumerate(("clock", "mobile_combo"), 11)]
+    fake.tree["nodes"].extend(system)
+    if extra == "package":
+        system[0]["bundleId"] = "org.footwork.Scratch"
+    if extra == "role":
+        system[0]["systemBar"] = "navigation"
+    if extra == "resource":
+        system[0]["identifier"] = "com.android.systemui:id/not_the_clock"
+    assert _mobile_case(capsys, *fake.start)[0] == 0
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    for h in system:
+        h.update(label="second", contentDescription="after")
+    if extra == "app":
+        fake.button["label"] = "A different filter"
+    if extra == "geometry":
+        system[0]["rect"]["y"] += 1
+    if extra == "value":
+        system[0]["value"] = "different evidence"
+    code, result = _mobile_case(capsys, *tap(gen))
+    if extra == "none":
+        assert code == 0 and result["receipt"]["verified"] and len(fake.sent) == 1, result
+    else:
+        assert code == 4 and result["receipt"]["reason"] == "stale_screen" and not fake.sent, result
+
+
+def _mobile_keyboard_scene(fake):
+    full = {"x": 0, "y": 0, "width": 400, "height": 800}
+    base = {"x": 0, "y": 490, "width": 400, "height": 310}
+    keys = {"x": 0, "y": 534, "width": 400, "height": 220}
+
+    def view(index, kind, depth, parent, rect, **kwargs):
+        return {"type": kind, "depth": depth, "index": index, "parentIndex": parent,
+                "enabled": True, "hittable": True, "rect": rect, "ref": f"e{index+20}", **kwargs}
+
+    chrome = [
+        view(0, "Application", 0, None, full), view(1, "Window", 1, 0, full),
+        view(2, "Other", 2, 1, full), view(3, "Other", 3, 2, base),
+        view(4, "Other", 4, 3, keys), view(5, "Keyboard", 5, 4, keys, keyboardOwned=True),
+        view(6, "Button", 5, 4, {"x": 0, "y": 746, "width": 50, "height": 54}),
+        view(7, "Other", 1, 0, base), view(8, "Other", 1, 0, full), view(9, "Other", 2, 8, full),
+    ]
+    fake.field.update(focused=True, hittable=True, depth=3, index=11, parentIndex=9)
+    fake.tree.update(nodes=chrome + fake.tree["nodes"], presentedSurface="unknown",
+                     keyboard={"kind": "visible", "treeBound": True, "frame": dict(base, height=264)},
+                     snapshotQuality={"backend": "tree", "state": "healthy"})
+    return chrome
+
+
+@pytest.mark.parametrize("fault", ["none", "overlay", "unowned", "covered", "keyboard_target",
+                                    "extra_window", "not_focused", "wrong_binding", "unmeasured"])
+def test_mobile_ios_direct_keyboard_scene(tmp_path, monkeypatch, capsys, fault):
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import FakeDevice, fill, make_local_ios
+
+    fake, args = make_local_ios(tmp_path, monkeypatch)
+    if fault == "wrong_binding":
+        monkeypatch.setenv("HOME", str(tmp_path / "other"))
+        fake = FakeDevice("ios", tmp_path / "other")
+        monkeypatch.setattr(driver, "_invoke", fake.invoke)
+        args = fake.start
+    chrome = _mobile_keyboard_scene(fake)
+    if fault == "unowned":
+        chrome[5].pop("keyboardOwned")
+    if fault == "covered":
+        fake.field["rect"]["y"] = 480
+    if fault == "keyboard_target":
+        fake.field["parentIndex"] = 3
+        fake.tree["nodes"].remove(fake.field)
+        fake.tree["nodes"].insert(5, fake.field)
+    if fault == "extra_window":
+        fake.tree["nodes"].append(dict(chrome[1], index=22, ref="e66"))
+    if fault == "not_focused":
+        fake.field["focused"] = False
+    if fault == "overlay":
+        chrome[6]["rect"]["y"] = 240
+    if fault == "unmeasured":
+        fake.tree["keyboard"].pop("treeBound")
+    assert _mobile_case(capsys, *args)[0] == 0
+    code, result = _mobile_case(capsys, "look")
+    if fault == "none":
+        assert code == 0, result
+    if code == 0:
+        import io
+        import sys
+
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"After")))
+        code, result = _mobile_case(capsys, *fill(result["generation"]))
+    if fault == "none":
+        assert code == 0 and result["receipt"]["verified"] and len(fake.sent) == 1, result
+    else:
+        assert code == 4 and not fake.sent, result
+
+
+@pytest.mark.parametrize("fault", ["none", "unbound_absence", "missing_post_focus", "runner_refused"])
+def test_mobile_ios_focus_with_missing_false(tmp_path, monkeypatch, capsys, fault):
+    """iOS omits focused before the first tap and publishes a positive flag once editing starts."""
+    import io
+    import sys
+
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import fill, make_local_ios
+
+    fake, args = make_local_ios(tmp_path, monkeypatch)
+    fake.tree["keyboard"] = {"kind": "absent", "treeBound": fault != "unbound_absence"}
+    fake.field.update(hittable=True, kind="text-field")
+    invoke = driver._invoke
+
+    async def focus(command, words, stdin):
+        result = await invoke(command, words, stdin)
+        if words[0] == "press":
+            _mobile_keyboard_scene(fake)
+            if fault == "missing_post_focus":
+                fake.field.pop("focused")
+        if words[0] == "fill" and fault == "runner_refused":
+            raise driver.Refusal("text_input_not_focused")
+        return result
+
+    monkeypatch.setattr(driver, "_invoke", focus)
+    assert _mobile_case(capsys, *args, "--allow", "tap=project_name")[0] == 0
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    code, result = _mobile_case(capsys, "do", "tap", "project_name", "--generation", gen,
+                                "--operation-id", "focus", "--expect-id", "project_name",
+                                "--expect-state", "focused")
+    if fault == "unbound_absence":
+        assert code == 4 and not fake.sent
+        return
+    if fault == "missing_post_focus":
+        assert code == 5 and len(fake.sent) == 1
+        return
+    assert code == 0 and result["receipt"]["verified"], result
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"After")))
+    code, result = _mobile_case(capsys, *fill(gen))
+    if fault == "runner_refused":
+        assert code == 5 and result["receipt"]["reason"] == "text_input_not_focused"
+        assert _mobile_case(capsys, "status")[1]["review_required"]
+    else:
+        assert code == 0 and result["receipt"]["verified"]
+    assert len(fake.sent) == 2
+
+
+@pytest.mark.parametrize("case", ["settled", "default", "still_ambiguous"])
+def test_mobile_ios_keyboard_dismissal_first_read(tmp_path, monkeypatch, capsys, case):
+    """An ambiguous window during save must never be re-read as evidence after a refusal."""
+    import time
+
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import make_local_ios
+
+    fake, args = make_local_ios(tmp_path, monkeypatch)
+    chrome = _mobile_keyboard_scene(fake)
+    fake.button.update(identifier="save_name", label="Save name")
+    invoke = driver._invoke
+    submitted, reads = [], []
+
+    async def dismiss(command, words, stdin):
+        if submitted and words[0] == "snapshot":
+            elapsed = time.monotonic() - submitted[0]
+            reads.append(elapsed)
+            fake.tree["keyboard"] = {"kind": "absent", "treeBound": True}
+            if elapsed >= 0.45 and case != "still_ambiguous":
+                fake.tree["nodes"] = [chrome[0], *fake.tree["nodes"][8:]]
+        result = await invoke(command, words, stdin)
+        if words[0] == "press":
+            submitted.append(time.monotonic())
+            fake.tree["nodes"][-1].update(identifier="name_saved", type="StaticText")
+        return result
+
+    monkeypatch.setattr(driver, "_invoke", dismiss)
+    assert _mobile_case(capsys, *args, "--allow", "tap=save_name", "--allow", "read=name_saved")[0] == 0
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    wait = [] if case == "default" else ["--wait-ms", "2500"]
+    code, result = _mobile_case(capsys, "do", "tap", "save_name", "--generation", gen,
+                                "--operation-id", "save", "--expect-id", "name_saved",
+                                "--expect-state", "appears", *wait)
+    assert len(submitted) == len(reads) == 1
+    if case == "settled":
+        assert code == 0 and result["receipt"]["verified"] and reads[0] >= 0.45, result
+    else:
+        assert code == 5 and result["receipt"]["reason"] == "scene_uncertain", result
+
+
+@pytest.mark.parametrize("case", ["ulp", "changed_panel", "one_anchor", "android"])
+def test_mobile_ios_scroll_bounds_roundoff(tmp_path, monkeypatch, capsys, case):
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import FakeDevice
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake = FakeDevice("android" if case == "android" else "ios", tmp_path)
+    fake.tree["viewport"] = {"width": 393, "height": 852}
+    fake.panel.update(depth=3, rect={"height": 759, "width": 393, "x": 0, "y": 59})
+    visible = [{"type": "StaticText", "depth": 4, "label": f"Parcel {i}", "ref": f"e{i+10}",
+                "rect": {"x": 40, "y": y, "width": 132, "height": 48}} for i, y in enumerate((350, 450))]
+    fake.tree["nodes"][3:3] = visible
+
+    async def moved(command, words, stdin):
+        result = await fake.invoke(command, words, stdin)
+        if words[0] == "gesture":
+            fake.panel["rect"]["height"] = 759.0001 if case == "changed_panel" else 759.0000000000001
+            for child in visible:
+                child["rect"]["y"] -= 120
+                child["rect"]["height"] = 48.00000000000001
+            if case == "one_anchor":
+                visible[0]["label"] = "Different parcel"
+        return result
+
+    monkeypatch.setattr(driver, "_invoke", moved)
+    monkeypatch.setattr(driver, "boot_identity", lambda: "test-boot")
+    assert _mobile_case(capsys, *fake.start)[0] == 0
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    code, result = _mobile_case(capsys, "do", "scroll", "scroll_panel", "--generation", gen,
+                                "--direction", "down", "--operation-id", "pan", "--expect-id", "scroll_panel",
+                                "--expect-state", "moved")
+    assert len(fake.sent) == 1
+    if case == "ulp":
+        assert code == 0 and result["receipt"]["details"]["measurement"]["dy"] == -120, result
+    else:
+        assert code == 5 and result["receipt"]["outcome"] == "unknown", result
