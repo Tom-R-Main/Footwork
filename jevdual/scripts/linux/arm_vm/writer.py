@@ -17,8 +17,31 @@ from jevdual import linux_filmed, linux_pointer
 from jevdual import linux_wayland_writer as writer
 
 from scripts.linux import portable_desktop as fixture
-from scripts.linux.portable_browser import start_accessibility
 from scripts.linux.portable_desktop import APPEND, INITIAL, Blocked, digest, require
+
+
+def start_accessibility(report):
+    """The VM has an AT-SPI service with IsEnabled and no ScreenReaderEnabled property."""
+    from jeepney import DBusAddress, new_method_call
+    from jeepney.io.blocking import open_dbus_connection
+    from jeepney.wrappers import unwrap_msg
+
+    from jevdual import linux_ax
+
+    dest = DBusAddress("/org/a11y/bus", bus_name="org.a11y.Bus", interface="org.freedesktop.DBus.Properties")
+    fields = ("org.a11y.Status", "IsEnabled")
+    with open_dbus_connection(bus="SESSION", auth_timeout=3) as conn:
+        write = new_method_call(dest, "Set", "ssv", (*fields, ("b", True)))
+        unwrap_msg(conn.send_and_get_reply(write, timeout=3))
+        read = new_method_call(dest, "Get", "ss", fields)
+        require(unwrap_msg(conn.send_and_get_reply(read, timeout=3)) == (("b", True),), "a11y_disabled")
+        report["IsEnabled"] = True
+    with linux_ax._Bus() as bus:
+        result = bus.call(
+            linux_ax._DBUS, "org.freedesktop.DBus", "StartServiceByName", "su", (linux_ax._ROOT[0], 0)
+        )
+        require(result[0] in (1, 2) and bus.unique(linux_ax._ROOT), "registry_unavailable")
+        report["registry_active"] = True
 
 
 def _clients():
