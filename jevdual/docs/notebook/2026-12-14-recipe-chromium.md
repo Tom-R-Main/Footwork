@@ -13,3 +13,10 @@ Test: Run the registered recipe-chromium-v1 matrix against pinned, isolated loop
 Predicts: A map zoom survives layout and label changes. No-op and stale controls stay negative. The exact independent checks distinguish preserved and collapsed blank lines. Readout and pan lack selectors on the direct adapter.
 Against: No successful real zoom, incorrect readback, inspection dispatch or leak, any stale or wrong target movement, an unsupported operation counted as delivered, or a false confirmation.
 Refs: docs/experiments/recipe-chromium-v1.md, tests/test_typed_input_browser.py, tests/test_surface_inspect_browser.py
+
+## FWRCHU1 · update · 2026-12-14 23:45
+Resolves: FWRCH1 = held
+Observed: All eight new offline examples failed against the original recipes. In particular the same semantic value was both falsely confirmed and reported as a mismatch depending on the expected line breaks. A rotated tab handle refused even with the same pin. The ordinary parser received no snapshot, and misleading labels and duplicate URL viewport claims planned actions. All 64 recipe tests and the focused linter passed after the change.
+Inferred: The saved browser value cannot settle exact readback. The prior synthetic exact examples supplied verbatim values unavailable on the actual browser routes. Those positive unit cases now use native observations. An independent reader can still test the exact comparison.
+Next: Run FWRCH2 against the corrected recipes and keep independent readback separate from session confirmation.
+Refs: 3042ac31, 56bcb3c8, tests/test_recipes.py
