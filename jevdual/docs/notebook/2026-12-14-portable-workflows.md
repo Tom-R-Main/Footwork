@@ -1336,3 +1336,17 @@ Test: Hash original frame maps, capture, binding and events. Compute a view from
 Predicts: Every frame count agrees with the corresponding recorder and all 22 action entries and 18 pause ranges are reachable. The player crops only its own viewport, restores the original window and neither edits the clip nor removes any time.
 Against: Missing or displaced content, modified bytes, nonzero audio, wrong action identity, a broken control, unviewable output or any network request.
 Refs: FWPWU103, results/film-journey-frame-dwell-v1-20261215, results/film-filter-frame-dwell-v1-20261215
+
+## FWPWU104 · update · 2026-12-15 06:21
+Resolves: FWPW91 = held
+Observed: The four embedded files match the source digests. Independent decoding found 422 and 417 video frames for the panel takes and 1168 and 1250 for the journeys. All four audio tracks decoded to silence. The local review player reached all 22 action entries, 18 pause ranges and four last video frames. Both window views passed the narrow and wide layout checks without an external request.
+Inferred: The additional Folio time belongs to its audio track. The video table provides the correct end and the original container can stay intact.
+Next: Keep the self-contained player and its four original recordings in the private delivery directory. The user can inspect the pauses without committing a cut.
+Refs: 89022558, FWPWU103, results/film-journey-frame-dwell-v1-20261215/summary.json, results/film-filter-frame-dwell-v1-20261215/summary.json
+
+## FWPW92 · prediction · 2026-12-15 06:23
+Hypothesis: Reviewers can inspect the same verified action under the natural and efficient profiles without treating the recordings as a matched timing experiment.
+Test: Check the two natural takes at 89a03d48 against their published hashes, effective profile, frame table, ledger, silent samples and app bounds. Add a profile control for the nine-step journeys only. In an offline browser verify all six media payloads, chapter and pause links, matching-action profile switches, stationary typing annotations, window framing, responsive layout and last frames. Confirm the two-step clips still expose only their recorded profile.
+Predicts: Each profile switch seeks to the corresponding action in the other recording of that app. All original source bytes, independent grades and profile labels agree. Both natural takes have a verified app change at each step with seven aligned arrivals.
+Against: An unsubstantiated profile, cross-app seek, missing evidence, misaligned marker, leaked remote request, lost timing or an integrity or presentation regression.
+Refs: FWPWU104, results/film-viewport-journey-v1-20261215, results/film-journey-frame-dwell-v1-20261215, docs/demogeek-handoff.md
