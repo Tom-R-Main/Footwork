@@ -14,3 +14,17 @@ Test: Run the separately registered bounded offline comparison on a frozen commi
 Predicts: The repeated-command batch meets the pre-registered relative time threshold and preserves the exact refusal on every command.
 Against: A batch leaks state or differs in outcome, the time threshold is missed, or the comparison requires a live effector or changes to a production guard.
 Refs: docs/experiments/film-warm-commands-dev-v1.md
+
+## FWWCU1 · update · 2026-12-15 01:35
+Resolves: FWWC1 = held
+Observed: The in-memory worker ran both layouts and both focus paths across every named profile through the JSON CLI. The standalone routes also exported. Simulated changes to the session, holder, plan, command, receipt, probe refusal or hold stopped the attempt. With a lost action response only the one-shot end followed. A revoked reservation stopped subsequent work and the same offline end was attempted. In separate child-process tests, truncated, wrong, repeated and oversized replies and missed deadlines closed the pipes and reaped the child. The verifier rejected reordered or out-of-ledger command intervals even after replacing the outer file hash.
+Inferred: A private worker can keep imports without borrowing the prior invocation's claim or result. The separate simulations do not yet test serialization, child startup, claim boundaries and evidence joins together.
+Next: FWWC3. Keep the original workflow, timing and admission rules fixed.
+Refs: f5f09539, tests/test_film_command_pipe.py, tests/test_film_warm_commands.py
+
+## FWWC3 · prediction · 2026-12-15 01:35
+Hypothesis: A real isolated interpreter can exchange all commands of the synthetic journey with the host while independently taking and releasing coordination claims on each CLI call. Parent and child can join the same private ledger and command clock without an extra controller.
+Test: Exercise the private pipes with a test-only child using the synthetic held-browser peer, simulated observer packets and a temporary coordination registry. Keep the actual CLI, session on disk, shot files, host state checks and exporter. Lose a response after an executed simulated action and interrupt the child between commands. Use no network or real desktop, device, browser, recorder, credentials or private run.
+Predicts: One child handles every short command of a complete journey with a new active claim on each invocation. Its successful stamps verify after closure. With a lost response or early exit there is no further input or export and the matching take can still close.
+Against: An interpreter boundary changes a decision, affects the next command's state, leaves a claim, requires a relaxed timeout or lets the host issue a replacement input after losing contact.
+Refs: FWWCU1, evals/film_take/_command_pipe.py, evals/film_take/_warm_worker.py
