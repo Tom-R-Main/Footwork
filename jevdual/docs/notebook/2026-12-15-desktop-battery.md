@@ -282,3 +282,18 @@ Test: Set the three default device counts to zero on the disposable battery laun
 Predicts: No adapter is present beyond loopback. An indexed or non-empty extra entry refuses before input. Both attempts pass their independent host checks.
 Against: Any interface escapes either check, any unexpected device is present at boot, or the original recording and execution checks fail.
 Refs: FWDBU19, scripts/linux/arm_vm/Boot.swift, scripts/linux/arm_vm/probe.py
+
+## FWDBU20 · update · 2026-12-15 05:56
+Resolves: FWDB21 = failed
+Observed: The 125 focused checks passed. The first process at e5b89f83 confirmed a loopback-only guest in both views, then the separate X11 app worker refused with wrong_guest before issuing any commands. Its own sysfs test and two more VM helpers use the old raw entry comparison.
+Inferred: A second check in the app process still mistakes a class attribute for a network device. Other prerequisites are also checked at this boundary.
+Next: Apply the same two-source test afresh in each guest process.
+Refs: e5b89f83, scripts/linux/arm_vm/battery.py operate
+
+## FWDB22 · prediction · 2026-12-15 05:56
+Revises: FWDB21
+Hypothesis: The second isolation check accounts for the startup refusal.
+Test: Require the independent loopback and file checks in the battery, VM display and barrier processes. Inject a new network device on the second check in offline tests, and run the two separate live diagnostic cases on the pinned kernel without changing a drive, credential or recorder check.
+Predicts: A rejected check reaches no app. The independent panel and multiline recordings seal with the existing host verifier, with exactly loopback at both checks.
+Against: A stale network check is reused, an action reaches a rejected guest, wrong_guest persists or any required host evidence fails.
+Refs: FWDBU20, scripts/linux/arm_vm/worker_display.py, scripts/linux/arm_vm/worker_barrier.py
