@@ -62,3 +62,10 @@ Test: Reproduce the live visible-keyboard scene through the CLI in tests/test_se
 Predicts: A grant-bound focus tap admits the verified keyboard scene only on the dedicated scratch simulator. A target overlapping the band, an unrelated window or an unowned keyboard fails. A text_input_not_focused driver error preserves uncertainty and does not cause an automatic retry.
 Against: Unknown ownership grants access, an on-screen keyboard obscures a target that still receives input or a failed fill is reported as applied.
 Refs: tests/test_session_scenarios.py; tests/test_mobile.py
+
+## FWMB7 · prediction · 2026-12-14 22:13
+Hypothesis: Android status-bar clock and network descriptions can change while the app target remains unchanged. Matching the OS package, status-bar role and exact system resource IDs will let the screen digest ignore only those volatile strings.
+Test: Reproduce a fresh generation refused by clock and mobile_combo label/contentDescription changes in tests/test_session_scenarios.py. Repeat after changing the status geometry, resource identity, app text, system role and package separately.
+Predicts: Only the two vetted system nodes' volatile descriptions can change without making the operation stale. Geometry and app evidence stay bound.
+Against: Unrelated controls or status-bar geometry can change without revoking input, or the two legitimate status updates still fail admission.
+Refs: tests/test_session_scenarios.py
