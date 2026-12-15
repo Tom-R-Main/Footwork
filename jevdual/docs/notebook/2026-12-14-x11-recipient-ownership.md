@@ -19,3 +19,8 @@ Established: Both X11 paths now share the class reader and return each distinct 
 Uncertain: The worker measured one move-only route under Openbox. It does not qualify other window managers, clicks or drags. No original native crash was attempted on this second path.
 Decision: Retain the original recipient selection and guards. Use the offline address comparison for regression checks.
 Refs: FWXRU1, bb2b1868, docs/portable-linux-qualification.md
+
+## FWXRU2 · update · 2026-12-14 23:33
+Observed: Correction to FWXRU1. Both worker stages checked the same single scratch document. Its on-disk and accessible contents were unchanged after each stage.
+Next: Count this as one paired worker trial.
+Refs: scripts/linux/portable_worker.py execute, FWXRS1
