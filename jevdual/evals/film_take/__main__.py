@@ -112,6 +112,8 @@ def main(argv=None):
         except RecordingRefused as exc:
             # The adapter only emits closed reason codes, never helper stderr or fixture data.
             report["error"] = str(exc)
+            if hasattr(exc, "recorder"):
+                report["recorder"] = exc.recorder
         except (Exception, KeyboardInterrupt):  # noqa: BLE001 - never expose process or session details
             report["error"] = "operation_failed"
         save(root / "report.json", report)

@@ -134,7 +134,19 @@ def record_scratch(*, session, url, output, helper):
             with _sanitize():
                 readback = native.finish()
                 guard.check()
-        finally:
+        except BaseException as primary:
+            shutdown = None
+            try:
+                with _sanitize():
+                    native.close()
+            except RecordingRefused as secondary:
+                shutdown = str(secondary)
+            if isinstance(primary, RecordingRefused):
+                primary.recorder = {"command": native.command, "exit": native.exit_code, "close": shutdown}
+                if native.diagnostics:
+                    primary.recorder["issues"] = native.diagnostics
+            raise
+        else:
             with _sanitize():
                 native.close()
         with _sanitize():

@@ -5369,3 +5369,29 @@ def test_linux_app_at_releases_class_and_tree_allocations(monkeypatch, instance,
             point_drag.app_at((100, 90))
     assert released == list(dict.fromkeys(p for p in addresses if p)) + [ctypes.addressof(arrays[w]) for w in (2, 1)]
     lib.XCloseDisplay.assert_called_once_with(100)
+
+
+@pytest.mark.parametrize("phase", ["prepare", "start"])
+def test_filmed_rehearsal_keeps_primary_recorder_refusal_when_close_also_fails(
+    tmp_path, monkeypatch, capsys, phase,
+):
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import SENTINEL, rehearsal_world
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+
+    def refuse(cmd, reply):
+        if cmd == phase:
+            reply.update(status="error", code="invalid_request", message=SENTINEL)
+
+    w.pipe.changed = refuse
+    monkeypatch.setattr(w.pipe, "wait", lambda **_: 2)
+    assert rehearsal.main(w.args()) == 1
+    console = capsys.readouterr()
+    assert SENTINEL not in console.out + console.err
+    report = json.loads(console.out)
+    assert report["error"] == "helper_invalid_request"
+    assert report["recorder"] == {"command": phase, "close": "helper_exit_failed", "exit": 2}
+    assert not w.inputs and "take begin" not in w.events
+    assert not (w.root / "capture").exists() and all(report["cleanup"].values())
+

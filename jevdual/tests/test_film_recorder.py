@@ -527,3 +527,14 @@ def test_local_handle_refresh_is_not_page_replacement(world):
         rec.check()
     assert world.state.browser_target["target"] == "B" * 32
     assert not world.output.exists()
+
+
+def test_native_diagnostics_are_fixed_categories_only():
+    from io import BytesIO
+
+    from evals.film_recorder import protocol
+
+    marker = b"private-url-and-session-which-must-never-reach-a-report"
+    source = BytesIO(marker * 1000 + b"\nthread panicked at stream.rs:12\nInvalid message send: " + marker)
+    assert protocol._classify(source) == ["objc_signature", "rust_panic", "stream"]
+    assert source.closed

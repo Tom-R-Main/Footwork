@@ -8,6 +8,7 @@ import os
 import select
 import stat
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -66,6 +67,23 @@ def _fit(scene):
     return min(CANVAS["width"] / scene.window[2], CANVAS["height"] / scene.window[3])
 
 
+def _classify(source):
+    """Retain only fixed issue categories. Never persist a native message or backtrace."""
+    issues = set()
+    cues = (
+        (b"panicked at", "rust_panic"), (b"invalid message send", "objc_signature"),
+        (b"unrecognized selector", "objc_selector"), (b"uncaught exception", "native_exception"),
+        (b"permission denied", "permission"), (b"watchdog", "watchdog"), (b"already recording", "busy"),
+        (b"stream.rs:", "stream"), (b"backend.rs:", "backend"), (b"writer.rs:", "writer"),
+        (b"timed out", "timeout"), (b"overflow", "overflow"), (b"assertion", "assertion"),
+    )
+    with source:
+        while line := source.readline(4096):
+            lower = line.lower()
+            issues.update(label for cue, label in cues if cue in lower)
+    return sorted(issues)
+
+
 class Native:
     def __init__(self, helper, output):
         helper = Path(helper)
@@ -80,18 +98,33 @@ class Native:
         )
         self.path = str(output / MEDIA)
         self.seq = 0
+        self.command = "launch"
+        self.exit_code = None
         # The helper never gets the fixture URL, session, arbitrary source flags or user environment.
         self.child = subprocess.Popen(
             [str(helper.resolve()), "--job-dir", str(output), "--launch-mode", "development"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             bufsize=0,
             env={k: os.environ[k] for k in ("HOME", "TMPDIR", "LANG", "USER") if k in os.environ},
             close_fds=True,
         )
 
+        self.diagnostics = []
+        self._reader = None
+        if getattr(self.child, "stderr", None) is not None:
+            self._reader = threading.Thread(target=self._read_diagnostics, daemon=True)
+            self._reader.start()
+
+    def _read_diagnostics(self):
+        try:
+            self.diagnostics = _classify(self.child.stderr)
+        except (OSError, ValueError):
+            self.diagnostics = ["unavailable"]
+
     def _call(self, cmd, kind, **fields):
+        self.command = cmd
         self.seq += 1
         payload = json.dumps({"id": self.seq, "cmd": cmd, **fields}).encode() + b"\n"
         require(self.child.stdin.write(payload) == len(payload), "helper_write_failed")
@@ -152,13 +185,16 @@ class Native:
         try:
             self.abort()
             try:
-                require(self.child.wait(timeout=7) == 0, "helper_exit_failed")
+                self.exit_code = self.child.wait(timeout=7)
+                require(self.exit_code == 0, "helper_exit_failed")
             except subprocess.TimeoutExpired:
                 self.child.kill()
-                self.child.wait()
+                self.exit_code = self.child.wait()
                 raise RecordingRefused("helper_did_not_exit") from None
         finally:
             self.child.stdout.close()
+            if self._reader is not None:
+                self._reader.join(timeout=0.25)
 
 
 def _regular(path):
