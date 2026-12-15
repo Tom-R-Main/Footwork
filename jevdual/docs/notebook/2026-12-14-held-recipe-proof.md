@@ -26,3 +26,17 @@ Test: Reproduce the partial-receipt rejection in the simulated session scenarios
 Predicts: The original observer rejects a genuine normalized preview and admits a short delivery into its witness. The corrected observer compares only after a full send and reports both the original session effect and the separate comparison.
 Against: The failure is not a partial receipt, any actual partial send unlocks a comparison, a changed field confirms, or the original session receipt is modified.
 Refs: FWHRPU1, tests/test_session_scenarios.py
+
+## FWHRPU2 · update · 2026-12-15 00:10
+Resolves: FWHRP3 = held
+Observed: The simulated session lost the complete normalized preview and let both missing and short delivery counts into the witness before the change. The three scenarios pass in 922e8604. The headless development tests retained the original partial receipt on both complete scratch fields and detected intentional blank-line loss. A single vendor insertion emitted several trusted DOM input events.
+Inferred: Count submitted operations separately from DOM events. The producer effect and exact comparison answer different questions.
+Next: Exercise additional record, origin, scope and target controls, then freeze and measure.
+Refs: tests/test_session_scenarios.py test_held_editor_proof_requires_delivery_before_resolving_a_partial_preview, tests/test_held_recipe_browser.py
+
+## FWHRP4 · prediction · 2026-12-15 00:10
+Hypothesis: The observed final look is a point at which the holder can seal the contiguous log suffix. Subsequent changes to even a valid-looking receipt effect will then invalidate proof without changing the session protocol. Retaining only a closed set of measured outcomes keeps the evidence safe to publish.
+Test: Change one permissible effect into another after the final look. Check scope and binding mismatches, record edits, malformed receipts and the report whitelist. Check that the optional real guest launcher rejects a nonisolated environment without starting anything.
+Predicts: After sealing, only an unchanged suffix passes. The hardened report rejects unexpected data and incomplete sets. Local checks can exercise the isolated guest fixture without qualifying actual CUA transport.
+Against: Altered records return a field comparison, unbounded fields reach the report, the launcher attempts local desktop access, or fixture-only results are attributed to a real guest.
+Refs: FWHRP1, docs/experiments/held-recipe-proof-v1.md
