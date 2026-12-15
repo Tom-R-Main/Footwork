@@ -6636,6 +6636,7 @@ def test_target_catalog_does_not_appear_as_another_recording_controller(monkeypa
 @pytest.mark.parametrize("fault", [
     "none", "typed", "already", "hover", "silent", "missing-document", "bad-ack",
     "refocused", "moved", "unmeasured", "private", "incomplete", "silent-status",
+    "dialog", "page-absent", "page-blurred-before", "page-unknown-after", "not-plain",
 ])
 def test_filmed_focus_only_click_proves_same_field_transition(tmp_path, monkeypatch, fault):
     """A menu diff cannot see focus. Exercise the real filmed click and the command's receipt."""
@@ -6661,12 +6662,16 @@ def test_filmed_focus_only_click_proves_same_field_transition(tmp_path, monkeypa
         if fault != "missing-document":
             for cid, fp in menu.fingerprints.items():
                 fp["backend_document"] = "a" * 64
+                if fault != "not-plain":
+                    fp["isolated_plain_field"] = True
                 if fault == "refocused" and fp["label"] == w.page.focus:
                     menu.control_states[cid]["focused"] = False
         return menu
 
     async def locate(bridge, ref, point=None):
         box, reason, block = await base_locate(bridge, ref)
+        if fault != "page-absent" and (fault != "page-unknown-after" or in_click):
+            block["page_focused"] = not (fault == "page-blurred-before" and in_click)
         if in_click:
             if fault == "already" or fault == "hover" and point is not None:
                 block["focused"] = True
@@ -6700,12 +6705,14 @@ def test_filmed_focus_only_click_proves_same_field_transition(tmp_path, monkeypa
             w.page.focus = candidate.label
             w.page.send("sample")
             w.page.send("sample")
-            if fault in ("typed", "incomplete", "silent-status"):
-                from tests.test_filmed_outcome_reporting import COMPLETED, UNFOCUSED
+            if fault in ("typed", "incomplete", "silent-status", "dialog"):
+                from tests.test_filmed_outcome_reporting import COMPLETED, DIALOG, UNFOCUSED
 
                 ack = COMPLETED.format(ext=ref, tab_id=bridge.tab_id)
                 if fault == "incomplete":
                     ack += UNFOCUSED
+                if fault == "dialog":
+                    ack = DIALOG.format("alert", "1", ext=ref, tab_id=bridge.tab_id)
                 if fault == "silent-status":
                     return BrowserReply(None, ack, False)
                 return BrowserReply(None, ack, False, {"effect": "unverifiable", "summary": ack},
@@ -6719,7 +6726,10 @@ def test_filmed_focus_only_click_proves_same_field_transition(tmp_path, monkeypa
             bridge.target_pin = {**(pin or {}), "private_grant": "withheld"}
         in_click = True
         try:
-            return await click(bridge, nm, op, cid, text, **kwargs)
+            result = await click(bridge, nm, op, cid, text, **kwargs)
+            if fault in ("silent-status", "incomplete", "dialog", "not-plain", "page-blurred-before"):
+                assert result.unfocused_field is None
+            return result
         finally:
             in_click = False
             bridge.operations, bridge.target_pin = original, pin
@@ -6731,13 +6741,19 @@ def test_filmed_focus_only_click_proves_same_field_transition(tmp_path, monkeypa
     monkeypatch.setattr(Filmed, "approach", move)
     monkeypatch.setattr(Filmed, "pointer", position)
     monkeypatch.setattr(Filmed, "held", noop)
-    if fault == "incomplete":
+    if fault in ("incomplete", "dialog"):
         from evals.film_take import Refused
 
-        with pytest.raises(Refused, match="action_trace_mismatch"):
+        stop = "do_refused" if fault == "dialog" else "action_trace_mismatch"
+        with pytest.raises(Refused, match=stop):
             w.run()
         assert w.sent[-1] == ("click", "Name") and len(w.sent) == 5
         assert not (w.root / "export").exists()
+        events = [json.loads(line) for line in (w.root / "session" / "take-events.jsonl").read_bytes().splitlines()]
+        final = [e for e in events if e.get("action_id") == next(
+            x["action_id"] for x in reversed(events) if x["what"] == "action_start"
+        )]
+        assert any(e["what"] in ("pressed", "click_returned") for e in final) is (fault == "incomplete")
         return
     w.run()
     assert len(w.sent) == 9 and w.sent[4:8] == [

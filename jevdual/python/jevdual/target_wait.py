@@ -72,10 +72,13 @@ async def measure(bridge: Any, nm: Any, c: Any, condition: str) -> tuple[Rect | 
         box = _rect(measured)
         if box and isinstance(block, dict):
             if condition == "focused":
-                states["focused_at_location"] = block.get("focused") is True and states.get("focused") is not False
+                states["focused_at_location"] = (block.get("page_focused") is True
+                                                 and block.get("focused") is True and states.get("focused") is not False)
             for key in ("focused", "enabled"):
                 if isinstance(block.get(key), bool):
                     states[key] = block[key]
+            if "page_focused" in block and block["page_focused"] is not True:
+                states["focused"] = False
             if block.get("disabled") is True:
                 states["enabled"] = False
     elif (condition == "focused" and "focused" not in states and box
@@ -277,7 +280,8 @@ def field_focus_changed(before: Any, waited: Outcome, selector: str, target: int
         node, doc = fp.get("backend_node_id"), fp.get("backend_document")
         if (c.id != cid or c.role != "textbox" or c.operations != ("type",) or c.offscreen or
                 cid in getattr(menu, "ambiguous_targets", ()) or not menu.refs.get(cid) or
-                c.input_type == "password" or c.value_truncated or cid in menu.value_truncated or
+                c.input_type == "password" or fp.get("isolated_plain_field") is not True or
+                c.value_truncated or cid in menu.value_truncated or
                 type(node) is not int or node <= 0 or not isinstance(doc, str) or
                 not re.fullmatch("[a-f0-9]{64}", doc) or
                 sum(item.get("backend_node_id") == node for item in menu.fingerprints.values()) != 1):

@@ -1099,3 +1099,30 @@ def test_take_ack_is_bound_to_the_ref_and_has_no_raw_driver_text(take, tmp_path,
         assert (event["what"] == "pressed") == (event["uncertainty_ns"] <= 2_000_000)
         assert "snap-" not in json.dumps(event)
 
+
+
+@pytest.mark.parametrize("status,kind,pressed", [
+    ("ok", "dialog", False), ("unrecognized", "complete", False), (None, "complete", False),
+    ("ok", "before", False), ("ok", "after", True), ("ok", "no_focus", True),
+])
+def test_timeline_requires_an_authenticated_press_result(take, tmp_path, status, kind, pressed):
+    from jevdual import take_events
+    from jevdual.session import SessionState
+
+    from tests.test_filmed_outcome_reporting import COMPLETED, DIALOG, PARTIAL, UNFOCUSED
+
+    target = {"ext": "snap-1:1", "tab_id": "tab-1"}
+    text = COMPLETED.format(**target)
+    if kind == "dialog":
+        text = DIALOG.format("alert", "1", **target)
+    elif kind in ("before", "after"):
+        text = PARTIAL.format(why="the ref's node left the filmed point", last="pointerdown" if kind == "after" else "mouseover",
+                              count=3, **target)
+    elif kind == "no_focus":
+        text += UNFOCUSED
+    state = SessionState(str(tmp_path), "Scratch", 1, 2, "demo", filmed={"profile": "natural"})
+    take_events.begin(state)
+    with take_events.action(tmp_path, vars(state), "do") as action:
+        _act(take, "click", "Go", action_text=text, action={"status": status})
+    events = [e for e in action.events if e["what"] in ("pressed", "click_returned")]
+    assert len(events) == int(pressed)

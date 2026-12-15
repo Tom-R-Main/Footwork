@@ -202,3 +202,13 @@ def test_opt_in_commands_have_discoverable_schemas(name):
         phone = _schema(["mobile", "do"])
         assert "grammar" not in phone and "generation" in [x["name"] for x in phone["arguments"]]
 
+
+
+@pytest.mark.parametrize("focus", [False, None, 1, "true", True])
+async def test_active_element_in_blurred_document_is_not_keyboard_focus(focus):
+    async def locate(ref):
+        return (2, 20, 10, 10), "", {"focused": True, "page_focused": focus}
+
+    screen = view(state={"focused": True})
+    _, states = await target_wait.measure(SimpleNamespace(_locate=locate), screen, screen.menu.candidate(1), "focused")
+    assert states["focused"] is states["focused_at_location"] is (focus is True)

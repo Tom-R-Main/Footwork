@@ -147,4 +147,6 @@ async def bind_fields(bridge, menu):
             or not all(type(n) is int and n > 0 for n in nodes) or len(set(nodes)) != len(nodes)):
         return
     for candidate, node in zip(candidates, nodes, strict=True):
-        menu.fingerprints[candidate.id].update(backend_node_id=node, backend_document=document)
+        menu.fingerprints[candidate.id].update(
+            backend_node_id=node, backend_document=document, isolated_plain_field=True,
+        )

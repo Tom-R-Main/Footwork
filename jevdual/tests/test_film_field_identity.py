@@ -50,6 +50,7 @@ async def test_field_identity_is_an_all_or_nothing_read(fault, calls):
         assert fresh.fingerprints == before
         return
     assert [fp["backend_node_id"] for fp in fresh.fingerprints.values()] == [11, 12]
+    assert all(fp.get("isolated_plain_field") is True for fp in fresh.fingerprints.values())
     prior = fresh.fingerprints[1]
     assert browser.check_target_identity(prior, fresh, 1)[0]
     fresh.fingerprints[1] = {**prior, "backend_document": "a" * 64}
@@ -74,6 +75,7 @@ async def test_held_field_binding_is_read_only_and_checks_the_actual_document(re
         await bind_fields(bridge, bridge.last)
         fp = bridge.last.fingerprints[1]
         assert isinstance(fp.get("backend_node_id"), int) and len(fp["backend_document"]) == 64
+        assert fp["isolated_plain_field"] is True
         assert "PRIVATE_FIELD" not in repr(fp)
         await page.evaluate('field.value = ""; field.focus()')
         js = {
@@ -106,3 +108,17 @@ async def test_held_field_binding_is_read_only_and_checks_the_actual_document(re
         effect = await bridge.act(bridge.last, "type", 1, "Example")
         assert (effect.effect == "confirmed") == (fault == "stable")
         assert bool(page.attempts) == (fault == "stable")
+
+
+@LIVE
+@pytest.mark.parametrize("attribute", ['type="password"', 'autocomplete="one-time-code"', 'type="hidden"'])
+async def test_non_plain_control_cannot_claim_focus_proof(real_page, attribute):  # noqa: F811
+    page = real_page
+    if attribute == 'type="hidden"':
+        await page.setup('<label>Note<input id="field"></label>', "")
+        await page.evaluate('field.type = "hidden"')
+    else:
+        await page.setup(f'<label>Note<input id="field" {attribute}></label>', "")
+    async with owned_take():
+        await bind_fields(page.bridge, page.bridge.last)
+        assert not any(fp.get("isolated_plain_field") for fp in page.bridge.last.fingerprints.values())
