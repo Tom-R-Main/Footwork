@@ -38,6 +38,11 @@ def summarize(report):
         "steps": len(steps),
         "phase": ORDER.index(report["stage"]) + 1 if report.get("stage") in ORDER else 0,
         "arrived": sum(s["arrival"] == "pointer_arrived" for s in steps),
+        "mandatory_arrivals": all(
+            step["arrival"] == "pointer_arrived" or (
+                step["stage"] in {"Name", "City"} and step["arrival"] == "gesture_unassessed"
+            ) for step in steps
+        ),
         "focus_observed": sum(s.get("focus_observed") is True for s in steps),
         "confirmed": sum(s["application_effect"] == "confirmed" for s in steps),
         "matched_form": report.get("form_backend_identity") == "matched",
@@ -47,7 +52,7 @@ def summarize(report):
 
 def complete(data):
     require(data["steps"] == len(ORDER) and data["matched_form"] is True
-            and data["arrived"] in range(7, 10) and data["focus_observed"] == 2
+            and data["mandatory_arrivals"] and data["arrived"] in range(7, 10) and data["focus_observed"] == 2
             and data["confirmed"] in range(7, 10), "journey_incomplete")
 
 

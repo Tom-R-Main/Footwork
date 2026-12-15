@@ -328,6 +328,73 @@ def active_holder(record):
     return identity and all(record[k] == identity[k] for k in ("pid", "boot", "start"))
 
 
+def _motion_check(index, trace, event):
+    """Project one measured approach into a bounded diagnostic, never a new arrival."""
+    def width(value):
+        return value if type(value) is int and 0 <= value <= 60_000_000_000 else None
+
+    def point(value):
+        return (isinstance(value, list) and len(value) == 2
+                and all(type(n) in (int, float) and math.isfinite(n) for n in value))
+
+    posts = trace.get("posted_samples") or []
+    mapping = width(trace.get("clock_mapping_uncertainty_ns"))
+    target, final = trace.get("requested_target"), trace.get("final_location")
+    row = {"step": index, "posts": len(posts), "mapping_ns": mapping, "last_post_ns": None}
+
+    def verdict(reason):
+        return {**row, "status": reason}
+
+    if (trace.get("kind") != "approach" or trace.get("completeness") != "complete" or trace.get("post_errors")
+            or trace.get("outcome") != "arrived"):
+        return verdict("incomplete")
+    if trace.get("geometry_complete") is not True:
+        return verdict("geometry")
+    if mapping is None or mapping > 2_000_000:
+        return verdict("clock")
+    if not point(target) or not point(final) or math.dist(target, final) > 1.5:
+        return verdict("landing")
+    if not posts:
+        start = trace.get("start")
+        if (event["what"] == "gesture_unassessed" and index in (6, 8) and point(start)
+                and math.dist(start, target) < 1 and math.dist(start, final) <= 0.01
+                and not trace.get("planned_samples") and not trace.get("posted")):
+            return verdict("stationary")
+        return verdict("missing_motion")
+    last = posts[-1]
+    location = [last.get("x"), last.get("y")]
+    if (last.get("event") != "move" or not point(location) or math.dist(target, location) > 1.5
+            or len(posts) != trace.get("posted")):
+        return verdict("last_post")
+    start, end = last.get("t_ns"), last.get("post_returned_ns")
+    bracket = width(end - start) if type(start) is type(end) is int else None
+    row["last_post_ns"] = bracket
+    if bracket is None or bracket > 2_000_000:
+        return verdict("post_bracket")
+    if (event["what"] != "pointer_arrived" or event.get("host_ns") != start
+            or event.get("uncertainty_ns") != max(mapping, bracket)):
+        return verdict("unconfirmed")
+    return verdict("arrived")
+
+
+def motion_evidence(trace, ledger):
+    events = [r for r in ledger if r.get("what") in ("gesture_unassessed", "pointer_arrived")]
+    if len(trace) != len(events) or len(trace) > 9:
+        return [{"status": "join"}]
+    seen = {"gesture_id": set(), "action_id": set()}
+    rows = []
+    for index, (gesture, event) in enumerate(zip(trace, events, strict=True), start=1):
+        for key, ids in seen.items():
+            value = gesture.get(key)
+            if not isinstance(value, str) or not value or value in ids or value != event.get(key):
+                return [{"status": "join"}]
+            ids.add(value)
+        if not gesture.get("take") or gesture.get("take") != event.get("take"):
+            return [{"status": "join"}]
+        rows.append(_motion_check(index, gesture, event))
+    return rows
+
+
 def summarize_session(result, url):
     evidence = result["evidence"]
     report = fixture(url)
@@ -344,7 +411,10 @@ def summarize_session(result, url):
         r["completeness"] == "complete" and r["outcome"] == "arrived" and r["kind"] == "approach"
         for r in trace
     )
-    events = [r["what"] for r in journal(NAME)]
+    timeline = journal(NAME)
+    if result.get("scenario") in JOURNEYS:
+        evidence["motion"] = motion_evidence(trace, timeline)
+    events = [r["what"] for r in timeline]
     evidence["ledger"] = {
         k: events.count(k)
         for k in (
@@ -490,7 +560,9 @@ def measure(result, chrome, url, *, server=None):
                             and ledger["action_start"] == ledger["action_end"] == 9
                             and ledger["typed"] == ledger["typing"] == 2
                             and ledger["scrolled"] == ledger["scrolling"] == 1
-                            and ledger["pointer_arrived"] + ledger["gesture_unassessed"] == 9,
+                            and ledger["pointer_arrived"] + ledger["gesture_unassessed"] == 9
+                            and len(evidence["motion"]) == 9
+                            and all(r["status"] in {"arrived", "stationary"} for r in evidence["motion"]),
                             "incomplete_ledger")
         finally:
             with stage(result, "released"):

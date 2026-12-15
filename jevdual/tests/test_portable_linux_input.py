@@ -187,3 +187,52 @@ def test_atspi_document_focus_is_single_shot_and_keeps_uncertain_state(monkeypat
             guest._prepare_once(ref, check, journal)
     assert requests == [(ref, "org.a11y.atspi.Component", "GrabFocus")] * count
     assert journal.get("document_focus") == status
+
+
+def _motion_sample(n=1):
+    link = {"gesture_id": f"private-{n}", "action_id": f"private-op-{n}", "take": "private-take"}
+    trace = dict(link, kind="approach", outcome="arrived", completeness="complete", geometry_complete=True,
+                 clock_mapping_uncertainty_ns=1000, start=[5, 1], requested_target=[9, 1], final_location=[9, 1],
+                 posted=1, posted_samples=[{"event": "move", "x": 9, "y": 1, "t_ns": 100, "post_returned_ns": 900}],
+                 label="private", planned_samples=[{}])
+    return trace, dict(link, what="pointer_arrived", host_ns=100, uncertainty_ns=1000)
+
+
+@pytest.mark.parametrize(("edit", "reason"), [
+    ({}, "arrived"), ({"post_errors": ["private"]}, "incomplete"),
+    ({"geometry_complete": False}, "geometry"), ({"clock_mapping_uncertainty_ns": None}, "clock"),
+    ({"clock_mapping_uncertainty_ns": 2_000_001}, "clock"),
+    ({"final_location": [9, 2.51]}, "landing"), ({"posted": 0}, "last_post"),
+    ({"posted_samples": []}, "missing_motion"), ({"posted_samples": [
+        {"event": "move", "x": 9, "y": 1, "t_ns": 100, "post_returned_ns": 2_000_101}]}, "post_bracket"),
+])
+def test_guest_motion_failure_classification_withholds_content(edit, reason):
+    trace, event = _motion_sample()
+    result = probe.motion_evidence([trace | edit], [event])
+    assert result[0]["status"] == reason
+    assert "private" not in str(result)
+
+
+def test_guest_motion_needs_unique_joins_and_precise_arrival_evidence():
+    a, ta = _motion_sample()
+    b, tb = _motion_sample(2)
+    for traces, events in [
+        ([a, b], [ta]), ([a, a], [ta, ta]), ([a], [tb]), ([a], [ta | {"take": "replacement"}]),
+        ([a, b], [tb, ta]), ([a, b | {"action_id": a["action_id"]}], [ta, tb | {"action_id": a["action_id"]}]),
+    ]:
+        assert probe.motion_evidence(traces, events) == [{"status": "join"}]
+    for key, value in (("host_ns", 200), ("uncertainty_ns", 1001), ("what", "gesture_unassessed")):
+        assert probe.motion_evidence([a], [ta | {key: value}])[0]["status"] == "unconfirmed"
+    a["posted_samples"][0]["post_returned_ns"] = 2_000_100
+    assert probe.motion_evidence([a], [ta | {"uncertainty_ns": 2_000_000}])[0]["status"] == "arrived"
+
+
+def test_guest_no_posts_allowed_only_for_a_still_type():
+    trace, event = _motion_sample()
+    trace.update(posted_samples=[], posted=0, planned_samples=[], start=[9, 1])
+    event.update(what="gesture_unassessed")
+    for index in range(1, 10):
+        expected = "stationary" if index in (6, 8) else "missing_motion"
+        assert probe._motion_check(index, trace, event)["status"] == expected
+    for edit in ({"start": [8, 1]}, {"planned_samples": [{}]}, {"posted": 1}, {"final_location": [9, 1.5]}):
+        assert probe._motion_check(6, trace | edit, event)["status"] != "stationary"

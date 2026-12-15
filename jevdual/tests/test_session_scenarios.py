@@ -6074,3 +6074,18 @@ def test_linux_journey_checks_the_guest_launched_document_under_its_claim(tmp_pa
         assert events == ["catalog", "catalog", "focus", "catalog"]
     else:
         assert "focus" not in events
+
+
+def test_linux_rehearsal_cannot_credit_a_typing_motion_for_an_unmeasured_save():
+    from scripts.linux.portable_desktop import Blocked
+    from scripts.linux.portable_journey import ORDER, complete, summarize
+
+    steps = [
+        {"stage": stage, "arrival": "gesture_unassessed" if stage in {"City", "save"} else "pointer_arrived",
+         "focus_observed": stage.startswith("focus_"), "application_effect": "confirmed"}
+        for stage in ORDER
+    ]
+    report = summarize({"journey_steps": steps, "form_backend_identity": "matched", "stage": "save"})
+    assert report["arrived"] == 7
+    with pytest.raises(Blocked, match="journey_incomplete"):
+        complete(report)
