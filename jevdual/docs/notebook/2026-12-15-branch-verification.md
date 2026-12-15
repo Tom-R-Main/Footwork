@@ -42,3 +42,10 @@ Test: Add a bounded test-only startup delay longer than the grant and reproduce 
 Predicts: With a delayed start the original loses its grant before the claim. Once synchronized the same production grant fences a live stage, an expired grant still refuses before acquiring, and the remaining custody tests pass.
 Against: No premature expiry before the fix, admission with an expired grant, a missing fence or retained custody after cleanup.
 Refs: tests/test_worker_custody_handoff.py, python/jevdual/coordination.py
+
+## FWVU4 · update · 2026-12-15 10:26
+Resolves: FWV4 = held
+Observed: With a 1.1 s startup the original child logged grant expired before acquisition. After the import handshake all 42 recorder and custody cases passed. The expiry and revocation case passed again after sharing the stage launcher.
+Inferred: The expiry test now observes a real held grant ending after one second, independently of interpreter startup.
+Next: Rerun the installed suite with the updated CUA patch.
+Refs: 642cb6ea, tests/test_worker_custody_handoff.py, tests/test_workers.py

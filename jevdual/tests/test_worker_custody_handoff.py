@@ -52,6 +52,13 @@ async def probe(resources):
     return claim
 
 async def main():
+    if "STAGE_START_DELAY" in os.environ:
+        time.sleep(float(os.environ["STAGE_START_DELAY"]))
+        note("ready")
+        grant = sys.stdin.readline().strip()
+        if not grant:
+            sys.exit(6)
+        os.environ["FOOTWORK_CUSTODY_GRANT"] = grant
     note("grant-present" if os.environ.get("FOOTWORK_CUSTODY_GRANT") else "grant-absent")
     if mode == "delayed":
         time.sleep(float(os.environ.get("STAGE_DELAY", "0.5")))
@@ -386,24 +393,37 @@ async def _parent(registry: Coordinator):
     return claim
 
 
-def _spawn_stage(fx, mode: str, grant: str, **env) -> subprocess.Popen:
+def _spawn_stage(fx, mode: str, grant: str | None, **env) -> subprocess.Popen:
+    if grant is not None:
+        env[GRANT_ENV] = grant
     return subprocess.Popen([str(fx["stage"]), str(fx["log"]), mode, "TextEdit"],
-                            env=stage_env(fx, **{GRANT_ENV: grant}, **env), start_new_session=True)
+                            env=stage_env(fx, **env), start_new_session=True,
+                            stdin=subprocess.PIPE if grant is None else None)
 
 
 async def test_expiry_revocation_and_binding_each_refuse_or_fence_a_stage(fx):
     registry = Coordinator(registry_path(fx))
     parent = await _parent(registry)
     try:
-        # Expiry while held: the live stage is fenced at its next checkpoint.
-        grant = registry.issue_grant(parent, ["desktop", "app/textedit"], ttl_s=1.0)
-        stage_proc = _spawn_stage(fx, "hold", grant)
-        registry.bind_grant(grant, stage_proc.pid)
-        wait_for(lambda: "hold acquired" in lines(fx))
-        # While the stage holds, an unrelated owner on this desktop is refused as before.
-        with pytest.raises(CoordinationError):
-            await registry.claim("bystander", ["desktop"], timeout=0).__aenter__()
-        assert stage_proc.wait(timeout=10) == 5
+        # Start the one-second real grant after imports, even on hosts slower than its lifetime.
+        stage_proc = _spawn_stage(fx, "hold", None, STAGE_START_DELAY="1.1")
+        try:
+            wait_for(lambda: "hold ready" in lines(fx) or stage_proc.poll() is not None)
+            assert "hold ready" in lines(fx)
+            grant = registry.issue_grant(parent, ["desktop", "app/textedit"], ttl_s=1.0)
+            registry.bind_grant(grant, stage_proc.pid)
+            stage_proc.stdin.write((grant + "\n").encode())
+            stage_proc.stdin.close()
+            wait_for(lambda: "hold acquired" in lines(fx) or stage_proc.poll() is not None)
+            assert "hold acquired" in lines(fx), lines(fx)
+            with pytest.raises(CoordinationError):
+                await registry.claim("bystander", ["desktop"], timeout=0).__aenter__()
+            assert stage_proc.wait(timeout=10) == 5
+        finally:
+            stage_proc.stdin.close()
+            if stage_proc.poll() is None:
+                stage_proc.kill()
+                stage_proc.wait(timeout=5)
         assert any(line.startswith("hold fenced inherited custody ended (grant expired)") for line in lines(fx))
         assert registry.end_grant(grant) == []
 
