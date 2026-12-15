@@ -142,8 +142,12 @@ The [development report](../results/mobile-scratch-20261214/report.md) and
 on Android 16 API 36 and iOS Simulator 27.2. They record the filter, exact edit, save,
 directional movement and post-cancellation refusal. The displacement estimates describe
 visible content, including inertia. Early uncertain operations remain in the evidence.
-The report names the revisions it exercised. The [later surface and helper guards](notebook/2026-12-14-mobile-evidence.md)
-and [interchange](notebook/2026-12-14-mobile-interchange.md) have separate offline coverage.
+The summary records the exercised revisions under `source`. The scratch app
+used `fef2d158`, the adapter used `0fc10cbd` and the swipe revision was `83548827`.
+The [surface and helper guards](notebook/2026-12-14-mobile-evidence.md),
+[interchange](notebook/2026-12-14-mobile-interchange.md) and
+[additional checks at `61829fa7` (FWPW57)](notebook/2026-12-14-portable-workflows.md)
+have separate offline coverage.
 
 **Mobile film remains unassessed.** Android panel screenshots failed and were excluded. These
 runs did not establish a recording, a frame clock, a physical contact or a successful DemoGeek

@@ -1111,3 +1111,10 @@ Observed: Harbor reopened with all nine effects and seven aligned arrivals, 37 c
 Inferred: The controller interleaving correction survived these cases, but the two-project criterion failed. The evidence cannot assign the Folio refusal to a specific motion check.
 Next: Project known stop families separately from an unknown condition. Measure the cost of fresh viewport checks without live input.
 Refs: FWPW76, c786f449, results/film-holder-readers-v1-20261215/report.md
+
+## FWPWU86 · update · 2026-12-15 03:40
+Resolves: FWPW77 = held
+Observed: Both examples parsed with the existing grants and the corrected upward 15 percent swipe. Brief tools and schema now include the mobile surface. The initial test expected a top-level qualification, but the JSON envelope carries the offline status inside data. All five discovery and brevity tests passed with the envelope checked separately.
+Inferred: The mobile commands can be found without a full tool listing, and the scratch guide reflects the two actual driver paths. This adds no runtime qualification.
+Next: Cover any later presentation options in the same guide after their offline tests.
+Refs: FWPW77, tests/test_mobile_discovery.py, docs/mobile.md, results/mobile-scratch-20261214/summary.json

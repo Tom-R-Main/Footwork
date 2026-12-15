@@ -36,8 +36,8 @@ For the bundled scratch app, iOS identifiers are short names. Android resource I
 package prefix. The examples below use a shell variable to preserve the whole identifier.
 
 ```sh
-P=''                                    # iOS
-# P='org.footwork.Scratch:id/'           # Android
+P='org.footwork.Scratch:id/'            # Android
+# P=''                                  # iOS with a T3 binding
 S=board-example
 footwork --json mobile start --session "$S" \
   --binding "$BINDING" --host-id "$HOST_ID" --device-id "$DEVICE_ID" \
@@ -65,7 +65,8 @@ prevent a different process from interacting with the same device.
 ### Separately authorized local iOS runner
 
 Only for the dedicated `org.footwork.Scratch` fixture on a local Mac, an already-opened, expressly
-authorized iOS runner may replace `--binding FILE` with a direct binding.
+authorized iOS runner may replace the binding and both device selectors
+in the start example. Use `P=''` for the scratch identifiers.
 
 ```sh
 --direct-ios --driver-session footwork-ios-example --host-id local --device-id "$SIMULATOR_UUID"
@@ -77,6 +78,12 @@ nonzero simulator UUID, a `footwork-ios-` driver session, the local socket and t
 an empty explicit config to avoid inheriting project or user connection settings. The same
 device lock and unresolved-operation checks cover both entry points. This route is never
 selected automatically.
+
+The [recorded iOS steps](../results/mobile-scratch-20261214/report.md) used this direct
+route. In a runner observation with unknown presentation, the focus and visible
+keyboard exceptions apply only to the direct scratch fixture and its `project_name`
+field. A T3 binding does not grant these exceptions. Stop if a tap or fill cannot
+establish the required keyboard, focus or presentation evidence.
 
 ## Observe and act
 
@@ -93,7 +100,7 @@ footwork --json mobile do tap "${P}apply_filter" --session "$S" \
   --operation-id board-filter-1 --generation "$G" \
   --expect-id "${P}filter_applied" --expect-state appears
 
-# A separately granted focus tap can be useful before iOS text entry.
+# iOS scratch runner with the direct grant described above. Refresh G before each operation.
 footwork --json mobile do tap "${P}project_name" --session "$S" \
   --operation-id board-focus-1 --generation "$G" \
   --expect-id "${P}project_name" --expect-state focused --wait-ms 10000
@@ -110,8 +117,8 @@ footwork --json mobile do scroll "${P}scroll_panel" --session "$S" \
   --distance-percent 15 --expect-id "${P}scroll_panel" --expect-state moved --wait-ms 10000
 
 footwork --json mobile do swipe "${P}scroll_panel" --session "$S" \
-  --operation-id board-swipe-1 --generation "$G" --direction down \
-  --expect-id "${P}scroll_panel" --expect-state moved --wait-ms 10000
+  --operation-id board-swipe-1 --generation "$G" --direction up \
+  --distance-percent 15 --expect-id "${P}scroll_panel" --expect-state moved --wait-ms 10000
 ```
 
 | Action | Input and evidence |
@@ -131,6 +138,15 @@ their own diagnostics. Use non-sensitive fixture data.
 For scroll and swipe, `--distance-percent` accepts integers from 10 to 50. The default is 50.
 It changes the requested travel along the panel axis, with the same starting point for a
 given direction. A shorter contact can preserve overlap on an inertial surface.
+The examples use downward navigation followed by an upward finger swipe.
+Start with more content below and a clear contact point. The opposite direction
+on the original scratch layout intersects a control and can refuse with
+`actionable_contact`. A list of full-width buttons may have no safe contact.
+A field inside an actionable wrapper can also be refused.
+
+Text is sent as one fill. The requested scroll pan defaults to 450 ms. A
+finger swipe uses the driver's swipe timing. A command duration does not
+measure movement in the video.
 
 For `moved`, the observer must be the same panel. At least two distinct visible child positions
 must support one consistent displacement in the requested direction. Repeated labels without
@@ -142,10 +158,14 @@ pixels or iOS points. This measures visible content movement. It cannot verify a
 finger path, an exact scroll offset or whether an off-screen destination was reached.
 
 By default there is one post-action observation. `--wait-ms` from 1 to 10000 sets a total
-monotonic readback budget after acknowledgement. Only an unchanged, scoped observation can
+monotonic readback budget after acknowledgement, including the first complete
+observation and any settling time. Only an unchanged, scoped observation can
 be polled again. A tap with an already-visible iOS keyboard and at least 1000 ms of budget
 uses 500 ms before the first read to allow dismissal. An iOS swipe with at least 2000 ms of budget
-uses 1000 ms before the first read for inertia. A refused scene, scope change, unexpected
+uses 1000 ms before the first read for inertia. The thresholds enable a pause.
+They can leave too little time for the observation. The scratch examples use
+10000 ms to allow for both. An expired readback leaves the operation uncertain
+and requires review. A refused scene, scope change, unexpected
 value, label fallback or negative hit disclosure stops verification. Waiting never sends input.
 
 ## Evidence and recovery
@@ -203,17 +223,20 @@ the plan. Driver 0.22.0 can omit rotation and capture scale. The adapter binds t
 any reported pixel density and any supplied rotation or scale. A rotation that leaves all
 observed properties identical cannot be detected.
 
-Before **any** contact a missing keyboard observation requires a separate platform-matched
+On a supported scene, a missing keyboard observation requires a separate platform-matched
 status reply saying the keyboard is hidden. A tap or fill above a visible keyboard requires a
 measured band. A derived band must come from the docked keyboard tree. Scroll and swipe need
-a hidden keyboard. If the driver's reference resolution is present for a tap or fill, it must
+a hidden keyboard. An unknown iOS presentation requires a stricter scene check
+first. A missing keyboard, visibility-only reply or derived band cannot establish
+that scene. If the driver's reference resolution is present for a tap or fill, it must
 say the exact ref resolved before dispatch. A warning that XCTest failed the tap cannot be
 overridden by a changed screen. Record that result as unknown and review it without replaying.
 
 An empty iOS field can expose its placeholder as its accessibility value. When the expected
 field value equals that placeholder, Footwork refuses before sending, or records an unknown
 outcome if it discovers the ambiguity after sending. A separately observed label can still
-supply evidence for a label predicate.
+supply evidence for a label predicate. An absent field value without explicit
+hint evidence cannot establish an empty starting value.
 
 iOS reports runner-observed foreground state. This cannot prove exclusive visual ownership.
 An unknown presentation is admitted only on the named scratch app with a healthy observe-only

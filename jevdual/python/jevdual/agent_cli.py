@@ -223,6 +223,7 @@ def brief_catalog(full: dict) -> dict:
                 },
             },
             "desktop": full["surfaces"]["desktop"],
+            "mobile": full["surfaces"]["mobile"],
         },
         "capability": full["capability"],
         "tools": brief_tools,
@@ -345,6 +346,7 @@ def _help() -> None:
         "Owned headless browser: browser cdp {start,look,click,status,recover,stop,guide}; typing disabled\n"
         "Read-only Lightpanda: browser lightpanda {read,guide,artifact}; no input mutation\n"
         "Desktop: desktop start TASK --app APP --session DIR; desktop look/do/read/done/status ...\n"
+        "Use mobile capabilities for Android Emulator and iOS Simulator scratch sessions.\n"
         "Scoped MCP: capability {config,server,report,doctor}; mcp --scope FILE --journal FILE\n"
         "Auxiliary tools: tool FAMILY COMMAND ... (or FAMILY COMMAND ...)\n"
         "Use footwork tools to discover families and prerequisites; schema COMMAND for arguments.\n"
