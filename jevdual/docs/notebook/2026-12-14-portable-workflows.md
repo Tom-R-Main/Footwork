@@ -303,3 +303,31 @@ Test: Force the same overlap with simulated Mac rehearsal and an independent hol
 Predicts: The recorder makes no direct DevTools connections while a holder exists. The control has no navigation, target selection, input or mutation capability, never resets the holder timeout and still stops a mismatched recording. The new Folio case can reach a guarded selection or surface a separate refusal.
 Against: Exempting any other PID, holding the observer behind the action it watches, admitting a missing or reordered response, or silently repeating any prior dispatch.
 Refs: evals/film_recorder/scope.py, python/jevdual/browser_session_holder.py, tests/test_session_scenarios.py, tests/test_browser_session_holder.py
+
+## FWPWU20 · update · 2026-12-15 00:14
+Resolves: FWPW26 = held
+Observed: The interleaved simulation reproduced the guard refusal on an observer GET. At b93ecbc4 an independent unowned client still blocked the simulated send and an extra page stopped the watch. The real fresh Folio panel completed one wheel action and one selection, returned all resources, and verified two arrivals against decoded frames at zero measured lag.
+Inferred: The holder can serve the bounded observation safely outside the operation queue. A separate scan lock excludes internal catalog reads as proof of a connected driver. This demonstrates a mechanism and a clean recovery without establishing who held the original conflicting socket.
+Next: Keep the failed first attempt in the scheduled battery and use the new observer with the original operator recorder.
+Refs: b93ecbc4, tests/test_observer_binding.py, tests/test_session_scenarios.py, docs/experiments/film-filter-local-v1.md
+
+## FWPWU21 · update · 2026-12-15 00:14
+Resolves: FWPW13 = held
+Observed: The integrated command router distinguishes a known press from a returned click without timing. Tests exercised the qualifier without a Linux host. The original profile metadata used independent unused wheel step sizes and delays. At d209973c the start schema reports the relative wheel increments, minimum intervals and exact grapheme schedules that both adapters read. Legacy exposes neither named schedule. The integrated motion, phrase, wheel, public CLI and wait regression tests passed.
+Inferred: Pacing metadata is now descriptive of the actual planner inputs. Delivery time can exceed a planned pause. A controller return still does not establish a visible press.
+Next: Keep these settings opt-in pending the preregistered viewer comparison.
+Refs: d209973c, fd1a50c3, tests/test_motion_profiles.py, docs/motion-profiles.md
+
+## FWPW27 · prediction · 2026-12-15 00:14
+Hypothesis: A bounded projection of the completed rehearsal evidence can recount all first attempts and distinguish operator verification, measured alignment and local application state without carrying raw media, session, title or UI values into results.
+Test: Check the recorded envelopes and all six source digests in each successful private export. Enumerate every case and failed predecessor, separately mark the two unrecorded setup checks and compare Harbor setup fingerprints. Require complete independent evidence before any case is called successful. Exercise missing imports, impossible counts, digest mutation and record privacy.
+Predicts: The first-attempt count remains two of five even with successful later takes. Technical alignment and application success cannot become a human preference, keyboard event, physical press or external verdict.
+Against: A failed attempt disappears, a changed digest counts, a complete take needs a raw trace in the run directory, or one of the descriptive diagnostics changes the registered decision.
+Refs: docs/experiments/film-filter-local-v1.md, evals/film_take/, scripts/redact_results.py
+
+## FWPW28 · prediction · 2026-12-15 00:14
+Hypothesis: The real operator recorder can supply its own immutable operation journal and original filenames for the same narrowly authorized single-window journey. The pinned DemoGeek import should accept the exact journal and Footwork sidecars together and fail after an independent member changes.
+Test: Check the recorder peer and routing under simulated ownership and faults. Verify source hashes at export and consumer import, preserve original names and binary identity, and exercise the real installed pinned verifier in an isolated scratch project with local recording evidence when available. Require exact scope before any input, no recorder fallback and no operation journal reconstruction.
+Predicts: Only a complete genuine operation can be registered. Standalone direct captures remain readable as technical evidence, unsupported registration fails closed, and an interrupted or contradicted take is never silently promoted.
+Against: A mismatched member, missing activity, conflicting output name or unfinished journal is accepted. A different window or microphone is recorded. An invalid operator recording authorizes fallback or a repeated command.
+Refs: evals/film_recorder/OPERATOR.md, evals/film_take/JOURNEY.md, python/jevdual/take_export.py, DemoGeek app/src/mission/operator_take.rs
