@@ -1,0 +1,227 @@
+{
+  "attempts": [
+    {
+      "checks_passed": [
+        "clean_shutdown"
+      ],
+      "commit": "e8cbc2e72c89654197868860ff197aafd40730a0",
+      "mode": "probe",
+      "qualified": false,
+      "reason": null,
+      "report_sha256": "946032ef5cb970ec7ca526d613f49bd8715c400930fa3f8a209efc25ca2de98e",
+      "scale": 1,
+      "setup_focus_requested": null,
+      "stage": "other"
+    },
+    {
+      "checks_passed": [
+        "clean_shutdown"
+      ],
+      "commit": "e05446c01b106e4d6278178fae7185fd913d7639",
+      "mode": "writer",
+      "qualified": false,
+      "reason": "DBusErrorResponse",
+      "report_sha256": "23e10ecaff3366e6a0697c59ff67fa9e02a067021f25268890e5afaa3af58de5",
+      "scale": 1,
+      "setup_focus_requested": null,
+      "stage": "accessibility"
+    },
+    {
+      "checks_passed": [
+        "clean_shutdown",
+        "native_owner",
+        "initial_digest",
+        "scene",
+        "released"
+      ],
+      "commit": "49bb1ca721e60ea440bcda2cc7d9f44ec7cfe607",
+      "mode": "writer",
+      "qualified": false,
+      "reason": "atspi_tree_incomplete",
+      "report_sha256": "661248bbbf4e0cd0e52f0e3a7df6603214b2c87148e6c8302056e1fb6b3d7274",
+      "scale": 1,
+      "setup_focus_requested": null,
+      "stage": "bind"
+    },
+    {
+      "checks_passed": [
+        "clean_shutdown",
+        "native_owner",
+        "initial_digest",
+        "released"
+      ],
+      "commit": "24084dc22e7fe966595b7a25c63d9ce908b21671",
+      "mode": "inspect",
+      "qualified": false,
+      "reason": null,
+      "report_sha256": "8a8c669668baee8973667feefecf89d9c5c807fd726c8fbbb72385d3f42db8d3",
+      "scale": 1,
+      "setup_focus_requested": null,
+      "stage": "inspected",
+      "tree": {
+        "closed_fillers": 0,
+        "documents": 1,
+        "matching_edges": 8,
+        "modal_roots": 9,
+        "paragraphs": 1,
+        "visited": 2110
+      }
+    },
+    {
+      "checks_passed": [
+        "clean_shutdown",
+        "native_owner",
+        "initial_digest",
+        "scene",
+        "released"
+      ],
+      "commit": "a4d828ab72300b242ce754cfef81a942d9184505",
+      "mode": "writer",
+      "qualified": false,
+      "reason": "recovery_or_modal_dialog_present",
+      "report_sha256": "712a251a70f96ea9026e88579feadb27c72bc957d3fab24b6aa39543ee34b52d",
+      "scale": 1,
+      "setup_focus_requested": null,
+      "stage": "bind"
+    },
+    {
+      "checks_passed": [
+        "clean_shutdown",
+        "native_owner",
+        "initial_digest",
+        "released"
+      ],
+      "commit": "12be7e7abccfd6201b5ed18e88df029b17502f92",
+      "mode": "inspect",
+      "qualified": false,
+      "reason": null,
+      "report_sha256": "1381d97a75e572b81682f47c9a98d422d9a73a6a252315b6faaea38cbd7e6933",
+      "scale": 1,
+      "setup_focus_requested": null,
+      "stage": "inspected",
+      "tree": {
+        "closed_fillers": 0,
+        "documents": 1,
+        "matching_edges": 8,
+        "modal_roots": 9,
+        "paragraphs": 1,
+        "visited": 2110
+      }
+    },
+    {
+      "checks_passed": [
+        "clean_shutdown",
+        "native_owner",
+        "initial_digest",
+        "released"
+      ],
+      "commit": "9e8cfc083a55cbb4b75129a83c8e757914ae179a",
+      "mode": "inspect",
+      "qualified": false,
+      "reason": null,
+      "report_sha256": "f21784c0d513dae22a1eab07d1bf4ca7ec22a4116587969de6e3dd49d4d18814",
+      "scale": 1,
+      "setup_focus_requested": null,
+      "stage": "inspected",
+      "tree": {
+        "closed_fillers": 9,
+        "documents": 1,
+        "matching_edges": 8,
+        "modal_roots": 9,
+        "paragraphs": 1,
+        "visited": 2110
+      }
+    },
+    {
+      "checks_passed": [
+        "native_owner",
+        "initial_digest",
+        "scene",
+        "bound",
+        "stale_refused",
+        "released"
+      ],
+      "commit": "d1a233322b6ae1a311c898daa64efb8ddd6ae9f4",
+      "mode": "writer",
+      "qualified": false,
+      "reason": "unconfirmed",
+      "report_sha256": "49cf88cb9b788846f561608811561aa367e8bb6ccdc9c598d4d0bdd3e2a38287",
+      "scale": 1,
+      "setup_focus_requested": null,
+      "stage": "after"
+    },
+    {
+      "checks_passed": [
+        "clean_shutdown",
+        "native_owner",
+        "initial_digest",
+        "scene",
+        "bound",
+        "stale_refused",
+        "confirmed_append",
+        "final_digest",
+        "released"
+      ],
+      "commit": "f270c4ce662cc86dbac1b38cf2f16e90e30207f8",
+      "mode": "writer",
+      "qualified": true,
+      "reason": null,
+      "report_sha256": "6801044d7cadf9ccb244ba0acc125e7499bc3078f9512e2e6a32a64cbfd5e360",
+      "scale": 1,
+      "setup_focus_requested": false,
+      "stage": "complete"
+    },
+    {
+      "checks_passed": [
+        "clean_shutdown",
+        "native_owner",
+        "initial_digest",
+        "scene",
+        "bound",
+        "released",
+        "logical_bounds",
+        "inactive_refused"
+      ],
+      "commit": "0a76a84591061f82994906c17dd7c5c6a62070c4",
+      "mode": "fractional",
+      "qualified": false,
+      "reason": "focus_unconfirmed",
+      "report_sha256": "22c1adae3ab512a2d916a5e1b21ac3998a0f158425083acf07ef5e24bd04ebd9",
+      "scale": 1.25,
+      "setup_focus_requested": true,
+      "stage": "setup_focus"
+    },
+    {
+      "checks_passed": [
+        "clean_shutdown",
+        "native_owner",
+        "initial_digest",
+        "scene",
+        "bound",
+        "stale_refused",
+        "confirmed_append",
+        "final_digest",
+        "released",
+        "logical_bounds",
+        "inactive_refused",
+        "cli_released"
+      ],
+      "commit": "98ee0851ed1a66e4d6b24b9fb62d57a27886031c",
+      "mode": "fractional",
+      "qualified": true,
+      "reason": null,
+      "report_sha256": "e11eeef005ff0e45e97183557158aad2d93bc602a7a3916576f2872d7080d5e7",
+      "scale": 1.25,
+      "setup_focus_requested": false,
+      "stage": "complete"
+    }
+  ],
+  "distinct_boots": 11,
+  "expected_sha256": "c5b1b7ec8e1aab2703ac6e01c9297dbb250782d6d444f06f2c0bce484b6415b7",
+  "input_sha256": "9d91f747ed2866eae37a6d3d892361dca9690181bf1c0793c2197b4b0e63c87f",
+  "schema": "footwork.arm-guest-results/1",
+  "verified": [
+    "f270c4ce662cc86dbac1b38cf2f16e90e30207f8",
+    "98ee0851ed1a66e4d6b24b9fb62d57a27886031c"
+  ]
+}

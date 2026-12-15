@@ -73,3 +73,13 @@ with 1.25 compositor scale and an explicit move to a different guest workspace.
 Check logical bounds, live scene refusal and non-delivery while inactive. Return
 to the original workspace and rebind before the normal one-append test. Keep this
 stress check separate from the registered primary result.
+
+## Result
+
+The registered workflow passed on the isolated native GTK Writer client at
+`f270c4ce`. The additional 1.25-scale CLI run passed at `98ee0851`,
+including a workspace change, non-delivery checks and exact independent
+readback. Earlier development boots include a guest shutdown fault and an
+acknowledged focus request without confirmation. Both successful boots had
+an already focused field. The [full attempt record](../../results/portable-linux-vm-v1-20261215/report.md)
+separates API, CLI, diagnostic and refused cases.
