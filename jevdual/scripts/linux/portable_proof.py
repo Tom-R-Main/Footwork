@@ -120,11 +120,17 @@ def _command_stamps(base, guest, events, *, gaps=False):
                 "warm_stamps_invalid")
         take = {"start_ns": events[0]["host_ns"], "end_ns": events[-1]["host_ns"]}
         commands = obj["commands"]
-        warm_commands.verify_intervals(commands, obj["route"], take, actions, read=None)
+        phase_mode = guest["evidence"]["warm_commands"].get("phase_mode")
+        require(phase_mode is None or phase_mode == mode, "wrong_phase_mode")
+        phases = warm_commands.verify_intervals(
+            commands, obj["route"], take, actions, read=None, phase_mode=phase_mode,
+        )
         probes = [row for row in commands if row["command"] == "preflight"]
         require(all(re.fullmatch("[a-f0-9]{64}", row["preflight_sha256"]) for row in probes), "warm_stamps_invalid")
         summary = {"commands": len(commands), "preflights": len(probes), "dispatches": len(actions),
                    "focus_probes": sum(row["exit_code"] == 4 for row in probes), "stamps_sha256": digest}
+        if phases:
+            summary["exclusive_phases_ns"] = phases
         from scripts.linux import portable_check_timing
 
         timing_digest = guest["evidence"].get("guard_stamps_sha256")

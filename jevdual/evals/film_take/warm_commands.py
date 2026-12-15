@@ -29,6 +29,8 @@ class WarmCommands:
         self.status = report["warm_commands"] = {"started": False, "reaped": False}
         self.pipe = None
         self.rows = []
+        if browser.env.get("FOOTWORK_X11_PHASES") == "1":
+            self.status["phase_mode"] = browser.env["FOOTWORK_X11_WARM_CAPTURE"]
 
     def __enter__(self):
         return self
@@ -58,7 +60,11 @@ class WarmCommands:
                 "session": str(browser.session), "route": self.route, "binding": self.pin,
                 "take": browser.take_id, "digest": digest([name, complete]),
             })
-            require(isinstance(answer, dict) and set(answer) == {"code", "reply", "started_ns", "ended_ns"},
+            require(isinstance(answer, dict), "warm_reply_invalid")
+            if "phase_mode" in self.status:
+                row["phases"] = answer.pop("phases", None)
+                row["phase_mode"] = self.status["phase_mode"]
+            require(set(answer) == {"code", "reply", "started_ns", "ended_ns"},
                     "warm_reply_invalid")
             code, reply = answer["code"], answer["reply"]
             data = checked_reply(code, reply)
@@ -107,7 +113,7 @@ def verify_stamps(root, *, report=None):
         if report is None:
             report = json.loads(_read(root / "report.json", 65_536, private=True))
         status = report["warm_commands"]
-        checksum = _verify(root)
+        checksum = _verify(root, phase_mode=status.get("phase_mode"))
         require(status["started"] is status["reaped"] is True and checksum == status["stamps_sha256"],
                 "warm_stamps_invalid")
         return checksum
@@ -115,7 +121,7 @@ def verify_stamps(root, *, report=None):
         raise Refused("warm_stamps_invalid") from None
 
 
-def _verify(root):
+def _verify(root, *, phase_mode=None):
     """Rejoin saved intervals to the original closed ledger, including every focus decision."""
     from jevdual import take_export
 
@@ -139,17 +145,24 @@ def _verify(root):
             and all(row["command"] == "do" for row in rows if row["what"] == "action_start")
             and all(a["end"]["status"] == "returned" and a["end"]["dispatched"] is True
                     and a["end"]["exit_code"] == 0 for a in actions.values()), "warm_stamps_invalid")
-    verify_intervals(stamps["commands"], route, take, actions, read=read)
+    verify_intervals(stamps["commands"], route, take, actions, read=read, phase_mode=phase_mode)
     return hashlib.sha256(stamp_bytes).hexdigest()
 
 
-def verify_intervals(commands, route, take, actions, *, read):
+def verify_intervals(commands, route, take, actions, *, read, phase_mode=None):
     """Join each timed command to its action. Only the guest can reread original preflights.
 
     A host with the fixed nine-action X11 export can check the exact sequence and
     timings, including the two failed focus probes, without the original session.
     """
     require(isinstance(commands, list), "warm_stamps_invalid")
+    phases = []
+    if phase_mode is not None:
+        from scripts.linux.portable_supervisor import FLOW_MODES
+
+        from .phase_evidence import summarize
+
+        require(route == "journey" and phase_mode in FLOW_MODES, "wrong_phase_mode")
     entries = iter(commands)
     last = 1
 
@@ -166,6 +179,9 @@ def verify_intervals(commands, route, take, actions, *, read):
             keys.add("action_id")
         if command == "preflight":
             keys.add("preflight_sha256")
+        if warm and phase_mode is not None:
+            keys.update(("phases", "phase_mode"))
+            require(row.get("phase_mode") == phase_mode, "wrong_phase_mode")
         require(set(row) == keys, "warm_stamps_invalid")
         for key in fields:
             require(type(row[key]) is int and last <= row[key], "warm_stamps_invalid")
@@ -197,6 +213,8 @@ def verify_intervals(commands, route, take, actions, *, read):
                 require(ready is False and shot.probe and preflight["first_blocker"]["code"] == "target_unfocused",
                         "warm_stamps_invalid")
         row = read_row(name, warm=True, code=0 if ready else 4)
+        if phase_mode is not None:
+            phases.append(summarize(row, shot=shot))
         if name == "preflight" and read is not None:
             require(row["preflight_sha256"] == hashlib.sha256(raw).hexdigest(), "warm_stamps_invalid")
         if name == "do":
@@ -213,3 +231,4 @@ def verify_intervals(commands, route, take, actions, *, read):
     read_row("done")
     require(end["request_ns"] <= take["end_ns"] <= end["return_ns"] and seen == list(actions)
             and not list(entries), "warm_stamps_invalid")
+    return phases
