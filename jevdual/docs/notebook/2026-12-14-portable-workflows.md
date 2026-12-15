@@ -1265,3 +1265,52 @@ Test: Force a simulated status notification between a click and the follow-up lo
 Predicts: The old fixtures incorrectly confirm both cases when interrupted. The corrected fixtures always exercise the measurement failures, both stay suspected and positive checks still confirm. The integrated suite passes without weakening a production rule.
 Against: The missing measurement is actually being fed to verification and still confirming, the fault is independent of status notifications or any integrated regression remains.
 Refs: FWPWU96, tests/test_film_journey.py, python/jevdual/target_wait.py
+
+## FWPWU97 · update · 2026-12-15 05:49
+Resolves: FWPW3 = held
+Observed: The Python byte fixture and the Rust import tests agree on the take, opaque action and gesture joins. The operator takes distinguish a zero-displacement approach from a measured arrival. Missing or ambiguous timing stayed unassessed. Foreign members, contradictory records and private markers were refused. Legacy proof tests and the consumer suite passed.
+Inferred: Repeated actions can be identified without using labels as keys. Timing or receipt evidence cannot independently establish a visible cursor.
+Next: Keep the timeline opt-in and the original three-member reader available.
+Refs: tests/contract/test_recorded_take.py, tests/test_take_export.py, results/film-journey-frame-dwell-v1-20261215, DemoGeek app/src/proof_bundle/recording/tests.rs
+
+## FWPWU98 · update · 2026-12-15 05:49
+Resolves: FWPW12 = held
+Observed: Real command exports were accepted on both platforms. The operator project retained eight members per accepted journey and rejected edits when reopened. Negative controls included a missing gesture, changed evidence, blank video and an unknown release. The Rust decoder admitted the compressed reference and withheld the shifted and blank controls.
+Inferred: The four projected files work with the real importer. A valid digest alone never establishes an observed effect or synchronized arrival.
+Next: Retain the closed-take and original-capture requirements.
+Refs: tests/test_take_export.py, results/film-journey-frame-dwell-v1-20261215, results/film-filter-local-v1-20261214, DemoGeek app/src/mission/project_tests.rs
+
+## FWPWU99 · update · 2026-12-15 05:49
+Resolves: FWPW15 = held
+Observed: The stationary reference test bounded the worst radial error at 0.20 px for the four generated poses at each of 1, 1.2, 1.5 and 2 px per point. The separate H.264 round-trip cases and full operator reference, blank and displaced controls passed. The reference-only reader initially lacked the shape needed for some live arrivals.
+Inferred: The controlled poses support the prediction within the tested range. Those results do not provide an uncertainty bound for an arbitrary sprite, codec, background or display scale.
+Next: Require shape-specific calibration and rejection of nonunique candidates in live recordings.
+Refs: DemoGeek app/src/proof_bundle/recording/tests.rs stationary_reference_hotspots_have_a_measured_bound_at_registered_scales, capture/crates/verify-media/src/cursor.rs iclk_h264_bt709_round_trip_dwell_and_mutations, FWPW18
+
+## FWPWU100 · update · 2026-12-15 05:49
+Resolves: FWPW18 = held
+Observed: The pinned shape reader recovered the seven eventual arrivals in the five completed Mac filter recordings. The Linux theme reader also aligned the fourteen moving approaches across the two later X11 journeys. Unsupported and duplicate shapes remained unassessed. Every reopened journey rejected altered evidence. The original misses remain in the reports.
+Inferred: A measured, uniquely located shape can support an arrival at the exercised fit. An endpoint hint alone is inadequate, and unknown shapes need separate calibration.
+Next: Keep the measured path and individual capture gates separate from task and presentation verdicts.
+Refs: results/film-filter-local-v1-20261214, results/film-journey-frame-dwell-v1-20261215, DemoGeek app/src/proof_bundle/recording/shapes.rs, FWPWU99
+
+## FWPWU101 · update · 2026-12-15 05:49
+Resolves: FWPW44 = held
+Observed: The closed journey totals reconciled to the intervening time and actual action spans. Independent frame enumeration matched the retained review ranges, including groups whose original Mac source frames repeated. Tests rejected misordered times, incomplete frame groups, missing holds and unconfirmed neighbors.
+Inferred: An editor can inspect pauses outside actions and requested reading holds. The interval alone cannot show that narration, animations or a viewer have finished.
+Next: Keep inter_action_review advisory. No source bytes, timing or edits are changed by the preview.
+Refs: FWPW61, results/film-gap-accounting-v1-20261215, results/film-journey-frame-dwell-v1-20261215, evals/film_take/journey_summary.py, DemoGeek app/src/proof_bundle/recording/review.rs
+
+## FWPW89 · prediction · 2026-12-15 06:10
+Hypothesis: A local review page can navigate the four original X11 clips by action and by DemoGeek review interval without changing the underlying movies, mapping the last frame beyond its bounds or reaching any external endpoint.
+Test: Build the standalone review artifact from the hash-checked project members, trigger every action selector and interval on both layouts in disposable offline Chromium, check playback, seek limits and frame stepping, and compare the embedded media hashes to the original reports. Inspect compact and wide layout for overflow. These are artifact checks with no human participants.
+Predicts: Every selector moves to the derived frame, each player can decode and advance, all frame counts agree with the receipts and no resource leaves the local artifact.
+Against: A changed video, a crossed action boundary in a review interval, unreachable or incorrect controls, layout overflow or a nonlocal request.
+Refs: results/film-filter-frame-dwell-v1-20261215, results/film-journey-frame-dwell-v1-20261215, FWPWU101
+
+## FWPW90 · prediction · 2026-12-15 06:10
+Hypothesis: The installed CLI can expose the new portable routes offline through the same entry point, without granting authority or opening an app during discovery.
+Test: Check the operator guides for missing local links and compare the new commands and flags with offline schemas. Run the reproducible wheel and clean installation check, validate the bundle contents and execute command discovery in a separate installation from the packaged bytes.
+Predicts: A reproducible wheel contains the new modules. The controls and top-level discovery commands work with the documented spelling. No extra desktop package or device access is required for metadata and no in-repo installation shadows the wheel under test.
+Against: A missing command, broken example, missing module, undetected source import or side effect during discovery.
+Refs: scripts/capability_package_check.py, python/jevdual/agent_cli.py, docs/portable-workflows.md, docs/demogeek-handoff.md
