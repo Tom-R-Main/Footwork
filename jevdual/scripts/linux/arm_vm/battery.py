@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -86,6 +87,8 @@ def record(report, chrome, xid):
     target = EXCHANGE / "take.mp4"
     require(not target.exists(), "existing_media")
     argv = [str(target) if field == "{output}" else field for field in args["argv"]]
+    # Keep input and its observation runnable on the one-CPU battery guest.
+    argv = ["/usr/bin/nice", "-n", "10", *argv]
     with subprocess.Popen(
         argv,
         stdin=subprocess.DEVNULL,
@@ -222,6 +225,49 @@ def ready(report, step, index):
     return str(target), snapshot
 
 
+def step_proof(before, after, step, receipt):
+    """Never continue a silent click on the strength of an acknowledgement alone."""
+    history = before["events"]
+    require(
+        before["attempt"] == after["attempt"]
+        and before["setup_sha256"] == after["setup_sha256"]
+        and after["after"]["active"] is True
+        and after["events"][: len(history)] == history
+        and not after["page_pointer"]["dropped"],
+        "changed_step",
+    )
+    if receipt == "confirmed":
+        return "receipt"
+    require(receipt == "suspected_noop" and step[0] == "click", "unconfirmed_step")
+    delta = after["events"][len(history) :]
+    require(len(delta) == 1, "ambiguous_action")
+    event = delta[0]
+    scenario = before["setup"]["scenario"]
+    if scenario == "map_exploration" and step[1] == "Pan east":
+        require(
+            not history
+            and before["after"]["data"] == {"center": [0, 0], "level": 1, "selected": ""}
+            and after["after"]["data"] == {"center": [210, 0], "level": 1, "selected": ""}
+            and event["kind"] == "pan"
+            and event["value"] == [210, 0],
+            "pan_unverified",
+        )
+        return "app_pan"
+    if scenario == "multiline_document" and step[1] == "Save":
+        intended = ROUTES[scenario][1][2]
+        require(
+            before["after"]["data"] == {"text": intended, "recent": []}
+            and event["kind"] == "save-note"
+            and event["value"] == intended
+            and after["verified"] is True
+            and after["after"]["data"] == {"text": intended, "recent": [intended]}
+            and after["artifacts"]["records"] == [{"kind": "save-note", "text": intended}],
+            "note_unverified",
+        )
+        return "app_note"
+    raise Blocked("unconfirmed_step")
+
+
 def perform(report, chrome, xid, url, holder, recorder, route):
     seen = set()
     initial = fixture(url)
@@ -239,9 +285,26 @@ def perform(report, chrome, xid, url, holder, recorder, route):
         scene(chrome, xid)
         require(active_holder(holder) and recorder.poll() is None, "owner_lost")
         report["stage"] = f"action_{index}"
-        do(report, step[0], target, *step[2:], "--snapshot-id", snapshot)
+        dispatch_start = time.monotonic_ns()
+        action = do(report, step[0], target, *step[2:], "--snapshot-id", snapshot)
+        dispatch_end = time.monotonic_ns()
         scene(chrome, xid)
-        fixture(url, action=step[0] != "click" or len(step) == 2)
+        result = fixture(url, action=step[0] != "click" or len(step) == 2)
+        require(str(action["target_id"]) == target and action["target_label"] == step[1], "step_recipient")
+        proof = step_proof(current, result, step, report["calls"][-1]["receipt"])
+        save(
+            f"step-{index}.json",
+            {
+                "before": current,
+                "after": result,
+                "basis": proof,
+                "action_id": action["action_id"],
+                "target_id": action["target_id"],
+                "snapshot_sha256": hashlib.sha256(snapshot.encode()).hexdigest(),
+                "dispatch_start": dispatch_start,
+                "dispatch_end": dispatch_end,
+            },
+        )
 
 
 def contact(screen):

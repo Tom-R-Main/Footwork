@@ -152,3 +152,43 @@ def test_playback_completion_is_read_only_and_bounded(monkeypatch, change):
             assert 138 <= now[0] < 139
         else:
             assert len(reads) == 1
+
+
+@pytest.mark.parametrize("name", ["map_exploration", "multiline_document"])
+@pytest.mark.parametrize(
+    "fault", ["none", "changed", "duplicate", "loss", "other", "wrong", "missing", "refusal", "partial"]
+)
+def test_silent_menu_always_needs_independent_app_proof(name, fault):
+    first = base()
+    first["setup"]["scenario"] = name
+    end = copy.deepcopy(first)
+    if name == "map_exploration":
+        first["after"]["data"] = {"center": [0, 0], "level": 1, "selected": ""}
+        end["after"]["data"] = {"center": [210, 0], "level": 1, "selected": ""}
+        end["events"] = [{"kind": "pan", "value": [210, 0]}]
+        step = ("click", "Pan east")
+    else:
+        value = "Packing list\nBlue folder"
+        first["after"]["data"] = {"text": value, "recent": []}
+        end["after"]["data"] = {"text": value, "recent": [value]}
+        end["artifacts"] = {"records": [{"kind": "save-note", "text": value}]}
+        end["verified"] = True
+        end["events"] = [{"kind": "save-note", "value": value}]
+        step = ("click", "Save")
+    if fault == "none":
+        assert battery.step_proof(first, end, step, "suspected_noop") in ("app_pan", "app_note")
+        return
+    if fault == "changed":
+        end["attempt"] = "changed"
+    if fault == "duplicate":
+        end["events"] *= 2
+    if fault == "loss":
+        end["after"]["data"] = first["after"]["data"]
+    if fault == "other":
+        step = ("click", "Other")
+    if fault == "wrong":
+        end["events"][0]["value"] = "other"
+    if fault == "missing":
+        end["events"] = []
+    with pytest.raises(Blocked):
+        battery.step_proof(first, end, step, fault if fault in ("partial", "refusal") else "suspected_noop")
