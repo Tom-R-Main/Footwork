@@ -283,7 +283,86 @@ def describe_chain(bus, pid, chain):
     return edges
 
 
-def inspect_ancestry(pid):
+def inspect_links(bus, pid, chain, title):
+    """Assign local integer indices to the two paths. No D-Bus names or titles leave this scope."""
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    toolkit = (linux_ax._toolkit_name(bus, chain[0]) or "").casefold()
+    known = {"gtk", "gtk3", "gtk4", "gail", "gtk+", "vcl", "qt5", "qt6", "libreoffice"}
+    result = {
+        "toolkit": toolkit if toolkit in known else "other",
+        "forward_length": len(chain),
+        "nodes": [],
+    }
+    primary_title = bus.prop(chain[1], linux_ax._ACCESSIBLE, "Name")
+    refs = list(chain)
+    for i, ref in enumerate(refs):
+        require(len(refs) <= len(chain) + 8, "diagnostic_reverse_bound")
+        role = linux_ax._role(bus, ref)
+        name = bus.prop(ref, linux_ax._ACCESSIBLE, "Name")
+        flags = linux_ax._state(bus, ref)
+        row = {
+            "index": i,
+            "role": role
+            if role in {"application", "frame", "panel", "root pane", "document text", "paragraph"}
+            else "other",
+            "same_owner": ref[0] == chain[0][0],
+            "empty_name": not name,
+            "name_matches_x11": name == title,
+            "name_matches_primary_frame": name == primary_title,
+            "states": [
+                flag
+                for flag in (
+                    "ACTIVE",
+                    "FOCUSED",
+                    "FOCUSABLE",
+                    "VISIBLE",
+                    "SHOWING",
+                    "MODAL",
+                    "EDITABLE",
+                    "ENABLED",
+                    "SENSITIVE",
+                )
+                if flags & (1 << int(getattr(Atspi.StateType, flag)))
+            ],
+        }
+        result["nodes"].append(row)
+        if not i:
+            continue
+        try:
+            rect = linux_ax._frame(bus, ref)
+            row["frame"] = [rect.x, rect.y, rect.w, rect.h]
+        except AXError as exc:
+            row["frame_error"] = exc.reason
+        try:
+            row["index_in_parent"] = bus.call(ref, linux_ax._ACCESSIBLE, "GetIndexInParent")[0]
+            raw = bus.prop(ref, linux_ax._ACCESSIBLE, "Parent")
+            row["stable_parent"] = all(bus.prop(ref, linux_ax._ACCESSIBLE, "Parent") == raw for _ in range(2))
+            if not raw[0] or raw[1].endswith("/null"):
+                row["null_parent"] = True
+                continue
+            parent = bus.unique(raw, pid)
+            if parent[0] != chain[0][0]:
+                row["foreign_parent"] = True
+                continue
+            if parent not in refs:
+                refs.append(parent)
+            row["reported_parent"] = refs.index(parent)
+            siblings = [bus.unique(child, pid) for child in bus.children(parent)]
+            row["reported_parent_positions"] = [j for j, child in enumerate(siblings) if child == ref]
+        except AXError as exc:
+            row["parent_error"] = exc.reason
+    for row, ref in zip(result["nodes"], refs, strict=True):
+        children = [bus.unique(child, pid) for child in bus.children(ref)]
+        row["child_count"] = len(children)
+        row["linked_children"] = [refs.index(child) for child in children if child in refs]
+    return result
+
+
+def inspect_ancestry(pid, title):
     """Explain a refused read without selecting an alternative element or attempting an edit."""
     with linux_ax._Bus() as bus:
         apps = []
@@ -305,7 +384,7 @@ def inspect_ancestry(pid):
                 hits.append(chain)
             stack.extend((*chain, bus.unique(child, pid)) for child in bus.children(ref))
         require(len(hits) == 1, "diagnostic_ambiguous")
-        return describe_chain(bus, pid, hits[0])
+        return describe_chain(bus, pid, hits[0]), inspect_links(bus, pid, hits[0], title)
 
 
 def expect_refusal(func, expected):
@@ -413,7 +492,7 @@ def probe(app, group, filename, result):
     element = check("initial", initial)
     if writer and result["errors"].get("initial") == "lost_identity":
         try:
-            evidence["read_only_chain"] = inspect_ancestry(pid)
+            evidence["read_only_chain"], evidence["links"] = inspect_ancestry(pid, title)
         except (AXError, Blocked) as exc:
             evidence["diagnostic_error"] = code_for(exc)
 
