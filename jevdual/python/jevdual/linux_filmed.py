@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jevdual import linux_ax, linux_guards, linux_pointer, linux_x11
+from jevdual import linux_atspi_pipeline, linux_ax, linux_guards, linux_pointer, linux_x11
 from jevdual.ax import AXError, Frame
 from jevdual.coordination import checkpoint
 
@@ -44,6 +44,8 @@ _UNSUPPORTED_DOCUMENT_ERRORS = (
     "org.freedesktop.DBus.Error.UnknownProperty",
     "org.freedesktop.DBus.Error.NotSupported",
 )
+# Selects the default isolated X11 browser walk: "serial" (default) or "pipelined".
+ATSPI_TRANSPORT_ENV = "FOOTWORK_ATSPI_TRANSPORT"
 
 
 class LinuxFilmedRefusal(ValueError):
@@ -661,6 +663,190 @@ class _ViewportBus(linux_ax._Bus):
                 raise AXError("lost_identity", "the accessibility connection changed")
 
 
+class _PipelinedViewportBus(_ViewportBus):
+    """The owner-bracketed walk with each tree level's requests pipelined.
+
+    Requests are sent in a bounded window on the observation's own connection
+    and every reply is matched by serial and checked by the unchanged linux_ax
+    validators. Owner resolution, the document read and the final bracket stay
+    synchronous. Any failure poisons the connection for the rest of the walk.
+    """
+
+    transport = "pipelined"
+    window = linux_atspi_pipeline.DEFAULT_WINDOW
+
+    def __enter__(self):
+        self.pipeline_stats = linux_atspi_pipeline.PipelineStats()
+        self._broken = False
+        return super().__enter__()
+
+    def call(self, ref: tuple[str, str], interface: str, method: str,
+             signature: str = "", body: tuple = ()) -> tuple:
+        if getattr(self, "_broken", False):
+            raise AXError("accessibility_reply_unavailable", "the pipelined connection failed")
+        return super().call(ref, interface, method, signature, body)
+
+    def _call_many(self, connection: Any, requests: list[linux_atspi_pipeline.Request]) -> list[tuple]:
+        return linux_atspi_pipeline.call_many(
+            connection, requests, deadline=self.deadline, timeout=linux_ax._TIMEOUT,
+            window=self.window, poll=lambda: checkpoint(), stats=self.pipeline_stats,
+        )
+
+    def call_many(self, requests: list[linux_atspi_pipeline.Request]) -> list[tuple]:
+        if self._broken or self.connection is None:
+            raise AXError("accessibility_reply_unavailable", "the pipelined connection is unavailable")
+        try:
+            replies = self._call_many(self.connection, requests)
+        except BaseException:
+            self._broken = True
+            raise
+        if not isinstance(replies, list) or len(replies) != len(requests):
+            self._broken = True
+            raise AXError("observation_incomplete", "the pipelined replies are incomplete")
+        return replies
+
+
+def _default_x11_bus() -> type[_ViewportBus]:
+    """Read the transport choice for this observation; an unknown value refuses."""
+    mode = os.environ.get(ATSPI_TRANSPORT_ENV, "").strip() or "serial"
+    if mode == "serial":
+        return _ViewportBus
+    if mode == "pipelined":
+        return _PipelinedViewportBus
+    raise LinuxFilmedRefusal(
+        "linux_web_area_unavailable",
+        f"{ATSPI_TRANSPORT_ENV} must be 'serial' or 'pipelined'",
+    )
+
+
+class _Replies:
+    """Present replies already received for one node to the unchanged linux_ax validators."""
+
+    prop = linux_ax._Bus.prop
+    children = linux_ax._Bus.children
+
+    def __init__(self, **replies: tuple) -> None:
+        self._replies = replies
+
+    def call(self, ref: tuple[str, str], interface: str, method: str,
+             signature: str = "", body: tuple = ()) -> tuple:
+        if method not in self._replies:
+            raise AXError("observation_incomplete", "an accessibility reply was not requested")
+        return self._replies[method]
+
+
+def _children_listed(count_reply: tuple) -> bool:
+    """Whether linux_ax._Bus.children would go on to request GetChildren for this count."""
+    try:
+        count = linux_ax._Bus.prop(_Replies(Get=count_reply), ("", "/"), linux_ax._ACCESSIBLE, "ChildCount")
+    except AXError:
+        return False
+    return type(count) is int and 0 < count <= linux_ax._MAX_NODES
+
+
+def _walk_pipelined(
+    bus: _PipelinedViewportBus, win_ref: tuple[str, str], pid: int, reading: _WindowReading
+) -> list[tuple[tuple[str, str], Rect]]:
+    """Visit the same nodes with the same probes as ``_walk_serial``, one tree level at a time."""
+    request = linux_atspi_pipeline.Request
+    acc = linux_ax._ACCESSIBLE
+    frontier = [win_ref]
+    seen = {win_ref}
+    web_hits: list[tuple[tuple[str, str], Rect]] = []
+
+    def refuse() -> LinuxFilmedRefusal:
+        return LinuxFilmedRefusal(
+            "linux_web_area_unavailable",
+            "AT-SPI browser tree is cyclic or exceeded traversal bounds",
+        )
+
+    depth = 0
+    while frontier:
+        checkpoint()
+        first = bus.call_many([
+            request(ref, acc, method) for ref in frontier for method in ("GetState", "GetRoleName")
+        ])
+        shown: list[tuple[str, str]] = []
+        branches: list[tuple[str, str]] = []
+        for index, ref in enumerate(frontier):
+            replies = _Replies(GetState=first[2 * index], GetRoleName=first[2 * index + 1])
+            state = linux_ax._state(replies, ref)
+            role = linux_ax._role(replies, ref)
+            if role in _WEB_AREA_ROLES:
+                if (state & (_STATE_SHOWING | _STATE_VISIBLE)) == (_STATE_SHOWING | _STATE_VISIBLE):
+                    shown.append(ref)
+            else:
+                branches.append(ref)
+        checkpoint()
+        second = bus.call_many(
+            [request(ref, linux_ax._COMPONENT, "GetExtents", "u", (0,)) for ref in shown]
+            + [request(ref, linux_ax._PROPERTIES, "Get", "ss", (acc, "ChildCount")) for ref in branches]
+        )
+        for ref, reply in zip(shown, second[:len(shown)], strict=True):
+            web_rect = _frame_to_rect(linux_ax._frame(_Replies(GetExtents=reply), ref))
+            if not _valid_rect(web_rect) or not _rect_contains(reading.window, web_rect):
+                raise LinuxFilmedRefusal(
+                    "linux_web_area_unavailable",
+                    f"AT-SPI web area {web_rect} is invalid or outside verified window {reading.window}",
+                )
+            web_hits.append((ref, web_rect))
+        counts = second[len(shown):]
+        listed: list[tuple[tuple[str, str], tuple]] = []
+        for ref, count in zip(branches, counts, strict=True):
+            if _children_listed(count):
+                listed.append((ref, count))
+            else:
+                # A zero count yields no children; any other value refuses here as it would serially.
+                _Replies(Get=count).children(ref)
+        checkpoint()
+        third = bus.call_many([request(ref, acc, "GetChildren") for ref, _ in listed])
+        following: list[tuple[str, str]] = []
+        for (ref, count), listing in zip(listed, third, strict=True):
+            for child in _Replies(Get=count, GetChildren=listing).children(ref):
+                child_ref = bus.unique(child, pid)
+                if (child_ref in seen or depth + 1 > linux_ax._MAX_DEPTH
+                        or len(seen) >= linux_ax._MAX_NODES):
+                    raise refuse()
+                seen.add(child_ref)
+                following.append(child_ref)
+        frontier = following
+        depth += 1
+    return web_hits
+
+
+def _walk_serial(
+    bus: Any, win_ref: tuple[str, str], pid: int, reading: _WindowReading
+) -> list[tuple[tuple[str, str], Rect]]:
+    stack: list[tuple[tuple[str, str], int]] = [(win_ref, 0)]
+    seen: set[tuple[str, str]] = set()
+    web_hits: list[tuple[tuple[str, str], Rect]] = []
+    while stack:
+        checkpoint()
+        ref, depth = stack.pop()
+        if ref in seen or depth > linux_ax._MAX_DEPTH or len(seen) >= linux_ax._MAX_NODES:
+            raise LinuxFilmedRefusal(
+                "linux_web_area_unavailable",
+                "AT-SPI browser tree is cyclic or exceeded traversal bounds",
+            )
+        seen.add(ref)
+        state = linux_ax._state(bus, ref)
+        role = linux_ax._role(bus, ref)
+        if role in _WEB_AREA_ROLES:
+            if (state & (_STATE_SHOWING | _STATE_VISIBLE)) != (_STATE_SHOWING | _STATE_VISIBLE):
+                continue
+            web_rect = _frame_to_rect(linux_ax._frame(bus, ref))
+            if not _valid_rect(web_rect) or not _rect_contains(reading.window, web_rect):
+                raise LinuxFilmedRefusal(
+                    "linux_web_area_unavailable",
+                    f"AT-SPI web area {web_rect} is invalid or outside verified window {reading.window}",
+                )
+            web_hits.append((ref, web_rect))
+            continue
+        for child in bus.children(ref):
+            stack.append((bus.unique(child, pid), depth + 1))
+    return web_hits
+
+
 def _read_web_area_atspi(
     pid: int,
     reading: _WindowReading,
@@ -682,7 +868,7 @@ def _web_area_identity(
     checkpoint()
     factory = bus_factory
     if factory is None:
-        factory = _ViewportBus if reading.basis == "x11_isolated" else linux_ax._Bus
+        factory = _default_x11_bus() if reading.basis == "x11_isolated" else linux_ax._Bus
     try:
         with factory() as bus:
             registry = bus.unique(linux_ax._ROOT)
@@ -724,33 +910,10 @@ def _web_area_identity(
                     f"{len(candidate_frames)} AT-SPI top-level frames match browser window {reading.window}",
                 )
             win_ref = candidate_frames[0]
-            stack: list[tuple[tuple[str, str], int]] = [(win_ref, 0)]
-            seen: set[tuple[str, str]] = set()
-            web_hits: list[tuple[tuple[str, str], Rect]] = []
-            while stack:
-                checkpoint()
-                ref, depth = stack.pop()
-                if ref in seen or depth > linux_ax._MAX_DEPTH or len(seen) >= linux_ax._MAX_NODES:
-                    raise LinuxFilmedRefusal(
-                        "linux_web_area_unavailable",
-                        "AT-SPI browser tree is cyclic or exceeded traversal bounds",
-                    )
-                seen.add(ref)
-                state = linux_ax._state(bus, ref)
-                role = linux_ax._role(bus, ref)
-                if role in _WEB_AREA_ROLES:
-                    if (state & (_STATE_SHOWING | _STATE_VISIBLE)) != (_STATE_SHOWING | _STATE_VISIBLE):
-                        continue
-                    web_rect = _frame_to_rect(linux_ax._frame(bus, ref))
-                    if not _valid_rect(web_rect) or not _rect_contains(reading.window, web_rect):
-                        raise LinuxFilmedRefusal(
-                            "linux_web_area_unavailable",
-                            f"AT-SPI web area {web_rect} is invalid or outside verified window {reading.window}",
-                        )
-                    web_hits.append((ref, web_rect))
-                    continue
-                for child in bus.children(ref):
-                    stack.append((bus.unique(child, pid), depth + 1))
+            if isinstance(bus, _PipelinedViewportBus):
+                web_hits = _walk_pipelined(bus, win_ref, pid, reading)
+            else:
+                web_hits = _walk_serial(bus, win_ref, pid, reading)
             if not web_hits:
                 raise LinuxFilmedRefusal(
                     "linux_web_area_unavailable",
