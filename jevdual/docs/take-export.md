@@ -5,6 +5,9 @@ proof parsers can read. It writes no text from the session: no labels, URLs, pag
 answers, diagnostics or device names. The video and the recorder's own files stay where they
 are; only their SHA-256 hashes are exported.
 
+The [DemoGeek handoff](demogeek-handoff.md) covers recorder setup, offline decoding
+and the difference between a confirmed app result and a graded recording.
+
 ## Export a take
 
 Start a fresh filmed session. Start recording the selected application window and wait for its

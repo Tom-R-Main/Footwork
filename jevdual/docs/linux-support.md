@@ -1,4 +1,4 @@
-# Footwork on Linux · X11 preview
+# Footwork on Linux · X11 and Wayland preview
 
 Bring an agent to an owned Chrome window or an explicit Mousepad document. Observe the target,
 append approved text, and check the saved bytes through the same CLI and MCP interfaces used on macOS.
@@ -9,8 +9,8 @@ Linux desktop support is a **preview**. A native shutdown defect was reproduced 
 | Route | Current scope |
 | --- | --- |
 | Browser | Footwork-owned Chrome/Chromium profile, strict process identity and window recovery |
-| Native desktop | X11/AT-SPI, explicit Mousepad document and exact-text operations |
-| Filmed real-pointer | Hyprland/wlroots Wayland (`zwlr_virtual_pointer_manager_v1`) live-qualified with DemoGeek `ScreenCast` v6; X11 `XTest` live-qualified under isolated `Xvfb`; GNOME/KDE `RemoteDesktop` portal contract-tested |
+| Native desktop | X11/AT-SPI for explicit Mousepad documents and [Writer](linux-x11-writer.md). [Native Hyprland Writer evidence](../results/portable-linux-vm-v1-20261215/report.md) covers a guarded edit on a scratch document. |
+| Filmed real-pointer | Hyprland/wlroots Wayland (`zwlr_virtual_pointer_manager_v1`) live-qualified with DemoGeek `ScreenCast` v6; X11 `XTest` live-qualified under isolated `Xvfb`; GNOME/KDE [portal checks](portable-linux-portal.md) cover negotiation before consent. |
 | Agent integration | Scoped MCP append, duplicate prevention and retained restart results |
 | Optional tools | Synthetic OCR checks and simulator initialization; physical devices need qualification |
 | Other Linux desktops | GNOME/KDE live Wayland filming and shared foreground desktop coexistence remain unqualified |

@@ -104,10 +104,17 @@ alone is not proof that the wider task is complete.
 ## Choose your next route
 
 - **Owned headless browser:** the [CDP preview](owned-cdp.md) adds guarded button activation and durable restart retention without a desktop at runtime. Typing and general browser completion remain unavailable; the light profile omits native and agent dependencies.
-- **Native apps:** try the [macOS operator example](../../README.md#drive-it), or the
-  [Linux Mousepad path](linux-support.md#exact-text-and-document-scope). Linux repeated desktop
-  sessions have known native teardown aborts and target-readiness timeouts; current qualification
-  remains bounded to the documented cases. Wayland and shared Linux foreground control are unqualified.
+- **Native apps.** Try the [macOS operator example](../../README.md#drive-it) or
+  [Linux Mousepad](linux-support.md#exact-text-and-document-scope). The
+  [Linux guide](linux-support.md) covers the tested lifecycle fix and
+  [native Hyprland Writer workflow](../results/portable-linux-vm-v1-20261215/report.md).
+  Shared Linux foreground control remains unqualified.
+- **Mobile apps.** Run `footwork --json mobile capabilities` to inspect the
+  [Android Emulator and iOS Simulator contract](mobile.md) without touching a device.
+- **Record a demo.** Use [portable workflows](portable-workflows.md) to choose an
+  appropriate route, check a shot, record an action and verify the result.
+- **Adapt to another app.** Inspect the [bound surface](inspect-surface.md)
+  and try a [data-only recipe](recipes.md) on a disposable example.
 - **Agent integration:** the [MCP capability](capability-packaging.md) binds one explicit
   browser-to-document job, with retained operation status and restart recovery. Use the generated
   host configuration in the [agent-host recipe](installed-agent-host.md).

@@ -1,5 +1,9 @@
 # Coordinating operators on a shared desktop
 
+For simultaneous recordings, use [independent guest desktops](recording-workers.md).
+A worker can grant a bounded step access to the desktop and app it already holds.
+On one desktop, use the coordination rules below.
+
 Use a separate explicit `--session DIR` (or `FOOTWORK_SESSION`) for each operator.
 The public CLI serializes every session command, including observations, before
 loading state. Atomic replacement of `session.json` alone is not a transaction.

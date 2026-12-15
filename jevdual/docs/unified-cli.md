@@ -245,6 +245,18 @@ do not prove server persistence; a saved form needs a separate save-and-reload c
 
 The dedicated browser launcher recognizes installed Linux Chrome/Chromium binaries, including distro shell wrappers (such as `/usr/bin/chromium` or `/usr/bin/google-chrome-stable`) resolved to their underlying browser executable. Set `FOOTWORK_CHROME_EXECUTABLE` to the actual browser executable for a nonstandard installation such as Chrome for Testing. The running process must match the resolved executable, the exact owned profile and debugging port, and the current user; arbitrary unrelated wrapper targets do not qualify. These legacy launch checks do not supply missing desktop permissions or durable browser admission; the explicit CDP route above uses its own holder and authority protocol.
 
+## Recorded workflows and new apps
+
+Use the [operator guide](portable-workflows.md) to select a presentation profile,
+protect labels, wait for a result and retain the original evidence for a
+[DemoGeek import](demogeek-handoff.md). A [preflight](shot-preflight.md)
+checks the current screen. Repeat it after a scroll, navigation or layout change.
+
+For an unfamiliar control, start with [surface inspection](inspect-surface.md).
+A [recipe](recipes.md) can plan one authorized command at a time, then verify
+a newer observation. Inspect the route and grant before dispatch. A visual
+proposal is only a clue for the operator.
+
 ## Mobile scratch apps
 
 Use [the mobile guide](mobile.md) to bind an already open, disposable test

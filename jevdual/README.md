@@ -6,14 +6,16 @@ shared menus, gates, verification, durable operation history and optional Jev Sy
 
 [**Install and get a first checked result →**](docs/quickstart.md) · [Why Footwork?](docs/why-footwork.md)
 
-- **Use it:** [CLI and bundled tools](docs/unified-cli.md), [Linux X11 requirements](docs/linux-support.md).
+- **Use it:** [CLI and bundled tools](docs/unified-cli.md), [Linux requirements](docs/linux-support.md), [Android and iOS scratch apps](docs/mobile.md).
+- **Record a walkthrough.** [Portable workflows](docs/portable-workflows.md), [DemoGeek handoff](docs/demogeek-handoff.md).
 - **Connect an agent:** [scoped MCP setup](docs/capability-packaging.md), [agent-host recipe](docs/installed-agent-host.md).
 - **Work on it:** [contributing](../CONTRIBUTING.md), [source setup](#run-it), [architecture](#how-it-works).
 
 Browser routes use [browser-use](https://github.com/browser-use/browser-use) 0.13.14 or the CUA
 DevTools route. Native apps use the pinned [CUA driver](docs/upstream/cua-driver-build.md), with macOS
-accessibility and preview Linux X11/AT-SPI paths. Repeated Linux desktop sessions still expose
-native teardown aborts and target-readiness timeouts; the Linux guide carries the current limits.
+accessibility and preview Linux X11/AT-SPI paths. The Linux guide covers the
+[tested lifecycle fix](results/linux-native-reliability-20261030/report.md) and a separate,
+narrow [Hyprland Writer workflow](results/portable-linux-vm-v1-20261215/report.md).
 The portable consumer wheel uses Python for Footwork's optional Rust hot paths; desktop control
 still needs the compatible native CUA wheel.
 
