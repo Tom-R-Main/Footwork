@@ -254,3 +254,17 @@ Test: Keep the panel control's initial_shift refusal (observed at 4cfe769e befor
 Predicts: The independent probe determines which geometry check is supported without replaying any action. Public diagnostics exclude page content, profile paths and URLs. A resize is distinguishable from an app action.
 Against: The probe moves the cursor or changes application state, a non-resize app event is discarded as startup noise or the original baseline is silently replaced.
 Refs: scripts/linux/portable_input.py, scripts/linux/portable_browser.sh, tests/test_portable_linux_input.py
+
+## FWPWU16 · update · 2026-12-14 23:58
+Resolves: FWPW23 = inconclusive
+Observed: The held Ubuntu Chromium control at 403e6921 passed the click preflight. The original screen, journal and pointer were unchanged. No startup event was observed in that fresh process. The earlier profile's source did not record which event caused the initial shift. Both sessions released their holders and reservations.
+Inferred: The Linux holder accepts the real geometry check. A startup resize is plausible but not established. A macOS-specific cause or a transient state remains possible.
+Next: Repeat the geometry read only on the approved Mac fixture and separate process, focus, document, zoom and rectangle failures before another recording.
+Refs: 4cfe769e, 403e6921, tests/test_portable_linux_input.py
+
+## FWPW24 · prediction · 2026-12-14 23:58
+Hypothesis: A no-recording local preflight can isolate the Mac-specific geometry discrepancy without dispatching a click or opening the recorder. The first operation may encounter a visible tab whose content does not yet have keyboard focus.
+Test: Distinguish a changed renderer process, focus, scale, read exception and text-box mismatch with a fixed vocabulary. Exercise a preflight-only route through the simulated CLI, prove no take begins and validate an unchanged fixture after the probe. Use one fresh Harbor window with the original starting mark if the desktop is available. Apply the same stop and cleanup rules as a regular take.
+Predicts: Preflight either passes or names a bounded geometry failure. Any refused or cancelled readiness check yields no recording, proof bundle, form input or click. The desktop is handed back.
+Against: A blocked probe becomes a send, affects the app, or exports a take. A private value appears in a diagnostic.
+Refs: evals/film_take/__main__.py, evals/film_take/workflow.py, tests/test_film_take.py, tests/test_caption.py
