@@ -104,3 +104,17 @@ Test: Add the real tree shape to a new CLI case and see it refuse before the cha
 Predicts: Cases changing those facts stop before dispatch. The fresh real application confirms the exact append once, including the libatspi digest. No hidden modal becomes eligible if opened or made ambiguous.
 Against: A bypass of modal, workspace or document checks, changed content after a refusal, an unproven guard reported as success or an unqualified real edit.
 Refs: FWVM5, FWVM7, tests/test_session_scenarios.py, docs/experiments/portable-linux-vm-v1.md
+
+## FWVMU8 · update · 2026-12-15 04:27
+Resolves: FWVM8 = failed
+Observed: The new CLI case failed with the recorded modal error before the change. All 51 focused tests then passed. The d1a23332 VM bound the exact native document and refused the stale expectation with no change. The paragraph lacked keyboard focus on both independent reads. Footwork declined the requested append as not_writable with no dispatch. After both clients closed, the guest kernel reported a filemap error during unmount and powered off after a sync timeout.
+Inferred: Window focus alone is insufficient. Document focus has differed between fresh boots. The shutdown error independently invalidates this attempt for the primary metric.
+Next: Use an explicit, guest-only setup focus operation when needed on the proven paragraph, then repeat all admission checks. Require a clean guest shutdown independently of the application verdict.
+Refs: d1a23332, 9e8cfc08, 12be7e7a, tests/test_linux_wayland_writer.py
+
+## FWVM9 · prediction · 2026-12-15 04:27
+Hypothesis: When Writer opens with an unfocused paragraph, a single explicit focus request to the sole verified synthetic paragraph can establish the same state as a focused startup.
+Test: In fresh isolated guests, use at most one AT-SPI GrabFocus during setup if the independently bound, single, exact paragraph lacks focus. Require an affirmative reply and fresh, matching focused evidence, both document and window. Stop on uncertainty without retry. Run the unchanged stale-text control, single append and independent readback. Check each guest log for unmount faults. Test focus and refusal branches offline.
+Predicts: A focused startup bypasses setup input. A focus refusal cannot reach mutation. A supported native startup permits a single edit with the exact digest and clean shutdown.
+Against: Any automatic input outside the scratch fixture, missing identity or text checks, action despite uncertain focus, wrong result, or no clean positive guest.
+Refs: FWVM8, scripts/linux/arm_vm/writer.py, docs/experiments/portable-linux-vm-v1.md
