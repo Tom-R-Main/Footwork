@@ -13,6 +13,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from .driver import DRIVER_VERSION, SCRATCH_APP, AgentDevice, Binding, NotDispatched, Refusal, require
+from .export import add_options as add_export_options
+from .export import export_session
 from .gestures import ACTIONS, DIRECTIONS, EXPECT, Request, Screen, grants
 from .journal import GENERATION_TTL_S, Journal
 
@@ -76,6 +78,7 @@ def add_parser(sub):
     do.add_argument("--wait-ms", type=int, default=0,
                     help="poll only unchanged postconditions for up to 1–10000 ms (default one observation)")
     command("status", "inspect retained receipts offline").add_argument("--operation-id")
+    add_export_options(command("export", "write a private, redacted timing and intent timeline offline"))
     command("cancel", "permanently revoke this session without closing the device").add_argument(
         "--reviewed-operation", help="after cancellation and manual review, acknowledge this unknown operation")
 
@@ -204,6 +207,8 @@ async def _perform(journal: Journal, driver: AgentDevice, args) -> dict:
 async def run(args: Namespace) -> dict:
     if args.mobile_cmd == "capabilities":
         return capabilities()
+    if args.mobile_cmd == "export":
+        return export_session(args)
     with closing(Journal(args.session)) as journal:
         if args.mobile_cmd == "cancel":
             return journal.cancel(args.reviewed_operation)
