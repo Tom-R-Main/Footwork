@@ -1001,3 +1001,17 @@ Test: Rerun the reader versus observer scenario with the existing mock Chromium 
 Predicts: The simulated target read closes before the recorder scans. A second controller is still refused by the negative controls.
 Against: A new production exception, bypass, reordered census or acceptance of a second controller.
 Refs: FWPWU75, tests/test_session_scenarios.py, tests/test_portable_linux_capture.py
+
+## FWPWU76 · update · 2026-12-15 03:13
+Resolves: FWPW69 = held
+Observed: Twelve pre-fix negative cases exposed the unsupported press and focus evidence. The corrected matrix passed 1596 cases, including the driver, session, ledger, export and Chromium tests. Seven earlier X11 proofs still matched on re-read. One negative browser fixture needed to hide its field after the initial focus, and the dialog was stopped at refusal before projection.
+Inferred: An eligible click can still produce press evidence. A dialog, invalid response, lost keyboard focus, unsupported field or inconsistent receipt cannot prove that effect. Browser checks establish state, with no claim about what viewers notice.
+Next: Recheck the new focus evidence in the two registered recorder runs.
+Refs: FWPW69, f0481a7c, 529b7d4a, tests/test_filmed_page_pointer.py, tests/test_session_scenarios.py
+
+## FWPWU77 · update · 2026-12-15 03:13
+Resolves: FWPW71 = held
+Observed: The real observer constructor fixed the catalog fixture. The 33 focused controls and then all 1596 combined cases passed. The reader closes before inspection and second-controller refusals remain in force.
+Inferred: The fixture was stale. No change to ownership or admission was needed.
+Next: Retain both exclusion and close-order controls when measuring the foreground guard.
+Refs: FWPW71, 09158449, tests/test_session_scenarios.py, tests/test_portable_linux_capture.py
