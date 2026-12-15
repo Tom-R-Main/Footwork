@@ -123,6 +123,7 @@ class Browser:
         self.started = False
         self.journey = False
         self.preflight_only = False
+        self.warm = None
 
     def _intact(self):
         try:
@@ -157,7 +158,10 @@ class Browser:
             # An offline boundary can still close a failed attempt after loss of the live holder.
             if not (name == "take" and args == ("end",)):
                 self._live(state)
-        code, reply = _invoke(self.env, name, [*args, "--session", str(self.session)])
+        if self.warm is None:
+            code, reply = _invoke(self.env, name, [*args, "--session", str(self.session)])
+        else:
+            code, reply = self.warm.invoke(name, args, _invoke)
         if name == "start":
             self.launch = _early_launch(reply.get("output", ""))
         data = reply.get("data")
@@ -206,6 +210,8 @@ class Browser:
         self.binding = (state.window_id, url, profile)
         self._live(state)
         self.holder = state.browser_holder
+        if self.warm is not None:
+            self.warm.bind(state)
 
     def _state(self):
         from jevdual.surface_inspect import load_session
