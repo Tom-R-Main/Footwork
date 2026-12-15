@@ -155,3 +155,18 @@ Test: Use a named source archive with the exact affected linux_x11.py, Linux fau
 Predicts: The fault stack identifies _read_x11_class reached from query_scene_state before any document operation.
 Against: A completed probe, import or fixture error, different native failure, or missing diagnostic.
 Refs: 401f99c0, python/jevdual/linux_x11.py
+
+## FWLQU11 · update · 2026-12-14 22:56
+Resolves: FWLQ12 = held
+Observed: The archived Writer probe exited with code 134. Fault-handler source locations identify linux_x11._read_x11_class line 209, called from query_scene_state during the first filmed geometry check. This is the first class-hint XFree. No app evidence was produced.
+Inferred: The pointer release at the scene query is the immediate failure site. The X11 owner's independent pointer-identity regression test supplies the mechanism.
+Next: Re-run on e7b64ab6 with the corrected class-hint pointer handling.
+Refs: 5fd4559c, e7b64ab6, results/portable-linux-v1-20261214/x11-writer-5fd4559c.json
+
+## FWLQ13 · prediction · 2026-12-14 22:56
+Revises: FWLQ10
+Hypothesis: Preserving C-owned string addresses until XFree across the new scene query permits real geometry and the split-parent read-only check to finish.
+Test: Fresh scratch sessions on e7b64ab6 with the same registered guardrails. Inspect both receipts and retained states after movement.
+Predicts: Neither app aborts. Writer binds and reads the exact initial value, refuses the stale precondition and then the requested append, and remains unchanged. Mousepad passes all checks.
+Against: A crash, failed initial read or geometry, accidental Writer write, missing refusal or incomplete Mousepad sequence.
+Refs: 401f99c0, e7b64ab6, docs/experiments/portable-linux-v1.md
