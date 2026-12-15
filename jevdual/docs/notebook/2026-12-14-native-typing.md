@@ -1,0 +1,9 @@
+# Native phrase typing on focused scratch fields
+
+## FWNT1 · prediction · 2026-12-14 22:31
+Question: Can a profiled filmed take reuse the grapheme planner on exact, focused native text fields without silently replacing text, drifting recipients or overstating completion?
+Hypothesis: Bind the focused macOS AX field and window, exact value and collapsed UTF-16 caret before motion. Recheck them, ownership, process and frame around every AXSelectedText insertion. Reuse browser phrase boundaries, preserve native append's line separator and require a separate settled read for exact completion. Reject sensitive, ambiguous and unqualified routes before input.
+Test: Exercise a synthetic NativeBridge with the normal command ownership, simulated AX field and pointer. Vary profiles, multiline input, combining characters and emoji, hidden or masked fields, stale values and resources, lost focus, selection, same-frame replacement, movement, other windows, failed acknowledgements, cancellation and delayed mutation. Check independent event metadata and the legacy path. Run focused offline native, filmed, redaction and planner suites.
+Predicts: The exact test field receives every planned burst once, each newline stays separate, the caret advances in UTF-16 and the evidence has ordered timings without field text or driver diagnostics. No unsafe first write, changed-recipient continuation or retry occurs. A verified prefix or ambiguous send cannot yield exact completion.
+Against: A split grapheme, unexpected selection or focus write, modified secret, stale or duplicate insertion, evidence containing private content, changed legacy behavior or false exact receipt.
+Refs: docs/filmed-typing.md, python/jevdual/native.py NativeBridge.act, python/jevdual/typed_input.py plan_typing, python/jevdual/ax.py selected_range and can_insert.
