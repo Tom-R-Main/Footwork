@@ -14,7 +14,7 @@ from jevdual import linux_pointer
 RUNTIME = Path("/run/fw")
 
 
-def readiness(nested):
+def readiness(mode):
     if (
         not Path("/.dockerenv").is_file()
         or os.getuid() == 0
@@ -25,11 +25,14 @@ def readiness(nested):
         or Path("/dev/dri").exists()
     ):
         raise ValueError("requires a dedicated unprivileged, offline container without a display or GPU")
-    mode = "nested" if nested else "direct"
+    nested = mode in ("nested", "nested-gl")
     work = RUNTIME / mode
     work.mkdir(mode=0o700)
     server = work / "desktop.lua"
-    server.write_text('hl.monitor({output="",mode="preferred",position="auto",scale=1})\n')
+    server.write_text(
+        "hl.config({debug={disable_logs=false,enable_stdout_logs=true}})\n"
+        'hl.monitor({output="",mode="preferred",position="auto",scale=1})\n'
+    )
     env = {**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1", "XDG_SESSION_TYPE": "wayland"}
     packages = ["hyprland", "mesa", "aquamarine", "dbus"] + (["weston"] if nested else [])
     result = {
@@ -66,7 +69,7 @@ def readiness(nested):
                 "weston",
                 "weston",
                 "--backend=headless",
-                "--renderer=pixman",
+                "--renderer=gl" if mode == "nested-gl" else "--renderer=pixman",
                 "--socket=fw-parent",
                 "--width=1440",
                 "--height=960",
@@ -83,6 +86,9 @@ def readiness(nested):
             if parent.poll() is not None or not (RUNTIME / "fw-parent").is_socket():
                 return {**result, "blocker": "parent_not_ready"}
             result["parent_socket"] = True
+            parent_log = (work / "weston").read_text(errors="replace").lower()
+            result["parent_output_enabled"] = "output 'headless' enabled" in parent_log
+            result["parent_llvmpipe"] = "llvmpipe" in parent_log
             env["WAYLAND_DISPLAY"] = "fw-parent"
 
         compositor = start("hyprland", "Hyprland", "--config", str(server))
@@ -106,7 +112,19 @@ def readiness(nested):
         result["diagnostics"] = [
             marker
             for marker in (
+                "cbackend::create() failed",
                 "failed to create a backend",
+                "no backend was able to open a seat",
+                "could not open a drm fd",
+                "no drm fd",
+                "failed to gather drm formats",
+                "failed to find a suitable gpu",
+                "no suitable drm node",
+                "failed to get a drm fd",
+                "failed to get a drm device",
+                "failed to get a render node",
+                "zwp_linux_dmabuf_v1",
+                "dmabuf",
                 "failed to open a seat",
                 "no drm",
                 "couldn't create a backend",
@@ -124,6 +142,6 @@ def readiness(nested):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["direct"], ["nested"]):
-        raise ValueError("select direct or nested")
-    print(json.dumps(readiness(sys.argv[1] == "nested"), indent=2))
+    if sys.argv[1:] not in (["direct"], ["nested"], ["nested-gl"]):
+        raise ValueError("select direct, nested or nested-gl")
+    print(json.dumps(readiness(sys.argv[1]), indent=2))
