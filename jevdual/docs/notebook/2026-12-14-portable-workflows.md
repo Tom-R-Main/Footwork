@@ -110,3 +110,9 @@ Resolves: FWPW9 = held
 Observed: The same run covered the exact field verifier, delivery loss, interruption and identity mismatch, and the public command retained its takeover latch on cancellation. A matching preview without a matching producer stayed unverifiable and private placeholders were refused. The native bridge has separate fixture coverage.
 Next: Confirm time and geometry handling with the cross-repository consumer.
 Refs: tests/test_paced_receipts.py, tests/test_typed_input_browser.py, docs/filmed-typing.md
+
+## FWPWU9 · update · 2026-12-14 22:48
+Observed: The first integrated timeline run found schema drift. Fifteen native burst assertions rejected a new timing key on sessions that did not request a timeline. The profile suite also found two different dwell representations on the same gesture. An earlier synthetic late-post fixture placed its return time in the future and the host interval check correctly refused it.
+Inferred: Absolute host bounds belong to the take. They should not change the preexisting burst record or make the trace disagree with its matching session gesture.
+Next: Keep first-burst times in the active action and write identical dwell records in both projections. Repeat this integration matrix before resolving FWPW3.
+Refs: tests/test_native_typing.py, tests/test_motion_profiles.py, tests/test_take_events.py
