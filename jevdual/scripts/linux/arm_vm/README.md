@@ -155,3 +155,96 @@ one `REV-worker-APP` boot directory per layout. The report must say
 attempts. Inspect the private report before discarding any intermediate
 disks. Never copy an exchange, state directory or a used guest image
 into a new attempt. Stop and remove the isolated builder afterwards.
+
+## Run the desktop development battery
+
+Use this route for isolated application and media checks. For a DemoGeek
+frame clock and decoded pointer grades use the separate
+[operator recording workflow](../../../docs/demogeek-handoff.md).
+The [battery protocol](../../../docs/experiments/film-desktop-battery-v1.md)
+and [all frozen results](../../../results/film-desktop-battery-v1-20261215/report.md)
+distinguish the two environments.
+
+### Prepare a separate boot directory
+
+Use the Chromium worker guest procedure above through the creation of a
+pristine `worker.raw`, and the same verified ARM64 driver wheel. Stage the
+wheel under `pinned-cua/` in an empty, private host working directory. Clone
+the **unused** worker image there. No earlier exchange or guest disk is
+an input. The single-guest and batch scripts require the exact offline
+builder image specified in [run_battery.sh](run_battery.sh), Docker, zstd,
+swiftc, uv, FFmpeg, ffprobe and the synced Footwork development environment.
+The staging container has no network, mounts or additional capabilities.
+It receives a committed source archive and the wheel through stdin.
+
+The second configuration uses a pinned ARM64 kernel from a locally installed
+and signed Docker Desktop package. This replaces only the guest kernel. Do
+not replace any files inside the application. If your build has a different
+kernel, this exact configuration is unavailable. Use a separate development
+protocol to qualify another build. The launcher receives no NIC. Its kernel
+arguments suppress creation of default virtual interfaces. The guest
+cross-checks sysfs against the live interface index before opening the app.
+Only loopback may exist.
+
+```bash
+set -euo pipefail
+umask 077
+here="$repo/jevdual/scripts/linux/arm_vm"
+package=/Applications/Docker.app
+codesign --verify --strict -R='anchor apple generic and identifier "com.docker.docker" and certificate leaf[subject.OU] = "9BNSXJN65R"' "$package"
+test ! -e Image
+cp -c "$package/Contents/Resources/linuxkit/kernel" Image
+chmod 600 Image worker.raw
+printf '%s  Image\n' 4789bdd6b4ef934b5ece2d828b3b682dca74da399aabdbffa0b726a68bec3c52 | shasum -a 256 -c -
+swiftc -warnings-as-errors -parse-as-library "$here/Boot.swift" -o launch-battery
+chmod 700 launch-battery
+codesign --sign - --entitlements "$here/entitlements.plist" --force launch-battery
+codesign -v launch-battery
+```
+
+### Choose one execution mode
+
+An individual probe uses the current committed revision. Choose the layout
+`harbor` or `folio` and the exact [scenario name](../../../evals/film_battery/README.md).
+This example records one fresh Chrome client and sends input only to the
+disposable X11 desktop.
+
+```bash
+bash "$here/run_battery.sh" --execute-guest harbor panel_filter "$PWD"/pinned-cua/*.whl
+```
+
+For a full batch use a fresh revision and workspace with no prior attempts.
+The script prevents reuse, checks the revision before each launch, and
+runs Harbor then Folio for each scenario. It never resumes a failed case.
+Do not switch commits or run other test workloads during the batch.
+
+```bash
+bash "$here/run_battery_set.sh" --execute-batch "$PWD"/pinned-cua/*.whl
+```
+
+A private directory per boot retains `boot.log`, `serial.log` and the
+original `exchange/`. A verified attempt also has `battery-manifest.json`.
+The summary directory holds the original outcomes. This is a local
+integrity check under a trusted host and guest, without remote attestation.
+The observer and driver records contain private app data.
+
+### Reopen an existing batch without input
+
+Use an absolute path to the private parent and the complete tested Git
+revision. The reader does not launch a VM, seal new evidence, change
+records or make a second attempt.
+
+```bash
+cd "$repo/jevdual"
+uv run --no-sync python -m scripts.linux.arm_vm.battery_batch \
+  --revision "$FULL_COMMIT" "$BATCH_ROOT"
+```
+
+Exit 0 requires every original attempt to verify again. Exit 1 retains
+a known recording or shutdown refusal despite independent app readback.
+Exit 2 means the reader cannot reconcile the batch. Missing cases, reused
+boots, duplicate movies, unexplained changes, missing digests and unexpected
+refusals fail reconciliation. Keep all originals. The public projection
+contains counts, digests and fixed case names. Run the results redactor
+before committing it. Never publish the movies, raw console or exchange
+as part of that projection.

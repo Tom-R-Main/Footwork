@@ -1,0 +1,336 @@
+{
+  "application_checked": 20,
+  "cases": [
+    {
+      "actions": 1,
+      "app": "harbor",
+      "application_checked": true,
+      "basis": [
+        "receipt"
+      ],
+      "cinema": "unassessed",
+      "frames": 182,
+      "manifest_sha256": "68e72ffcaaa90198fbf83677a9bab7c467973686830735b8ad7caee9595e3887",
+      "media_sha256": "a382fdc3ef67699afb40650fe6914f1bcff1b9235d86888a967501c27b5dad3f",
+      "moving_gestures": 1,
+      "native": "unassessed",
+      "page_moves": 32,
+      "scenario": "visible_filter",
+      "setup_sha256": "6bdd1d71cf4f5eade3e64bbbe968d02192d90943b0e94d80bb8a423908bcd3d9",
+      "stationary": 0,
+      "suspected_noop": 0,
+      "verified": true
+    },
+    {
+      "app": "folio",
+      "application_checked": true,
+      "media_sha256": "a65342423ce1c33394bb2afeab759233013117ac298bfc6560bb56eb43aae6d7",
+      "reason": "guest_shutdown",
+      "scenario": "visible_filter",
+      "verified": false
+    },
+    {
+      "app": "harbor",
+      "application_checked": true,
+      "media_sha256": "b8275aca4792f789ac5072f5ecdc203d413b0308ca938d60230928dee36bc209",
+      "reason": "video_format",
+      "scenario": "panel_filter",
+      "verified": false
+    },
+    {
+      "app": "folio",
+      "application_checked": true,
+      "media_sha256": "221042d38bfcca3ffce75a60750851c5eb556560d18971965742ae8b8a7af6d2",
+      "reason": "video_format",
+      "scenario": "panel_filter",
+      "verified": false
+    },
+    {
+      "app": "harbor",
+      "application_checked": true,
+      "media_sha256": "059a2e401c7e26e6cc3cefb18d22c40c9279ae61f662948d754061e930a2c9a1",
+      "reason": "video_format",
+      "scenario": "multi_field",
+      "verified": false
+    },
+    {
+      "actions": 5,
+      "app": "folio",
+      "application_checked": true,
+      "basis": [
+        "receipt",
+        "receipt",
+        "receipt",
+        "receipt",
+        "receipt"
+      ],
+      "cinema": "unassessed",
+      "frames": 626,
+      "manifest_sha256": "bfc22df4b531169187a781b30c5298007ec261d04182333ea52a227a937a12bd",
+      "media_sha256": "b92e1a95ee38312b1517183604952a798b1b64e7be7f9af5428b594ca817038a",
+      "moving_gestures": 3,
+      "native": "unassessed",
+      "page_moves": 84,
+      "scenario": "multi_field",
+      "setup_sha256": "cbd8a2a7f0d76c3adb24b41b45ccc0bd2332959791e301dc8cfd9b083e26b13b",
+      "stationary": 2,
+      "suspected_noop": 0,
+      "verified": true
+    },
+    {
+      "actions": 3,
+      "app": "harbor",
+      "application_checked": true,
+      "basis": [
+        "receipt",
+        "receipt",
+        "app_note"
+      ],
+      "cinema": "unassessed",
+      "frames": 434,
+      "manifest_sha256": "d05791bfbbe5da9b5a6856bf390b39906c3c90e1fe578841249b6d640297de7e",
+      "media_sha256": "6f34629278adccb4b4a1bf9c7e0385b094ce122cb27913048dd10be769b1d834",
+      "moving_gestures": 2,
+      "native": "unassessed",
+      "page_moves": 52,
+      "scenario": "multiline_document",
+      "setup_sha256": "a1deff0b5d64fdb7d601ae76de2e116f7aea197c887a012cd2743d762bdbe1a3",
+      "stationary": 1,
+      "suspected_noop": 1,
+      "verified": true
+    },
+    {
+      "app": "folio",
+      "application_checked": true,
+      "media_sha256": "2992c6ee05d9a462941b3cf71494063f8734416f52584a5a7e51e04820d641b5",
+      "reason": "video_format",
+      "scenario": "multiline_document",
+      "verified": false
+    },
+    {
+      "actions": 1,
+      "app": "harbor",
+      "application_checked": true,
+      "basis": [
+        "app_drop"
+      ],
+      "cinema": "unassessed",
+      "frames": 121,
+      "manifest_sha256": "e7e04a81200490649ad714df8e6cee23ded1da48db64ff9d62982e805e7bc05f",
+      "media_sha256": "5e2c1d312cddf5068604829245b146c59f8f709baac4d7692117d48668f38e9e",
+      "moving_gestures": 1,
+      "native": "unassessed",
+      "page_moves": 113,
+      "scenario": "drag_card",
+      "setup_sha256": "f6fb9090a38aa6f057f54337e7af1b813859ca29c333416aac70c1ecdf31caf3",
+      "stationary": 0,
+      "suspected_noop": 0,
+      "verified": true
+    },
+    {
+      "app": "folio",
+      "application_checked": true,
+      "media_sha256": "e2770057e9fa5e4386f22009fe8693e48a89d431a5e922a6e3a266e3c83f6218",
+      "reason": "video_format",
+      "scenario": "drag_card",
+      "verified": false
+    },
+    {
+      "actions": 3,
+      "app": "harbor",
+      "application_checked": true,
+      "basis": [
+        "receipt",
+        "receipt",
+        "receipt"
+      ],
+      "cinema": "unassessed",
+      "frames": 422,
+      "manifest_sha256": "096b4198ef4ef18cd07d5b8d23af215a568d27bdd51c3bedd9d5bc983f946be8",
+      "media_sha256": "cbe724bbfd9243dcc3f666856ab0231243f5a24a2bbd0a8d375c977059d2ab9b",
+      "moving_gestures": 3,
+      "native": "unassessed",
+      "page_moves": 87,
+      "scenario": "nested_menu",
+      "setup_sha256": "5d97bf751156768ef7cbe5f6117fd091c80879867c7cf3e6b8b32013f56469ea",
+      "stationary": 0,
+      "suspected_noop": 0,
+      "verified": true
+    },
+    {
+      "actions": 3,
+      "app": "folio",
+      "application_checked": true,
+      "basis": [
+        "receipt",
+        "receipt",
+        "receipt"
+      ],
+      "cinema": "unassessed",
+      "frames": 397,
+      "manifest_sha256": "aaa1bcfe9902be1fb92a00eb89b88972495bf7d56039bf63e4fa455bfa6ac785",
+      "media_sha256": "4b542d3f401e16ce9432dfda71c0a5778c004759c1583624ea99b0c788ca9a98",
+      "moving_gestures": 3,
+      "native": "unassessed",
+      "page_moves": 86,
+      "scenario": "nested_menu",
+      "setup_sha256": "752eaad7541bf4bfd56173644bea3bebbd53c194431df99c0ed604fcc7bf20d3",
+      "stationary": 0,
+      "suspected_noop": 0,
+      "verified": true
+    },
+    {
+      "actions": 3,
+      "app": "harbor",
+      "application_checked": true,
+      "basis": [
+        "app_pan",
+        "receipt",
+        "receipt"
+      ],
+      "cinema": "unassessed",
+      "frames": 398,
+      "manifest_sha256": "8f1cf2308ccf1087b1a57b144ed4785087eefbb87212894fa87ceda62e5f5f18",
+      "media_sha256": "3ad7de63f96e05060b9525524a9a694dcd001d08e295495b85b1992f38fff103",
+      "moving_gestures": 3,
+      "native": "unassessed",
+      "page_moves": 91,
+      "scenario": "map_exploration",
+      "setup_sha256": "92ef8abc06c798aa42d6505f6f60cbbabcf1b1efecba4d6d2043e29cdb35f8ad",
+      "stationary": 0,
+      "suspected_noop": 1,
+      "verified": true
+    },
+    {
+      "actions": 3,
+      "app": "folio",
+      "application_checked": true,
+      "basis": [
+        "app_pan",
+        "receipt",
+        "receipt"
+      ],
+      "cinema": "unassessed",
+      "frames": 410,
+      "manifest_sha256": "15500d0566ed52083259c48ee319c74c7a9248bb82bc2c89b6c7814835cee1ce",
+      "media_sha256": "7963bfb80ecbea5b747feae61724cbf79a632ec30b38278e99cea6580228958d",
+      "moving_gestures": 3,
+      "native": "unassessed",
+      "page_moves": 92,
+      "scenario": "map_exploration",
+      "setup_sha256": "1f3ef84552cada8cfd7fd15107292cd6ffc6f3c57e42f80501645cb0de70f2ae",
+      "stationary": 0,
+      "suspected_noop": 1,
+      "verified": true
+    },
+    {
+      "actions": 3,
+      "app": "harbor",
+      "application_checked": true,
+      "basis": [
+        "receipt",
+        "receipt",
+        "receipt"
+      ],
+      "cinema": "unassessed",
+      "frames": 434,
+      "manifest_sha256": "b0a3cc74108300f024446c2a6ce359c1d41b5b5761baf326b1648e586d6f4554",
+      "media_sha256": "4849ab7918efd7fa0697b2c06b328f8bbad8e1a12f24d0e23ca3389cde2adceb",
+      "moving_gestures": 3,
+      "native": "unassessed",
+      "page_moves": 81,
+      "scenario": "export_file",
+      "setup_sha256": "7d3683acd71d393a6bba4a65f0f67aaf3af76d6a5e14b6a4e6f70edf1644535d",
+      "stationary": 0,
+      "suspected_noop": 0,
+      "verified": true
+    },
+    {
+      "actions": 3,
+      "app": "folio",
+      "application_checked": true,
+      "basis": [
+        "receipt",
+        "receipt",
+        "receipt"
+      ],
+      "cinema": "unassessed",
+      "frames": 434,
+      "manifest_sha256": "865bf0e0568cdc7e0d0fdf4557e3dc41e798c6676732dbffd30787588de85be2",
+      "media_sha256": "3ba4cc39ce1c044b672d2c0d3cdd1421ec42faf4e567884bb4222461630645b2",
+      "moving_gestures": 3,
+      "native": "unassessed",
+      "page_moves": 78,
+      "scenario": "export_file",
+      "setup_sha256": "38eff21ddf9b5c2ddbcde8e8745ea63720e8c2413152c45e73b0c730db75148c",
+      "stationary": 0,
+      "suspected_noop": 0,
+      "verified": true
+    },
+    {
+      "actions": 3,
+      "app": "harbor",
+      "application_checked": true,
+      "basis": [
+        "receipt",
+        "receipt",
+        "receipt"
+      ],
+      "cinema": "unassessed",
+      "frames": 397,
+      "manifest_sha256": "5d3630be044b286f90d5d733d59a88a6e76b5f81ad6d600939299d83d239f857",
+      "media_sha256": "4826d59aefbbccfcb2181bd3366c054e08b2dda2d203ac096793bb9094d59acd",
+      "moving_gestures": 2,
+      "native": "unassessed",
+      "page_moves": 60,
+      "scenario": "switch_apps",
+      "setup_sha256": "01bb2bf0bca5e2167d1c9201fdde70b9704fd0773b2b4b333c26a8c16d00041d",
+      "stationary": 1,
+      "suspected_noop": 0,
+      "verified": true
+    },
+    {
+      "actions": 3,
+      "app": "folio",
+      "application_checked": true,
+      "basis": [
+        "receipt",
+        "receipt",
+        "receipt"
+      ],
+      "cinema": "unassessed",
+      "frames": 398,
+      "manifest_sha256": "4e31ebfccc1d34724c8cc2e5c937a51ada0038339e1fd1f2b4b6c2e116ec1735",
+      "media_sha256": "64ddb46ead23df8ea7a275a2a2ae45ceba0d56e73426447e3367929b1f7b6e0b",
+      "moving_gestures": 2,
+      "native": "unassessed",
+      "page_moves": 54,
+      "scenario": "switch_apps",
+      "setup_sha256": "e5326275581e7268f3b3b3cc968cbfd2efc5af4fa17664213636d0c295ef9b40",
+      "stationary": 1,
+      "suspected_noop": 0,
+      "verified": true
+    },
+    {
+      "app": "harbor",
+      "application_checked": true,
+      "media_sha256": "6951cb98543ca838cc84e47c9b82868f2f055eac8d8d89dabc8489af4342b519",
+      "reason": "video_format",
+      "scenario": "recover_recording",
+      "verified": false
+    },
+    {
+      "app": "folio",
+      "application_checked": true,
+      "media_sha256": "358c1948bacee0a09250d77fed2ed1cf8e7b902c98bfea747af7df358075b72d",
+      "reason": "video_format",
+      "scenario": "recover_recording",
+      "verified": false
+    }
+  ],
+  "commit": "12cf43b941a2496520e96139f3db3933fd7fff2c",
+  "complete": false,
+  "distinct_boots": 20,
+  "schema": "footwork.desktop-battery/1",
+  "verified": 12
+}

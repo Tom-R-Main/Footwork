@@ -319,3 +319,16 @@ Test: Execute run_battery_set.sh once at this commit using the LinuxKit 7.0.14 k
 Predicts: All twenty attempts on twenty separate boots qualify in this batch alone, with no kernel error and no reused movie or receipt.
 Against: Any rejection, incomplete attempt, modified evidence, replayed action, missing app proof or guest isolation violation.
 Refs: FWDBU16, FWDBU21, FWDBU22, docs/experiments/film-desktop-battery-v1.md
+
+## FWDBU23 · update · 2026-12-15 06:10
+Resolves: FWDB23 = held
+Observed: Every one of the twenty consecutive guests at 6d73e1c2 qualified on first execution. The second independent opening of the entire set matched the script's projection. All 56 requested operations and 7438 decoded frames are represented. Two silent note saves and two map pans retained suspected_noop while matching the exact app-level oracle. Both card drops had independent input and release evidence.
+Inferred: The complete browser battery is feasible on the documented replacement configuration. The combined kernel, CPU and scheduling changes cannot be attributed to any one parameter.
+Next: Preserve every failed case alongside the separate passing batch.
+Refs: 6d73e1c2, results/film-desktop-battery-v1-20261215, scripts/linux/arm_vm/run_battery_set.sh
+
+## FWDBS1 · summary · 2026-12-15 06:10
+Established: All ten application tasks have fresh evidence on both layouts. The primary decision held only in the replacement environment. Distinct boot, media and app evidence are rechecked at reopening. Refused or altered records cannot upgrade a run.
+Uncertain: Long-term reliability, native file and application handling, synchronization to real cursor pixels and viewer perception. This experiment measured none of them.
+Decision: Retain the opt-in isolated script with its unchanged acceptance limits. Use the separate DemoGeek handoff for clocked recordings and leave the ordinary CLI defaults alone.
+Refs: FWDBU16, FWDBU21, FWDBU22, FWDBU23, results/film-desktop-battery-v1-20261215/report.md, docs/experiments/film-desktop-battery-v1.md

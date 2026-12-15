@@ -84,3 +84,19 @@ frame-rate or shutdown refusals. An accepted batch would demonstrate
 coverage on its named configuration. It would neither attribute a
 causal effect to one guest parameter nor establish a reliability rate.
 Per-case application checks on rejected evidence are diagnostics only.
+
+## Result
+
+The [first frozen batch](../../results/film-desktop-battery-v1-20261215/original.json)
+failed the full decision at `12cf43b9`. Twelve attempts met every check,
+seven recordings missed the original rate requirement and a separate VM
+reported a kernel shutdown fault. The independent readback agreed on every
+app outcome.
+
+All twenty [replacement attempts](../../results/film-desktop-battery-v1-20261215/replacement.json)
+at `6d73e1c2` met the same requirements, including separate boot
+identities and a fresh reopening of the original manifests. The
+[case table and limitations](../../results/film-desktop-battery-v1-20261215/report.md)
+apply only to this browser battery on the documented configuration. This
+does not establish an effect of any single guest parameter, native handoff
+coverage, DemoGeek capture alignment or viewer preference.
