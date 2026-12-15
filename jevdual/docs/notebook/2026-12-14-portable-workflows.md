@@ -709,3 +709,24 @@ Observed: Injecting a terminal encoder failure into the native synthetic backend
 Inferred: Subsequent operations can report a worker failure reliably. This does not recover the first Harbor error.
 Next: Use the new helper in a fresh no-input probe and count descendants and task rejections.
 Refs: FWPW50, FWPWU52, DemoGeek capture/crates/capture-helper/src/linux/backend.rs, tests/test_session_scenarios.py
+
+## FWPWU54 · update · 2026-12-15 01:51
+Resolves: FWPW50 = held
+Observed: At 20546f2e the no-input probe, Harbor recovery and Folio first attempt each drained their child tree. The denied task count stayed at one throughout. The cgroup later reported peak 413, 107 pre-existing zombies and zero memory kills. The new guest captures contain 106, 1960 and 1967 frames respectively. The two journeys completed with seven observed movements and nine dispatches each.
+Inferred: A small bounded increase in task headroom with child collection works here. The first Harbor cause remains unknown.
+Next: Preserve the original results and cross-check the imported bytes.
+Refs: FWPW46, docs/experiments/film-journey-linux-capture-v1.md
+
+## FWPWU55 · update · 2026-12-15 01:51
+Resolves: FWPW49 = held
+Observed: DemoGeek independently registered and reopened both original Linux operations and the prior Mac Harbor recording. Each verified all eight original members, refused a wrong recorder digest and three single-member edits, and accepted restored bytes. With the existing decoder both Linux clocks joined but neither operation yielded measured cursor positions. The app proof verdict remained failed.
+Inferred: Cross-host import works without executing anything from the guest or changing the media. The registration test establishes integrity independently of presentation.
+Next: Test a separate calibration with the guest theme while preserving these original outcomes.
+Refs: FWPW46, DemoGeek app/src/mission/project_tests.rs, docs/experiments/film-x11-cursor-v1.md
+
+## FWPW52 · prediction · 2026-12-15 01:51
+Hypothesis: The guest's own arrow, hand and text theme files allow independent decoded hotspot evidence in both Linux operators at this exact 1.2 fit.
+Test: Use the three predeclared Xcursor hashes, synthetic calibration, human-independent ambiguity controls and immutable operations per the registered design. Run the existing Mac controls and compare original and calibrated reports.
+Predicts: All fourteen moving arrivals are independently located within the existing one-frame rule, without changing proof integrity or counting stationary typing as motion.
+Against: Any ambiguity accepted, excessive calibration error, unlocated arrival or missed lag bound, changes to existing verdicts outside cursor evidence, or an unregistered template admitted.
+Refs: FWPWU55, docs/experiments/film-x11-cursor-v1.md
