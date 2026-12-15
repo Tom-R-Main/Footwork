@@ -135,3 +135,51 @@ def test_setup_focus_is_single_and_observed(guest, monkeypatch, case):
             run(guest)
         assert not guest.expected
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("case", ["correct", "wrong_scale", "inactive_accepted", "sent", "restored_mismatch"])
+def test_fractional_and_workspace_controls(guest, monkeypatch, case):
+    scene = guest.scene
+    scene.workspace_id = 1
+    scene.display_bounds = ((0, 0, 1280, 800),) if case != "wrong_scale" else ((0, 0, 1600, 1000),)
+    scene.to_dict = dict
+    sequence = iter(
+        [None, None if case == "inactive_accepted" else "linux_window_inactive_workspace: blocked", None]
+    )
+    monkeypatch.setattr(check.linux_filmed, "linux_filmed_scene_change", lambda *a: next(sequence))
+    transitions = []
+    monkeypatch.setattr(check, "_switch", transitions.append)
+    guest.stale.code = "window_not_on_active_workspace"
+    guest.stale.dispatched = case == "sent"
+    if case == "restored_mismatch":
+        guest.reads[0] = "other"
+
+    def attempt():
+        check.fractional_workspace(guest.report, {"pid": 2, "address": "0xaa"}, guest.path)
+
+    if case == "correct":
+        attempt()
+        assert transitions == [2, 1] and guest.report["restored"]
+    else:
+        with pytest.raises(check.Blocked):
+            attempt()
+    assert len(guest.expected) == (0 if case in ("wrong_scale", "inactive_accepted") else 1)
+
+
+def test_delayed_focus_is_observed_without_resending(guest, monkeypatch):
+    target = guest.content.paragraphs[0]
+    target.focused = False
+    calls = []
+
+    def read(*args, **kwargs):
+        assert kwargs["require_focus"] and 0 < kwargs["deadline_s"] <= 3
+        target.focused = guest.report["focus_reads"] > 0
+        return guest.content
+
+    monkeypatch.setattr(check.writer, "read_writer", read)
+    monkeypatch.setattr(check, "_focus", lambda *args: calls.append(True) or True)
+    monkeypatch.setattr(
+        check, "_observe", lambda pid: {"focused": True, "sha256": check.digest(check.INITIAL)}
+    )
+    check._admit(guest.report, guest.binding, guest.content)
+    assert calls == [True] and guest.report["focus_reads"] == 2
