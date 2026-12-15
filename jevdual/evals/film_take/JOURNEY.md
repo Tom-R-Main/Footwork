@@ -1,0 +1,62 @@
+# Film the orders and project journey
+
+This is an engineering rehearsal for the synthetic Harbor and Folio layouts. It uses the existing
+`panel_filter` journey in [the battery catalog](../film_battery/catalog.py). A completed attempt
+demonstrates that Footwork and the local observer agree on the ordered application effects.
+Cinema quality, cursor visibility in decoded video and physical press times need separate evidence.
+
+Use the [film take prerequisites](README.md) and the [single-window recorder](../film_recorder/README.md).
+Run only on an authorized isolated Mac, using a trusted native helper, the host takeover script and
+a fresh private output leaf outside the repository. From `jevdual/`, the Harbor invocation is
+
+```sh
+uv run --no-sync python -m evals.film_take \
+  --scenario panel_filter --journey --app harbor --profile natural \
+  --takeover "$DEMOGEEK/tools/takeover.sh" --helper "$HELPER" \
+  --output "$TAKES/harbor-journey-01" --starting-mark --execute-live
+```
+
+For Folio use `--app folio` and a new leaf such as `"$TAKES/folio-journey-01"`. Each invocation requests
+one attempt. Leave the desktop to Footwork from the accepted start notice until the return notice.
+There is no automatic retry. Inspect the retained failure evidence before deciding on a new attempt.
+If a cleanup flag is false, check ownership before doing anything with the remaining resources.
+
+## What the journey checks
+
+1. Start on the untouched overview and open Orders. The order rows, empty selection, visible
+   All orders control, sticky header position and initially unseen Closed control must agree.
+2. Scroll down 400 CSS pixels in the registered Filters panel. The fully visible All orders row
+   supplies the nonsticky wheel anchor. Wait for the observer's settled offset, verify the header
+   stayed fixed and reacquire the recycled Closed button on a new snapshot.
+3. Select Closed once. Require the eight matching order rows and the visible result in the
+   application and a fresh CLI observation, followed by another matching application sample.
+4. Open Projects. Confirm an empty form and no prior saves. A read-only typing preflight checks
+   each field. A ready field skips the focus click. Only an isolated `target_unfocused` film blocker
+   permits a separately preflighted click on that exact registered blank input. This blocker can
+   also mean the driver had no focus reading. The click must yield a positive focused observation,
+   a new passing type preflight and focused readiness at dispatch. The on-page state stays unchanged
+   during focus. A focus-only `suspected_noop` receipt retains that classification.
+5. Type Atlas in Name and Lima in City. Require verified insertion bursts, direct field readback,
+   increasing input prefixes and the exact settled form. Recheck the browser's field identity across
+   observations. If the held browser omits DOM node IDs, the harness requires the same unique
+   numeric and semantic references. The report leaves `form_backend_identity` unestablished.
+   If both IDs are available, require them throughout. A lost or changed ID stops the take.
+   The driver independently validates the recipient during each edit.
+6. Save once. Require the visible Atlas · Lima result, a recorded reading hold, a fresh CLI read,
+   a matching subsequent application sample and exactly one matching reopened scratch record.
+   Recheck the application after capture stops. The ordinary session closure and exporter still run.
+
+## Reading a private attempt
+
+The report lists the completed steps, each with the original application effect and separate
+`dispatched` flag. For a click, `browser_ack` denotes a bounded browser acknowledgement,
+`return_only` denotes a wider host interval and `unmeasured` denotes missing timing evidence.
+The harness never creates a press event to fill a gap. An unassessed approach remains labelled
+`gesture_unassessed`. Retain the private session, application samples and original capture together.
+The report contains no typed values, page text, URLs, application credentials or session identifiers.
+A rejected action can already have reached the page. The session journal and partial ledger are
+the records to inspect if a step could not be joined to a completed observation.
+
+Offline checks run with `uv run --no-sync pytest -q tests/test_film_journey.py`. They use the real
+CLI, fixture observer, recorder protocol and exporter with simulated host and browser endpoints.
+They do not establish that a particular desktop, layout size or capture helper is ready to record.
