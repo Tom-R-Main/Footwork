@@ -170,3 +170,17 @@ Test: Use the existing detector's real H.264 round trip at 1 and 2 px/pt, plus i
 Predicts: Each supported scale stays within 0.20 px for the registered stationary reference positions. The active receipt and app proof never supply the decoded samples. G5 retains the 0.5 pt cap and G8 retains the one-frame cap.
 Against: A centered reference clip cannot produce a measured arrival, a held pose exceeds the assumed bound, or a missing, shifted or unsuitable template verifies the take.
 Refs: tests/contract/recorded-take-v1.json, DemoGeek verify-media and proof_bundle/recording
+
+## FWPWU12 · update · 2026-12-14 23:27
+Resolves: FWPW14 = failed
+Observed: The first Harbor legacy rehearsal opened the scoped Chrome window, passed the scene and button checks and wrote setup_pending at (922,720). It then refused the starting mark without recording, saving a confirmed endpoint or opening a take. The holder, owned Chrome, scratch directory and reservation were all released. The combined error code hides whether the post failed, the pointer read was stale or the scene changed.
+Inferred: The synchronous simulated poster does not represent Quartz when its call returns before delivery. The guard correctly prevented continuing an uncertain take.
+Next: Exercise a delayed and a displaced pointer in the real routed session scenario. Keep the first attempt in the denominator. Add a closed diagnostic for each stage.
+Refs: 30d9f0e8, 08ec0d32, evals/film_recorder/mark.py, tests/test_pointer_delivery.py
+
+## FWPW16 · prediction · 2026-12-14 23:27
+Hypothesis: A single off-camera move may initially read as the exact old position before the new position arrives. One bounded acknowledgement can handle this without permitting arbitrary motion or retrying input.
+Test: Run the real rehearsal router with a delayed point, an unexpected intermediate point, no delivery, and a failed readback. Require confirmation inside the ordinary motion gap and one post only. Test the correction on a new isolated Harbor legacy session after the failing scenario. Retain the original study failure.
+Predicts: Delayed exact acknowledgement admits only the expected point, all contradictory samples or timeouts end the take, and a new rehearsal either crosses the mark or records a precise privacy-safe reason.
+Against: A second post occurs, an unconfirmed point is used for a subsequent take or any private input appears in diagnostic output.
+Refs: tests/test_session_scenarios.py, tests/test_film_take.py, python/jevdual/drag.py
