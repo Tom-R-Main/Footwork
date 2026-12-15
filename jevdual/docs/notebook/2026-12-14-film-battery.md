@@ -15,3 +15,33 @@ Test: Exercise each workflow through the UI. Contrast positive evidence with rep
 Predicts: Correct single effects qualify in the fixture scope, even across clean repeats. Missing, reordered or duplicate effects, wrong data, artifacts from a failed start, or evidence from another setup do not. A browser stand-in supplies no claim about native behavior or capture quality.
 Against: A positive workflow is unverifiable in scope, an ambiguous or duplicate effect qualifies, the oracle relies on driver success, or any fixture reads unrelated data or mutates beyond its disposable workspace.
 Refs: docs/experiments/film-comprehension-v1.md, docs/rubric-verdict-ledger.md
+
+## FWBTU1 · update · 2026-12-14 22:10
+Resolves: FWBT1 = failed
+Observed: In the first Harbor visible_filter attempt Chromium rendered and hit Open and the list changed to the four expected rows. The independent check rejected it. Every rounded toolbar and navigation button reported invisible while the plain result text passed.
+Inferred: The corner probes can land outside a rounded border even when the whole control is on screen.
+Next: FWBT3. Check edges away from the rounded corners and contrast clipped rows with fully exposed ones.
+Refs: tests/test_film_battery_browser.py::test_scenario, evals/film_battery/app.js bounds
+
+## FWBT3 · prediction · 2026-12-14 22:10
+Revises: FWBT1
+Hypothesis: Using the midpoint of each edge and the center for hit testing, together with viewport containment, can tell a clipped recycled button apart from a rounded but fully visible one.
+Test: In disposable Chromium check Open, then scroll enough to partially expose Closed, then fully expose it. Reobserve and click through the actual browser bridge. Repeat the two-layout route from a new URL three times.
+Predicts: Open and the fully exposed Closed are measured visible, a clipped Closed is rejected, and filter selection, geometry isolation and repeatability hold in each layout.
+Against: A clipped row qualifies, a visible button cannot be acted on, or the repeated setup, row identity, selected rows, sticky position or page offset drift.
+Refs: tests/test_film_battery_browser.py
+
+## FWBTU2 · update · 2026-12-14 22:10
+Resolves: FWBT2 = failed
+Observed: Both Chromium layouts produced one saved two-line note, but each single multiline insertion emitted three input notifications carrying the identical final value. The ordered edit check rejected them. The menu and map attempts also reached their intended semantic state but failed visibility. Both synthetic clips played from the disposable library.
+Inferred: Counting every rich editor notification as a separate changed value conflates unchanged observations with duplicate effects. The menu and map probes share the corner geometry failure in FWBTU1.
+Next: FWBT4 alongside the visibility change in FWBT3.
+Refs: tests/test_film_battery_browser.py::test_scenario, evals/film_battery/oracle.py
+
+## FWBT4 · prediction · 2026-12-14 22:10
+Revises: FWBT2
+Hypothesis: Recording a rich editor notification only when its exact text changes, while retaining every save and the ordered edits of other fields, separates a single multiline insert from duplicate effects.
+Test: Rerun both layouts through real Chromium input and the revised visibility probe. Include multiline insertion and separate line edits, repeated saves, duplicate filters, reversed fields, wrong content, hidden results, artifact tampering, stale evidence and reset isolation.
+Predicts: A correct single note is verified after a fresh file read. Duplicate and reordered effects still fail. The ten final screens and their changes are distinguishable in the stated scratch scopes.
+Against: A legitimate edit or any positive workflow still fails, a duplicate write, wrong or missing effect qualifies, or the recording, native scope or driver result is inferred from app evidence.
+Refs: tests/test_film_battery_browser.py, tests/test_film_battery.py
