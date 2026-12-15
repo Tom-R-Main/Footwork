@@ -1,0 +1,70 @@
+# Private CLI reuse for an isolated X11 capture
+
+The detached Linux scratch launcher has two opt-in capture modes. Each invocation
+needs a fresh ordinary-user guest with no external network or inherited display,
+an installed runtime at `/opt/runtime/bin/python`, the corresponding source tree at
+`/opt/footwork`, the existing recorder binaries and the guest's Chrome executable.
+Use only for separately authorized, pre-registered runs.
+
+| Layout | One process per command | One private child for look, preflight and do |
+| --- | --- | --- |
+| Harbor | `capture_harbor` | `capture_warm_harbor` |
+| Folio | `capture_folio` | `capture_warm_folio` |
+
+In the guest, pass one mode, the full lowercase source commit and an absolute
+executable path. For example, with the last two values provided by the caller,
+
+```sh
+sh /opt/footwork/scripts/linux/portable_browser.sh capture_warm_harbor "$FULL_SHA" "$CHROME"
+```
+
+The launcher supplies the private home, Xvfb, D-Bus, Python path and pure-Python
+setting. It accepts no warm probe. The guest launches Chrome once, then the CLI
+attaches its usual holder. The [private worker](film-warm-commands.md) pins that
+attachment, the Xvfb identity, the natural profile and the guest's private
+session, runtime and Chrome directories. This attachment is restricted to the
+two Linux modes. The Mac host still requires a newly launched browser.
+
+The original journey decides every step, including document focus, fresh
+observations, both focus probes, reading holds and the final independent save
+check. The recorder checks the window, ownership, fixture and cancellation
+throughout. One child serves only the registered short commands over private
+pipes. There is no replay or replacement controller. Start, both take boundaries,
+done and release remain one-shot commands. If a response is lost after begin,
+the guest attempts to close only the matching open take. Revocation or an
+incomplete ledger can still prevent closure. The remaining cleanup commands
+are attempted independently.
+
+## Evidence and limits
+
+The private directory `/tmp/fw-operator-<mode>-<full commit>` must be new.
+It holds the original `capture/` and, after verification, `export/`. A clean
+warm run also keeps `command-stamps.json` beside those directories. Before
+export the guest verifies command order, clock brackets, action IDs and preflight
+hashes against the original session and ledger. The launcher then removes the
+scratch home, including the raw session and preflights. The stamps refer to the
+original ledger bytes. The projected export can be joined by action ID and
+host time. It cannot reconstruct every input to the in-guest stamp check.
+
+Check the redacted receipt's `record_mode`, `commit`, `arm_passed`, checks and
+errors. For warm runs, `evidence.warm_commands` reports startup, reaping,
+process exit when available and the stamp digest when produced. Compare that
+digest with the retained file. A passing arm requires clean child exit,
+verified export, unchanged task rejection counts and drained descendants.
+The receipt remains `qualified: false` and the journey's capture assessment
+remains `unassessed` pending independent review. Digests provide consistency
+checks without a signature. These modes establish no speed or visual quality
+result on their own.
+
+## Offline checks
+
+From `jevdual/` with the existing dev environment, run
+
+```sh
+FOOTWORK_LIVE=0 JEVDUAL_PURE_PY=1 uv run --no-sync python -m pytest -q \
+  tests/test_portable_linux_warm.py tests/test_portable_linux_capture.py \
+  tests/test_film_warm_commands.py tests/test_film_command_pipe.py
+```
+
+The guest tests use a real Python worker and temporary registry with simulated
+X11, browser, holder, fixture and recorder peers. They require no live guest.

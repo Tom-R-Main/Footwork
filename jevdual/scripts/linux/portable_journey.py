@@ -63,10 +63,11 @@ class Guest:
         self.root = Path.cwd()
         self.session = self.root / "session"
         self.owner = state
-        if before_take:
+        if before_take and state is not None:
             require(not state["take"], "unexpected_take")
         self.take_id = None if before_take else state["take"]["id"]
         self.result = result
+        self.warm = None
 
     def _state(self):
         now = load_session(self.session)
@@ -88,7 +89,10 @@ class Guest:
     def command(self, name, *args):
         self.check()
         require(name in {"look", "preflight", "do"} and (name != "do" or "--no-judge" in args), "bad_request")
-        code, reply = host._invoke(dict(os.environ), name, [*args, "--session", str(self.session)])
+        if self.warm is None:
+            code, reply = host._invoke(dict(os.environ), name, [*args, "--session", str(self.session)])
+        else:
+            code, reply = self.warm.invoke(name, args, host._invoke)
         data = reply.get("data")
         call = {"step": name, "exit": code}
         self.result["calls"].append(call)

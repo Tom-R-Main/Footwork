@@ -24,13 +24,24 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def binding(state):
+def binding(state, *, x11_mode=None):
     """Commit the launch identities, including the disposable directories, before the first look."""
     from jevdual.performance import PROFILE_NAMES
 
     target, launch, holder = state.browser_target, state.browser_launch, state.browser_holder
     fixture = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/[a-f0-9]{32}/", state.last_url)
     profile, runtime = Path(target["profile"]), Path(holder["runtime"])
+    directories = []
+    if x11_mode is None:
+        require(launch["new_process"] is True and profile.name == "profile", "warm_binding_invalid")
+        scratch = profile.parent
+    else:
+        # Only the detached Linux harness owns Chrome before start. Pin its display too.
+        require(sys.platform == "linux" and launch["new_process"] is False, "warm_binding_invalid")
+        from scripts.linux.portable_capture import warm_scratch
+
+        scratch, display = warm_scratch(state, x11_mode)
+        directories.append((x11_mode, display))
     require(
         state.mode == "browser" and state.posture == "exclusive_desktop" and state.coordination_token
         and state.filmed["profile"] in PROFILE_NAMES and state.filmed["profile"] != "legacy"
@@ -40,13 +51,12 @@ def binding(state):
         and re.fullmatch("[a-fA-F0-9]{32}", target["target"])
         and set(target) == {"pid", "incarnation", "profile", "port", "target"}
         and set(holder) == {"pid", "boot", "start", "runtime"}
-        and launch["new_process"] is True and launch["pid"] == target["pid"] == state.pid
+        and launch["pid"] == target["pid"] == state.pid
         and launch["incarnation"] == target["incarnation"]
-        and profile.name == "profile" and runtime.parent == profile.parent / f"fw-bh-{os.getuid()}"
+        and runtime.parent == scratch / f"fw-bh-{os.getuid()}"
         and state.path.name == "session", "warm_binding_invalid",
     )
-    directories = []
-    for path in (state.path.parent, state.path, profile.parent, profile, runtime):
+    for path in (state.path.parent, state.path, scratch, profile, runtime):
         meta = path.lstat()
         require(path.resolve(strict=True) == path and path.is_dir() and meta.st_uid == os.getuid()
                 and not meta.st_mode & 0o077, "warm_binding_invalid")
@@ -177,14 +187,15 @@ def checked_reply(code, reply):
     return reply["data"]
 
 
-def _check_held(state):
+def _check_held(state, *, x11_mode=None):
     from jevdual import browser_driver as driver
     from jevdual import browser_session_holder as holders
 
     holder = state.browser_holder
     runtime = Path(holder["runtime"])
     target = state.browser_target
-    require(driver.PROFILE_DIR == Path(os.environ["TMPDIR"]) / "profile" == Path(target["profile"])
+    profile = Path.home() / "chrome" if x11_mode else Path(os.environ["TMPDIR"]) / "profile"
+    require(driver.PROFILE_DIR == profile == Path(target["profile"])
             and driver.PORT == target["port"] and holders.enabled(), "warm_profile_invalid")
     live = holders.holder_live(runtime)
     require(live and not live.get("private_pin") and all(live[k] == v for k, v in holder.items())
@@ -212,8 +223,10 @@ class Worker:
             self.expected = next(self.script)
         require(identity == self.identity and self.expected is not None, "warm_session_changed")
         state = load_session(session)
-        require(binding(state) == request["binding"], "warm_session_changed")
-        _check_held(state)
+        mode = os.environ.get("FOOTWORK_X11_WARM_CAPTURE")
+        require(mode is None or request["route"] == "journey", "warm_route_invalid")
+        require(binding(state, x11_mode=mode) == request["binding"], "warm_session_changed")
+        _check_held(state, x11_mode=mode)
         if self.count < 2:
             require(not state.take and request["take"] is None, "warm_take_changed")
         else:

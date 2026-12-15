@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
@@ -58,12 +59,7 @@ def journal(filename):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
-def cli(result, *words):
-    """Never replay uncertain actions. Only keep bounded status codes, not the CLI envelope."""
-    if words[0] in {"do", "done"}:
-        words = (*words, "--no-judge")
-    rec = {"step": words[1] if words[0] == "do" else words[0]}
-    result["calls"].append(rec)
+def _one_shot(words, rec):
     use_stdin = words[0] == "start" and "--url" in words
     command = ["invoke"] if use_stdin else ["--json", *words]
     payload = json.dumps({"command": "start", "args": list(words[1:])}) if use_stdin else None
@@ -84,7 +80,22 @@ def cli(result, *words):
             if name in diagnostics:
                 rec["exception"] = name
         raise Blocked("invalid_cli_reply") from exc
-    require(envelope.get("exit_code") == proc.returncode, "status_mismatch")
+    return proc.returncode, envelope
+
+
+def cli(result, *words, warm=None):
+    """Never replay uncertain actions. Only keep bounded status codes, not the CLI envelope."""
+    if words[0] in {"do", "done"}:
+        words = (*words, "--no-judge")
+    rec = {"step": words[1] if words[0] == "do" else words[0]}
+    result["calls"].append(rec)
+    if warm is None:
+        code, envelope = _one_shot(words, rec)
+    else:
+        # Keep the guest's original one-shot transport, timeouts and arguments even on failure.
+        require(words[0] in {"start", "take", "done"}, "bad_boundary")
+        code, envelope = warm.invoke(words[0], words[1:], lambda *_: _one_shot(words, rec))
+    require(envelope.get("exit_code") == code, "status_mismatch")
     if words[0] == "preflight":
         from jevdual.preflight import HINTS
 
@@ -93,10 +104,10 @@ def cli(result, *words):
         rec["ready"] = outcome.get("ready") is True and outcome.get("dispatched") is False
         if blocker in HINTS:
             rec["reason"] = blocker
-    if proc.returncode:
-        code = (envelope.get("error") or {}).get("code", "")
-        if isinstance(code, str) and re.fullmatch("[a-z][a-z0-9_]{1,80}", code):
-            rec["code"] = code
+    if code:
+        error = (envelope.get("error") or {}).get("code", "")
+        if isinstance(error, str) and re.fullmatch("[a-z][a-z0-9_]{1,80}", error):
+            rec["code"] = error
         # Static categories only. Messages may contain session values, URLs and environment paths.
         raw = json.dumps(envelope)
         rec["markers"] = [
@@ -135,7 +146,7 @@ def cli(result, *words):
             )
             if name.casefold() in raw.casefold()
         ]
-    return proc.returncode
+    return code
 
 
 def do(result, *words):
@@ -459,14 +470,29 @@ def check_caption(result, url, sample):
 
 
 def measure(result, chrome, url, *, server=None):
+    from scripts.linux.portable_supervisor import WARM_MODES
+
+    if result.get("record_mode") in WARM_MODES:
+        from scripts.linux import portable_capture
+
+        with portable_capture.commands(result) as warm:
+            seal = _measure(result, chrome, url, server, warm=warm)
+        # The worker must exit cleanly and the independent close and release must succeed.
+        portable_capture.export(result, ROOT, seal)
+        return
+    return _measure(result, chrome, url, server)
+
+
+def _measure(result, chrome, url, server, *, warm=None):
     scenario = result["scenario"]
     profile = "natural" if scenario in JOURNEYS else "precise"
     evidence = result["evidence"]
     recording = result.get("record_mode")
     seal = None
+    boundary = partial(cli, warm=warm) if warm else cli
     with stage(result, "start"):
         require(
-            cli(
+            boundary(
                 result,
                 "start",
                 "Check the disposable local fixture",
@@ -525,8 +551,8 @@ def measure(result, chrome, url, *, server=None):
         if recording:
             from scripts.linux import portable_capture
 
-            seal = portable_capture.rehearse(result, state, server, JOURNEYS[scenario])
-            return
+            seal = portable_capture.rehearse(result, state, server, JOURNEYS[scenario], warm=warm)
+            return seal
         if scenario in JOURNEYS:
             from scripts.linux.portable_journey import rehearse
 
@@ -559,7 +585,7 @@ def measure(result, chrome, url, *, server=None):
     finally:
         try:
             with stage(result, "done"):
-                require(cli(result, "done") == 0, "done_failed")
+                require(boundary(result, "done") == 0, "done_failed")
                 require(not active_holder(record), "holder_still_active")
                 summarize_session(result, url)
                 if scenario in JOURNEYS and result["checks"].get("result"):
@@ -572,7 +598,7 @@ def measure(result, chrome, url, *, server=None):
                             and len(evidence["motion"]) == 9
                             and all(r["status"] in {"arrived", "stationary"} for r in evidence["motion"]),
                             "incomplete_ledger")
-                if seal and recording != "capture_probe":
+                if seal and recording != "capture_probe" and warm is None:
                     portable_capture.export(result, ROOT, seal)
         finally:
             with stage(result, "released"):
