@@ -39,3 +39,45 @@ checks intact. These calls use no paid model services. Report spend and
 model calls, and leave ratios with a zero denominator undefined. Record
 unavailable host or capture checks separately. The separately registered
 viewer study governs any change to defaults.
+
+## Result
+
+**Continue as an opt-in implementation.** In the
+[development run](../../results/portable-take-v1-20261214/) at `8312a6bd`,
+the mean increase in the small-minus-large duration difference was
+**196.03 ms**. The nearest-rank 95% paired bootstrap interval was
+**192.16 to 199.16 ms**. All 36 requests were admitted, with 18 complete
+legacy/precise pairs and nine complete distance/seed repeats. No records
+were missing or excluded.
+
+| Travel (pt) | Legacy, either width (ms) | Precise, 12 pt (ms) | Precise, 48 pt (ms) | Paired effect (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 400 | 1,097.15 | 1,195.52 | 1,003.35 | 192.16 |
+| 600 | 1,172.39 | 1,272.36 | 1,075.59 | 196.77 |
+| 800 | 1,228.85 | 1,329.64 | 1,130.49 | 199.16 |
+
+The table uses unrounded inputs to compute each effect. The size difference
+was identical across seeds at each distance. The interval describes the
+three tested distances, with limited evidence for other distances.
+
+[Each request](../../results/portable-take-v1-20261214/requests.jsonl)
+went through production `Filmed.admit` and its normal window and schedule
+checks. Both profiles used the precise arc list and admitted the first
+arc (+0.05). The harness replaced the fixed `filmed` seed at the CUA
+request boundary with the registered decimal seed. Legacy sent no bounds
+and precise sent the centered square. Requested duration is CUA's
+`CursorTrajectory.duration()`, including settle. Footwork drops repeated
+samples at rest, so its last scheduled sample can be earlier.
+
+The maximum error was 0 pt for both the raw and admitted endpoints.
+No planner crash, unsupported success or private output was observed.
+The redaction script changed zero files. There were zero model calls,
+$0 spend and no defined cost per call. No input was dispatched.
+Recipient identity, duplicate submission, application outcome, host input,
+capture quality and viewer comprehension were outside this planner run.
+The default stays unchanged.
+
+[Run settings and analysis](../../results/portable-take-v1-20261214/summary.json)
+include the package pin and host. To repeat on the measured revision,
+run `uv run --no-sync python -m evals.portable_take NEW_RUN_DIRECTORY`
+from `jevdual` with the pinned desktop dependency installed.
