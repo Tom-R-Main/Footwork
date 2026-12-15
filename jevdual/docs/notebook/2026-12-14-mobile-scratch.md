@@ -35,3 +35,10 @@ Test: Repeat both platform fixture suites with 0.22.0 pins. Exercise strict JSON
 Predicts: The same acceptance and refusal cases hold. Requests outside the direct scratch scope cannot dispatch. Driver stdout, stderr and text never enter receipts. Existing device custody covers either route.
 Against: An accepted invocation uses unsupported grammar, a driver override selects an unintended app or device, transport errors invite a replay, or private payloads enter Footwork records.
 Refs: tests/test_mobile*.py; python/jevdual/mobile/
+
+## FWMB4 · prediction · 2026-12-14 22:09
+Hypothesis: iOS tree captures may report an unknown presentation even while the simulator runner positively observes the scratch app. A narrow admission rule can distinguish the observed single-scene case from unsafe ambiguity.
+Test: Reproduce the live scratch look refusal through the real CLI in tests/test_session_scenarios.py. Exercise an unknown presentation with a healthy single scene, and vary window ownership, overlay, coverage, hit evidence and quality independently before dispatch.
+Predicts: The initial simulated look reproduces incomplete_snapshot. Only the qualified scratch path with a stable on-screen target dispatches once. A foreign window, a second scene, a covered target or weak evidence does not receive input.
+Against: The scenario already passes, or any unsafe variation can send an action after the change.
+Refs: tests/test_session_scenarios.py; tests/test_mobile.py
