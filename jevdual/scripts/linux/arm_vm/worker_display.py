@@ -8,6 +8,7 @@ import itertools
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -173,7 +174,10 @@ def verify_worker(result, spec):
         and custody[2]["left_held"] == 0,
         "handoff",
     )
-    resources = {"desktop", "app/google%20chrome"}
+    from jevdual.point_drag import app_claim_resources
+
+    resources = set(app_claim_resources(APP))
+    require({"desktop", "app/google%20chrome"} <= resources, "missing_resources")
     require(
         set(custody[1]["resources"]) == resources
         and set(custody[0]["resources"]) == resources | {"worker/guest/" + spec["guest"], "worker/recorder"},
@@ -223,7 +227,13 @@ def operate(report, layout):
         "window_capture_unavailable",
     )
     with owned_process("openbox"):
-        until(lambda: "Openbox" in command("wmctrl", "-m"))
+        report["stage"] = "manager"
+        until(
+            lambda: (
+                "_NET_SUPPORTING_WM_CHECK(WINDOW)" in command("xprop", "-root", "_NET_SUPPORTING_WM_CHECK")
+                and "Openbox" in command("wmctrl", "-m")
+            )
+        )
         require(not command("wmctrl", "-lp").strip(), "preexisting_client")
         with serving("visible_filter", app=layout) as server:
             url = server.info()["url"]
@@ -294,6 +304,10 @@ def main():
             "wrong_guest",
         )
         operate(report, sys.argv[1])
+    except subprocess.CalledProcessError as exc:
+        report["reason"] = (
+            exc.cmd[0] if exc.cmd[0] in ("ffmpeg", "wmctrl", "xprop", "xwininfo") else "subprocess"
+        )
     except Exception as exc:  # noqa: BLE001 - guest reports carry only bounded codes
         code = str(exc) if isinstance(exc, Blocked) else getattr(exc, "code", None) or type(exc).__name__
         report["reason"] = (
