@@ -137,3 +137,41 @@ gap between completions and total monitoring time. These include
 background observations while foreground checks are queued. The
 independent decoder still decides whether the recording shows the
 expected arrival and rest.
+
+## Measuring command phases, guest pressure and visible fields
+
+For `capture_flow_harbor` and `capture_flow_folio`, the isolated launcher
+accepts `--measure-phases` to collect opt-in, fixed-label command-local
+spans via `jevdual.action_timing`. Outside `collect()`, timing stays off
+with no extra clock reads. To sample disposable guest CPU and cgroup
+pressure counters alongside phase spans, wrap the launcher with
+`scripts/linux/portable_pressure.py`:
+
+```sh
+umask 077
+# Example for a flow capture, run as the guest's ordinary user.
+mode=capture_flow_harbor
+/opt/runtime/bin/python /opt/footwork/scripts/linux/portable_pressure.py \
+  /tmp/run-01.json "$mode" "$FULL_SHA" "$CHROME" > /tmp/run-01-receipt.json
+```
+
+When `--measure-phases` is active, the warm worker records inclusive spans
+in `command-stamps.json` on the same `CLOCK_MONOTONIC` clock as the
+ledger. Reconcile with `scripts.linux.portable_proof --gaps`; the verifier
+subtracts nested child spans once via `evals.film_take.phase_evidence` and
+emits `exclusive_phases_ns` in warm command order.
+
+For trusted, verified synthetic fixture originals only,
+`evals.film_take.visible_fields.analyze(movie_path, layout)` decodes the
+zero-based display frames of the focus border, first ink and final glyph
+for the fixed 1920×1080 30 fps `harbor` and `folio` layouts.
+
+The recorded v1 pacing comparisons
+([film-early-journey-v1](experiments/film-early-journey-v1.md) /
+[report](../results/film-early-journey-v1-20261215/report.md) and
+[film-visible-pacing-v1](experiments/film-visible-pacing-v1.md) /
+[report](../results/film-visible-pacing-v1-20261215/report.md), using the
+counterbalanced order in `scripts/linux/visible_schedule.py`) did not
+promote `early`, `discard`, `verify` or `mixed`. Keep `flow` as the
+baseline; those non-adopted experimental modes remain archived on
+`experiment/filmed-decision-latency`.

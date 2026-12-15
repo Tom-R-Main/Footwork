@@ -1,0 +1,1709 @@
+{
+  "original": {
+    "adopt": false,
+    "arms": [
+      {
+        "app": "harbor",
+        "capture_fps": 30,
+        "cinema": {
+          "aligned_arrivals": 7,
+          "arrivals": 7,
+          "capture_gates": {
+            "G1": true,
+            "G5": true,
+            "G7": true,
+            "G8": true,
+            "G9": true
+          },
+          "capture_verified": false,
+          "decoded_lag_frames": 0,
+          "decoded_samples": 149,
+          "detected_shapes": {
+            "default": 37,
+            "pointer": 79,
+            "text": 33
+          },
+          "poster_gates": {
+            "G1": true,
+            "G2": true,
+            "G3": true,
+            "G4": true,
+            "G6": null
+          },
+          "poster_p99_gap_ms": 9.98,
+          "poster_samples": 429,
+          "proof_verdict": "unverifiable"
+        },
+        "commands": "warm",
+        "commit": "56629c8d4d0078531938ca692daa7037a77a17a6",
+        "early_reads_ns": [],
+        "focus_transitions": 2,
+        "frames": {
+          "lost": 0,
+          "repeated": 0,
+          "superseded": 0,
+          "written": 996
+        },
+        "gap_median_ns": 1706940271.5,
+        "guardrail_failures": [],
+        "guest_checks": true,
+        "inter_action_ns": 14708504716,
+        "mode": "capture_flow_harbor",
+        "observer": {
+          "completed": 142,
+          "elapsed_ns": 33152447141,
+          "max_gap_ns": 486915041
+        },
+        "overrun_ns": [],
+        "profile": "efficient",
+        "project": {
+          "recorder_sha256": {
+            "capture-helper": "75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83",
+            "capture-mcp": "119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f"
+          },
+          "rejected_edits": 3,
+          "reopened": true,
+          "sha256": {
+            "capture": "f99777c7f846d594232129e6d36da729dccf177fde7d1779a7a3aa6ba9622886",
+            "frames": "1321daa6eb8f9cce435a1c3476c39b0df428cda6614328c86b95d22602dc3512",
+            "pointer-gestures": "485556b582e096cd5a5d6b8773d6e1a7221a044c0cd1489409634ef0e538f918",
+            "proof-session": "f61074753c99c7765fcd1b031599dc3445d1a151f020cab07457dc77447d263b",
+            "take": "d90e686730ff5b9381fbe195ffcf240b2cba53ebb028fe4336c207432347771b",
+            "take-binding": "d75a4a7b796f1131dc3c196dfa45ae7bc1171d73cfc5a630c19678c49aac9b1a",
+            "take-events": "9ce90c6ac81e4d16ecdd40fd27edf07c04b755ff78658d93d2c273d887e1f1e5",
+            "video": "edc112e3691b42d247f265a6e0ae95e342b2e166aa2abfd022bb1a890e525006"
+          }
+        },
+        "rejected_changes": [
+          "worker",
+          "guard",
+          "ledger",
+          "source",
+          "members",
+          "schedule"
+        ],
+        "single_save_verified_by_guest": true,
+        "timing": {
+          "after_ns": 1264174542,
+          "before_ns": 253381125,
+          "between_actions_ns": [
+            1431698293,
+            1896671501,
+            1647437959,
+            2493695001,
+            1489612959,
+            2624553418,
+            1766442584,
+            1358393001
+          ],
+          "inside_actions_ns": 15700318798,
+          "movement_posting_ns": 3170236667,
+          "reading_holds_ns": 2108669168,
+          "take_ns": 31926379181
+        },
+        "worker": {
+          "accounting": {
+            "gaps": [
+              {
+                "action_overhead_ns": 158076917,
+                "after_action": 1,
+                "host_ns": 252188292,
+                "look_ns": 164928292,
+                "preflight_ns": 848529083,
+                "preparation_ns": 7375251,
+                "return_ns": 600458,
+                "total_ns": 1431698293
+              },
+              {
+                "action_overhead_ns": 180384667,
+                "after_action": 2,
+                "host_ns": 634389293,
+                "look_ns": 368856708,
+                "preflight_ns": 698244667,
+                "preparation_ns": 12963124,
+                "return_ns": 1833042,
+                "total_ns": 1896671501
+              },
+              {
+                "action_overhead_ns": 194060416,
+                "after_action": 3,
+                "host_ns": 536453750,
+                "look_ns": 479737708,
+                "preflight_ns": 425024083,
+                "preparation_ns": 11159752,
+                "return_ns": 1002250,
+                "total_ns": 1647437959
+              },
+              {
+                "action_overhead_ns": 218945875,
+                "after_action": 4,
+                "host_ns": 556244876,
+                "look_ns": 605465416,
+                "preflight_ns": 1098099500,
+                "preparation_ns": 13621210,
+                "return_ns": 1318124,
+                "total_ns": 2493695001
+              },
+              {
+                "action_overhead_ns": 227013333,
+                "after_action": 5,
+                "host_ns": 428651957,
+                "look_ns": 309092750,
+                "preflight_ns": 515469917,
+                "preparation_ns": 8746834,
+                "return_ns": 638168,
+                "total_ns": 1489612959
+              },
+              {
+                "action_overhead_ns": 200393917,
+                "after_action": 6,
+                "host_ns": 865811874,
+                "look_ns": 675927125,
+                "preflight_ns": 859493417,
+                "preparation_ns": 21191543,
+                "return_ns": 1735542,
+                "total_ns": 2624553418
+              },
+              {
+                "action_overhead_ns": 284380750,
+                "after_action": 7,
+                "host_ns": 598969000,
+                "look_ns": 327854375,
+                "preflight_ns": 543308709,
+                "preparation_ns": 10330541,
+                "return_ns": 1599209,
+                "total_ns": 1766442584
+              },
+              {
+                "action_overhead_ns": 255392542,
+                "after_action": 8,
+                "host_ns": 337688625,
+                "look_ns": 270430334,
+                "preflight_ns": 481320584,
+                "preparation_ns": 12806458,
+                "return_ns": 754458,
+                "total_ns": 1358393001
+              }
+            ],
+            "total_ns": 14708504716,
+            "totals": {
+              "action_overhead_ns": 1718648417,
+              "host_ns": 4210397667,
+              "look_ns": 3202292708,
+              "preflight_ns": 5469489960,
+              "preparation_ns": 98194713,
+              "return_ns": 9481251
+            }
+          },
+          "commands": 37,
+          "dispatches": 9,
+          "focus_probes": 2,
+          "guard_checks": {
+            "checks": 45,
+            "checks_ns": 4081299334,
+            "host_intervals": 29,
+            "host_ns": 4210397667,
+            "max_check_ns": 296394625,
+            "per_phase_ns": {
+              "before_guard": 971242751,
+              "binding": 41403413,
+              "catalog": 489478624,
+              "display": 100661586,
+              "fixture": 57612626,
+              "scene": 2109493129,
+              "status": 13165081,
+              "window": 298242124
+            },
+            "remaining_ns": 129098333,
+            "schedule": "command",
+            "sha256": "41be64cce0bd1ea596cf16d379bcc7078ddc54baa17cc284362be6a8d0f5ffa6"
+          },
+          "preflights": 11,
+          "stamps_sha256": "3c754a0a20424467c3544b2a553b2121e230bde633c52b95b07da589339478ff"
+        }
+      },
+      {
+        "app": "harbor",
+        "capture_fps": 30,
+        "cinema": {
+          "aligned_arrivals": 7,
+          "arrivals": 7,
+          "capture_gates": {
+            "G1": true,
+            "G5": true,
+            "G7": true,
+            "G8": true,
+            "G9": true
+          },
+          "capture_verified": false,
+          "decoded_lag_frames": 0,
+          "decoded_samples": 149,
+          "detected_shapes": {
+            "default": 39,
+            "pointer": 78,
+            "text": 32
+          },
+          "poster_gates": {
+            "G1": true,
+            "G2": false,
+            "G3": false,
+            "G4": true,
+            "G6": null
+          },
+          "poster_p99_gap_ms": 40.95,
+          "poster_samples": 429,
+          "proof_verdict": "unverifiable"
+        },
+        "commands": "warm",
+        "commit": "56629c8d4d0078531938ca692daa7037a77a17a6",
+        "early_reads_ns": [
+          64508000,
+          74806167,
+          98868167,
+          102863750,
+          235156917,
+          133090917,
+          164257834
+        ],
+        "focus_transitions": 2,
+        "frames": {
+          "lost": 0,
+          "repeated": 0,
+          "superseded": 0,
+          "written": 1033
+        },
+        "gap_median_ns": 1634252834.5,
+        "guardrail_failures": [
+          "G2",
+          "G3"
+        ],
+        "guest_checks": true,
+        "inter_action_ns": 14752123257,
+        "mode": "capture_early_harbor",
+        "observer": {
+          "completed": 140,
+          "elapsed_ns": 34393145223,
+          "max_gap_ns": 582276126
+        },
+        "overrun_ns": [
+          0,
+          0,
+          0,
+          0,
+          32610417,
+          0,
+          0
+        ],
+        "profile": "efficient",
+        "project": {
+          "recorder_sha256": {
+            "capture-helper": "75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83",
+            "capture-mcp": "119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f"
+          },
+          "rejected_edits": 3,
+          "reopened": true,
+          "sha256": {
+            "capture": "d6667e15ce05f2a999c1c85bae4af015407ac3fd2d6d571219042f35bb5a1c6c",
+            "frames": "d05f55df71eae0dcd62a87a9ed7f69b912b5306966bb15d993079989c0320d0a",
+            "pointer-gestures": "28b00500b3f23bcddc0a7a93783aebe95919b37b0eb49935243fca30d7c89261",
+            "proof-session": "9d8283e473f5d8c36c0eba66ca72853b376dd6232aa01244deafa79b4c92b056",
+            "take": "726c573d75ffd9d443d4d774bdaaffd2a3ec6dc512c5dec441407703d416d0e9",
+            "take-binding": "208d2dfc17f0cdb981b3db9e1abb4d7cbbd19a1350ac1f2b1124a1104b4519b3",
+            "take-events": "42792c878b70ee2d1ed92080c48bfeb8a4e894648795ceda654219fc83bf1455",
+            "video": "a4a6404e53d60986104b2282dc5195efa7de8a790b3f248f4ef4a773c1cb9410"
+          }
+        },
+        "rejected_changes": [
+          "worker",
+          "guard",
+          "ledger",
+          "source",
+          "members",
+          "schedule"
+        ],
+        "single_save_verified_by_guest": true,
+        "timing": {
+          "after_ns": 1760373918,
+          "before_ns": 443740792,
+          "between_actions_ns": [
+            1745390791,
+            1430055292,
+            1573886209,
+            2807359460,
+            1656306584,
+            2441945543,
+            1612199085,
+            1484980293
+          ],
+          "inside_actions_ns": 16340195381,
+          "movement_posting_ns": 3166199295,
+          "reading_holds_ns": 2111050751,
+          "take_ns": 33296433348
+        },
+        "worker": {
+          "accounting": {
+            "gaps": [
+              {
+                "action_overhead_ns": 187342873,
+                "after_action": 1,
+                "host_ns": 321278582,
+                "look_ns": 176788417,
+                "preflight_ns": 1049350167,
+                "preparation_ns": 9959334,
+                "return_ns": 671418,
+                "total_ns": 1745390791
+              },
+              {
+                "action_overhead_ns": 219851375,
+                "after_action": 2,
+                "host_ns": 604341626,
+                "look_ns": 136997459,
+                "preflight_ns": 457031375,
+                "preparation_ns": 10462249,
+                "return_ns": 1371208,
+                "total_ns": 1430055292
+              },
+              {
+                "action_overhead_ns": 131460666,
+                "after_action": 3,
+                "host_ns": 554841125,
+                "look_ns": 460088583,
+                "preflight_ns": 414207792,
+                "preparation_ns": 11836376,
+                "return_ns": 1451667,
+                "total_ns": 1573886209
+              },
+              {
+                "action_overhead_ns": 149793000,
+                "after_action": 4,
+                "host_ns": 656375165,
+                "look_ns": 544418833,
+                "preflight_ns": 1440039543,
+                "preparation_ns": 14530709,
+                "return_ns": 2202210,
+                "total_ns": 2807359460
+              },
+              {
+                "action_overhead_ns": 194403125,
+                "after_action": 5,
+                "host_ns": 658150250,
+                "look_ns": 183197458,
+                "preflight_ns": 606999375,
+                "preparation_ns": 10743750,
+                "return_ns": 2812626,
+                "total_ns": 1656306584
+              },
+              {
+                "action_overhead_ns": 309964751,
+                "after_action": 6,
+                "host_ns": 530551335,
+                "look_ns": 578167833,
+                "preflight_ns": 1007919667,
+                "preparation_ns": 14125916,
+                "return_ns": 1216041,
+                "total_ns": 2441945543
+              },
+              {
+                "action_overhead_ns": 206645585,
+                "after_action": 7,
+                "host_ns": 472982917,
+                "look_ns": 165178542,
+                "preflight_ns": 756063583,
+                "preparation_ns": 10506208,
+                "return_ns": 822250,
+                "total_ns": 1612199085
+              },
+              {
+                "action_overhead_ns": 73781792,
+                "after_action": 8,
+                "host_ns": 528450625,
+                "look_ns": 115316875,
+                "preflight_ns": 754718875,
+                "preparation_ns": 11438834,
+                "return_ns": 1273292,
+                "total_ns": 1484980293
+              }
+            ],
+            "total_ns": 14752123257,
+            "totals": {
+              "action_overhead_ns": 1473243167,
+              "host_ns": 4326971625,
+              "look_ns": 2360154000,
+              "preflight_ns": 6486330377,
+              "preparation_ns": 93603376,
+              "return_ns": 11820712
+            }
+          },
+          "commands": 37,
+          "dispatches": 9,
+          "focus_probes": 2,
+          "guard_checks": {
+            "checks": 45,
+            "checks_ns": 4178392750,
+            "host_intervals": 29,
+            "host_ns": 4326971625,
+            "max_check_ns": 272096833,
+            "per_phase_ns": {
+              "before_guard": 713941624,
+              "binding": 43028915,
+              "catalog": 582817211,
+              "display": 98560044,
+              "fixture": 74465789,
+              "scene": 2291163587,
+              "status": 17186209,
+              "window": 357229371
+            },
+            "remaining_ns": 148578875,
+            "schedule": "command",
+            "sha256": "df94be3e80e375d8677dae64a9566a849bf9f9bb8b4a6ee9f0daf5f82e380e47"
+          },
+          "preflights": 11,
+          "prepared_ns": [
+            64508000,
+            74806167,
+            98868167,
+            102863750,
+            235156917,
+            133090917,
+            164257834
+          ],
+          "stamps_sha256": "8d0a7a64265a53825afa2f7ee9625a561571dfb07de5b2a7d0bdc8255f90b67c"
+        }
+      },
+      {
+        "app": "folio",
+        "capture_fps": 30,
+        "cinema": {
+          "aligned_arrivals": 7,
+          "arrivals": 7,
+          "capture_gates": {
+            "G1": true,
+            "G5": true,
+            "G7": true,
+            "G8": true,
+            "G9": true
+          },
+          "capture_verified": false,
+          "decoded_lag_frames": 0,
+          "decoded_samples": 166,
+          "detected_shapes": {
+            "default": 51,
+            "pointer": 77,
+            "text": 38
+          },
+          "poster_gates": {
+            "G1": true,
+            "G2": false,
+            "G3": false,
+            "G4": true,
+            "G6": null
+          },
+          "poster_p99_gap_ms": 20.38,
+          "poster_samples": 503,
+          "proof_verdict": "unverifiable"
+        },
+        "commands": "warm",
+        "commit": "56629c8d4d0078531938ca692daa7037a77a17a6",
+        "early_reads_ns": [],
+        "focus_transitions": 2,
+        "frames": {
+          "lost": 0,
+          "repeated": 0,
+          "superseded": 0,
+          "written": 862
+        },
+        "gap_median_ns": 1081666458.5,
+        "guardrail_failures": [
+          "G2",
+          "G3"
+        ],
+        "guest_checks": true,
+        "inter_action_ns": 10786496212,
+        "mode": "capture_flow_folio",
+        "observer": {
+          "completed": 128,
+          "elapsed_ns": 28691962513,
+          "max_gap_ns": 543371792
+        },
+        "overrun_ns": [],
+        "profile": "efficient",
+        "project": {
+          "recorder_sha256": {
+            "capture-helper": "75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83",
+            "capture-mcp": "119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f"
+          },
+          "rejected_edits": 3,
+          "reopened": true,
+          "sha256": {
+            "capture": "2cedcc9a1d3897b5f93523d6a6136d4e8b325b4ea48f25309651bfd1be271a4f",
+            "frames": "3e9c1c0ad62ad4b698738f7d8d0f1e14fef8f4422a266cb02dbeb01045d02f88",
+            "pointer-gestures": "2e87ef6fe79d2211427924c708c3f67d86d7c194aa3d35c42dbcf33cbb96b4eb",
+            "proof-session": "3a0dbde91fadad0b401de4e0ee173375b9c779cda3574f34ef0d47ce5670b6b6",
+            "take": "d85b8096b9aedaf2c7446a919cf2fe43179553fb7dfaed4a3a21d3e544babd8d",
+            "take-binding": "c0b3e7dc0ccb9cbf7ce5d6dc0d1b50ff0f40e7988a4e870c5478a26f2f9b76ca",
+            "take-events": "33351ae226e554b94e4672b6584cdff3f10b03196e50149d29825886616bcad1",
+            "video": "a01d04d320c2eda76865fd219596ed7d048eb7167fb07ce4b654c8c6f329231a"
+          }
+        },
+        "rejected_changes": [
+          "worker",
+          "guard",
+          "ledger",
+          "source",
+          "members",
+          "schedule"
+        ],
+        "single_save_verified_by_guest": true,
+        "timing": {
+          "after_ns": 890846667,
+          "before_ns": 335882791,
+          "between_actions_ns": [
+            2976431126,
+            846592626,
+            1834055084,
+            1409954501,
+            856492125,
+            1306840792,
+            780736708,
+            775393250
+          ],
+          "inside_actions_ns": 15911840384,
+          "movement_posting_ns": 3747490044,
+          "reading_holds_ns": 2106766168,
+          "take_ns": 27925066054
+        },
+        "worker": {
+          "accounting": {
+            "gaps": [
+              {
+                "action_overhead_ns": 89822167,
+                "after_action": 1,
+                "host_ns": 771104625,
+                "look_ns": 172599709,
+                "preflight_ns": 1929529376,
+                "preparation_ns": 10776291,
+                "return_ns": 2598958,
+                "total_ns": 2976431126
+              },
+              {
+                "action_overhead_ns": 20288834,
+                "after_action": 2,
+                "host_ns": 398612790,
+                "look_ns": 109446333,
+                "preflight_ns": 308135917,
+                "preparation_ns": 9422709,
+                "return_ns": 686043,
+                "total_ns": 846592626
+              },
+              {
+                "action_overhead_ns": 21855459,
+                "after_action": 3,
+                "host_ns": 982387459,
+                "look_ns": 488985167,
+                "preflight_ns": 319858125,
+                "preparation_ns": 19432125,
+                "return_ns": 1536749,
+                "total_ns": 1834055084
+              },
+              {
+                "action_overhead_ns": 21119583,
+                "after_action": 4,
+                "host_ns": 487541833,
+                "look_ns": 272555792,
+                "preflight_ns": 613853376,
+                "preparation_ns": 13845833,
+                "return_ns": 1038084,
+                "total_ns": 1409954501
+              },
+              {
+                "action_overhead_ns": 19279958,
+                "after_action": 5,
+                "host_ns": 382278125,
+                "look_ns": 123856750,
+                "preflight_ns": 322334626,
+                "preparation_ns": 8081874,
+                "return_ns": 660792,
+                "total_ns": 856492125
+              },
+              {
+                "action_overhead_ns": 16686750,
+                "after_action": 6,
+                "host_ns": 452605042,
+                "look_ns": 269889291,
+                "preflight_ns": 551478334,
+                "preparation_ns": 13661292,
+                "return_ns": 2520083,
+                "total_ns": 1306840792
+              },
+              {
+                "action_overhead_ns": 17331708,
+                "after_action": 7,
+                "host_ns": 321979583,
+                "look_ns": 113848333,
+                "preflight_ns": 319828584,
+                "preparation_ns": 7115917,
+                "return_ns": 632583,
+                "total_ns": 780736708
+              },
+              {
+                "action_overhead_ns": 14789500,
+                "after_action": 8,
+                "host_ns": 312970418,
+                "look_ns": 128479166,
+                "preflight_ns": 311363042,
+                "preparation_ns": 7166250,
+                "return_ns": 624874,
+                "total_ns": 775393250
+              }
+            ],
+            "total_ns": 10786496212,
+            "totals": {
+              "action_overhead_ns": 221173959,
+              "host_ns": 4109479875,
+              "look_ns": 1679660541,
+              "preflight_ns": 4676381380,
+              "preparation_ns": 89502291,
+              "return_ns": 10298166
+            }
+          },
+          "commands": 37,
+          "dispatches": 9,
+          "focus_probes": 2,
+          "guard_checks": {
+            "checks": 45,
+            "checks_ns": 3963353460,
+            "host_intervals": 29,
+            "host_ns": 4109479875,
+            "max_check_ns": 369911542,
+            "per_phase_ns": {
+              "before_guard": 665493041,
+              "binding": 47969454,
+              "catalog": 651155796,
+              "display": 101475207,
+              "fixture": 87069247,
+              "scene": 2067348460,
+              "status": 16749214,
+              "window": 326093041
+            },
+            "remaining_ns": 146126415,
+            "schedule": "command",
+            "sha256": "00ad44ccf0d96592c9a4670d939ddf30f590fa9b288614ea360d71a7f611d07c"
+          },
+          "preflights": 11,
+          "stamps_sha256": "a56fcf088deeaf7096c7790ecee35aa0ef8ee76e2098e00f2d95c1401fb8913e"
+        }
+      }
+    ],
+    "attempts": 4,
+    "interruption": {
+      "commit": "56629c8d4d0078531938ca692daa7037a77a17a6",
+      "confirmed": 6,
+      "error": "recording_interrupted",
+      "exported": false,
+      "mode": "capture_early_folio",
+      "released": true,
+      "step": "obs-take-status",
+      "warnings": [
+        "monitoring_unavailable",
+        "helper_poll_failed"
+      ],
+      "worker_exit": true
+    },
+    "ratio": null
+  },
+  "scope": "Synthetic offline Ubuntu X11, efficient, 30 fps. No viewer study. Only completed arms have timing data.",
+  "viewing": {
+    "adopt": false,
+    "arms": [
+      {
+        "app": "harbor",
+        "capture_fps": 30,
+        "cinema": {
+          "aligned_arrivals": 7,
+          "arrivals": 7,
+          "capture_gates": {
+            "G1": true,
+            "G5": true,
+            "G7": true,
+            "G8": true,
+            "G9": true
+          },
+          "capture_verified": false,
+          "decoded_lag_frames": 0,
+          "decoded_samples": 147,
+          "detected_shapes": {
+            "default": 39,
+            "pointer": 75,
+            "text": 33
+          },
+          "poster_gates": {
+            "G1": true,
+            "G2": false,
+            "G3": true,
+            "G4": true,
+            "G6": null
+          },
+          "poster_p99_gap_ms": 20.83,
+          "poster_samples": 429,
+          "proof_verdict": "unverifiable"
+        },
+        "commands": "warm",
+        "commit": "1c842aea754d930844e78d222040596081dfbf03",
+        "displayed_fields": {
+          "city": {
+            "empty_frames": 67,
+            "focus_frame": 527,
+            "text_frame": 594
+          },
+          "name": {
+            "empty_frames": 66,
+            "focus_frame": 376,
+            "text_frame": 442
+          }
+        },
+        "early_reads_ns": [],
+        "focus_transitions": 2,
+        "frames": {
+          "lost": 0,
+          "repeated": 0,
+          "superseded": 0,
+          "written": 734
+        },
+        "gap_median_ns": 909462146.5,
+        "guardrail_failures": [
+          "G2"
+        ],
+        "guest_checks": true,
+        "inter_action_ns": 8559315132,
+        "mode": "capture_flow_harbor",
+        "observer": {
+          "completed": 123,
+          "elapsed_ns": 24447779011,
+          "max_gap_ns": 409094291
+        },
+        "overrun_ns": [],
+        "profile": "efficient",
+        "project": {
+          "recorder_sha256": {
+            "capture-helper": "75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83",
+            "capture-mcp": "119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f"
+          },
+          "rejected_edits": 3,
+          "reopened": true,
+          "sha256": {
+            "capture": "a1e4cef9ac08151bf21821b5c630a9f41830c3bdfcfd663c5e3b59405afbaf7d",
+            "frames": "31b21beaddc4454d0d63beb7d94a7df32f76726b30d5c8264644f5d5a255ca5c",
+            "pointer-gestures": "0e92454f83fccf48671ac034ceebdb2709ea08681089c7e66dcb45bbedf85c45",
+            "proof-session": "cef0975e957902b70cd5a1db5b2c9472ef8a528441f99874dbb92fb457194401",
+            "take": "9ddfc65c72868dba4e7ac7d0208fef452c3d5803664467a344120c5bebd4ce64",
+            "take-binding": "53a2bce26efc9750c71ce9f93f249f40862f425d7aec7bfc8741a67e7cf73351",
+            "take-events": "d101b993dc78e0e48819cf056a290b37227380e355252d347ec62ea3c052daf6",
+            "video": "84a42d131680328bcdb40896c765d7327a77810dc67893236dcbf5b3b9ef0939"
+          }
+        },
+        "rejected_changes": [
+          "worker",
+          "guard",
+          "ledger",
+          "source",
+          "members",
+          "schedule"
+        ],
+        "single_save_verified_by_guest": true,
+        "timing": {
+          "after_ns": 804368375,
+          "before_ns": 189875333,
+          "between_actions_ns": [
+            1346989376,
+            703317876,
+            826968459,
+            1563343751,
+            919155334,
+            1434674501,
+            899768959,
+            865096876
+          ],
+          "inside_actions_ns": 14136856754,
+          "movement_posting_ns": 3169202126,
+          "reading_holds_ns": 2107501418,
+          "take_ns": 23690415594
+        },
+        "worker": {
+          "accounting": {
+            "gaps": [
+              {
+                "action_overhead_ns": 17080875,
+                "after_action": 1,
+                "host_ns": 429928875,
+                "look_ns": 121413833,
+                "preflight_ns": 768295708,
+                "preparation_ns": 9009334,
+                "return_ns": 1260751,
+                "total_ns": 1346989376
+              },
+              {
+                "action_overhead_ns": 14265626,
+                "after_action": 2,
+                "host_ns": 281436417,
+                "look_ns": 102989292,
+                "preflight_ns": 296122708,
+                "preparation_ns": 7812125,
+                "return_ns": 691708,
+                "total_ns": 703317876
+              },
+              {
+                "action_overhead_ns": 15597000,
+                "after_action": 3,
+                "host_ns": 335220042,
+                "look_ns": 171823500,
+                "preflight_ns": 293395292,
+                "preparation_ns": 10089584,
+                "return_ns": 843041,
+                "total_ns": 826968459
+              },
+              {
+                "action_overhead_ns": 20025708,
+                "after_action": 4,
+                "host_ns": 575660790,
+                "look_ns": 275814417,
+                "preflight_ns": 669613709,
+                "preparation_ns": 20724542,
+                "return_ns": 1504585,
+                "total_ns": 1563343751
+              },
+              {
+                "action_overhead_ns": 19874000,
+                "after_action": 5,
+                "host_ns": 328950625,
+                "look_ns": 139230334,
+                "preflight_ns": 419946125,
+                "preparation_ns": 9994625,
+                "return_ns": 1159625,
+                "total_ns": 919155334
+              },
+              {
+                "action_overhead_ns": 17348167,
+                "after_action": 6,
+                "host_ns": 521333167,
+                "look_ns": 300458875,
+                "preflight_ns": 580988960,
+                "preparation_ns": 13441416,
+                "return_ns": 1103916,
+                "total_ns": 1434674501
+              },
+              {
+                "action_overhead_ns": 17476459,
+                "after_action": 7,
+                "host_ns": 318065708,
+                "look_ns": 129475042,
+                "preflight_ns": 425440083,
+                "preparation_ns": 8531959,
+                "return_ns": 779708,
+                "total_ns": 899768959
+              },
+              {
+                "action_overhead_ns": 16377167,
+                "after_action": 8,
+                "host_ns": 398541416,
+                "look_ns": 125069958,
+                "preflight_ns": 315833958,
+                "preparation_ns": 8581501,
+                "return_ns": 692876,
+                "total_ns": 865096876
+              }
+            ],
+            "total_ns": 8559315132,
+            "totals": {
+              "action_overhead_ns": 138045002,
+              "host_ns": 3189137040,
+              "look_ns": 1366275251,
+              "preflight_ns": 3769636543,
+              "preparation_ns": 88185086,
+              "return_ns": 8036210
+            }
+          },
+          "commands": 37,
+          "dispatches": 9,
+          "focus_probes": 2,
+          "guard_checks": {
+            "checks": 45,
+            "checks_ns": 3065201500,
+            "host_intervals": 29,
+            "host_ns": 3189137040,
+            "max_check_ns": 135125625,
+            "per_phase_ns": {
+              "before_guard": 372077456,
+              "binding": 32505673,
+              "catalog": 476262871,
+              "display": 93772247,
+              "fixture": 55552628,
+              "scene": 1776274958,
+              "status": 11712625,
+              "window": 247043042
+            },
+            "remaining_ns": 123935540,
+            "schedule": "command",
+            "sha256": "cf32fb52fea2d4963fa4a3e7f418c0d8a9686c0684128afff04420d490d44835"
+          },
+          "preflights": 11,
+          "stamps_sha256": "81e40d522cc7799a53bcf34c9cfb36f8abd8f4bbed10b3104b781be3988b30f3"
+        }
+      },
+      {
+        "app": "harbor",
+        "capture_fps": 30,
+        "cinema": {
+          "aligned_arrivals": 7,
+          "arrivals": 7,
+          "capture_gates": {
+            "G1": true,
+            "G5": true,
+            "G7": true,
+            "G8": true,
+            "G9": true
+          },
+          "capture_verified": false,
+          "decoded_lag_frames": 0,
+          "decoded_samples": 148,
+          "detected_shapes": {
+            "default": 37,
+            "pointer": 79,
+            "text": 32
+          },
+          "poster_gates": {
+            "G1": true,
+            "G2": true,
+            "G3": true,
+            "G4": true,
+            "G6": null
+          },
+          "poster_p99_gap_ms": 9.77,
+          "poster_samples": 429,
+          "proof_verdict": "unverifiable"
+        },
+        "commands": "warm",
+        "commit": "1c842aea754d930844e78d222040596081dfbf03",
+        "displayed_fields": {
+          "city": {
+            "empty_frames": 58,
+            "focus_frame": 473,
+            "text_frame": 531
+          },
+          "name": {
+            "empty_frames": 58,
+            "focus_frame": 335,
+            "text_frame": 393
+          }
+        },
+        "early_reads_ns": [
+          66250875,
+          60100042,
+          75380500,
+          80860917,
+          94325625,
+          78087291,
+          81217125
+        ],
+        "focus_transitions": 2,
+        "frames": {
+          "lost": 0,
+          "repeated": 0,
+          "superseded": 0,
+          "written": 694
+        },
+        "gap_median_ns": 759964208.5,
+        "guardrail_failures": [],
+        "guest_checks": true,
+        "inter_action_ns": 6806285877,
+        "mode": "capture_early_harbor",
+        "observer": {
+          "completed": 119,
+          "elapsed_ns": 24120228053,
+          "max_gap_ns": 804396584
+        },
+        "overrun_ns": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "profile": "efficient",
+        "project": {
+          "recorder_sha256": {
+            "capture-helper": "75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83",
+            "capture-mcp": "119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f"
+          },
+          "rejected_edits": 3,
+          "reopened": true,
+          "sha256": {
+            "capture": "b3598e0eca12288d118c90854b112f915f82c007a858b1ca4bada68af13b61a9",
+            "frames": "1697709d9f789d23a81bb309010b10daa67cae0ce3664631f4a71187507e3bf1",
+            "pointer-gestures": "3fa74ac0c1db842953065f3537383d9369a6ae9887a11f716a659964e9cde601",
+            "proof-session": "874ad4f17b97010fd64eb937aa34aa5086261a7196c7ab0967580959a249fdd3",
+            "take": "a352ff76e8a7e09890ef2f711f79c03a9520364d03659e20cb2038e17d73e7ac",
+            "take-binding": "e60f8d1e74e6927ae160cd11e57382af427764ed186e94cd480977bc46b23771",
+            "take-events": "cffeb1eb26cf047133ec414fff70c99fec38515ecf5979a923ec8afc691294e6",
+            "video": "4c92eb703b4855f93970a60e6fb09438230919fddc5b3b98b051ae93f41ad162"
+          }
+        },
+        "rejected_changes": [
+          "worker",
+          "guard",
+          "ledger",
+          "source",
+          "members",
+          "schedule"
+        ],
+        "single_save_verified_by_guest": true,
+        "timing": {
+          "after_ns": 2012528626,
+          "before_ns": 145536166,
+          "between_actions_ns": [
+            1124076959,
+            578028500,
+            802697792,
+            1041552875,
+            697656834,
+            1174451542,
+            717230625,
+            670590750
+          ],
+          "inside_actions_ns": 13560497716,
+          "movement_posting_ns": 3167162252,
+          "reading_holds_ns": 2113257834,
+          "take_ns": 22524848385
+        },
+        "worker": {
+          "accounting": {
+            "gaps": [
+              {
+                "action_overhead_ns": 15882709,
+                "after_action": 1,
+                "host_ns": 307495542,
+                "look_ns": 16678458,
+                "preflight_ns": 775877292,
+                "preparation_ns": 7352042,
+                "return_ns": 790916,
+                "total_ns": 1124076959
+              },
+              {
+                "action_overhead_ns": 14443333,
+                "after_action": 2,
+                "host_ns": 253013000,
+                "look_ns": 16871125,
+                "preflight_ns": 285782500,
+                "preparation_ns": 7310917,
+                "return_ns": 607625,
+                "total_ns": 578028500
+              },
+              {
+                "action_overhead_ns": 14580167,
+                "after_action": 3,
+                "host_ns": 319478918,
+                "look_ns": 178080250,
+                "preflight_ns": 279522958,
+                "preparation_ns": 10130874,
+                "return_ns": 904625,
+                "total_ns": 802697792
+              },
+              {
+                "action_overhead_ns": 14686708,
+                "after_action": 4,
+                "host_ns": 379001458,
+                "look_ns": 124595708,
+                "preflight_ns": 508673917,
+                "preparation_ns": 12163416,
+                "return_ns": 2431668,
+                "total_ns": 1041552875
+              },
+              {
+                "action_overhead_ns": 16601584,
+                "after_action": 5,
+                "host_ns": 288510041,
+                "look_ns": 16861041,
+                "preflight_ns": 367434334,
+                "preparation_ns": 7589209,
+                "return_ns": 660625,
+                "total_ns": 697656834
+              },
+              {
+                "action_overhead_ns": 16666375,
+                "after_action": 6,
+                "host_ns": 437394084,
+                "look_ns": 132430584,
+                "preflight_ns": 570782209,
+                "preparation_ns": 14427957,
+                "return_ns": 2750333,
+                "total_ns": 1174451542
+              },
+              {
+                "action_overhead_ns": 15264833,
+                "after_action": 7,
+                "host_ns": 357643251,
+                "look_ns": 17594333,
+                "preflight_ns": 317871583,
+                "preparation_ns": 8274709,
+                "return_ns": 581916,
+                "total_ns": 717230625
+              },
+              {
+                "action_overhead_ns": 16810916,
+                "after_action": 8,
+                "host_ns": 308706707,
+                "look_ns": 20779042,
+                "preflight_ns": 315258792,
+                "preparation_ns": 7883917,
+                "return_ns": 1151376,
+                "total_ns": 670590750
+              }
+            ],
+            "total_ns": 6806285877,
+            "totals": {
+              "action_overhead_ns": 124936625,
+              "host_ns": 2651243001,
+              "look_ns": 523890541,
+              "preflight_ns": 3421203585,
+              "preparation_ns": 75133041,
+              "return_ns": 9879084
+            }
+          },
+          "commands": 37,
+          "dispatches": 9,
+          "focus_probes": 2,
+          "guard_checks": {
+            "checks": 45,
+            "checks_ns": 2543402001,
+            "host_intervals": 29,
+            "host_ns": 2651243001,
+            "max_check_ns": 114844458,
+            "per_phase_ns": {
+              "before_guard": 118877125,
+              "binding": 26856835,
+              "catalog": 447564041,
+              "display": 82283416,
+              "fixture": 47806708,
+              "scene": 1582652170,
+              "status": 10773331,
+              "window": 226588375
+            },
+            "remaining_ns": 107841000,
+            "schedule": "command",
+            "sha256": "6a797ac29a0336198dfb324a3538ab14e7cad2d1c5e3154843f885447f4c2241"
+          },
+          "preflights": 11,
+          "prepared_ns": [
+            66250875,
+            60100042,
+            75380500,
+            80860917,
+            94325625,
+            78087291,
+            81217125
+          ],
+          "stamps_sha256": "6c354a0b09e6d667272486eb1035f889ae57a5081621c3634c32fc180b4b55c1"
+        }
+      },
+      {
+        "app": "folio",
+        "capture_fps": 30,
+        "cinema": {
+          "aligned_arrivals": 7,
+          "arrivals": 7,
+          "capture_gates": {
+            "G1": true,
+            "G5": true,
+            "G7": true,
+            "G8": true,
+            "G9": true
+          },
+          "capture_verified": false,
+          "decoded_lag_frames": 0,
+          "decoded_samples": 171,
+          "detected_shapes": {
+            "default": 51,
+            "pointer": 82,
+            "text": 38
+          },
+          "poster_gates": {
+            "G1": true,
+            "G2": false,
+            "G3": true,
+            "G4": true,
+            "G6": null
+          },
+          "poster_p99_gap_ms": 19.25,
+          "poster_samples": 503,
+          "proof_verdict": "unverifiable"
+        },
+        "commands": "warm",
+        "commit": "1c842aea754d930844e78d222040596081dfbf03",
+        "displayed_fields": {
+          "city": {
+            "empty_frames": 111,
+            "focus_frame": 770,
+            "text_frame": 881
+          },
+          "name": {
+            "empty_frames": 78,
+            "focus_frame": 553,
+            "text_frame": 631
+          }
+        },
+        "early_reads_ns": [
+          91256125,
+          89291500,
+          130584667,
+          128458833,
+          169533376,
+          243534875,
+          108614250
+        ],
+        "focus_transitions": 2,
+        "frames": {
+          "lost": 0,
+          "repeated": 0,
+          "superseded": 0,
+          "written": 1024
+        },
+        "gap_median_ns": 1486151916.5,
+        "guardrail_failures": [
+          "G2"
+        ],
+        "guest_checks": true,
+        "inter_action_ns": 12068379546,
+        "mode": "capture_early_folio",
+        "observer": {
+          "completed": 137,
+          "elapsed_ns": 34113958599,
+          "max_gap_ns": 644679917
+        },
+        "overrun_ns": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          42991834,
+          0
+        ],
+        "profile": "efficient",
+        "project": {
+          "recorder_sha256": {
+            "capture-helper": "75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83",
+            "capture-mcp": "119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f"
+          },
+          "rejected_edits": 3,
+          "reopened": true,
+          "sha256": {
+            "capture": "50cae6c78110ad2ab05af5c5a2473d71217923b4f6f064d77ec82915257cc4f3",
+            "frames": "a9e80e14a077350457d99851315887def77a74c598c0a84ccc188fae3d8947ff",
+            "pointer-gestures": "3a409fa8d7792de37284d06a8e49b6c7d29e41f5f107204ddd36fa08567bff81",
+            "proof-session": "00898e1f03203f299393d4e46face05c8fb947424d7a5d7000ab7a82e03dafdd",
+            "take": "89ccdd7e63e4ae9b36c99d4cec25048f1521cf884c4c6f40f0c8a9f6cd0d54ac",
+            "take-binding": "20aa05152c512e89161ebe8cd18cc87679b00dd44464011335c4ab58ac0d6549",
+            "take-events": "ad4c01323b0c9e35a2a323c8bad8af18337359b93c950c7b1e0a91a101162ccd",
+            "video": "f9c22284c91b22fa1889a6bda4952c86d220a14287c379917235d62ffdbb1a58"
+          }
+        },
+        "rejected_changes": [
+          "worker",
+          "guard",
+          "ledger",
+          "source",
+          "members",
+          "schedule"
+        ],
+        "single_save_verified_by_guest": true,
+        "timing": {
+          "after_ns": 853442833,
+          "before_ns": 645633750,
+          "between_actions_ns": [
+            2024276793,
+            1145949251,
+            1305219750,
+            1667084083,
+            1014479917,
+            2259695543,
+            1736166209,
+            915508000
+          ],
+          "inside_actions_ns": 18651638385,
+          "movement_posting_ns": 3734357918,
+          "reading_holds_ns": 2109100794,
+          "take_ns": 32219094514
+        },
+        "worker": {
+          "accounting": {
+            "gaps": [
+              {
+                "action_overhead_ns": 31285501,
+                "after_action": 1,
+                "host_ns": 495884958,
+                "look_ns": 63246500,
+                "preflight_ns": 1416903626,
+                "preparation_ns": 14411917,
+                "return_ns": 2544291,
+                "total_ns": 2024276793
+              },
+              {
+                "action_overhead_ns": 36037292,
+                "after_action": 2,
+                "host_ns": 610878626,
+                "look_ns": 35228542,
+                "preflight_ns": 451016083,
+                "preparation_ns": 11512250,
+                "return_ns": 1276458,
+                "total_ns": 1145949251
+              },
+              {
+                "action_overhead_ns": 26829041,
+                "after_action": 3,
+                "host_ns": 598401750,
+                "look_ns": 263624750,
+                "preflight_ns": 401079000,
+                "preparation_ns": 13250251,
+                "return_ns": 2034958,
+                "total_ns": 1305219750
+              },
+              {
+                "action_overhead_ns": 20895041,
+                "after_action": 4,
+                "host_ns": 679306001,
+                "look_ns": 214172083,
+                "preflight_ns": 732279291,
+                "preparation_ns": 18526125,
+                "return_ns": 1905542,
+                "total_ns": 1667084083
+              },
+              {
+                "action_overhead_ns": 27295291,
+                "after_action": 5,
+                "host_ns": 427852167,
+                "look_ns": 35964501,
+                "preflight_ns": 507786416,
+                "preparation_ns": 10820876,
+                "return_ns": 4760666,
+                "total_ns": 1014479917
+              },
+              {
+                "action_overhead_ns": 67420667,
+                "after_action": 6,
+                "host_ns": 822282501,
+                "look_ns": 261407334,
+                "preflight_ns": 1083047459,
+                "preparation_ns": 22303790,
+                "return_ns": 3233792,
+                "total_ns": 2259695543
+              },
+              {
+                "action_overhead_ns": 52825209,
+                "after_action": 7,
+                "host_ns": 951410626,
+                "look_ns": 72672750,
+                "preflight_ns": 626024584,
+                "preparation_ns": 26586666,
+                "return_ns": 6646374,
+                "total_ns": 1736166209
+              },
+              {
+                "action_overhead_ns": 25390916,
+                "after_action": 8,
+                "host_ns": 447390792,
+                "look_ns": 30085375,
+                "preflight_ns": 401239625,
+                "preparation_ns": 9479126,
+                "return_ns": 1922166,
+                "total_ns": 915508000
+              }
+            ],
+            "total_ns": 12068379546,
+            "totals": {
+              "action_overhead_ns": 287978958,
+              "host_ns": 5033407421,
+              "look_ns": 976401835,
+              "preflight_ns": 5619376084,
+              "preparation_ns": 126891001,
+              "return_ns": 24324247
+            }
+          },
+          "commands": 37,
+          "dispatches": 9,
+          "focus_probes": 2,
+          "guard_checks": {
+            "checks": 45,
+            "checks_ns": 4815913877,
+            "host_intervals": 29,
+            "host_ns": 5033407421,
+            "max_check_ns": 268403792,
+            "per_phase_ns": {
+              "before_guard": 713612958,
+              "binding": 48186085,
+              "catalog": 665838291,
+              "display": 111403333,
+              "fixture": 92484167,
+              "scene": 2621115044,
+              "status": 24829415,
+              "window": 538444584
+            },
+            "remaining_ns": 217493544,
+            "schedule": "command",
+            "sha256": "f664d33a6aae619f5805c411adbd9e0b1a92ee90087d09c353508a6af0e4d9d2"
+          },
+          "preflights": 11,
+          "prepared_ns": [
+            91256125,
+            89291500,
+            130584667,
+            128458833,
+            169533376,
+            243534875,
+            108614250
+          ],
+          "stamps_sha256": "3279dd581bc7cde52170666d41e945590860fd2d5555af9d36abc9faa6dd3a8a"
+        }
+      },
+      {
+        "app": "folio",
+        "capture_fps": 30,
+        "cinema": {
+          "aligned_arrivals": 7,
+          "arrivals": 7,
+          "capture_gates": {
+            "G1": true,
+            "G5": true,
+            "G7": true,
+            "G8": true,
+            "G9": true
+          },
+          "capture_verified": false,
+          "decoded_lag_frames": 0,
+          "decoded_samples": 164,
+          "detected_shapes": {
+            "default": 45,
+            "pointer": 80,
+            "text": 39
+          },
+          "poster_gates": {
+            "G1": true,
+            "G2": false,
+            "G3": false,
+            "G4": true,
+            "G6": null
+          },
+          "poster_p99_gap_ms": 46.29,
+          "poster_samples": 503,
+          "proof_verdict": "unverifiable"
+        },
+        "commands": "warm",
+        "commit": "1c842aea754d930844e78d222040596081dfbf03",
+        "displayed_fields": {
+          "city": {
+            "empty_frames": 58,
+            "focus_frame": 561,
+            "text_frame": 619
+          },
+          "name": {
+            "empty_frames": 65,
+            "focus_frame": 412,
+            "text_frame": 477
+          }
+        },
+        "early_reads_ns": [],
+        "focus_transitions": 2,
+        "frames": {
+          "lost": 0,
+          "repeated": 0,
+          "superseded": 0,
+          "written": 744
+        },
+        "gap_median_ns": 961253438.5,
+        "guardrail_failures": [
+          "G2",
+          "G3"
+        ],
+        "guest_checks": true,
+        "inter_action_ns": 8366009546,
+        "mode": "capture_flow_folio",
+        "observer": {
+          "completed": 124,
+          "elapsed_ns": 24785346636,
+          "max_gap_ns": 423645334
+        },
+        "overrun_ns": [],
+        "profile": "efficient",
+        "project": {
+          "recorder_sha256": {
+            "capture-helper": "75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83",
+            "capture-mcp": "119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f"
+          },
+          "rejected_edits": 3,
+          "reopened": true,
+          "sha256": {
+            "capture": "e97f8be36c9b03325efd35b5146f53d3f3c9f293f6457a2b0746b42de58d5cdf",
+            "frames": "4d1e698f3b8d0daffe8aaab70f32c3e59fc29f570c7c63af459013c8c4bbd1a6",
+            "pointer-gestures": "4e2809172d2ad149a4e96f230a1283585a79cc6025ade678ba6c904c59aadace",
+            "proof-session": "a79337a1fbbf06e2ca9160ebd09d8b71eaab9b5856bece9bb619422dc8bf4626",
+            "take": "48e82393616f5fcda961fa6e38af7717be8e6743f51fac8de4e49b7c74418e17",
+            "take-binding": "3b8d1155fe08799447c5a8bdb107f02689dbc1fb019e20099473061d700434ed",
+            "take-events": "c0a840e6b796ccdffd7c5b663882c7d5a178fada10b1cce4024c1497c72df20d",
+            "video": "7b5ba735537b305fba46c1130b20d4cb09216efa08c8adb277ab4977efe4ebdc"
+          }
+        },
+        "rejected_changes": [
+          "worker",
+          "guard",
+          "ledger",
+          "source",
+          "members",
+          "schedule"
+        ],
+        "single_save_verified_by_guest": true,
+        "timing": {
+          "after_ns": 747663209,
+          "before_ns": 164835958,
+          "between_actions_ns": [
+            1377738750,
+            1031166168,
+            891340709,
+            1404145001,
+            827671958,
+            1363781875,
+            744205709,
+            725959376
+          ],
+          "inside_actions_ns": 14848793339,
+          "movement_posting_ns": 3736271584,
+          "reading_holds_ns": 2105656751,
+          "take_ns": 24127302052
+        },
+        "worker": {
+          "accounting": {
+            "gaps": [
+              {
+                "action_overhead_ns": 26973124,
+                "after_action": 1,
+                "host_ns": 325703667,
+                "look_ns": 116209458,
+                "preflight_ns": 899710584,
+                "preparation_ns": 8482375,
+                "return_ns": 659542,
+                "total_ns": 1377738750
+              },
+              {
+                "action_overhead_ns": 23710709,
+                "after_action": 2,
+                "host_ns": 471930334,
+                "look_ns": 119670750,
+                "preflight_ns": 405431834,
+                "preparation_ns": 8566707,
+                "return_ns": 1855834,
+                "total_ns": 1031166168
+              },
+              {
+                "action_overhead_ns": 20014000,
+                "after_action": 3,
+                "host_ns": 351422834,
+                "look_ns": 203139958,
+                "preflight_ns": 304902126,
+                "preparation_ns": 10871041,
+                "return_ns": 990750,
+                "total_ns": 891340709
+              },
+              {
+                "action_overhead_ns": 20067250,
+                "after_action": 4,
+                "host_ns": 514147709,
+                "look_ns": 254915250,
+                "preflight_ns": 600019250,
+                "preparation_ns": 13895374,
+                "return_ns": 1100168,
+                "total_ns": 1404145001
+              },
+              {
+                "action_overhead_ns": 17576249,
+                "after_action": 5,
+                "host_ns": 345766958,
+                "look_ns": 125307291,
+                "preflight_ns": 330384875,
+                "preparation_ns": 7728334,
+                "return_ns": 908251,
+                "total_ns": 827671958
+              },
+              {
+                "action_overhead_ns": 16728666,
+                "after_action": 6,
+                "host_ns": 471228833,
+                "look_ns": 267497334,
+                "preflight_ns": 593247167,
+                "preparation_ns": 13994582,
+                "return_ns": 1085293,
+                "total_ns": 1363781875
+              },
+              {
+                "action_overhead_ns": 14364626,
+                "after_action": 7,
+                "host_ns": 279878625,
+                "look_ns": 123707667,
+                "preflight_ns": 318497834,
+                "preparation_ns": 7073999,
+                "return_ns": 682958,
+                "total_ns": 744205709
+              },
+              {
+                "action_overhead_ns": 17015292,
+                "after_action": 8,
+                "host_ns": 272091251,
+                "look_ns": 116598334,
+                "preflight_ns": 312093333,
+                "preparation_ns": 7490374,
+                "return_ns": 670792,
+                "total_ns": 725959376
+              }
+            ],
+            "total_ns": 8366009546,
+            "totals": {
+              "action_overhead_ns": 156449916,
+              "host_ns": 3032170211,
+              "look_ns": 1327046042,
+              "preflight_ns": 3764287003,
+              "preparation_ns": 78102786,
+              "return_ns": 7953588
+            }
+          },
+          "commands": 37,
+          "dispatches": 9,
+          "focus_probes": 2,
+          "guard_checks": {
+            "checks": 45,
+            "checks_ns": 2925332711,
+            "host_intervals": 29,
+            "host_ns": 3032170211,
+            "max_check_ns": 142257000,
+            "per_phase_ns": {
+              "before_guard": 270353125,
+              "binding": 32462548,
+              "catalog": 533335375,
+              "display": 87575665,
+              "fixture": 54426788,
+              "scene": 1681791212,
+              "status": 11525293,
+              "window": 253862705
+            },
+            "remaining_ns": 106837500,
+            "schedule": "command",
+            "sha256": "a8e5a9fd4cca3cee77b3aa143738dd68b2329ca517e7cbb53e980c87e58b2409"
+          },
+          "preflights": 11,
+          "stamps_sha256": "65a2273f80b01dc1bf5ee4c0ff15609637058d972a154d9a78e974655045d555"
+        }
+      }
+    ],
+    "baseline_ns": 16925324678,
+    "both_shorter": false,
+    "candidate_ns": 18874665423,
+    "ratio": 1.1151730192528482
+  }
+}

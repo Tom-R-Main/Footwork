@@ -1,0 +1,242 @@
+[
+  {
+    "elapsed_ns": 883646668,
+    "exclusive_ns": {
+      "dispatch.pointer": 15485833,
+      "dispatch.scene": 258046208,
+      "dispatch.scene_after": 231584667,
+      "dispatch.typing": 2894335,
+      "typing.confirm": 672915,
+      "typing.inspect": 233484001,
+      "typing.pause": 65247958,
+      "typing.send": 76230751
+    },
+    "field": "name",
+    "run": 4
+  },
+  {
+    "elapsed_ns": 433032875,
+    "exclusive_ns": {
+      "dispatch.pointer": 6484293,
+      "dispatch.scene": 127864625,
+      "dispatch.scene_after": 102146458,
+      "dispatch.typing": 589208,
+      "typing.confirm": 290542,
+      "typing.inspect": 94104416,
+      "typing.pause": 65183958,
+      "typing.send": 36369375
+    },
+    "field": "city",
+    "run": 4
+  },
+  {
+    "elapsed_ns": 336389208,
+    "exclusive_ns": {
+      "dispatch.pointer": 2337083,
+      "dispatch.scene": 88659792,
+      "dispatch.scene_after": 85014166,
+      "dispatch.typing": 490209,
+      "typing.confirm": 200918,
+      "typing.inspect": 71591374,
+      "typing.pause": 65115250,
+      "typing.send": 22980416
+    },
+    "field": "name",
+    "run": 9
+  },
+  {
+    "elapsed_ns": 733604876,
+    "exclusive_ns": {
+      "dispatch.pointer": 5867583,
+      "dispatch.scene": 347375250,
+      "dispatch.scene_after": 89214291,
+      "dispatch.typing": 2207958,
+      "typing.confirm": 233751,
+      "typing.inspect": 198808459,
+      "typing.pause": 65308250,
+      "typing.send": 24589334
+    },
+    "field": "city",
+    "run": 9
+  },
+  {
+    "elapsed_ns": 632100042,
+    "exclusive_ns": {
+      "dispatch.pointer": 2176957,
+      "dispatch.scene": 114652375,
+      "dispatch.scene_after": 254197208,
+      "dispatch.typing": 695251,
+      "typing.confirm": 382835,
+      "typing.inspect": 142569833,
+      "typing.pause": 65275958,
+      "typing.send": 52149625
+    },
+    "field": "name",
+    "run": 14
+  },
+  {
+    "elapsed_ns": 432403000,
+    "exclusive_ns": {
+      "dispatch.pointer": 3305750,
+      "dispatch.scene": 95152917,
+      "dispatch.scene_after": 134038292,
+      "dispatch.typing": 514541,
+      "typing.confirm": 257834,
+      "typing.inspect": 106435583,
+      "typing.pause": 65264542,
+      "typing.send": 27433541
+    },
+    "field": "city",
+    "run": 14
+  },
+  {
+    "elapsed_ns": 338230333,
+    "exclusive_ns": {
+      "dispatch.pointer": 3329374,
+      "dispatch.scene": 85620291,
+      "dispatch.scene_after": 87824292,
+      "dispatch.typing": 490417,
+      "typing.confirm": 216543,
+      "typing.inspect": 71254582,
+      "typing.pause": 65259834,
+      "typing.send": 24235000
+    },
+    "field": "name",
+    "run": 19
+  },
+  {
+    "elapsed_ns": 333098208,
+    "exclusive_ns": {
+      "dispatch.pointer": 1934125,
+      "dispatch.scene": 86972959,
+      "dispatch.scene_after": 89439625,
+      "dispatch.typing": 496499,
+      "typing.confirm": 217166,
+      "typing.inspect": 67005375,
+      "typing.pause": 65151292,
+      "typing.send": 21881167
+    },
+    "field": "city",
+    "run": 19
+  },
+  {
+    "elapsed_ns": 331308916,
+    "exclusive_ns": {
+      "dispatch.pointer": 4429084,
+      "dispatch.scene": 84471792,
+      "dispatch.scene_after": 84014208,
+      "dispatch.typing": 496582,
+      "typing.confirm": 209959,
+      "typing.inspect": 70305624,
+      "typing.pause": 65277667,
+      "typing.send": 22104000
+    },
+    "field": "name",
+    "run": 22
+  },
+  {
+    "elapsed_ns": 350486542,
+    "exclusive_ns": {
+      "dispatch.pointer": 7039333,
+      "dispatch.scene": 86344583,
+      "dispatch.scene_after": 98556792,
+      "dispatch.typing": 466958,
+      "typing.confirm": 269458,
+      "typing.inspect": 68349251,
+      "typing.pause": 65248292,
+      "typing.send": 24211875
+    },
+    "field": "city",
+    "run": 22
+  },
+  {
+    "elapsed_ns": 333057917,
+    "exclusive_ns": {
+      "dispatch.pointer": 2379958,
+      "dispatch.scene": 87026833,
+      "dispatch.scene_after": 84819667,
+      "dispatch.typing": 507542,
+      "typing.confirm": 207750,
+      "typing.inspect": 68848459,
+      "typing.pause": 65152625,
+      "typing.send": 24115083
+    },
+    "field": "name",
+    "run": 27
+  },
+  {
+    "elapsed_ns": 327392167,
+    "exclusive_ns": {
+      "dispatch.pointer": 2505833,
+      "dispatch.scene": 82715375,
+      "dispatch.scene_after": 89357167,
+      "dispatch.typing": 453000,
+      "typing.confirm": 226499,
+      "typing.inspect": 64661876,
+      "typing.pause": 65715292,
+      "typing.send": 21757125
+    },
+    "field": "city",
+    "run": 27
+  },
+  {
+    "elapsed_ns": 409511000,
+    "exclusive_ns": {
+      "dispatch.pointer": 4586792,
+      "dispatch.scene": 115362042,
+      "dispatch.scene_after": 99891084,
+      "dispatch.typing": 551873,
+      "typing.confirm": 245999,
+      "typing.inspect": 86841209,
+      "typing.pause": 65196209,
+      "typing.send": 36835792
+    },
+    "field": "name",
+    "run": 32
+  },
+  {
+    "elapsed_ns": 506038250,
+    "exclusive_ns": {
+      "dispatch.pointer": 5329124,
+      "dispatch.scene": 193369458,
+      "dispatch.scene_after": 114342875,
+      "dispatch.typing": 810459,
+      "typing.confirm": 253209,
+      "typing.inspect": 97576000,
+      "typing.pause": 65284000,
+      "typing.send": 29073125
+    },
+    "field": "city",
+    "run": 32
+  },
+  {
+    "elapsed_ns": 691940875,
+    "exclusive_ns": {
+      "dispatch.pointer": 9601792,
+      "dispatch.scene": 205131208,
+      "dispatch.scene_after": 197985708,
+      "dispatch.typing": 769001,
+      "typing.confirm": 469542,
+      "typing.inspect": 165152416,
+      "typing.pause": 65242000,
+      "typing.send": 47589208
+    },
+    "field": "name",
+    "run": 37
+  },
+  {
+    "elapsed_ns": 1136875459,
+    "exclusive_ns": {
+      "dispatch.pointer": 6959417,
+      "dispatch.scene": 466913500,
+      "dispatch.scene_after": 308617000,
+      "dispatch.typing": 898376,
+      "typing.confirm": 914375,
+      "typing.inspect": 241411416,
+      "typing.pause": 66306041,
+      "typing.send": 44855334
+    },
+    "field": "city",
+    "run": 37
+  }
+]
