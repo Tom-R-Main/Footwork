@@ -250,3 +250,49 @@ def test_guest_rejects_a_changed_setup(monkeypatch, app, events, why):
     monkeypatch.setattr(guest, "fixture", lambda url: {"after": {"app": app}, "events": events})
     with pytest.raises(Blocked, match=why):
         guest.window(11, 17, "url", "folio")
+
+
+def test_staging_page_does_not_change_app_or_submit_evidence():
+    with guest.serving("visible_filter", app="folio") as server:
+        attempt = server.current
+        assets = attempt.assets.copy()
+        setup = attempt.evidence()["setup_sha256"]
+        with guest.entry_page(server) as url:
+            assert url == server.info()["url"] + "entry"
+            assert all(assets[key] == attempt.assets[key] for key in assets)
+            script = attempt.assets["entry.js"][0]
+            assert b"location.replace('./')" in script and b"fetch" not in script
+            assert attempt.evidence()["setup_sha256"] == setup
+            with pytest.raises(Blocked), guest.entry_page(server):
+                pass
+        assert attempt.assets == assets and not attempt.sequence and not attempt.events
+
+
+def test_browser_gate_restarts_after_focus_and_size_changes():
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is optional")
+    with guest.serving("visible_filter") as server, guest.entry_page(server):
+        script = server.current.assets["entry.js"][0].decode()
+    mock = """
+const assert = require("node:assert/strict");
+let scheduled, focused = false;
+const events = {}, calls = [];
+const document = {visibilityState:"visible", hasFocus(){return focused}};
+const location = {replace(url){calls.push(url)}};
+let innerWidth = 1440, innerHeight = 960, devicePixelRatio = 1;
+function addEventListener(event, listener){ events[event] = listener; }
+function requestAnimationFrame(fn){ scheduled = fn; }
+"""
+    probe = """
+scheduled(0); scheduled(500); focused=true; scheduled(600); scheduled(999);
+events.resize(); scheduled(1000); scheduled(1399);
+innerWidth = 1000; scheduled(1400); scheduled(2500); innerWidth = 1440;
+scheduled(2600); document.visibilityState = 'hidden'; scheduled(3001);
+document.visibilityState = 'visible'; scheduled(3500); scheduled(3899);
+assert.deepEqual(calls, []); scheduled(3900); assert.deepEqual(calls, ['./']);
+"""
+    subprocess.run([node, "-e", mock + script + probe], check=True, capture_output=True, timeout=5)

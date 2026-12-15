@@ -327,6 +327,44 @@ def verify_recording(result, trace):
     )
 
 
+@contextlib.contextmanager
+def entry_page(server):
+    """Give the window manager time to finish before the app has an observer."""
+    pages = {
+        "entry": (
+            b'<!doctype html><title>Preparing</title><script src="entry.js" defer></script>',
+            "text/html",
+        ),
+        "entry.js": (
+            b"""
+let since;
+function clear() { since = undefined; }
+for (const event of ['resize', 'blur', 'visibilitychange']) addEventListener(event, clear);
+function check(t) {
+  if (document.visibilityState === 'visible' && document.hasFocus() &&
+      innerWidth === 1440 && innerHeight === 960 && devicePixelRatio === 1) {
+    since ??= t;
+    if (t - since >= 400) return location.replace('./');
+  } else clear();
+  requestAnimationFrame(check);
+}
+requestAnimationFrame(check);
+""",
+            "text/javascript",
+        ),
+    }
+    with server.lock:
+        attempt = server.current
+        require(not attempt.assets.keys() & pages.keys() and not attempt.sequence, "used_fixture")
+        attempt.assets.update(pages)
+    try:
+        yield server.info()["url"] + "entry"
+    finally:
+        with server.lock:
+            for key in pages:
+                del attempt.assets[key]
+
+
 def operate(report, layout, revision=None):
     report["stage"] = "prerequisites"
     require(not list(EXCHANGE.iterdir()), "nonempty")
@@ -343,7 +381,7 @@ def operate(report, layout, revision=None):
             )
         )
         require(not command("wmctrl", "-lp").strip(), "preexisting_client")
-        with serving("visible_filter", app=layout) as server:
+        with serving("visible_filter", app=layout) as server, entry_page(server) as start_url:
             url = server.info()["url"]
             require(re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/[0-9a-f]{32}/", url), "wrong_url")
             profile = Path.home() / "scratch-chrome"
@@ -364,7 +402,7 @@ def operate(report, layout, revision=None):
                 "--force-device-scale-factor=1",
                 "--disable-extensions",
                 "--disable-dev-shm-usage",
-                url,
+                start_url,
             )
             with contextlib.ExitStack() as stack:
                 # The HTTP handler takes this same lock. Keep the page blank until
