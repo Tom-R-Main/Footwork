@@ -13,3 +13,10 @@ Test: Run the negative worker job first in its own child with the original unmod
 Predicts: The unmodified stage may abort at the class read before reaching coordination. The pointer and document remain unchanged without any trace.
 Against: A normal desktop_busy refusal or a different failure location. A corrected source must be measured separately.
 Refs: a133aaad, python/jevdual/linux_guards.py, e7b64ab6
+
+## FWLGU1 · update · 2026-12-14 23:31
+Resolves: FWLG2 = inconclusive
+Observed: The simulated app_at scenario reproduced incorrect ownership in the original version. The allocation-safe class reader is already integrated. No attempt was made to repeat the suspected native abort in an earlier guest.
+Inferred: The clean negative control must be tested on corrected code. The offline address check is independent of the native worker.
+Next: Run the full FWLG1 pair in the isolated stand-in with a named corrected archive. Include isolated fault tests for the trace validator.
+Refs: 53f8d66d, tests/test_session_scenarios.py
