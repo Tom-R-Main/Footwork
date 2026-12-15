@@ -144,3 +144,16 @@ Test: Run public command discovery and simulated browser acknowledgments includi
 Predicts: Only a known press is reported with its timing interval. Unsupported environments return structured evidence without posting. The documented pacing matches actual input.
 Against: A missing receipt looks like a press, a tool posts during inspection, or the same profile describes timing it does not use.
 Refs: python/jevdual/browser_driver.py, python/jevdual/linux_dev_qualify.py, python/jevdual/performance.py
+
+## FWPWU10 · update · 2026-12-14 23:16
+Observed: The first shared fixture showed that the export dropped FITTS and dotted planner identifiers while the planner emitted the full list of possible arcs as tried. The Linux qualifier's synchronous parser function could not be awaited by the application router.
+Inferred: A producer-only shape check cannot tell whether the editor can reconstruct settings or whether a command registered in a standalone parser runs end to end.
+Next: Retain the narrowly typed planner metadata and actual attempted prefix, compare exact emitted bytes across languages and keep the installed router async. The updated public command and exporter suites passed.
+Refs: fd1a50c3, tests/contract/test_recorded_take.py, tests/test_take_events.py
+
+## FWPW14 · prediction · 2026-12-14 23:16
+Hypothesis: A repeatable one-move starting mark before preflight and recording lets the scratch fixture start from the same on-screen location without changing application state or adding an unbound gesture to the camera ledger.
+Test: Exercise an exact disposable scene and reservation under a simulated pointer. Reject untrusted sessions, changed window/URL, lost ownership, wrong or missing readback and repeat placement. Use the same position on the two locally approved engineering fixtures.
+Predicts: One off-camera move is recorded separately, before the timeline. After any uncertainty the session cannot produce a take. Captured actions have no startup gesture.
+Against: The mark is placed in an unverified or private window, mutates the fixture or silently loses evidence of an attempted move.
+Refs: evals/film_recorder/scope.py, python/jevdual/filmed.py, python/jevdual/take_events.py
