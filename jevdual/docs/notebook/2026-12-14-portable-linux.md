@@ -191,3 +191,17 @@ Observed: The GTK frame has nine childless panel siblings marked MODAL with ACTI
 Inferred: The intentionally broad modal guard blocks a read in this concrete Writer topology. Any narrower handling must distinguish inactive leaves from a real blocker and remain read-only.
 Next: Share the sanitized projection and await the production owner's guarded revision.
 Refs: fafba4c0, results/portable-linux-v1-20261214/x11-writer-fafba4c0.json
+
+## FWLQU14 · update · 2026-12-14 22:59
+Resolves: FWLQ11 = held
+Observed: Weston 15 enabled the headless output with llvmpipe. Hyprland's DRM backend lacked a seat, and the nested Wayland request for wl_compositor v6 failed against the maximum advertised v5. Aquamarine reported no allocator. No usable Hyprland display appeared.
+Inferred: This distinguishes real parent startup from child acceptance. A software wlroots parent can check whether the remaining limitation is specific to Weston.
+Next: Probe a headless Sway parent on the same disconnected unprivileged image.
+Refs: ce7f42c6, results/portable-linux-v1-20261214/hyprland-nested-gl-ce7f42c6.json, results/portable-linux-v1-20261214/arch-backends.jsonl
+
+## FWLQ15 · prediction · 2026-12-14 22:59
+Hypothesis: Sway on headless wlroots can supply the newer Wayland compositor protocol but may still not provide a render node or DMA-BUF allocator.
+Test: Start unprivileged Sway with the headless backend and software pixman in the same isolated container, verify the advertised wl_compositor version with wayland-info and attempt the same Hyprland IPC monitor check. Inspect fixed diagnostics only.
+Predicts: Sway starts and the v5/v6 mismatch goes away. Hyprland still has no usable output without a render device or DMA-BUF provider.
+Against: No working parent, the same protocol mismatch, or usable Hyprland IPC with a real monitor.
+Refs: results/portable-linux-v1-20261214/arch-backends.jsonl
