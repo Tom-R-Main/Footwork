@@ -61,6 +61,15 @@ def _recovery(block, *, error=False) -> DriverRecovery | None:
     return None
 
 
+def _check_tap_reply(block: dict) -> None:
+    # A same-scope tree change can make 0.22.0 report success after XCTest failed.
+    # Neither this evidence nor a later predicate match identifies the tapped control.
+    warnings = block.get("warnings")
+    for message in (block.get("warning"), *(warnings if isinstance(warnings, list) else ())):
+        if isinstance(message, str) and "XCTest reported the tap as failed" in message:
+            raise Refusal("driver_unconfirmed")
+
+
 def _driver_error(err, action: str) -> Refusal:
     if not isinstance(err, dict):
         return Refusal("driver_refused")
@@ -247,10 +256,17 @@ async def _invoke(command: str, args: tuple[str, ...], stdin: bytes) -> dict:
     reply = decode(raw)
     if recovery := _recovery(reply):
         raise recovery
+    if recovery := _recovery(reply.get("data")):
+        raise recovery
+    if args[0] in ("press", "fill"):
+        _check_tap_reply(reply)
     if code != 0 or reply.get("success") is not True or "error" in reply:
-        error = _driver_error(reply.get("error"), args[0])
-        if recovery := _recovery(reply.get("data")):
-            raise recovery
+        err = reply.get("error")
+        error = _driver_error(err, args[0])
+        if isinstance(error, NotDispatched):
+            # A conflicting tap disclosure overrides even an explicit no-dispatch code.
+            _check_tap_reply(err)
+            _check_tap_reply(err["details"])
         # Only a coherent failure may certify no dispatch. Recovery evidence still
         # invalidates an otherwise contradictory response.
         if isinstance(error, DriverRecovery) or (reply.get("success") is False and code != 0 and "data" not in reply):
@@ -278,6 +294,8 @@ class AgentDevice:
             data = await _invoke(b.command, args, stdin)
             if recovery := _recovery(data):
                 raise recovery
+            if args[0] in ("press", "fill"):
+                _check_tap_reply(data)
             return data
         except TimeoutError as exc:
             raise Refusal("driver_timeout") from exc

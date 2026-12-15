@@ -159,7 +159,7 @@ async def _perform(journal: Journal, driver: AgentDevice, args) -> dict:
         # invalidate old plans even if the controls look identical when read again.
         require(before.epoch == row["epoch"] + 1 and before.fingerprint(row["salt"]) == row["digest"],
                 "stale_screen")
-        if req.action in ("scroll", "swipe") and not before.keyboard:
+        if not before.keyboard:
             kb = await driver.call("keyboard", "status")
             require(kb.get("platform") == driver.binding.platform and kb.get("action") == "status" and
                     kb.get("visible") is False, "keyboard_uncertain")
@@ -197,9 +197,14 @@ async def _perform(journal: Journal, driver: AgentDevice, args) -> dict:
             raise
         finally:
             timing["call_end"] = time.monotonic_ns()
-        resolution = reply.get("resolution", {})
-        require(isinstance(resolution, dict) and resolution.get("kind") != "label-fallback"
-                and reply.get("targetHittable", True) is True, "target_unconfirmed")
+        require(reply.get("targetHittable", True) is True, "target_unconfirmed")
+        if "resolution" in reply:
+            resolution = reply["resolution"]
+            require(isinstance(resolution, dict) and resolution.get("kind") != "label-fallback",
+                    "target_unconfirmed")
+            if req.action in ("text", "tap"):
+                require(resolution.get("source") == "ref" and resolution.get("kind") == "exact"
+                        and resolution.get("phase") == "pre-action", "target_unconfirmed")
         require(not reply.get("targetActivation") and reply.get("verification") != "unconfirmed",
                 "driver_unconfirmed")
         await _observe(journal, driver, row, req, before, details)

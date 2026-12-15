@@ -217,11 +217,27 @@ class Screen:
         require(isinstance(r, dict) and all(_number(r.get(k)) for k in ("x", "y", "width", "height"))
                 and r["width"] and r["height"] and r["x"] + r["width"] <= self.size[0]
                 and r["y"] + r["height"] <= self.size[1], "unmeasured_target")
-        if self.keyboard.get("kind") == "visible":
-            band = self.keyboard.get("frame")
-            require(isinstance(band, dict) and _number(band.get("y")) and r["y"] + r["height"] <= band["y"],
-                    "keyboard_obscures_target")
+        if self.keyboard:
+            self._above_keyboard(r)
         return n
+
+    def _above_keyboard(self, rect: dict) -> None:
+        kb, (width, height) = self.keyboard, self.size
+        kind = kb.get("kind")
+        if kind in ("absent", "visibility-only"):
+            require(kb.get("visible", False if kind == "absent" else None) is False and
+                    kb.get("frame") is None, "keyboard_uncertain")
+            return
+        band = kb.get("frame")
+        require(kind in ("visible", "derived") and kb.get("visible", True) is True and
+                isinstance(band, dict) and all(_number(band.get(k)) for k in ("x", "y", "width", "height"))
+                and band["width"] > 0 and band["height"] > 0 and band["x"] + band["width"] <= width
+                and band["y"] + band["height"] <= height, "keyboard_uncertain")
+        if kind == "derived":
+            require(kb.get("treeBound") is True and kb.get("derivation") == "docked-tree"
+                    and band["x"] == 0 and band["width"] == width, "keyboard_uncertain")
+        # Only contacts wholly above the measured band are qualified, even for a floating keyboard.
+        require(rect["y"] + rect["height"] <= band["y"], "keyboard_obscures_target")
 
     def controls(self, allowed: dict) -> list[dict]:
         result = []
@@ -343,6 +359,9 @@ class Request:
         if condition in ("value", "label"):
             if self.action == "text":
                 require(_editable(node), "field_changed")
+            if screen.platform == "ios" and condition == "value" and _editable(node):
+                # XCTest can expose the placeholder as an empty field's accessibility value.
+                require(node.get("placeholder") != self.text, "readback_unavailable")
             value = "" if condition == "value" and node.get("hintShowing") is True else node.get(condition)
             require(isinstance(value, str), "readback_unavailable")
             return value == self.text
@@ -415,6 +434,7 @@ class Request:
     def plan(self, screen: Screen) -> tuple[str, ...]:
         from jevdual.arbiter import ArbiterPolicy, destructive_match
 
+        require(screen.keyboard, "keyboard_uncertain")
         n = screen.node(self.target)
         if screen.unknown_presentation:
             require(n.get("hittable") is True, "unconfirmed_hit")

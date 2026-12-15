@@ -199,7 +199,21 @@ The generation expires after 60 seconds and is consumed once. A new unscoped cap
 advance the driver generation by exactly one. The adapter rechecks the app, session, viewport,
 controls and screen digest before dispatch. It ignores only two volatile Android status-bar
 descriptions on the system clock and network elements. A layout or viewport change invalidates
-the plan. A rotation that leaves all observed properties identical cannot be detected.
+the plan. Driver 0.22.0 can omit rotation and capture scale. The adapter binds the viewport,
+any reported pixel density and any supplied rotation or scale. A rotation that leaves all
+observed properties identical cannot be detected.
+
+Before **any** contact a missing keyboard observation requires a separate platform-matched
+status reply saying the keyboard is hidden. A tap or fill above a visible keyboard requires a
+measured band. A derived band must come from the docked keyboard tree. Scroll and swipe need
+a hidden keyboard. If the driver's reference resolution is present for a tap or fill, it must
+say the exact ref resolved before dispatch. A warning that XCTest failed the tap cannot be
+overridden by a changed screen. Record that result as unknown and review it without replaying.
+
+An empty iOS field can expose its placeholder as its accessibility value. When the expected
+field value equals that placeholder, Footwork refuses before sending, or records an unknown
+outcome if it discovers the ambiguity after sending. A separately observed label can still
+supply evidence for a label predicate.
 
 iOS reports runner-observed foreground state. This cannot prove exclusive visual ownership.
 An unknown presentation is admitted only on the named scratch app with a healthy observe-only

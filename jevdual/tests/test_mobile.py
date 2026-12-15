@@ -909,3 +909,149 @@ def test_ordinary_metadata_and_labels_are_not_recovery(call, android_recovery, n
         assert receipt["reason"] == "ref_not_found" and not receipt["potentially_sent"]
     assert not call("status")["review_required"]
     _assert_no_driver_text(tmp_path)
+
+
+@pytest.mark.parametrize("phase", ["before", "after"])
+def test_ios_accessibility_placeholder_cannot_confirm_a_value(call, device, monkeypatch, phase):
+    if device.entry["platform"] != "ios":
+        device.field.update(placeholder=TEXT, hintShowing=False)
+        call(*device.start)
+        receipt = call(*fill(call("look")["generation"]), body=TEXT.encode())["receipt"]
+        assert receipt["verified"] and len(device.sent) == 1
+        return
+
+    if phase == "before":
+        device.field["placeholder"] = TEXT
+
+    async def ambiguous(command, args, stdin):
+        reply = await device.invoke(command, args, stdin)
+        if args[0] == "fill":
+            device.field.update(placeholder=TEXT, value=TEXT)
+        return reply
+
+    monkeypatch.setattr(driver, "_invoke", ambiguous)
+    call(*device.start)
+    cmd = fill(call("look")["generation"])
+    receipt = call(*cmd, rc=4 if phase == "before" else 5, body=TEXT.encode())["receipt"]
+    assert receipt["reason"] == "readback_unavailable" and not receipt["verified"]
+    assert len(device.sent) == int(phase == "after")
+    assert call(*cmd, rc=4, body=TEXT.encode())["reason"] == "operation_exists"
+    assert len(device.sent) == int(phase == "after")
+
+
+@pytest.mark.parametrize("operation", ["tap", "text"])
+@pytest.mark.parametrize(("keyboard", "reason"), [
+    ({"kind": "visibility-only", "visible": True}, "keyboard_uncertain"),
+    ({"kind": "derived", "derivation": "docked-tree", "treeBound": True,
+      "frame": {"x": 0, "y": 100, "width": 400, "height": 700}}, "keyboard_obscures_target"),
+    ({"kind": "tree-rejected", "derivation": "docked-tree", "visible": True}, "keyboard_uncertain"),
+    ({"kind": "unmeasurable", "reason": "window-region-not-rectangular"}, "keyboard_uncertain"),
+    ({"kind": "visible", "frame": {"x": 0, "y": 550}}, "keyboard_uncertain"),
+    ({"kind": "absent", "visible": True}, "keyboard_uncertain"),
+    ({"kind": "unsupported_future_keyboard"}, "keyboard_uncertain"),
+])
+def test_keyboard_geometry_is_required_for_contact(call, device, operation, keyboard, reason):
+    device.tree.update(keyboard=keyboard)
+    call(*device.start)
+    gen = call("look")["generation"]
+    cmd = tap(gen) if operation == "tap" else fill(gen)
+    receipt = call(*cmd, rc=4, body=TEXT.encode() if operation == "text" else None)["receipt"]
+    assert receipt["reason"] == reason
+    assert not receipt["potentially_sent"] and not device.sent
+
+
+@pytest.mark.parametrize("disclosure", [
+    {"resolution": {"kind": "not-observed", "source": "direct-ios"}},
+    {"resolution": {"kind": "disambiguated", "source": "selector"}},
+    {"resolution": {"kind": "exact", "source": "selector", "phase": "pre-action"}},
+    {"resolution": {"kind": "exact", "source": "ref", "phase": "post-action"}},
+    {"resolution": {}},
+    {"warning": "XCTest reported the tap as failed, but a same-scope post-action accessibility capture changed"},
+    {"warnings": ["XCTest reported the tap as failed, but a same-scope post-action accessibility capture changed"]},
+])
+def test_ambiguous_driver_tap_never_promotes_matching_ui(call, device, observed, monkeypatch, disclosure):
+    async def unconfirmed(command, args, stdin):
+        data = await device.invoke(command, args, stdin)
+        return data | disclosure if args[0] == "press" else data
+
+    monkeypatch.setattr(driver, "_invoke", unconfirmed)
+    receipt = call(*tap(observed), rc=5)["receipt"]
+    assert receipt["outcome"] == "unknown" and receipt["potentially_sent"] and not receipt["verified"]
+    assert receipt["reason"] in ("driver_unconfirmed", "target_unconfirmed")
+    assert len(device.sent) == 1
+    assert call(*tap(observed), rc=4)["reason"] == "operation_exists"
+    assert len(device.sent) == 1
+
+
+@pytest.mark.parametrize("kind", ["absent", "hidden", "derived", "missing"])
+def test_clear_keyboard_and_exact_driver_reference_still_work(call, device, monkeypatch, kind):
+    if kind == "hidden":
+        device.tree["keyboard"] = {"kind": "visibility-only", "visible": False}
+    if kind == "derived":
+        device.tree["keyboard"] = {"kind": "derived", "derivation": "docked-tree", "treeBound": True,
+                                   "frame": {"x": 0, "y": 600, "width": 400, "height": 200}}
+    if kind == "missing":
+        device.tree.pop("keyboard")
+
+    async def confirmed(command, args, stdin):
+        data = await device.invoke(command, args, stdin)
+        if args[0] == "press":
+            data.update(resolution={"source": "ref", "kind": "exact", "phase": "pre-action"})
+        return data
+
+    monkeypatch.setattr(driver, "_invoke", confirmed)
+    call(*device.start)
+    assert call(*tap(call("look")["generation"]))["receipt"]["verified"]
+    assert len(device.sent) == 1
+    assert device.calls.count(("keyboard", "status")) == int(kind == "missing")
+
+
+@pytest.mark.parametrize("shape", ["warning", "warnings", "error", "details", "nested", "ordinary"])
+def test_corroborated_tap_driver_envelope(call, android_recovery, tmp_path, shape):
+    fake = android_recovery
+    warning = f"{PRIVATE} XCTest reported the tap as failed, but a same-scope post-action accessibility capture changed"
+
+    def disclose(args, data):
+        ok = {"success": True, "data": data}
+        if args[0] != "press":
+            return ok
+        if shape in ("error", "details"):
+            details = {"dispatched": "no", "reason": "ref_not_found"}
+            error = {"code": "INVALID_ARGS", "details": details}
+            (error if shape == "error" else details)["warning"] = warning
+            return {"success": False, "error": error}
+        if shape == "ordinary":
+            data["message"] = warning
+        elif shape == "nested":
+            data["warning"] = warning
+        else:
+            ok[shape] = warning if shape == "warning" else [PRIVATE, warning]
+        return ok
+
+    fake.disclose = disclose
+    call(*fake.start)
+    ok = shape == "ordinary"
+    result = call(*tap(call("look")["generation"]), rc=0 if ok else 5)["receipt"]
+    assert result["verified"] is ok and result["potentially_sent"] and len(fake.sent) == 1
+    if not ok:
+        assert result["reason"] == "driver_unconfirmed" and result["outcome"] == "unknown"
+        assert call("look", rc=4)["reason"] == "review_required"
+        out = tmp_path / "out"
+        call("export", "--output", str(out))
+        assert PRIVATE.encode() not in (out / "mobile-timeline.json").read_bytes()
+    _assert_no_driver_text(tmp_path)
+
+
+@pytest.mark.parametrize("status", [{"visible": True}, {"action": "hide"}, {"platform": "unknown"}, {"visible": 0}])
+def test_unverified_keyboard_status_cannot_authorize_input(call, device, monkeypatch, status):
+    device.tree.pop("keyboard")
+
+    async def changed(command, args, stdin):
+        data = await device.invoke(command, args, stdin)
+        return data | status if args == ("keyboard", "status") else data
+
+    monkeypatch.setattr(driver, "_invoke", changed)
+    call(*device.start)
+    receipt = call(*tap(call("look")["generation"]), rc=4)["receipt"]
+    assert receipt["reason"] == "keyboard_uncertain" and not device.sent
+
