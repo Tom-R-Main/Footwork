@@ -181,3 +181,38 @@ Observed: Both new guest routes completed on the same source. The note had five 
 Inferred: These two flows are feasible at the existing input limits. The observation does not attribute the earlier failure to CPU scheduling.
 Next: Bind every exchanged file digest to the guest terminal record and check on the host.
 Refs: 793ae700, tests/test_desktop_battery.py, scripts/linux/arm_vm/battery.py
+
+## FWDBU12 · update · 2026-12-15 05:39
+Resolves: FWDB5 = held
+Observed: The isolated command returned dropped, one release and a button-up observation. Chromium saw one down, moves and one up. The reopened card was in Doing. All 121 video frames decoded. The post-hoc semantic host check accepted the original gesture and the release controls refused missing or contradictory evidence.
+Inferred: One physical X11 drag can qualify this layout independently of browser input. This exploratory run predates the guest digest manifest.
+Next: Require a new sealed drag on each layout.
+Refs: ac2e2510, 3400fb2d, tests/test_desktop_battery_evidence.py
+
+## FWDBU13 · update · 2026-12-15 05:39
+Resolves: FWDB9 = held
+Observed: The single-CPU guests for both affected cases stopped cleanly, including the attempts that failed the app checks. On review the earlier two-CPU panel attempt also had a kernel error despite a guest stop. The guard rejected it. The new single-CPU panel and Folio recovery guests stopped and verified.
+Inferred: The new boot configuration is usable for development. The cause of the earlier shutdown faults remains unassigned.
+Next: Exclude every boot with a kernel fault even after a verified application change.
+Refs: ac2e2510, 45e18acc, 3400fb2d, scripts/linux/arm_vm/Boot.swift
+
+## FWDBU14 · update · 2026-12-15 05:39
+Resolves: FWDB11 = held
+Observed: The offline staging command produced new private disk images without running the driver in the builder. A bad wheel, unexpected app, unknown scenario and existing attempt refused before launch. A new panel and Folio recovery attempt both sealed successfully. The panel checks rejected sixteen internal changes with recomputed file digests plus five independent file substitutions or truncations in a private copy, including a different playable MP4. The original still verified.
+Inferred: The checks detect both byte and semantic contradictions. The local digest record assumes trusted guest and host code and is not an externally signed attestation.
+Next: Freeze the complete browser development run.
+Refs: 45e18acc, 3400fb2d, scripts/linux/arm_vm/battery_evidence.py, tests/test_desktop_battery_evidence.py
+
+## FWDBU15 · update · 2026-12-15 05:39
+Resolves: FWDB15 = held
+Observed: Both the map pan and the note Save had one new matching app event and independently verified state while the original generic receipt stayed suspected_noop. The two check paths refused changed history, duplicates, missing events, stale attempts, unrelated targets and uncertain outcomes.
+Inferred: In those two exact cases a silent menu cannot distinguish failure from success. An application readback can. The CLI claim was not changed.
+Next: Keep each evidence source distinct in the full report.
+Refs: 793ae700, 3400fb2d, tests/test_desktop_battery.py
+
+## FWDB16 · prediction · 2026-12-15 05:39
+Hypothesis: All ten browser scenarios can complete on the two declared layouts from one immutable checkout, with no reruns per case and no extra controller.
+Test: At this prediction commit run every route once per layout in fresh isolated single-CPU guests, sequentially, Harbor then Folio for each route in ROUTES order. Seal only fully verified attempts and re-open their manifests independently. Do not edit the benchmark, relax checks, retry or skip a refusal. If any attempt fails, retain its evidence and report that combination separately even if a later diagnostic passes.
+Predicts: 20 distinct guest boots, 20 application and host passes, no kernel or custody fault and no unverified delivery. Generic silent clicks will be reported separately where proven only by the app. The recordings remain ungraded for cinema.
+Against: Any case fails even one required check, or a silent click proceeds without exact application evidence.
+Refs: docs/experiments/film-desktop-battery-v1.md, 3400fb2d, scripts/linux/arm_vm/run_battery.sh
