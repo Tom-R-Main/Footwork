@@ -90,3 +90,17 @@ Test: Inspect descendants read-only in a new guest and aggregate counts, roles, 
 Predicts: No active, focused, modal or showing descendant. All menu owners and forward edges agree and the content has a bounded shape.
 Against: Any active or ambiguous popup, foreign owner or unknown menu path.
 Refs: FWVM6, scripts/linux/arm_vm/writer.py
+
+## FWVMU7 · update · 2026-12-15 04:25
+Resolves: FWVM7 = held
+Observed: In 9e8cfc08 every panel had exactly one filler leaf with matching parent and owner, no descendants, no active or showing flags, and state 1627390208. The root and the handle path were unique. All nine controls were separate closed toggles. The diagnostic was read-only.
+Inferred: The single filler leaf is a precise alternative to the earlier empty-slot assumption. Its owner, index, state and shape can be rechecked.
+Next: Model the exact panel in the CLI and test hidden-to-visible mutations at dispatch.
+Refs: 9e8cfc08, FWVM6, scripts/linux/arm_vm/writer.py
+
+## FWVM8 · prediction · 2026-12-15 04:25
+Hypothesis: A narrow, pinned GTK exception for this exact offscreen slot, closed toggle and one inert filler permits admission without allowing visible or ambiguous panels.
+Test: Add the real tree shape to a new CLI case and see it refuse before the change. Require exact ownership, flags, location, relationships and immutable menu identity across the action, with negative controls for each. Retest an authorized single append under FWVM2.
+Predicts: Cases changing those facts stop before dispatch. The fresh real application confirms the exact append once, including the libatspi digest. No hidden modal becomes eligible if opened or made ambiguous.
+Against: A bypass of modal, workspace or document checks, changed content after a refusal, an unproven guard reported as success or an unqualified real edit.
+Refs: FWVM5, FWVM7, tests/test_session_scenarios.py, docs/experiments/portable-linux-vm-v1.md
