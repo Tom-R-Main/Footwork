@@ -7062,9 +7062,10 @@ def test_verified_multiline_edit_rechecks_the_projected_field(fw, monkeypatch, c
     intended = "Packing list\nBlue folder"
 
     class Projected:
-        text = ""
-        input_values = []
-        checks = 0
+        def __init__(self):
+            self.text = ""
+            self.input_values = []
+            self.checks = 0
 
         async def snapshot(self, **kw):
             sid = "fresh" if self.text and change != "stale" else "snap"
