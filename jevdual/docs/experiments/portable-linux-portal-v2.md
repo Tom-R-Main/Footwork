@@ -152,4 +152,58 @@ Report per-arm verification outcomes (`2` arms: `gnome` pre-grant cancellation,
 
 ## Result
 
-Pending execution on committed harness revision.
+At harness commit `8cda3d57` (exercising unmodified production portal code from
+`8707ab4a` / `41af2952` / `3403159d` with real `jeepney 0.9.0` and real
+`xdg-desktop-portal 1.18.4`), **both re-check arms verified cleanly** inside
+strictly separate, unprivileged, offline, GPU-free Ubuntu 24.04.5 ARM64
+containers (`fw-portal-check-gnome-20261215` and `fw-portal-check-kde-20261215`,
+one active at a time, `mount_count=0`, `network_count=0`, `privileged=false`,
+zero consent automation, zero input posted, zero recording, zero restore
+tokens). See [report.md](../../results/portable-linux-portal-v2-20261215/report.md)
+and [2026-12-15-linux-portal-recheck.md](../notebook/2026-12-15-linux-portal-recheck.md).
+
+- **GNOME / Mutter (`46.2`, `verdict="passed_pregrant"`):**
+  [gnome-8cda3d57.json](../../results/portable-linux-portal-v2-20261215/gnome-8cda3d57.json)
+  and [gnome-8cda3d57-container.json](../../results/portable-linux-portal-v2-20261215/gnome-8cda3d57-container.json).
+  Production `probe_portal_remote_desktop()` and `linux_dev_qualify` reported
+  `available=true`, `pointer_supported=true`, `frontend_version=2`,
+  `backend_eis_supported=true` (`supported`) from
+  `org.freedesktop.impl.portal.desktop.gnome` v2 while ignoring co-resident
+  `desktop.gtk`. Explicit `env={"DBUS_SESSION_BUS_ADDRESS": ...}` matched
+  default `"SESSION"` (`explicit_env_matches_default=true`,
+  `explicit_env_connect_ok=true`), while empty `env={}` ignored the ambient bus
+  (`empty_env_available=false`, `empty_env_host_portal_available=false`,
+  `empty_env_refused_code="portal_dbus_unconfigured"`). Production
+  `JeepneyRemoteDesktopClient` passed pre-cancelled `CreateSession`,
+  `CreateSession` (`2.71 ms`), `is_session_closed_while_open=false`,
+  `SelectDevices` + `ScreenCast.SelectSources` (`2.0 ms`), pending `Start`
+  self-cancellation via `Request.Close` (`847.05 ms`, `PortalRequestCancelled`,
+  `code="portal_cancelled"`), and `Session.Close`
+  (`is_session_closed_after_close=true`), agreeing with independent D-Bus
+  (`request_close_replied_ok=true`, `response_code=null`).
+- **KDE / KWin no-PipeWire (`5.27.11`, backend-error & v1 EIS fixes verified;
+  pre-grant cancellation verdict remains `blocked_prerequisite`):**
+  [kde-8cda3d57.json](../../results/portable-linux-portal-v2-20261215/kde-8cda3d57.json)
+  and [kde-8cda3d57-container.json](../../results/portable-linux-portal-v2-20261215/kde-8cda3d57-container.json).
+  Production `probe_portal_remote_desktop()` and `linux_dev_qualify` reported
+  `available=true`, `pointer_supported=true`, `frontend_version=2`,
+  `frontend_connect_to_eis_advertised=true`, and
+  **`backend_eis_supported=false` (`unsupported_backend`)** from
+  `org.freedesktop.impl.portal.desktop.kde` v1, with
+  `explicit_env_matches_default=true`, `explicit_env_connect_ok=true`, and empty
+  `env={}` rejected cleanly. Production `JeepneyRemoteDesktopClient` passed
+  pre-cancelled `CreateSession`, `CreateSession` (`12.03 ms`),
+  `is_session_closed_while_open=false`, `SelectDevices` +
+  `ScreenCast.SelectSources` (`4.76 ms`), and on `Start` classified KDE's real
+  missing-PipeWire `response=2` as non-revoking **`PortalBackendError`**
+  (`code="portal_backend_error"`, `response_code=2`, `is_grant_revoked=false`,
+  `5.48 ms`), matching independent D-Bus (`response_code=2`, `2.68 ms`),
+  followed by immediate `Session.Close` (`is_session_closed_after_close=true`).
+- **`response=1` cancellation vs inferred revocation audit:** Documented five
+  protocol/client ambiguities (wire conflation of user cancel vs token
+  revocation, combined `RemoteDesktop` + `ScreenCast.SelectSources` attribution,
+  shared `portal_grant_revoked` code without `response_code`, external
+  cancellation race, and instance-scoped `_used_restore_token`) in
+  [report.md](../../results/portable-linux-portal-v2-20261215/report.md) while
+  preserving Footwork's original fail-closed user grant rules without modifying
+  production code. No production defect appeared in either container arm.
