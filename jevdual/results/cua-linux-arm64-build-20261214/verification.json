@@ -1,0 +1,25 @@
+{
+  "source_commit": "5486b6246e4c807c0d793216e52df283671d9362",
+  "source_sha256": "19ca3b1ccd7df267b73557719c92bee88147c2d8cf088887b11df816211cfb4d",
+  "version": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+  "python": "3.12.3",
+  "architecture": "aarch64",
+  "wheel": "cua_driver-0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1-py3-none-linux_aarch64.whl",
+  "wheel_sha256": "5f4b6b5f86fa1c06c842e7e0b8ff27a305dd4f33524edfbc03ae682fe565a27c",
+  "cases": [
+    {
+      "reduced_motion": false,
+      "samples": 75,
+      "duration_s": 0.8090077955548323,
+      "repeat_equal": true,
+      "exact_end": true
+    },
+    {
+      "reduced_motion": true,
+      "samples": 16,
+      "duration_s": 0.12,
+      "repeat_equal": true,
+      "exact_end": true
+    }
+  ]
+}
