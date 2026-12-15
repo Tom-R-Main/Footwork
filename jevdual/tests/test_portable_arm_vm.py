@@ -23,7 +23,9 @@ def guest(monkeypatch, tmp_path):
         process=SimpleNamespace(pid=2, start="20"),
     )
     content = SimpleNamespace(
-        complete=True, full_text=check.INITIAL, paragraphs=[SimpleNamespace(editable=True)]
+        complete=True,
+        full_text=check.INITIAL,
+        paragraphs=[SimpleNamespace(editable=True, focused=True, ref=(":1.2", "/p0"))],
     )
     state = SimpleNamespace(
         path=tmp_path / "Scratch.odt",
@@ -98,3 +100,38 @@ def test_disagreement_or_unknown_stops(guest, failure):
     assert guest.report["stage"] != "complete"
     count = {"identity": 0, "partial": 0, "stale": 1, "changed": 1}.get(failure, 2)
     assert len(guest.expected) == count
+
+
+@pytest.mark.parametrize("case", ["accepted", "refused", "other", "unfocused", "changed", "uncertain"])
+def test_setup_focus_is_single_and_observed(guest, monkeypatch, case):
+    target = guest.content.paragraphs[0]
+    target.focused = False
+    calls = []
+
+    def focus(binding, ref):
+        assert binding is guest.binding and ref == target.ref
+        calls.append(ref)
+        if case == "refused":
+            raise check.Blocked("focus_refused")
+        guest.content.paragraphs = [
+            SimpleNamespace(
+                focused=case != "unfocused", editable=True, ref=ref if case != "other" else (":2", "/p1")
+            )
+        ]
+        return True
+
+    def observe(pid):
+        assert pid == 2
+        return {"focused": case != "uncertain", "sha256": check.digest(guest.reads.pop(0))}
+
+    guest.reads.insert(1, "different" if case == "changed" else check.INITIAL)
+    monkeypatch.setattr(check, "_observe", observe)
+    monkeypatch.setattr(check, "_focus", focus)
+    if case == "accepted":
+        run(guest)
+        assert guest.report["focus_requested"] and guest.report["stage"] == "complete"
+    else:
+        with pytest.raises(check.Blocked):
+            run(guest)
+        assert not guest.expected
+    assert len(calls) == 1

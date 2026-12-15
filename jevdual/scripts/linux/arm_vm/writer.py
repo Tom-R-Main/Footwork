@@ -149,6 +149,52 @@ def _outcome(result):
     }
 
 
+def _focus(binding, ref):
+    from jevdual import linux_ax as ax
+
+    with ax._Bus() as bus:
+        writer._validate_bus_binding(bus, binding)
+        pid = binding.process.pid
+        paragraphs = writer._read_paragraphs(bus, binding.document, pid)
+        require(
+            len(paragraphs) == 1 and paragraphs[0].ref == ref and paragraphs[0].text == INITIAL,
+            "focus_target",
+        )
+        require(ax._state(bus, ref) & (1 << 11), "not_focusable")
+        if paragraphs[0].focused:
+            return False
+        current = json.loads(linux_pointer.hyprland_ipc_query("j/activewindow"))
+        require(
+            current.get("pid") == pid
+            and current.get("address") == binding.handle.address
+            and current.get("title") == binding.handle.title,
+            "focus_window",
+        )
+        require(bus.call(ref, ax._COMPONENT, "GrabFocus") == (True,), "focus_refused")
+        return True
+
+
+def _admit(report, binding, content):
+    paragraph = content.paragraphs[0]
+    report["focus_requested"] = False
+    if not paragraph.focused:
+        report["stage"] = "setup_focus"
+        report["focus_requested"] = None
+        report["focus_requested"] = _focus(binding, paragraph.ref)
+        content = writer.read_writer(binding, require_focus=True)
+        require(
+            content.complete
+            and len(content.paragraphs) == 1
+            and content.full_text == INITIAL
+            and content.paragraphs[0].ref == paragraph.ref,
+            "focus_changed",
+        )
+        fresh = _observe(binding.process.pid)
+        require(fresh["focused"] and fresh["sha256"] == digest(INITIAL), "focus_unconfirmed")
+    report["editable"] = content.paragraphs[0].editable
+    require(content.paragraphs[0].focused and report["editable"], "focus_unavailable")
+
+
 def exercise(report, path, client):
     pid = client["pid"]
     address = client["address"]
@@ -181,7 +227,7 @@ def exercise(report, path, client):
         content.complete and len(content.paragraphs) == 1 and content.full_text == INITIAL,
         "document_mismatch",
     )
-    report["editable"] = content.paragraphs[0].editable
+    _admit(report, binding, content)
     report["stage"] = "stale"
     stale = _edit(binding, path, "stale")
     report["stale"] = _outcome(stale)
