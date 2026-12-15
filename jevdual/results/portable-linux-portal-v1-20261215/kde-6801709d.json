@@ -1,0 +1,41 @@
+{
+  "architecture": "aarch64",
+  "compositor": {
+    "blocker": "compositor_exited",
+    "copied_without_capabilities": true,
+    "exit_code": -6,
+    "log_markers": [
+      "qt.qpa.plugin",
+      "could not load the qt platform plugin"
+    ],
+    "started": false
+  },
+  "isolation": {
+    "docker_guest": true,
+    "drm_device_present": false,
+    "non_root": true,
+    "offline_routes_only": true
+  },
+  "kernel": "7.0.14-linuxkit",
+  "os": "Ubuntu 24.04.5 LTS",
+  "packages": [
+    "kwin-wayland 4:5.27.11-0ubuntu3",
+    "xdg-desktop-portal 1.18.4-1ubuntu2.24.04.3",
+    "xdg-desktop-portal-kde 5.27.11-0ubuntu3",
+    "libei1 1.2.1-1",
+    "dbus-daemon 1.14.10-4ubuntu4.2"
+  ],
+  "portal_daemons": {},
+  "revision": "6801709d578670227e63fa6047352210a5ea7318",
+  "safety_invariants": {
+    "consent_automated": false,
+    "keyboard_events_posted": 0,
+    "pointer_events_posted": 0,
+    "recording_started": false,
+    "restore_tokens_exported": 0
+  },
+  "schema_version": 1,
+  "scope": "portable_linux_portal_pregrant",
+  "stack": "kde",
+  "verdict": "blocked_prerequisite"
+}

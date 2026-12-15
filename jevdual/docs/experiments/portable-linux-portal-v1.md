@@ -127,4 +127,62 @@ alongside per-stage verdicts for each stack.
 
 ## Result
 
-Pending execution on pre-registered commits.
+At `5a49062d`, **one of two real Wayland portal stacks passed all pre-grant
+milestones (`1/2`)** inside strictly separate, unprivileged, offline,
+GPU-free Ubuntu 24.04.5 ARM64 containers (one guest active at a time, zero
+mounts/networks/ports/devices, zero consent automation, zero input posted,
+zero recording, zero restore tokens). See
+[report.md](../../results/portable-linux-portal-v1-20261215/report.md) and the
+[engineering notebook](../notebook/2026-12-15-portable-linux-portal.md).
+
+- **GNOME / Mutter (`passed_pregrant`, `62f48765` and `5a49062d`):**
+  [gnome-5a49062d.json](../../results/portable-linux-portal-v1-20261215/gnome-5a49062d.json)
+  (and [gnome-62f48765.json](../../results/portable-linux-portal-v1-20261215/gnome-62f48765.json)).
+  Headless `mutter 46.2-1ubuntu0.24.04.18` (`--headless --no-x11 --sm-disable
+  --virtual-monitor 1440x960`) started with a surfaceless software renderer,
+  virtual monitor `Meta-0`, `wl_compositor` v6, `wl_output`, `wl_seat`, and no
+  `zwlr_virtual_pointer_manager_v1`. Real `xdg-desktop-portal 1.18.4` and
+  `xdg-desktop-portal-gnome 46.2` bound to `org.gnome.Mutter.RemoteDesktop` and
+  `org.gnome.Mutter.ScreenCast`, exposing `RemoteDesktop` **v2** on both
+  frontend and backend (`org.freedesktop.impl.portal.desktop.gnome`,
+  `AvailableDeviceTypes=7`, `ConnectToEIS` present) plus `ScreenCast` v5
+  (`AvailableSourceTypes=7`, `AvailableCursorModes=7`) and `libei1 1.2.1` with
+  all required and region symbols. Production `portal_remote_desktop_available()`
+  and `linux_dev_qualify` reported `ready`. Unmodified
+  `JeepneyRemoteDesktopClient` refused pre-cancelled `CreateSession`, completed
+  `CreateSession` (`2.9 ms`) and `SelectDevices` + `ScreenCast.SelectSources`
+  (`2.32 ms`), cancelled its own pending `Start` request via `Request.Close` in
+  `445.42 ms` (`PortalRequestCancelled`, `code="portal_cancelled"`, independent
+  D-Bus `request_close_replied_ok=true`, `response_code=null`), and closed the
+  session cleanly. An earlier run at `823e211c`
+  ([gnome-823e211c.json](../../results/portable-linux-portal-v1-20261215/gnome-823e211c.json))
+  aborted on XWayland initialization before `--no-x11` was added.
+- **KDE / KWin (`blocked_prerequisite` on pre-grant `Start` cancellation;
+  discovery and session/device setup verified at `f2a3007f` and `5a49062d`):**
+  [kde-f2a3007f.json](../../results/portable-linux-portal-v1-20261215/kde-f2a3007f.json)
+  and [kde-pw-5a49062d.json](../../results/portable-linux-portal-v1-20261215/kde-pw-5a49062d.json).
+  A byte-identical, capability-free copy of `kwin_wayland 4:5.27.11-0ubuntu3`
+  (preserving basename `kwin_wayland` without `cap_sys_resource=ep`) started a
+  real virtual output (`wl_compositor` v5, `wl_output`, `wl_seat`, no
+  `zwlr_virtual_pointer_manager_v1`). Real `xdg-desktop-portal 1.18.4` and
+  `xdg-desktop-portal-kde 5.27.11` bound to `org.kde.KWin`, satisfied
+  `portal_remote_desktop_available()` and `linux_dev_qualify` (`ready`), and
+  completed `CreateSession`, `SelectDevices`, and `ScreenCast.SelectSources`
+  plus pre-cancelled `CreateSession` refusal. Backend introspection proved a
+  real version split: frontend `org.freedesktop.portal.Desktop` advertised
+  `RemoteDesktop` v2 with `ConnectToEIS`, while backend
+  `org.freedesktop.impl.portal.desktop.kde` implemented **v1** without
+  `ConnectToEIS`. Without `pipewire` (`f2a3007f`), `Start` immediately failed
+  with `response=2` (`Failed to create PipeWire context`), which production
+  `JeepneyRemoteDesktopClient` misclassified as `PortalGrantRevoked`. With a
+  private `pipewire 1.0.5` daemon (`5a49062d`), `Start` returned `response=0`
+  (`devices`, `streams`, no restore token) in `3.46 ms` without holding open an
+  interactive consent dialog in the minimal container; zero input was posted,
+  the session was closed immediately, and the stack remained
+  `blocked_prerequisite` rather than `passed_pregrant`. An earlier run at
+  `6801709d` ([kde-6801709d.json](../../results/portable-linux-portal-v1-20261215/kde-6801709d.json))
+  failed Qt's static QPA check before basename preservation and client-scoped
+  `QT_QPA_PLATFORM`.
+
+For reproducible commands and production integration gaps, see
+[portable-linux-portal.md](../portable-linux-portal.md).
