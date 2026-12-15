@@ -63,6 +63,7 @@ OPERATIONS: dict[str, frozenset[str]] = {
     "inspect_surface": frozenset(),  # the active claim's saved session supplies every binding
     "click": frozenset({"target_id", "tab_id", "ref", "input_route"}),
     "locate": frozenset({"target_id", "tab_id", "ref", "point"}),
+    "inspect_fields": frozenset({"target_id", "tab_id", "fields", "pin", "url"}),
     "inspect_caption": frozenset({"target_id", "tab_id", "ref", "pin", "url", "rect"}),
     "inspect_typing": frozenset({"target_id", "tab_id", "ref", "pin", "url", "filmed_point",
                                  "expected", "units", "multiline", "preserve"}),
@@ -513,13 +514,13 @@ class Holder:
             return {"ok": False, "code": "holder_request_invalid"}
         self.last_request = time.monotonic()
         async with self.lock:
-            if method == "inspect_recipe" and self.private:
+            if method in ("inspect_recipe", "inspect_fields") and self.private:
                 return {"ok": False, "code": "holder_request_invalid"}
             watch = None
             if method in SENDING or method == "snapshot":
                 watch, self.recipe_watch = self.recipe_watch, None
             refusal = None
-            guarded = method in SENDING or method in ("inspect_typing", "inspect_surface", "inspect_caption", "inspect_recipe")
+            guarded = method in SENDING or method in ("inspect_typing", "inspect_surface", "inspect_caption", "inspect_recipe", "inspect_fields")
             if guarded and self.clients is not None:
                 refusal = second_client_refusal(await asyncio.to_thread(self.clients))
             # last before dispatch: a claim revoked while the scan ran must not be acted for
@@ -537,6 +538,18 @@ class Holder:
                 from .recipe_observer import inspect_recipe
 
                 reply = await inspect_recipe(self, claim, args)
+            elif method == "inspect_fields":
+                from .effectors.field_identity import inspect_fields
+                from .effectors.typed_input import refused
+
+                pin = args["pin"]
+                if (self.private or self.clients is None or not claim or not claim["reservation"]
+                        or not isinstance(pin, dict) or pin.get("pid") != self.identity.get("chrome_pid")
+                        or pin.get("port") != self.identity.get("port")
+                        or repr(pin.get("incarnation")) != self.identity.get("chrome_incarnation")):
+                    reply = refused("typing_ownership_required")
+                else:
+                    reply = await inspect_fields(self.operations, **args)
             elif method == "inspect_caption":
                 from .caption import inspect_caption, refused
 
@@ -918,7 +931,7 @@ class RemoteBrowserOperations:
         from jevdual import coordination
 
         claim = None
-        if name in SENDING or name in ("inspect_typing", "inspect_surface", "inspect_caption", "inspect_recipe"):
+        if name in SENDING or name in ("inspect_typing", "inspect_surface", "inspect_caption", "inspect_recipe", "inspect_fields"):
             coordination.checkpoint()  # as GuardedDriver does before a command's own non-read-only call
             claim = current_claim()
         task = asyncio.ensure_future(call(self.runtime, name, args, claim=claim))
@@ -993,6 +1006,9 @@ class RemoteBrowserOperations:
                                point=None if point is None else [float(point[0]), float(point[1])])
         # an older holder knows no locate, or one without a point
         return self._older_holder(reply, "locate")
+
+    async def inspect_fields(self, **args: Any) -> BrowserReply:
+        return self._older_holder(await self._op("inspect_fields", **args), "field identity check")
 
     async def inspect_caption(self, **args: Any) -> BrowserReply:
         return self._older_holder(await self._op("inspect_caption", **args), "button caption check")

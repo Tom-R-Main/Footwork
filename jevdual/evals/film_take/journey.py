@@ -258,7 +258,8 @@ class Trail:
                 fp["role"] == "textbox" and fp["operations"] == ["type"] and fp["url"] == state.last_url
                 and (node is None or (type(node) is int and node > 0)), "field_unavailable",
             )
-            signature = (node, fp["id"] if node is None else None, fp.get("section"), fp.get("placeholder"))
+            signature = (node, fp["id"] if node is None else None, fp.get("section"), fp.get("placeholder"),
+                         fp.get("backend_document"))
             require(self.fields.setdefault(label, signature) == signature, "field_changed")
         require(len(set(self.fields.values())) == len(FIELDS), "field_ambiguous")
 

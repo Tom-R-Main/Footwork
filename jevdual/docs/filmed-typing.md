@@ -6,6 +6,21 @@ unfilmed sessions and older filmed records use the existing single-call behavior
 profile selection, the exclusive desktop reservation, and the authorization decision. This module
 adds no CLI command or native keyboard route.
 
+## Field identity across focus changes
+
+A browser may rank its focused field first in a new menu. A number from an earlier
+menu is never used to target the next edit. On named filmed profiles, an owned
+reserved browser can add the DOM node ID and a document fingerprint to each field in
+a small form. This optional read supports up to six visible, distinctly labelled text,
+search or textarea controls. It compares the current ref's geometry and the hit at
+its centre with the control and its label in the isolated main frame. It returns no
+text values. Legacy profiles and private grants skip the extra read.
+
+When these identifiers are present, the next snapshot and the focused insertion
+checks must agree with both. Losing either identifier stops that edit. The film
+journey requires a new plan for each command. It can accept a changed numeric index
+between commands only when the original document and field identity still match.
+
 ## Who can receive input
 
 A focused, fully visible main-frame field must be under the verified pointer in the original

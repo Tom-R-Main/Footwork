@@ -221,6 +221,11 @@ async def type_filmed(
         current = reply.payload.get("identity")
         if reply.refused or reply.refusal is not None or reply.status != "ok" or not valid_identity(current):
             raise _Stopped(_reason(reply.refusal.code if reply.refusal else None))
+        if document:
+            from .effectors.field_identity import document_id
+
+            if document_id(current["frame"], current["loader"]) != document:
+                raise _Stopped("typing_recipient_changed")
         if backend is not None and current["node"] != backend:
             raise _Stopped("typing_recipient_changed")
         if identity is not None:
@@ -247,6 +252,7 @@ async def type_filmed(
             return result("typing_unsupported")
         preserve = bool(re.search(r"(?m)^ | $| {2}|\t", final))
         backend = (nm.fingerprints.get(cid) or {}).get("backend_node_id")
+        document = (nm.fingerprints.get(cid) or {}).get("backend_document")
         identity = None
         refused, moved, at = await bridge._filmed_approach(operation, cid, candidate, ref, url)
         if refused is not None:

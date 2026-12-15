@@ -5832,3 +5832,68 @@ def test_ordinary_recipe_guest_cleanup_without_filmed_reservation(world, fw, mon
     assert _state(fw)["coordination_token"] == ""
     assert requested == ["start", "done"]
     assert run["checks"]["done"] and run["checks"]["released"]
+
+
+@pytest.mark.parametrize("fault", ["none", "node", "loader", "missing"])
+def test_filmed_journey_rebinds_renumbered_controls_only_on_independent_identity(tmp_path, monkeypatch, fault):
+    from jevdual import browser_driver
+    from jevdual.effectors.base import BrowserReply
+
+    from evals.film_take import Refused
+    from tests.test_film_journey import rehearsal_visit
+
+    original = browser_driver.BrowserBridge.observe
+    w = rehearsal_visit(tmp_path, monkeypatch)
+
+    async def observe(bridge, **kwargs):
+        menu = w.observation()
+        if w.page.view != "projects":
+            bridge.last = menu
+            return menu
+        refs = []
+        for n, element in enumerate(menu.menu.candidates):
+            focused = element.label == w.page.focus
+            ref = 1 if focused else {"Name": 7, "City": 27}.get(element.label, n + 30)
+            refs.append({
+                "ref": f"{menu.snapshot_id}:{ref}", "role": element.role,
+                "name": element.label, "value": element.value, "actions": list(element.operations),
+                "states": {"focused": focused},
+            })
+
+        async def snapshot(**args):
+            return BrowserReply("ok", "", False, {
+                "page": {"url": menu.menu.url, "title": menu.menu.title},
+                "snapshot": {"id": menu.snapshot_id, "complete": True}, "refs": refs,
+                "content_refs": [{"role": "statictext", "name": w.page.current.after["result"]}],
+            })
+
+        async def inspect_fields(*, fields, **args):
+            assert {item["label"] for item in fields} == {"Name", "City"}
+            changed = w.page.focus == "Name"
+            if changed and fault == "missing":
+                return BrowserReply("refused", "", True, dispatched=False)
+            ids = {"Name": 803 if changed and fault == "node" else 801, "City": 802}
+            return BrowserReply("ok", "", False, {
+                "nodes": [ids[item["label"]] for item in fields],
+                "document": ("b" if changed and fault == "loader" else "a") * 64,
+            }, dispatched=False)
+
+        prior = bridge.operations
+        bridge.operations = SimpleNamespace(snapshot=snapshot, inspect_fields=inspect_fields)
+        try:
+            return await original(bridge, **kwargs)
+        finally:
+            bridge.operations = prior
+
+    monkeypatch.setattr(browser_driver.BrowserBridge, "observe", observe)
+    if fault != "none":
+        with pytest.raises(Refused, match="field_changed"):
+            w.run(fault="no-backend")
+        assert len(w.inputs) == 5 and w.sent[-1] == ("click", "Name")
+        assert not any(op == "type" for op, _ in w.sent)
+        assert not (w.root / "export").exists()
+        return
+    w.run(fault="no-backend")
+    assert w.report["form_backend_identity"] == "matched"
+    assert w.sent[4:8] == [("click", "Name"), ("type", "Name"), ("click", "City"), ("type", "City")]
+    assert w.report["fixture_verified"] and (w.root / "export").is_dir()

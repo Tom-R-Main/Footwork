@@ -190,6 +190,10 @@ class Visit(Page):
 
 @pytest.fixture
 def visit(tmp_path, monkeypatch):
+    return rehearsal_visit(tmp_path, monkeypatch)
+
+
+def rehearsal_visit(tmp_path, monkeypatch):
     w = rehearsal_world(tmp_path, monkeypatch)
     w.sent = []
     w.report = {"cleanup": {}, "cinema": "unassessed"}

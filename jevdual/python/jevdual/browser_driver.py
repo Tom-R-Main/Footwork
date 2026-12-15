@@ -427,6 +427,8 @@ def check_target_identity(
                 False,
                 f"id {id} ({now.label!r}) changed operations since prior observation; nothing dispatched",
             )
+        if was_fp.get("backend_document") and was_fp["backend_document"] != now_fp.get("backend_document"):
+            return False, f"id {id} changed documents; nothing dispatched"
         if isinstance(was_fp.get("backend_node_id"), int) and (
             now_fp.get("backend_node_id") != was_fp["backend_node_id"]
         ):
@@ -464,6 +466,8 @@ def check_target_identity(
             )
     if "operations" in expected and tuple(expected.get("operations") or ()) != tuple(now_fp.get("operations") or ()):
         return False, f"id {id} ({now.label!r}) changed operations; nothing dispatched"
+    if expected.get("backend_document") and expected["backend_document"] != now_fp.get("backend_document"):
+        return False, f"id {id} changed documents; nothing dispatched"
     if isinstance(expected.get("backend_node_id"), int) and (
         now_fp.get("backend_node_id") != expected["backend_node_id"]
     ):
@@ -981,6 +985,10 @@ class BrowserBridge:
         if self._last_typed is not None:
             fresh = self._apply_placeholder_rematch(fresh, self._last_typed)
             self._last_typed = None
+        if getattr(self.filmed, "profile", "legacy") != "legacy":
+            from .effectors.field_identity import bind_fields
+
+            await bind_fields(self, fresh)
         self.last = fresh
         await self._validate_pin(self.last.menu.url)
         return self.last

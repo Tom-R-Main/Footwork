@@ -47,9 +47,11 @@ If a cleanup flag is false, check ownership before doing anything with the remai
    during focus. A focus-only `suspected_noop` receipt retains that classification.
 5. Type Atlas in Name and Lima in City. Require verified insertion bursts, direct field readback,
    increasing input prefixes and the exact settled form. Recheck the browser's field identity across
-   observations. If the held browser omits DOM node IDs, the harness requires the same unique
-   numeric and semantic references. The report leaves `form_backend_identity` unestablished.
-   If both IDs are available, require them throughout. A lost or changed ID stops the take.
+   observations. The held browser can independently bind visible text controls to DOM nodes
+   and the current document, even when focus reorders the menu. Keep those identities for the
+   whole form. A lost or changed identity stops the take. When DOM node IDs are absent from
+   the outset, require unchanged unique numeric and semantic references throughout and leave
+   `form_backend_identity` unestablished.
    The driver independently validates the recipient during each edit.
 6. Save once. Require the visible Atlas · Lima result, a recorded reading hold, a fresh CLI read,
    a matching subsequent application sample and exactly one matching reopened scratch record.
