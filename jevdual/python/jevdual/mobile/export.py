@@ -118,7 +118,7 @@ def _intent(action: str, details: dict) -> dict | None:
             "start": [x / w, y / h], "end": [x2 / w, y2 / h]}
 
 
-def _event(index: int, row) -> dict:
+def _event(index: int, row, mapping: dict | None) -> dict:
     """Positive selection only. No raw action metadata is spread into this format."""
     details = {}
     if row:
@@ -132,7 +132,7 @@ def _event(index: int, row) -> dict:
         outcome = outcome if outcome in _OUTCOMES else "unknown"
     else:
         action, outcome, reason = "unknown", "missing", None
-    return {
+    event = {
         "action_id": f"action-{index:05d}",
         "action": action,
         "outcome": outcome,
@@ -140,6 +140,8 @@ def _event(index: int, row) -> dict:
         "timing": _timing(details),
         "intent": _intent(action, details),
     }
+    event["cue"] = _cue(event, mapping, details)
+    return event
 
 
 def _mapping(args) -> dict | None:
@@ -151,13 +153,44 @@ def _mapping(args) -> dict | None:
     return {"clip_start_host_ns": origin, "duration_ns": duration, "clock_error_ns": error}
 
 
-def _cue(event: dict, mapping: dict | None) -> dict:
+def _consistent(details: dict) -> bool:
+    """Compare optional receipt facts privately. Older receipts lack these fields."""
+    if "dispatch_basis" in details:
+        # The journal only writes this field for a certified no-send.
+        return False
+    if "readback_viewport" in details and details["readback_viewport"] != details.get("viewport"):
+        return False
+    if "snapshot" in details or "readback_snapshot" in details:
+        snapshot = details.get("snapshot")
+        if (not isinstance(snapshot, dict) or snapshot != details.get("readback_snapshot")
+                or snapshot.get("backend") not in ("tree", "queries", "private-ax", "android-helper", "unreported")):
+            return False
+        if snapshot["backend"] == "android-helper" and details.get("platform") != "android":
+            return False
+        if "helper_version" in snapshot:
+            version = snapshot["helper_version"]
+            if (snapshot["backend"] != "android-helper" or not isinstance(version, str)
+                    or not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,4}){2}", version)):
+                return False
+    count = details.get("observations", 1)
+    if type(count) is not int or count < 1:
+        return False
+    if "epoch" in details or "readback_epoch" in details:
+        first, last = details.get("epoch"), details.get("readback_epoch")
+        if not (_ns(first) and _ns(last) and 0 < first and first + count <= last):
+            return False
+    return True
+
+
+def _cue(event: dict, mapping: dict | None, details: dict) -> dict:
     if not mapping:
         return {"withheld": "no_clip_mapping"}
     if event["outcome"] != "confirmed" or event["cancelled"]:
         return {"withheld": "no_confirmed_outcome"}
     if event["intent"] is None:
         return {"withheld": "no_numeric_plan"}
+    if not _consistent(details):
+        return {"withheld": "inconsistent_receipt"}
     t = event["timing"]
     if t["status"] != "observed":
         return {"withheld": "incomplete_host_timing"}
@@ -227,9 +260,7 @@ def _write_new(directory: Path, files: dict[str, bytes]) -> None:
 def export_session(args) -> dict:
     mapping = _mapping(args)
     cancelled, rows = _read(args.session, args.operation_id)
-    events = [_event(i, row) for i, row in enumerate(rows, 1)]
-    for event in events:
-        event["cue"] = _cue(event, mapping)
+    events = [_event(i, row, mapping) for i, row in enumerate(rows, 1)]
     cues = [event for event in events if "start_ms" in event["cue"]]
     timeline = {
         "schema": SCHEMA, "clock": "host_python_monotonic_ns", "interval_basis": "client_call",

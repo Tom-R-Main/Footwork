@@ -242,3 +242,37 @@ def test_swapped_destination_cannot_redirect_sidecars(invoke, tmp_path, add, mon
     assert invoke("export", "--output", dest, *_mapping(), rc=4)["reason"] == "export_destination_changed"
     assert old.read_bytes() == b"existing content"
     assert not list(moved.iterdir()) and list(foreign.iterdir()) == [old]
+
+
+@pytest.mark.parametrize("conflict", [
+    {"readback_viewport": [800, 400]},
+    {"readback_viewport": [False, 800]},
+    {"dispatch_basis": "driver_dispatched_no"},
+    {"snapshot": {"backend": "tree"}, "readback_snapshot": {"backend": "queries"}},
+    {"snapshot": {"backend": "android-helper", "helper_version": SECRET},
+     "readback_snapshot": {"backend": "android-helper", "helper_version": "0.22.0"}},
+    {"snapshot": {"backend": "android-helper"}, "readback_snapshot": {"backend": "android-helper"}},
+    {"platform": "android", "unit": "pixels", "snapshot": {"backend": "android-helper", "helper_version": SECRET},
+     "readback_snapshot": {"backend": "android-helper", "helper_version": SECRET}},
+    {"epoch": 43, "readback_epoch": 42},
+    {"observations": 0},
+    {"epoch": 43, "readback_epoch": 44, "observations": 2},
+])
+def test_inconsistent_mobile_receipt_never_draws_a_cue(invoke, tmp_path, add, conflict):
+    add(details=_details() | conflict)
+    dest = tmp_path / "inconsistent"
+    assert invoke("export", "--output", dest, *_mapping())["cues"] == 0
+    event = _load(dest)["events"][0]
+    assert event["outcome"] == "confirmed" and event["intent"]["direction"] == "down"
+    assert event["cue"] == {"withheld": "inconsistent_receipt"} and not (dest / export.CUES).exists()
+
+
+def test_consistent_provenance_keeps_the_original_cue(invoke, tmp_path, add):
+    snapshot = {"backend": "tree"}
+    add(details=_details() | {"readback_viewport": [400, 800], "snapshot": snapshot,
+                              "readback_snapshot": snapshot, "epoch": 31, "readback_epoch": 32,
+                              "observations": 1})
+    dest = tmp_path / "aligned"
+    assert invoke("export", "--output", dest, *_mapping())["cues"] == 1
+    event = _load(dest)["events"][0]
+    assert event["cue"] == {"start_ms": 122, "end_ms": 458}
