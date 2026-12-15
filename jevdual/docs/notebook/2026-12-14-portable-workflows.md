@@ -1350,3 +1350,10 @@ Test: Check the two natural takes at 89a03d48 against their published hashes, ef
 Predicts: Each profile switch seeks to the corresponding action in the other recording of that app. All original source bytes, independent grades and profile labels agree. Both natural takes have a verified app change at each step with seven aligned arrivals.
 Against: An unsubstantiated profile, cross-app seek, missing evidence, misaligned marker, leaked remote request, lost timing or an integrity or presentation regression.
 Refs: FWPWU104, results/film-viewport-journey-v1-20261215, results/film-journey-frame-dwell-v1-20261215, docs/demogeek-handoff.md
+
+## FWPW93 · prediction · 2026-12-15 06:24
+Hypothesis: In addition to full action chapters, every moving approach can expose its recorded arrival and measured dwell in the review player. Each stationary typing action can instead show the start of text input without claiming a new arrival.
+Test: Join each action, its single gesture and the event carrying that gesture ID in the six private recordings. Compare arrival and typing-start markers to the first display frame at or after the relevant event. Require a measured dwell only for a moving approach. Check the independent recording verdict and navigate to the corresponding frame on both layouts, including across a profile change.
+Predicts: The four journeys supply 28 aligned arrivals and eight stationary typing spans. The short takes add four aligned arrivals. Every marker remains inside its own action. The player preserves the distinction between a host event and an assessment of the entire recording.
+Against: A mislabeled or misplaced event, an absent or reused identifier, invented dwell, an earlier displayed frame, a changed grade or an ambiguous profile comparison.
+Refs: FWPW92, docs/demogeek-handoff.md, docs/pointer-records.md
