@@ -814,3 +814,10 @@ Test: Compare cold and warm receipts with the portable proof validator. Substitu
 Predicts: The host can reject incomplete or contradictory warm evidence while preserving cold receipts. The nine dispatches and all preflights in each successful warm run are inside monotone worker intervals and each operation joins the corresponding ledger action. Only public counts, times and hashes are disclosed.
 Against: A contradictory stamp or extra action passes, an original complete take cannot be explained, cold proofs lose compatibility, or any disclosure of private field or app data.
 Refs: FWPW53, FWPW56, docs/experiments/film-x11-command-reuse-v1.md, scripts/linux/portable_proof.py
+
+## FWPWU60 · update · 2026-12-15 02:17
+Resolves: FWPW59 = held
+Observed: test_preexisting_broad_readable_capture_directory_refuses failed under umask 077 and passed under 022 before the fixture explicitly set 0755. All 154 visual and recorder tests passed under each mask afterwards. Repository lint passed after combining the two nested recorder contexts.
+Inferred: The mask silently turned the test directory into an allowed one. The product guard was correct.
+Next: Keep the explicit fixture permission in the full run.
+Refs: tests/test_visual_native.py, tests/test_film_recorder.py
