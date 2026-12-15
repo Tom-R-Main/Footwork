@@ -118,3 +118,17 @@ Test: Check syntax and pre-execution refusals for missing explicit launch, insec
 Predicts: The negative inputs never start guests, and the clean script records two verified concurrent glides from the exact committed revision.
 Against: Any refusal control creates a job or launches a guest, the script loses a child, the wheel differs or either recording is missing or unverified.
 Refs: FWVGU8, scripts/linux/arm_vm/stage.sh, scripts/linux/arm_vm/worker_host.py
+
+## FWVGU9 · update · 2026-12-15 05:05
+Resolves: FWVG9 = failed
+Observed: At d5ee59d9 all five script refusals returned 2 before creating a guest. The clean script built two pinned source disks and waited for both shutdowns. Harbor reported startup_geometry despite the X11 client check. Folio waited then timed out, the host reported identity_timeout, and there was no send.
+Inferred: Openbox had established its final size but a browser resize or visibility event could still follow the first app sample. The earlier successful revision is insufficient to claim reliable cold startup.
+Next: Observe the stable client from an inert staging page before loading the unmodified fixture. Preserve the zero-event condition and separate failure categories.
+Refs: d5ee59d9, FWVGU7, scripts/linux/arm_vm/worker_display.py
+
+## FWVG10 · prediction · 2026-12-15 05:05
+Hypothesis: Waiting for the browser's own first visible, focused fullscreen frames on a static localhost entry page prevents the initial kiosk transition from leaking into the recorded fixture.
+Test: Check that the gate leaves fixture state, assets and setup digest untouched and the release is local. Run two further clean, scheduled paired boots of the scripted operator path with fresh root disks and exchanges. Check unmodified zero-event setup, movement, custody, decoded video, duplicate and tamper controls in each.
+Predicts: Both pairs pass all original checks on the first scheduled attempts. The entry page never writes to the observer and no setup events are excused.
+Against: Any changed initial condition, incorrect origin, missed startup mutation, failed overlap, lost recorder or unverified evidence.
+Refs: FWVGU9, evals/film_battery/server.py, docs/experiments/parallel-vm-workers-v1.md
