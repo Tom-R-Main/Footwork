@@ -202,13 +202,15 @@ def run(tmp_path, monkeypatch):
     monkeypatch.setattr(transport.subprocess, "Popen", spawn)
     monkeypatch.setattr(warm, "CommandPipe", Child)
 
-    def execute(mode="capture_warm_harbor", fault=None):
+    def execute(mode="capture_warm_harbor", fault=None, *, measure=False):
         world.fault = fault
         env = {
             "HOME": str(home), "XDG_RUNTIME_DIR": str(world.scratch), "XDG_SESSION_TYPE": "x11",
             "FOOTWORK_CHROME_PROFILE": str(profile), "FOOTWORK_CHROME_OZONE": "x11",
             "FOOTWORK_CHROME_EXECUTABLE": __file__, "JEVDUAL_PURE_PY": "1",
         }
+        if measure:
+            env["FOOTWORK_X11_MEASURE_CHECKS"] = "1"
         old = os.umask(0o077)
         try:
             with patch.dict(os.environ, env, clear=True):
@@ -414,3 +416,55 @@ def _peer():
 
 if __name__ == "__main__":
     _peer()
+
+
+@pytest.mark.parametrize("app", ["harbor", "folio"])
+@pytest.mark.parametrize("once", [False, True])
+def test_each_guard_is_in_its_command_window(run, app, once):
+    from scripts.linux import portable_check_timing as timing
+    from scripts.linux import portable_proof as proof
+
+    w = run(("capture_once_" if once else "capture_warm_") + app, measure=True)
+    assert w.result["arm_passed"], w.result["errors"]
+    assert w.live is w.pid is None and len(w.sent) == 9
+    events = rows(w.output / "export" / take_events.NAME)
+    status = proof._command_stamps(w.output, w.result, events, gaps=True)["guard_checks"]
+    assert status["host_intervals"] == 29
+    assert status["schedule"] == ("command" if once else "outer_and_command")
+    assert status["checks"] == (45 if once else 63)
+    data = w.result["evidence"]
+    true_schedule = data["guard_schedule"]
+    data["guard_schedule"] = "outer_and_command" if once else "command"
+    with pytest.raises(Refused):
+        proof._command_stamps(w.output, w.result, events)
+    data["guard_schedule"] = true_schedule
+    # A missing post-action check cannot be hidden by retaining one per interval
+    # and updating the digest of the shortened sidecar.
+    path = w.output / timing.NAME
+    report = read(path)
+    del report["timestamps"][2]
+    path.write_text(json.dumps(report))
+    data["guard_stamps_sha256"] = sha(path)
+    with pytest.raises(Refused):
+        proof._command_stamps(w.output, w.result, events)
+
+
+@pytest.mark.parametrize("fault", ["before", "cancel", "lost", "revoked"])
+def test_command_guard_fences_dispatch_and_ends_without_a_replay(run, monkeypatch, fault):
+    if fault == "before":
+        def refuse(self):
+            raise RecordingRefused("other_client")
+        monkeypatch.setattr(capture._Browser, "check_recorder", refuse)
+    w = run("capture_once_harbor", fault=fault, measure=True)
+    assert len(w.sent) == (0 if fault == "before" else 1)
+    assert not w.result["arm_passed"] and not (w.output / "guard-stamps.json").exists()
+    assert not (w.output / "export").exists()
+    assert all(worker.process.poll() is not None for worker in w.workers)
+
+
+def test_no_direct_command_without_a_recorder():
+    browser = capture._Browser(None, {"record_mode": "capture_once_harbor"})
+    browser.take_id = "active"
+    for name in ("look", "preflight", "do"):
+        with pytest.raises(RecordingRefused, match="recording_missing"):
+            browser.command(name)

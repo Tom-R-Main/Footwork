@@ -372,12 +372,15 @@ class Trail:
         return moved
 
 
-def _run(browser, evidence, report, check, first):
+def _run(browser, evidence, report, check, first, *, before_command=None):
+    # Only a guest that guards every in-take command itself can split the
+    # preparatory custody check from the full post-dispatch inspection.
+    precheck = check if before_command is None else before_command
     trail = Trail(browser, report)
     root = browser.root
 
     def prepare(op, label, *, probe=False):
-        check()
+        precheck()
         index = len(trail.steps) + 1
         if label in dict(FIELDS):
             prepared = _field_plan(browser, index, label, op, probe=probe)
@@ -396,7 +399,7 @@ def _run(browser, evidence, report, check, first):
         if phase == "save":
             extras += ["--hold-ms", "500"]
         evidence.settled("same")
-        check()
+        precheck()
         sent = time.monotonic_ns()
         data = browser.command(
             "do", op, target, *extras, "--snapshot-id", snapshot, "--no-judge",

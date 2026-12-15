@@ -26,7 +26,7 @@ from evals.film_take import Refused, journey, workflow
 from scripts.linux import portable_journey as local
 from scripts.linux.portable_browser import active_window, isolated, scene_guard, stage
 from scripts.linux.portable_desktop import Blocked
-from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES, MODES, WARM_MODES
+from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES, MODES, ONCE_MODES, WARM_MODES
 
 BIN = Path("/opt/record")
 
@@ -211,7 +211,7 @@ class _Browser(local.Guest):
         self.channel = threading.Lock()
         self.recorder = None
         self.timing = None
-        if os.environ.get("FOOTWORK_X11_MEASURE_CHECKS") == "1":
+        if result.get("record_mode") in ONCE_MODES or os.environ.get("FOOTWORK_X11_MEASURE_CHECKS") == "1":
             from scripts.linux.portable_check_timing import Checks
 
             require(result.get("record_mode") in WARM_MODES, "measurement_scope")
@@ -234,7 +234,9 @@ class _Browser(local.Guest):
 
     def command(self, name, *args):
         require(self.take_id or name in ("look", "preflight"), "outside_take")
-        if self.recorder:
+        if self.take_id:
+            require(self.recorder is not None, "recording_missing")
+        if self.recorder is not None:
             self.check_recorder()
         with self.channel:
             return super().command(name, *args)
@@ -353,7 +355,12 @@ def _record(browser, observer, first, report, guard, root, probe):
 
 def _journey(browser, observer, report, check, first):
     with stage(browser.result, "journey"):
-        journey._run(browser, observer, report, check, first)
+        if browser.result["record_mode"] in ONCE_MODES:
+            require(isinstance(browser, _Browser) and browser.take_id and browser.recorder is not None
+                    and browser.warm is not None, "recording_missing")
+            journey._run(browser, observer, report, check, first, before_command=browser.check)
+        else:
+            journey._run(browser, observer, report, check, first)
         local.complete(local.summarize(report))
     with stage(browser.result, "result"):
         final = observer.settled("same")
@@ -405,6 +412,7 @@ def rehearse(result, state, server, app, *, warm=None):
             seal = _record(browser, observer, first, report, guard, root, probe)
             if browser.timing:
                 result["evidence"]["guard_stamps_sha256"] = browser.timing.publish(root)
+                result["evidence"]["guard_schedule"] = "command" if mode in ONCE_MODES else "outer_and_command"
             marker = json.loads(seal.marker)
             _, hashes = seal.files(root / "capture")
             result["evidence"]["recording"] = {

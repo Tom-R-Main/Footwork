@@ -13,12 +13,12 @@ from evals.film_recorder import operator
 from evals.film_take import Refused, require, warm_commands
 from evals.film_take.filter_summary import _count, _object, _sha
 from evals.film_take.journey_summary import PROOF, _reopened, _time_spans
-from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES
+from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES, ONCE_MODES, WARM_MODES
 
 
 def _guest(receipt):
     layout = receipt["record_mode"]
-    match = re.fullmatch(r"capture_(warm_|filter_|dwell_)?(harbor|folio)", layout)
+    match = re.fullmatch(r"capture_(warm_|once_|filter_|dwell_)?(harbor|folio)", layout)
     panel = layout in FILTER_MODES
     require(match and receipt["scenario"] == ("panel_filter" if panel else "journey_" + match[2]) and
             re.fullmatch("[a-f0-9]{40}", receipt["commit"]), "wrong_arm")
@@ -30,7 +30,7 @@ def _guest(receipt):
             and need <= checks.keys() and all(value is True for value in checks.values())
             and _count(evidence["denied_before"]) == _count(evidence["denied_after"]), "arm_incomplete")
     worker_checks = {"warm_commands", "worker_exit", "command_stamps"}
-    if match[1] == "warm_":
+    if layout in WARM_MODES:
         status = evidence.get("warm_commands")
         require(worker_checks <= checks.keys() and isinstance(status, dict)
                 and status.get("started") is status.get("reaped") is True
@@ -72,7 +72,13 @@ def _command_stamps(base, guest, events, *, gaps=False):
     The exported ledger intentionally has a different digest.
     """
     path = base / warm_commands.STAMPS
-    if not guest["record_mode"].startswith("capture_warm_"):
+    mode = guest["record_mode"]
+    schedule = guest["evidence"].get("guard_schedule")
+    if mode in ONCE_MODES:
+        require(schedule == "command", "missing_guard_schedule")
+    elif schedule is not None:
+        require(mode in WARM_MODES and schedule == "outer_and_command", "wrong_guard_schedule")
+    if mode not in WARM_MODES:
         require(not gaps, "gap_measurements_unavailable")
         require(not path.exists() and not path.is_symlink(), "unexpected_worker")
         return None
@@ -109,9 +115,9 @@ def _command_stamps(base, guest, events, *, gaps=False):
         timing_digest = guest["evidence"].get("guard_stamps_sha256")
         path = base / portable_check_timing.NAME
         if timing_digest is not None:
-            measured = portable_check_timing.project(base, timing_digest, commands)
+            measured = portable_check_timing.project(base, timing_digest, commands, schedule=schedule)
         else:
-            require(not path.exists() and not path.is_symlink(), "unexpected_guard_timing")
+            require(schedule is None and not path.exists() and not path.is_symlink(), "unexpected_guard_timing")
         if gaps:
             from scripts.linux.portable_gaps import split_verified
 

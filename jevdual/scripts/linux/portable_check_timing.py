@@ -18,10 +18,15 @@ PHASES = ("before_guard", "display", "binding", "catalog", "fixture", "scene", "
 MAX_CHECKS = 192
 
 
+def _monotonic_ns():
+    # Use the clock named by the Linux command ledger, including on simulation hosts.
+    return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+
+
 class Checks:
     """Time successful calls on one thread. The independent observer has no timing dependency."""
 
-    def __init__(self, clock=time.monotonic_ns):
+    def __init__(self, clock=_monotonic_ns):
         self.thread = threading.current_thread()
         self.clock = clock
         self.rows = []
@@ -63,7 +68,38 @@ def _read(root):
     return data["timestamps"], hashlib.sha256(raw).hexdigest()
 
 
-def project(root, digest, commands):
+def _expected(commands, schedule):
+    """Exact counts for the verified journey, including the two result reads."""
+    require(schedule in ("command", "outer_and_command"), "wrong_guard_schedule")
+    expected = {}
+    action = 0
+    for left, right in pairwise(commands):
+        a, b = left["command"], right["command"]
+        if a == "do":
+            action += 1
+        if a != "take begin" and not action:
+            if (a, b) == ("look", "preflight"):
+                # The first target is prepared before the recorder opens.
+                expected[left["return_ns"], right["request_ns"]] = 0
+            continue
+        # Every in-take command goes through the same recorder wrapper.
+        n = int(b in ("look", "preflight", "do"))
+        read_result = a == "do" and action in (3, 9)
+        # The first check follows the action. The second follows the settled
+        # fixture, including a separate look when filter or save has a result.
+        if a == "do":
+            n += 1 if read_result else 2
+        if a == "look" and b in ("look", "take end"):
+            n += 1
+        if schedule == "outer_and_command" and (b == "do" or (b == "look" and not read_result)):
+            n += 1
+        expected[left["return_ns"], right["request_ns"]] = n
+        if b == "take end":
+            break
+    return expected
+
+
+def project(root, digest, commands, *, schedule=None):
     """Use only complete calls between two commands, after verification of the warm schedule."""
     rows, actual = _read(root)
     require(actual == digest and isinstance(rows, list) and 0 < len(rows) <= MAX_CHECKS, "guard_digest_invalid")
@@ -76,6 +112,7 @@ def project(root, digest, commands):
     windows = [(a, b) for a, b in intervals if first <= a <= b <= last]
     totals = dict.fromkeys(PHASES, 0)
     counts = dict.fromkeys(windows, 0)
+    all_counts = dict.fromkeys(intervals, 0)
     previous = 0
     peak = 0
     for row in rows:
@@ -85,6 +122,7 @@ def project(root, digest, commands):
         previous = row[-1]
         joined = [(a, b) for a, b in intervals if a <= row[0] and row[-1] <= b]
         require(len(joined) == 1, "guard_outside_gap")
+        all_counts[joined[0]] += 1
         if joined[0] not in counts:
             continue
         counts[joined[0]] += 1
@@ -92,8 +130,11 @@ def project(root, digest, commands):
         for phase, (a, b) in zip(PHASES, pairwise(row), strict=True):
             totals[phase] += b - a
     require(counts and all(counts.values()), "guard_coverage_missing")
+    if schedule is not None:
+        require(all_counts == _expected(commands, schedule), "guard_schedule_incomplete")
     host = sum(b - a for a, b in windows)
     measured = sum(totals.values())
     require(0 < measured <= host, "guard_budget_invalid")
-    return {"per_phase_ns": totals, "host_ns": host, "checks_ns": measured, "remaining_ns": host - measured,
+    return {**({"schedule": schedule} if schedule else {}), "per_phase_ns": totals, "host_ns": host, "checks_ns": measured,
+            "remaining_ns": host - measured,
             "checks": sum(counts.values()), "host_intervals": len(windows), "max_check_ns": peak, "sha256": actual}

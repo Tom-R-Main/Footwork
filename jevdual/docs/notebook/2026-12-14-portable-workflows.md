@@ -1062,3 +1062,10 @@ Observed: After selecting the explicit clock, all timestamps joined. The exact c
 Inferred: A structurally present pre-take interval has no recording. Its mandatory count is zero, which differs from omitting it when comparing dictionaries. The interval must still reject any inserted measurement.
 Next: Include an explicit zero in the expected schedule for the initial preparation and run both layouts.
 Refs: FWPW73, FWPW74, scripts/linux/portable_check_timing.py, tests/test_portable_linux_warm.py
+
+## FWPWU82 · update · 2026-12-15 03:26
+Resolves: FWPW74 = held
+Observed: Nine focused paired-schedule and interruption tests and then all 753 recorder, guest, workflow and notebook cases passed. Four catalog and observer scenarios also passed. Both prior real projects produced the same guard timings. The explicit schedule matched the original 68 foreground calls per take including the pre-first and post-last checks.
+Inferred: Reading the declared clock fixes simulation without a compensating offset. Exact counts also distinguish the two schedules and reject a rehashed missing check.
+Next: Proceed with the live guest comparison and retain the older raw evidence.
+Refs: FWPW74, FWPWU81, tests/test_portable_linux_warm.py, results/film-guard-timing-v1-20261215/summary.json
