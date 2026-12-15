@@ -49,3 +49,11 @@ or missing timings, inconsistent digests, unmatched action IDs, excluded
 commands or changed evidence. One incomplete case invalidates the pooled
 metric. This is a diagnostic and cannot authorize a timing change, removal
 of safety checks or a claim about human perception.
+
+## Result
+
+The prediction failed. Look and preflight together took 32.07% of pooled
+gap time across all four complete warm takes. The host intervals accounted
+for 66.71%. Next measure the actual host operations. All original ledger
+durations and projections were reproduced.
+See the [gap accounting](../../results/film-gap-accounting-v1-20261215/report.md).

@@ -68,3 +68,11 @@ same geometric center, exact recheck, wheel and recipient. Require the
 resulting plan to carry the measured bounds. Keep viewport and legacy
 behavior and all existing timing coefficients unchanged. No live filter
 arms have run under this registration.
+
+## Result
+
+At `af0ebccf`, 2/2 first attempts had verified capture and 1/2 met all
+the guardrails. The decision failed because the second Folio dwell had
+only one display instant and G5 was unassessed. Both layouts used measured
+42-point widths and passed G7. No threshold or profile was changed.
+See the [report](../../results/film-filter-linux-efficient-v1-20261215/report.md).

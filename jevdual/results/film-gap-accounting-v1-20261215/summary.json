@@ -1,0 +1,405 @@
+{
+  "look_and_preflight_fraction": 0.32067899036222497,
+  "majority": false,
+  "reader": "d869fb63",
+  "schema": "film-gap-accounting-v1",
+  "sources": [
+    {
+      "app": "harbor",
+      "gaps": [
+        {
+          "action_overhead_ns": 14717583,
+          "after_action": 1,
+          "host_ns": 1642673166,
+          "look_ns": 124046125,
+          "preflight_ns": 1245322543,
+          "preparation_ns": 16168167,
+          "return_ns": 715959,
+          "total_ns": 3043643543
+        },
+        {
+          "action_overhead_ns": 16291542,
+          "after_action": 2,
+          "host_ns": 1681430251,
+          "look_ns": 115860166,
+          "preflight_ns": 567120625,
+          "preparation_ns": 16075667,
+          "return_ns": 580417,
+          "total_ns": 2397358668
+        },
+        {
+          "action_overhead_ns": 14707292,
+          "after_action": 3,
+          "host_ns": 1759544541,
+          "look_ns": 218046500,
+          "preflight_ns": 521822292,
+          "preparation_ns": 21277209,
+          "return_ns": 795959,
+          "total_ns": 2536193793
+        },
+        {
+          "action_overhead_ns": 14934834,
+          "after_action": 4,
+          "host_ns": 2319215376,
+          "look_ns": 279302834,
+          "preflight_ns": 888382166,
+          "preparation_ns": 25996250,
+          "return_ns": 923750,
+          "total_ns": 3528755210
+        },
+        {
+          "action_overhead_ns": 14621875,
+          "after_action": 5,
+          "host_ns": 1573871168,
+          "look_ns": 160033000,
+          "preflight_ns": 509802292,
+          "preparation_ns": 16261042,
+          "return_ns": 608124,
+          "total_ns": 2275197501
+        },
+        {
+          "action_overhead_ns": 14683749,
+          "after_action": 6,
+          "host_ns": 2615755418,
+          "look_ns": 277583584,
+          "preflight_ns": 879763125,
+          "preparation_ns": 26850125,
+          "return_ns": 1062792,
+          "total_ns": 3815698793
+        },
+        {
+          "action_overhead_ns": 14097251,
+          "after_action": 7,
+          "host_ns": 1638696500,
+          "look_ns": 138381708,
+          "preflight_ns": 545695792,
+          "preparation_ns": 16330375,
+          "return_ns": 555417,
+          "total_ns": 2353757043
+        },
+        {
+          "action_overhead_ns": 18122625,
+          "after_action": 8,
+          "host_ns": 1803472709,
+          "look_ns": 139131125,
+          "preflight_ns": 587119125,
+          "preparation_ns": 15864083,
+          "return_ns": 580334,
+          "total_ns": 2564290001
+        }
+      ],
+      "group": "diagnostic",
+      "revision": "5adf51c877256641c65db82aaf7b389bc5dd4920",
+      "source": "film-x11-command-reuse-v1-20261215",
+      "total_ns": 22514894552,
+      "totals": {
+        "action_overhead_ns": 122176751,
+        "host_ns": 15034659129,
+        "look_ns": 1452385042,
+        "preflight_ns": 5745027960,
+        "preparation_ns": 154822918,
+        "return_ns": 5822752
+      }
+    },
+    {
+      "app": "folio",
+      "gaps": [
+        {
+          "action_overhead_ns": 13147375,
+          "after_action": 1,
+          "host_ns": 1646332876,
+          "look_ns": 126164292,
+          "preflight_ns": 1271539042,
+          "preparation_ns": 16241209,
+          "return_ns": 511999,
+          "total_ns": 3073936793
+        },
+        {
+          "action_overhead_ns": 16905501,
+          "after_action": 2,
+          "host_ns": 1637271876,
+          "look_ns": 121199833,
+          "preflight_ns": 564560750,
+          "preparation_ns": 16170751,
+          "return_ns": 598916,
+          "total_ns": 2356707627
+        },
+        {
+          "action_overhead_ns": 14312667,
+          "after_action": 3,
+          "host_ns": 1779460501,
+          "look_ns": 216111418,
+          "preflight_ns": 558885291,
+          "preparation_ns": 22178374,
+          "return_ns": 800959,
+          "total_ns": 2591749210
+        },
+        {
+          "action_overhead_ns": 15284916,
+          "after_action": 4,
+          "host_ns": 2253458084,
+          "look_ns": 295780458,
+          "preflight_ns": 899781250,
+          "preparation_ns": 26202375,
+          "return_ns": 960918,
+          "total_ns": 3491468001
+        },
+        {
+          "action_overhead_ns": 13819043,
+          "after_action": 5,
+          "host_ns": 1618628624,
+          "look_ns": 137126626,
+          "preflight_ns": 532876417,
+          "preparation_ns": 16220291,
+          "return_ns": 565667,
+          "total_ns": 2319236668
+        },
+        {
+          "action_overhead_ns": 14211167,
+          "after_action": 6,
+          "host_ns": 2390223708,
+          "look_ns": 280411709,
+          "preflight_ns": 882445333,
+          "preparation_ns": 26361459,
+          "return_ns": 946793,
+          "total_ns": 3594600169
+        },
+        {
+          "action_overhead_ns": 15164792,
+          "after_action": 7,
+          "host_ns": 1598182418,
+          "look_ns": 140946333,
+          "preflight_ns": 537966667,
+          "preparation_ns": 15807250,
+          "return_ns": 557041,
+          "total_ns": 2308624501
+        },
+        {
+          "action_overhead_ns": 15486000,
+          "after_action": 8,
+          "host_ns": 1996344042,
+          "look_ns": 138942834,
+          "preflight_ns": 605390667,
+          "preparation_ns": 15806250,
+          "return_ns": 612083,
+          "total_ns": 2772581876
+        }
+      ],
+      "group": "diagnostic",
+      "revision": "5adf51c877256641c65db82aaf7b389bc5dd4920",
+      "source": "film-x11-command-reuse-v1-20261215",
+      "total_ns": 22508904845,
+      "totals": {
+        "action_overhead_ns": 118331461,
+        "host_ns": 14919902129,
+        "look_ns": 1456683503,
+        "preflight_ns": 5853445417,
+        "preparation_ns": 154987959,
+        "return_ns": 5554376
+      }
+    },
+    {
+      "app": "folio",
+      "gaps": [
+        {
+          "action_overhead_ns": 14649791,
+          "after_action": 1,
+          "host_ns": 1654275418,
+          "look_ns": 132758291,
+          "preflight_ns": 1291124251,
+          "preparation_ns": 16497000,
+          "return_ns": 545875,
+          "total_ns": 3109850626
+        },
+        {
+          "action_overhead_ns": 16414959,
+          "after_action": 2,
+          "host_ns": 1658133334,
+          "look_ns": 121305875,
+          "preflight_ns": 582239376,
+          "preparation_ns": 16176208,
+          "return_ns": 665499,
+          "total_ns": 2394935251
+        },
+        {
+          "action_overhead_ns": 15547000,
+          "after_action": 3,
+          "host_ns": 1917511627,
+          "look_ns": 214708833,
+          "preflight_ns": 561320542,
+          "preparation_ns": 20999791,
+          "return_ns": 734500,
+          "total_ns": 2730822293
+        },
+        {
+          "action_overhead_ns": 13941584,
+          "after_action": 4,
+          "host_ns": 2232183959,
+          "look_ns": 281464750,
+          "preflight_ns": 903255542,
+          "preparation_ns": 27382000,
+          "return_ns": 860750,
+          "total_ns": 3459088585
+        },
+        {
+          "action_overhead_ns": 15106375,
+          "after_action": 5,
+          "host_ns": 1637500168,
+          "look_ns": 139118375,
+          "preflight_ns": 540642834,
+          "preparation_ns": 15863540,
+          "return_ns": 578417,
+          "total_ns": 2348809709
+        },
+        {
+          "action_overhead_ns": 14284833,
+          "after_action": 6,
+          "host_ns": 2433239877,
+          "look_ns": 282940167,
+          "preflight_ns": 925412708,
+          "preparation_ns": 26519333,
+          "return_ns": 947250,
+          "total_ns": 3683344168
+        },
+        {
+          "action_overhead_ns": 15630624,
+          "after_action": 7,
+          "host_ns": 1684818042,
+          "look_ns": 146788416,
+          "preflight_ns": 543113084,
+          "preparation_ns": 16055292,
+          "return_ns": 579834,
+          "total_ns": 2406985292
+        },
+        {
+          "action_overhead_ns": 15215500,
+          "after_action": 8,
+          "host_ns": 2010099251,
+          "look_ns": 140981708,
+          "preflight_ns": 617071500,
+          "preparation_ns": 15798251,
+          "return_ns": 604208,
+          "total_ns": 2799770418
+        }
+      ],
+      "group": "primary",
+      "revision": "078aabb44cba82eb26da41cde268e55e34c6fd76",
+      "source": "film-focus-transition-v1-20261215",
+      "total_ns": 22933606342,
+      "totals": {
+        "action_overhead_ns": 120790666,
+        "host_ns": 15227761676,
+        "look_ns": 1460066415,
+        "preflight_ns": 5964179837,
+        "preparation_ns": 155291415,
+        "return_ns": 5516333
+      }
+    },
+    {
+      "app": "harbor",
+      "gaps": [
+        {
+          "action_overhead_ns": 15632708,
+          "after_action": 1,
+          "host_ns": 1889685917,
+          "look_ns": 131050542,
+          "preflight_ns": 1459081834,
+          "preparation_ns": 16501167,
+          "return_ns": 649084,
+          "total_ns": 3512601252
+        },
+        {
+          "action_overhead_ns": 15049917,
+          "after_action": 2,
+          "host_ns": 1882300001,
+          "look_ns": 117189708,
+          "preflight_ns": 610879875,
+          "preparation_ns": 16442042,
+          "return_ns": 550667,
+          "total_ns": 2642412210
+        },
+        {
+          "action_overhead_ns": 17069042,
+          "after_action": 3,
+          "host_ns": 2036780583,
+          "look_ns": 217478501,
+          "preflight_ns": 593090875,
+          "preparation_ns": 23553542,
+          "return_ns": 1028875,
+          "total_ns": 2889001418
+        },
+        {
+          "action_overhead_ns": 16140626,
+          "after_action": 4,
+          "host_ns": 2578737501,
+          "look_ns": 292646250,
+          "preflight_ns": 974776126,
+          "preparation_ns": 29662958,
+          "return_ns": 955458,
+          "total_ns": 3892918919
+        },
+        {
+          "action_overhead_ns": 14684333,
+          "after_action": 5,
+          "host_ns": 1930912751,
+          "look_ns": 146766541,
+          "preflight_ns": 603193917,
+          "preparation_ns": 18597376,
+          "return_ns": 593083,
+          "total_ns": 2714748001
+        },
+        {
+          "action_overhead_ns": 14656792,
+          "after_action": 6,
+          "host_ns": 2742875958,
+          "look_ns": 303297418,
+          "preflight_ns": 1012922168,
+          "preparation_ns": 27858791,
+          "return_ns": 1131459,
+          "total_ns": 4102742586
+        },
+        {
+          "action_overhead_ns": 14990125,
+          "after_action": 7,
+          "host_ns": 1985107542,
+          "look_ns": 147444792,
+          "preflight_ns": 578434001,
+          "preparation_ns": 17436625,
+          "return_ns": 721125,
+          "total_ns": 2744134210
+        },
+        {
+          "action_overhead_ns": 16443208,
+          "after_action": 8,
+          "host_ns": 2017418251,
+          "look_ns": 150087042,
+          "preflight_ns": 652520876,
+          "preparation_ns": 17092208,
+          "return_ns": 761125,
+          "total_ns": 2854322710
+        }
+      ],
+      "group": "diagnostic",
+      "revision": "9ef138d5af8cfeccdc7bca54ae4f5f89926a3c07",
+      "source": "film-focus-transition-v1-20261215",
+      "total_ns": 25352881306,
+      "totals": {
+        "action_overhead_ns": 124666751,
+        "host_ns": 17063818504,
+        "look_ns": 1505960794,
+        "preflight_ns": 6484899672,
+        "preparation_ns": 167144709,
+        "return_ns": 6390876
+      }
+    }
+  ],
+  "total_ns": 93310287045,
+  "totals": {
+    "action_overhead_ns": 485965629,
+    "host_ns": 62246141438,
+    "look_ns": 5875095754,
+    "preflight_ns": 24047552886,
+    "preparation_ns": 632247001,
+    "return_ns": 23284337
+  }
+}

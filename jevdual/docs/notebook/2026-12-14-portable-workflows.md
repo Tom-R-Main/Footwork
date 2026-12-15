@@ -953,3 +953,24 @@ Test: Verify a controlled example including blocked focus probes. Inject timing 
 Predicts: All totals agree to the nanosecond and no identifier or time origin appears. Missing evidence or a malformed sequence is refused. The default output remains byte-equivalent.
 Against: A negative, overlapping or unassigned duration, any unknown action, stale evidence accepted, changed existing verdict or leaked source information.
 Refs: docs/experiments/film-gap-accounting-v1.md, evals/film_take/warm_commands.py, scripts/linux/portable_proof.py
+
+## FWPWU72 · update · 2026-12-15 03:01
+Resolves: FWPW67 = held
+Observed: Five anchored profile cases first showed the synthetic one-point square. After the fix the bridge retained the full measured 80 by 40 bounds at a fractional, negative display origin with the identical hit point. Both legacy cases still refused and unanchored points retained their marker. The focused group passed 331 checks including Chromium. Both live layouts then exported a 42 point effective width on both movements.
+Inferred: Width was lost between location and planning. The larger bounds can be used without changing the chosen coordinate or the delivery checks.
+Next: Retain the true-width tests independently of recorder timing.
+Refs: FWPWU71, d3c1223e, results/film-filter-linux-efficient-v1-20261215
+
+## FWPWU73 · update · 2026-12-15 03:01
+Resolves: FWPW66 = failed
+Observed: The combined film and Linux suite passed 1487 checks. Both first attempts confirmed the selection and both qualified for capture. All four moving arrivals aligned at zero frames. G7 passed twice. Folio's second 60 ms dwell contained only one distinct display instant so G5 was unassessed. One of the two met all registered gates.
+Inferred: A fixed hold shorter than two frame periods cannot reliably yield two samples. Capture verification and complete presentation assessment have different requirements.
+Next: Test whether a declared capture rate can guide a voluntary minimum dwell with the same existing frame evaluator.
+Refs: af0ebccf, docs/experiments/film-filter-linux-efficient-v1.md, results/film-filter-linux-efficient-v1-20261215
+
+## FWPWU74 · update · 2026-12-15 03:01
+Resolves: FWPW68 = held
+Observed: Across all 32 intervals, every duration matched the original action boundaries exactly. Missing, altered and overlapping intervals were refused. Time translation left the results unchanged. The default projection matched existing reports. The separate experiment's majority prediction failed. Host time outside command brackets took 66.71 percent.
+Inferred: The unexplained host category is the next measurement target. Command reuse and CLI startup alone cannot address this cost.
+Next: Measure recorder checks and contention directly. Preserve one-command-at-a-time delivery and current authorization.
+Refs: d869fb63, docs/experiments/film-gap-accounting-v1.md, results/film-gap-accounting-v1-20261215
