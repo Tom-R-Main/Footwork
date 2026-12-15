@@ -835,3 +835,17 @@ Observed: Four of the five new tests failed on 1a5011a3. The writer starved a sc
 Inferred: The in-process fence must precede the first yield. Keeping the original write wait off the loop and waiting for both outcomes allows cancellation to stay responsive without giving the resource to another owner.
 Next: Keep the explicit recovery path on either unsafe result. The ordinary write timeout and the 50 ms check bound are unchanged.
 Refs: tests/test_coordination_live_check.py, docs/desktop-coordination.md, BLW1, 315a0d6c
+
+## FWPWU63 · update · 2026-12-15 02:26
+Resolves: FWPW55 = held
+Observed: The corrected two-action fixture admits one gap. An unshifted reading hold on a shifted action, missing receipt, uncertain span, interrupted take or duplicate boundary leaves no range. Independent rational arithmetic found exactly the same complete frames on all five recorded X11 command runs. The authorized Mac journey has 550 pairs of equal display timestamps and no proposed gap under the first implementation.
+Inferred: A strict timebase protects the source but loses all review intervals when the recorder duplicates a frame, even for a gap well outside those repetitions.
+Next: Check whether independent capture counts support complete groups of repeated frames. Keep action boundaries, all holds, uncertainty and fixed-duration editing unchanged.
+Refs: DemoGeek app/src/proof_bundle/recording/review.rs, docs/experiments/film-x11-command-reuse-v1.md, FWPW44
+
+## FWPW61 · prediction · 2026-12-15 02:26
+Hypothesis: With recorder-confirmed repeats, each maximal run of equal source ticks shares one displayed image. Its entire half-open interval ends at the next distinct tick. Strictly interior groups can be proposed for review without treating repeated PTS as a new observation.
+Test: Require observed repeats to match the recorder count exactly, unique ascending video PTS, ordered host ticks, contiguous frame indexes and no lost frames. Exercise boundary repeats, runs across either bound, backwards ticks, all-equal times, unmatched repeat counts and interruptions. Compare every range from the authorized local Mac and guest takes to an independent enumeration of complete source groups using exact rational timebase arithmetic.
+Predicts: An uncorroborated or non-monotone clock never supplies review ranges. The Mac source can yield a range while all existing X11 intervals stay identical. No group is split and no timestamp, gate, cut or media is changed.
+Against: A retained frame straddles either neighbor's uncertainty, a single repeated group is split, a malformed source is admitted, a prior valid result is lost, or a review range is treated as a proposed cut.
+Refs: FWPWU63, DemoGeek app/direction/src/take_log.rs, DemoGeek app/src/proof_bundle/recording/review.rs
