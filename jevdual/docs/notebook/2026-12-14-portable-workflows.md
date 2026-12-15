@@ -364,3 +364,31 @@ Test: First check the host is idle and session resources have been released. Use
 Predicts: Changing a numeric field reference alone no longer aborts if the measured node and document match. Unexpected pointer movement, scene or identity loss still ends the run. Missing proof is never promoted.
 Against: Input on a busy desktop, continuation after observed interference, a changed recipient, false proof or overwriting earlier evidence.
 Refs: FWPWU23, FWPW29, docs/experiments/film-journey-local-v1.md
+
+## FWPWU24 · update · 2026-12-15 00:34
+Resolves: FWPW27 = held
+Observed: The projection at 8c9aab05 independently rebuilt the sanitized streams, checked thirty file digests, verified both paired setup fingerprints and checked the local observer and release. It retained nine attempts across five cases and the two setup-only checks. Two scheduled first attempts and all five eventual recordings met the application and arrival checks. The first-attempt decision failed. Three of the five eventual takes also missed the poster interval gate.
+Inferred: Seven decoded arrivals aligned within the frame budget. This neither proves an exact physical press instant nor establishes that people prefer the pacing. A successful recovery cannot qualify the original attempt.
+Next: Keep the original disposition and opt-in profiles. Investigate timing gaps using distinct development inputs.
+Refs: 8c9aab05, 053c3678, results/film-filter-local-v1-20261214, docs/experiments/film-filter-local-v1.md
+
+## FWPWU25 · update · 2026-12-15 00:34
+Resolves: FWPW10 = held
+Observed: The registered fixture's independent state changed on both layouts and on both successful panel journeys after reacquisition. The partial Folio attempt proves the distinction. A verified movement of 400 CSS pixels did not establish the refused selection. Recorder, setup and preflight failures remained failed.
+Inferred: Application state and dispatch are assessed separately. This mechanism worked even though the five-case release criterion failed.
+Next: Keep combined save evidence in a separate registered experiment.
+Refs: results/film-filter-local-v1-20261214, evals/film_take/filter_summary.py, evals/film_battery
+
+## FWPWU26 · update · 2026-12-15 00:34
+Resolves: FWPW11 = held
+Observed: Each eventual direct take bound the original video, frames and capture records and the three regenerated sanitized streams. Mutated, missing and contradictory members failed the exporter, projection or consumer tests. No UI text, path, original trace or media entered the public summary. A take without a pointer record cannot export as pointer proof.
+Inferred: The six digests provide a consistent join across these files. They do not authenticate recorder ownership or replace a capture journal.
+Next: Verify the original operation journal and trusted binaries separately.
+Refs: tests/test_take_export.py, tests/test_film_operator_take.py, results/film-filter-local-v1-20261214, 29e1c077
+
+## FWPWU27 · update · 2026-12-15 00:34
+Resolves: FWPW21 = held
+Observed: The bounded checks named the document focus failure before input. A new setup probe passed after scoped document focus. The held bridge checked the chosen point again. The paired Harbor clips have matching setup bytes and starting mark. The manually inspected later frame in each natural clip left the control text readable. The matching legacy cursor covered the visible label.
+Inferred: The approach can expose the result in these specific padded controls. The operator observations are descriptive. They are not a viewer experiment or evidence about other controls.
+Next: Keep the final hit test and stop when the checked geometry changes.
+Refs: c2e88dc6, 5070aeac, tests/test_caption.py, results/film-filter-local-v1-20261214/report.md
