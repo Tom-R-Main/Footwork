@@ -34,3 +34,31 @@ Test: Repeat the same registered scenario on a new guest and committed revision.
 Predicts: The same app, command and recording checks pass, with shutdown and final release also verified.
 Against: Any missing evidence, additional dispatch, error, changed app or failure of the independent checks.
 Refs: FWDBU2, docs/experiments/film-desktop-battery-v1.md
+
+## FWDBU3 · update · 2026-12-15 05:14
+Resolves: FWDB3 = held
+Observed: At e3c11449 one held session preflighted and dispatched one click. The CLI and independent app confirmed. The browser observed 32 moves, and the host decoded a single 169-frame 1440×960 H.264 track with no audio. One arrival and the click joined the ledger, the holder and reservation were released and the VM halted cleanly.
+Inferred: The independent private result restores an explicit status. This supersedes only the missing supervisor evidence for the new attempt.
+Next: Extend the prepared VM runner to the remaining named workflows. Reuse the application oracle, keep support limits explicit and count each development failure.
+Refs: e3c11449, scripts/linux/arm_vm/battery.py
+
+## FWDB4 · prediction · 2026-12-15 05:14
+Hypothesis: The same held session, focus check, wait and typing path can qualify the panel, new project, exact multiline note, menus, map control, local export, switch between layouts and synthetic recorder recovery.
+Test: Bind each independently in fresh offline VMs, retaining preflight, foreground owner, placement, receipt, event order, independent readback, video and cleanup evidence. Validate frozen targets and edited evidence offline. No retries or alternative input after a refusal or uncertain delivery.
+Predicts: Each supported combination completes its declared steps exactly once. A missing control, unresolved action, altered projection or unsupported field fails with an attributable reason. All eight scenarios can produce a verified result on Harbor.
+Against: Any necessary action is refused, any route loses evidence or a negative case qualifies.
+Refs: FWDBU3, evals/film_battery/README.md, docs/experiments/film-desktop-battery-v1.md
+
+## FWDB5 · prediction · 2026-12-15 05:14
+Hypothesis: The public drag-points route can move the single card in the full-viewport isolated window using two currently visible endpoints without browser synthesis or a second controller.
+Test: In a separate guest without a concurrent browser session or reservation, validate both endpoints against the owned window twice, preflight the button state, run one guarded physical drag with its own trace, then check X11, page-level contact, reopened application outcome, custody and decoded video. Refuse changed or hidden endpoints.
+Predicts: One drag, one release, one move to Doing, no click replay or remaining hold. The drag's own action and trace have independent monotonic bounds. No browser-session ledger is claimed for this stand-alone command.
+Against: An unverified recipient, duplicate movement, held button, missing or contradictory evidence or a refusal.
+Refs: FWDBU3, python/jevdual/point_drag.py, evals/film_battery/app.js
+
+## FWDB6 · prediction · 2026-12-15 05:14
+Hypothesis: The registered helper can be packaged into a single opt-in CLI per scenario with no long-lived builder, and a host can report only simultaneous proof from command, app, motion, video and cleanup.
+Test: Stage the exact committed source and verified ARM64 wheel with the pinned base and a fresh offline, automatically discarded utility container. Check independent host projection, valid and changed evidence, bounded path and source controls. Qualify the frozen battery only after development failures are recorded.
+Predicts: The launcher refuses mismatched inputs, and verified runs retain fresh private evidence. A stale, edited, absent, truncated or contradictory source cannot qualify the corresponding case.
+Against: Any incomplete run qualifies, any unsafe reuse or the host discards a failed attempt.
+Refs: FWDBU3, docs/experiments/film-desktop-battery-v1.md, scripts/linux/arm_vm/run_pair.sh
