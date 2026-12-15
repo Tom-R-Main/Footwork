@@ -35,3 +35,24 @@ Test: Drive a simulated scene class query in tests/test_session_scenarios.py usi
 Predicts: The original simulated addresses differ. Both original pointers, including an empty allocation, are released exactly once after the fix. The fresh isolated launch reaches a receipt without an invalid free at the query.
 Against: The original implementation frees the correct two pointers, an address is lost or freed twice, or the corrected reader still aborts at this location.
 Refs: f0471514, python/jevdual/linux_x11.py _XClassHint and _read_x11_class, docs/notebook/2026-12-14-portable-linux.md FWLQ10.
+
+## FWXIU3 · update · 2026-12-14 22:57
+Resolves: FWXI3 = held
+Observed: Four simulated cases released the wrong address before the change. An empty allocated class name was also skipped. The isolated fault handler reported an abort at the first XFree in _read_x11_class. All five ownership cases now pass, and the isolated archives for Writer and Mousepad reached receipts without an abort. The 637 focused offline checks passed.
+Inferred: Keeping Xlib addresses through decoding fixes this class-hint failure. The scene query now permits independent evaluation of the document check.
+Next: Diagnose the remaining Writer refusal on the new read path.
+Refs: 3d2926cd, e7b64ab6, tests/test_session_scenarios.py test_linux_x11_scene_frees_the_original_class_hint_buffers, results/portable-linux-v1-20261214/x11-writer-5fd4559c.json.
+
+## FWXIU4 · update · 2026-12-14 22:57
+Resolves: FWXI2 = failed
+Observed: The simulated Writer cases passed. In the isolated e7b64ab6 archive, Mousepad passed all registered checks. Writer passed geometry, setup and negative controls, but resolve refused writer_identity_unqualified at line 448 before the split-pane verification. The independent reader again saw a single focused paragraph. No mutation was attempted.
+Inferred: An additional condition in the full window scan differs from the synthetic path. The aggregated refusal alone cannot identify whether a conflicting document, a modal or a frame discrepancy is present.
+Next: Obtain a role and state projection from the full window without authorizing any action.
+Refs: e7b64ab6, results/portable-linux-v1-20261214/x11-writer-e7b64ab6.json, results/portable-linux-v1-20261214/x11-mousepad-e7b64ab6.json.
+
+## FWXI4 · prediction · 2026-12-14 22:57
+Hypothesis: A non-showing child with a dialog-like role in the large GTK window is counted as a blocking dialog, even though it is not active or modal. The document and paragraph counts, exact frame and unlisted parent should agree.
+Test: Compare the evaluator's role-only full-window diagnostic with the line 448 predicates. If there is a proven inactive control, first reproduce the failure in the simulated scenario. Retain refusal on any modal, active dialog, running overlay or uncertain evidence and require the same read-only checks as FWXI2.
+Predicts: A dormant role accounts for the remaining refusal. A genuinely blocking modal or ambiguous recipient never qualifies.
+Against: No such element, actual modal evidence, or a failure due to one of the other predicates.
+Refs: 401f99c0, e7b64ab6, python/jevdual/linux_ax.py resolve, docs/notebook/2026-12-14-portable-linux.md FWLQ13.
