@@ -1,0 +1,219 @@
+"""Exercise the real native Wayland Writer path on a single, owned, disposable document."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from jevdual import linux_filmed, linux_pointer
+from jevdual import linux_wayland_writer as writer
+
+from scripts.linux import portable_desktop as fixture
+from scripts.linux.portable_browser import start_accessibility
+from scripts.linux.portable_desktop import APPEND, INITIAL, Blocked, digest, require
+
+
+def _clients():
+    return json.loads(linux_pointer.hyprland_ipc_query("j/clients"))
+
+
+def _inside_group(group):
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def _scratch(report):
+    require(not _clients(), "preexisting_client")
+    with tempfile.TemporaryDirectory(prefix="fw-odt-") as name, contextlib.chdir(name):
+        path, command = fixture.app_command(True)
+        proc = subprocess.Popen(
+            command,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            yield path, proc.pid
+        finally:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                if _inside_group(proc.pid):
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(proc.pid, sig)
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None and not _inside_group(proc.pid) and not _clients():
+                        report["released"] = True
+                        report["forced_writer"] = sig == signal.SIGKILL
+                        break
+                    time.sleep(0.1)
+                if report.get("released"):
+                    break
+            require(report.get("released"), "release_failed")
+
+
+def _window(path, group, report):
+    def locate():
+        clients = _clients()
+        report["clients"] = len(clients)
+        if len(clients) != 1:
+            return None
+        client = clients[0]
+        if not client.get("mapped") or client.get("hidden"):
+            return None
+        report["native"] = client.get("xwayland") is False
+        report["owned"] = os.getpgid(client["pid"]) == group
+        require(report["owned"] and report["native"], "client_identity")
+        if client.get("title") not in writer._writer_exact_titles(path.name):
+            report["exact_title"] = False
+            return None
+        report["exact_title"] = True
+        active = json.loads(linux_pointer.hyprland_ipc_query("j/activewindow"))
+        return (
+            client
+            if active.get("address") == client["address"] and active.get("pid") == client["pid"]
+            else None
+        )
+
+    return fixture.until(locate)
+
+
+_OBSERVER = """
+import json, sys
+from scripts.linux import portable_desktop as fixture
+try:
+    print(json.dumps(fixture.observe_native(int(sys.argv[1]), "paragraph")))
+except Exception as exc:
+    print(json.dumps({"error": fixture.code_for(exc)}))
+"""
+
+
+def _observe(pid):
+    result = json.loads(fixture.command(sys.executable, "-B", "-c", _OBSERVER, str(pid), timeout=35))
+    if "error" in result:
+        raise Blocked(result["error"])
+    require(not result["defunct_or_stale"], "observer_stale")
+    return {
+        key: result[key] for key in ("sha256", "characters", "editable", "focused", "sensitive", "visited")
+    }
+
+
+def _edit(binding, path, expected):
+    auth = writer.WriterScratchAuthorization(
+        True, path.name, expected, allowed_scratch_dir=path.parent, document_path=path
+    )
+    return writer.guarded_scratch_edit(binding, APPEND, auth, operation="append")
+
+
+def _outcome(result):
+    return {
+        "outcome": result.outcome,
+        "dispatched": result.dispatched,
+        "delivery": result.delivery_status,
+        "code": result.code,
+        "readback_matches": result.readback_matches,
+    }
+
+
+def exercise(report, path, client):
+    pid = client["pid"]
+    address = client["address"]
+    report["stage"] = "initial"
+    initial = report["initial"] = _observe(pid)
+    require(initial["sha256"] == digest(INITIAL), "initial_mismatch")
+    report["stage"] = "geometry"
+    scene = linux_filmed.resolve_linux_filmed_geometry(pid, 0, mode="native", window_address=address)
+    report["scene"] = {
+        "native_address": scene.window_address == address,
+        "process_start": bool(scene.process_start),
+        "content_is_window": scene.content == scene.window,
+        "display_count": len(scene.display_bounds),
+    }
+    require(all(report["scene"].values()), "scene_mismatch")
+    report["stage"] = "bind"
+    binding = writer.bind_writer(address=address, document_name=path.name, require_focus=True)
+    report["bound"] = (
+        binding.handle.address == address
+        and binding.process.pid == pid
+        and bool(binding.process.start)
+        and not binding.handle.xwayland
+        and binding.handle.backend == "hyprland_wayland"
+        and binding.handle.bounds == scene.window
+    )
+    require(report["bound"], "wrong_binding")
+    report["stage"] = "read"
+    content = writer.read_writer(binding, require_focus=True)
+    require(
+        content.complete and len(content.paragraphs) == 1 and content.full_text == INITIAL,
+        "document_mismatch",
+    )
+    report["editable"] = content.paragraphs[0].editable
+    report["stage"] = "stale"
+    stale = _edit(binding, path, "stale")
+    report["stale"] = _outcome(stale)
+    report["unchanged"] = _observe(pid)["sha256"] == digest(INITIAL)
+    require(
+        stale.outcome == "refused"
+        and not stale.dispatched
+        and stale.delivery_status == "not_sent"
+        and stale.code == "precondition_changed"
+        and report["unchanged"],
+        "stale_control",
+    )
+    report["stage"] = "append"
+    edit = _edit(binding, path, INITIAL)
+    report["append"] = _outcome(edit)
+    report["stage"] = "after"
+    final = report["final"] = _observe(pid)
+    require(
+        edit.outcome == "confirmed"
+        and edit.dispatched
+        and edit.delivery_status == "sent"
+        and edit.readback_matches
+        and edit.after_text == INITIAL + APPEND,
+        "unconfirmed",
+    )
+    require(final["sha256"] == digest(INITIAL + APPEND), "independent_mismatch")
+    report["stage"] = "complete"
+
+
+def run(report, runtime):
+    report["stage"] = "accessibility"
+    try:
+        require(not os.environ.get("DISPLAY") and (runtime / "bus").is_socket(), "session_bus")
+        os.environ.update(
+            DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(runtime / "bus"),
+            SAL_USE_VCLPLUGIN="gtk3",
+            SAL_FORCE_ACCESSIBILITY="1",
+        )
+        start_accessibility(report)
+        report["stage"] = "launch"
+        with _scratch(report) as (path, group):
+            client = _window(path, group, report)
+            exercise(report, path, client)
+        require(not report["forced_writer"], "forced_writer")
+        return True
+    except Exception as exc:  # noqa: BLE001 - private diagnostic, export fixed codes only
+        reason = fixture.code_for(exc)
+        report["reason"] = reason if re.fullmatch(r"[a-zA-Z_]{1,60}", reason) else "unexpected"
+        sites = []
+        current = exc.__traceback__
+        while current:
+            file = Path(current.tb_frame.f_code.co_filename).stem
+            if file in {"writer", "linux_wayland_writer", "linux_ax", "linux_filmed", "portable_browser"}:
+                sites.append([file, current.tb_lineno])
+            current = current.tb_next
+        report["sites"] = sites[-6:]
+        return False

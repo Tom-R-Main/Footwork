@@ -135,7 +135,17 @@ def main():
         runtime = check_isolation(report)
         displays(report)
         with desktop(report, runtime):
-            report["status"] = "active_output"
+            mode = (ROOT / "mode").read_text().strip()
+            if mode == "probe":
+                report["status"] = "active_output"
+            elif mode == "writer":
+                from scripts.linux.arm_vm import writer
+
+                report["writer"] = {}
+                if writer.run(report["writer"], runtime):
+                    report["status"] = "native_writer_confirmed"
+            else:
+                raise Stop("unknown_mode")
         require(not report.get("forced"), "forced_exit")
     except Stop as exc:
         report.update(status="unassessed", reason=str(exc))
