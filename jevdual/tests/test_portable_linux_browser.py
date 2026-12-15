@@ -110,3 +110,15 @@ def test_disconnected_linuxkit_allows_dormant_tunnels_but_no_active_or_unknown_l
     add("gre0", "0x80")
     add("eth0", "0x0")
     assert not probe.loopback_only(tmp_path)
+
+
+def test_ax_failure_chain_omits_object_and_page_text():
+    try:
+        try:
+            raise probe.linux_ax.AXError("lost_identity", "private path")
+        except probe.linux_ax.AXError as exc:
+            raise probe.linux_filmed.LinuxFilmedRefusal("linux_web_area_unavailable", "private URL") from exc
+    except probe.linux_filmed.LinuxFilmedRefusal as error:
+        result = probe.ax_chain(error)
+    assert [row["error"] for row in result] == ["linux_web_area_unavailable", "lost_identity"]
+    assert "private" not in str(result)

@@ -250,6 +250,66 @@ def scene_guard(pid, xid, take, url, here):
         raise Blocked(match[0] if match else "scene_refused")
 
 
+def ax_chain(error):
+    """Project only process-local reason enums and source sites. No object paths or arguments."""
+    chain = []
+    while error and len(chain) < 5:
+        row = {"error": code_for(error), "sites": []}
+        tb = error.__traceback__
+        while tb:
+            code = tb.tb_frame.f_code
+            if Path(code.co_filename).name in ("linux_filmed.py", "linux_ax.py"):
+                row["sites"].append([Path(code.co_filename).stem, code.co_name, tb.tb_lineno])
+            tb = tb.tb_next
+        chain.append(row)
+        error = error.__cause__
+    return chain
+
+
+def inspect_browser(pid):
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    def children(parent):
+        n = parent.get_child_count()
+        require(0 <= n <= 4096, "browser_tree_bound")
+        return [parent.get_child_at_index(i) for i in range(n)]
+
+    apps = [app for app in children(Atspi.get_desktop(0)) if app.get_process_id() == pid]
+    require(len(apps) == 1, "observer_owner_mismatch")
+    stack = [(apps[0], 0)]
+    summary = {"visited": 0, "defunct_or_stale": 0, "areas": []}
+    while stack:
+        node, depth = stack.pop()
+        summary["visited"] += 1
+        require(node and depth <= 64 and summary["visited"] <= 4096, "browser_observer_bound")
+        flags = node.get_state_set()
+        stale = flags.contains(Atspi.StateType.STALE) or flags.contains(Atspi.StateType.DEFUNCT)
+        summary["defunct_or_stale"] += int(stale)
+        role = node.get_role_name()
+        if depth == 1 or role in ("document web", "web area", "document frame"):
+            bounds = node.get_extents(Atspi.CoordType.SCREEN)
+            require(len(summary["areas"]) < 12, "observer_areas_bound")
+            summary["areas"].append(
+                {
+                    "role": int(node.get_role()),
+                    "web": role in ("document web", "web area"),
+                    "same_process": node.get_process_id() == pid,
+                    "visible": flags.contains(Atspi.StateType.VISIBLE),
+                    "showing": flags.contains(Atspi.StateType.SHOWING),
+                    "depth": depth,
+                    "bounds": [bounds.x, bounds.y, bounds.width, bounds.height],
+                }
+            )
+            if depth > 1:
+                continue
+        if not stale:
+            stack.extend((child, depth + 1) for child in children(node))
+    print(json.dumps(summary))
+
+
 def setup(result, pid, xid, url, client, outer):
     evidence = result["evidence"]
     with stage(result, "wrong_pid"):
@@ -261,7 +321,18 @@ def setup(result, pid, xid, url, client, outer):
         native = linux_filmed.resolve_linux_filmed_geometry(pid, xid)
         require((native.content, native.window) == (client, outer), "client_mismatch")
         evidence["client_matches"] = True
-        geo = linux_filmed.resolve_linux_filmed_geometry(pid, xid, mode="browser")
+        try:
+            geo = linux_filmed.resolve_linux_filmed_geometry(pid, xid, mode="browser")
+        except linux_filmed.LinuxFilmedRefusal as exc:
+            evidence["causes"] = ax_chain(exc)
+            evidence["viewport"] = fixture(url)["after"]["viewport"]
+            try:
+                evidence["observer"] = json.loads(
+                    command(sys.executable, __file__, "--observer", str(pid), timeout=15)
+                )
+            except (OSError, subprocess.SubprocessError, ValueError) as observer_error:
+                evidence["observer_error"] = code_for(observer_error)
+            raise
         evidence.update(
             basis=geo.basis,
             web_basis=geo.web_basis,
@@ -408,7 +479,7 @@ def loopback_only(directory):
     return all(bool(int((directory / name / "flags").read_text(), 0) & 1) == (name == "lo") for name in names)
 
 
-def run(arm, commit):
+def isolated():
     if (
         os.getuid() == 0
         or not Path("/.dockerenv").is_file()
@@ -418,6 +489,9 @@ def run(arm, commit):
         or not re.fullmatch(r":\d+", os.environ.get("DISPLAY", ""))
     ):
         raise Blocked("outside_test_container")
+
+
+def run(arm, commit):
     require(arm in ARMS and re.fullmatch("[0-9a-f]{40}", commit), "invalid_invocation")
     result = {
         "arm": arm,
@@ -473,4 +547,8 @@ def run(arm, commit):
 
 
 if __name__ == "__main__":
-    run(*sys.argv[1:])
+    isolated()
+    if sys.argv[1] == "--observer":
+        inspect_browser(int(sys.argv[2]))
+    else:
+        run(*sys.argv[1:])
