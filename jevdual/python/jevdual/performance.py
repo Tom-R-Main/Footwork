@@ -42,14 +42,21 @@ class UnknownProfile(ValueError):
 
 @dataclass(frozen=True)
 class ScrollPace:
-    """How a filmed wheel scroll is paced; read by whoever delivers the wheel (not this package)."""
+    """Relative wheel increments and minimum interval between their starts."""
 
-    #: CSS px per wheel delta
-    step_px: float
-    #: seconds between deltas
+    weights: tuple[int, ...]
     interval_s: float
-    #: pause after the last delta, before the result is read
-    settle_s: float
+
+
+@dataclass(frozen=True)
+class TypingPace:
+    """Repeating grapheme counts and minimum pauses before the next insertion."""
+
+    sizes: tuple[int, ...]
+    within_ms: int
+    word_ms: int
+    phrase_ms: int
+    line_ms: int
 
 
 @dataclass(frozen=True)
@@ -61,11 +68,12 @@ class MotionProfile:
     arcs: tuple[float, ...]
     #: the pause on a target after arriving, before the action
     dwell_s: float
-    #: per-character typing delay handed to the typing route
+    #: delay for a single native type_text call on routes that use it
     type_delay_ms: int
     #: a pause a reader needs after a visible result, before the next gesture; advisory for the caller
     reading_pause_s: float
-    scroll: ScrollPace
+    scroll: ScrollPace | None
+    typing: TypingPace | None
     #: hand the planner the target's real bounds on an approach (``CursorMotionRect``)
     target_aware: bool
     #: use the planner's reduced-motion path
@@ -76,6 +84,10 @@ class MotionProfile:
     def to_record(self) -> dict[str, object]:
         out = asdict(self)
         out["arcs"] = list(self.arcs)
+        if self.scroll is not None:
+            out["scroll"]["weights"] = list(self.scroll.weights)
+        if self.typing is not None:
+            out["typing"]["sizes"] = list(self.typing.sizes)
         return out
 
 
@@ -86,32 +98,38 @@ PROFILES: dict[str, MotionProfile] = {
     for p in (
         MotionProfile(
             name="legacy", timing="DELIBERATE", arcs=_LEGACY_ARCS, dwell_s=0.18, type_delay_ms=65,
-            reading_pause_s=0.0, scroll=ScrollPace(step_px=100.0, interval_s=0.05, settle_s=0.15),
+            reading_pause_s=0.0, scroll=None,
+            typing=None,
             target_aware=False, reduced_motion=False, voluntary_park=False,
         ),
         MotionProfile(
             name="efficient", timing="FITTS", arcs=(0.1, 0.05, 0.0), dwell_s=0.06, type_delay_ms=25,
-            reading_pause_s=0.2, scroll=ScrollPace(step_px=160.0, interval_s=0.03, settle_s=0.1),
+            reading_pause_s=0.2, scroll=ScrollPace((2, 3, 3, 2), .036),
+            typing=TypingPace((6, 5, 7), 30, 65, 130, 175),
             target_aware=True, reduced_motion=False, voluntary_park=False,
         ),
         MotionProfile(
             name="natural", timing="STEADY", arcs=_LEGACY_ARCS, dwell_s=0.18, type_delay_ms=65,
-            reading_pause_s=0.6, scroll=ScrollPace(step_px=100.0, interval_s=0.05, settle_s=0.2),
+            reading_pause_s=0.6, scroll=ScrollPace((1, 3, 4, 3, 2, 1), .048),
+            typing=TypingPace((3, 2, 4, 3), 65, 115, 235, 310),
             target_aware=True, reduced_motion=False, voluntary_park=False,
         ),
         MotionProfile(
             name="presenter", timing="CALM", arcs=_LEGACY_ARCS, dwell_s=0.45, type_delay_ms=110,
-            reading_pause_s=1.2, scroll=ScrollPace(step_px=60.0, interval_s=0.08, settle_s=0.4),
+            reading_pause_s=1.2, scroll=ScrollPace((1, 2, 3, 4, 4, 3, 2, 1), .075),
+            typing=TypingPace((3, 4, 2), 85, 160, 360, 475),
             target_aware=True, reduced_motion=False, voluntary_park=True,
         ),
         MotionProfile(
             name="precise", timing="DELIBERATE", arcs=(0.05, 0.0), dwell_s=0.25, type_delay_ms=65,
-            reading_pause_s=0.4, scroll=ScrollPace(step_px=40.0, interval_s=0.06, settle_s=0.25),
+            reading_pause_s=0.4, scroll=ScrollPace((1, 2, 2, 2, 2, 2, 2, 1), .060),
+            typing=TypingPace((1, 2, 1), 90, 145, 250, 330),
             target_aware=True, reduced_motion=False, voluntary_park=False,
         ),
         MotionProfile(
             name="reduced-motion", timing="DELIBERATE", arcs=(0.0,), dwell_s=0.12, type_delay_ms=65,
-            reading_pause_s=0.6, scroll=ScrollPace(step_px=200.0, interval_s=0.0, settle_s=0.2),
+            reading_pause_s=0.6, scroll=ScrollPace((1, 1, 1, 1, 1, 1), .090),
+            typing=TypingPace((12,), 20, 40, 90, 120),
             target_aware=True, reduced_motion=True, voluntary_park=False,
         ),
     )

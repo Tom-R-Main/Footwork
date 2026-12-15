@@ -15,7 +15,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from . import browser_target
+from . import browser_target, performance
 from .coordination import CoordinationError
 from .effectors.base import BrowserRefusal, BrowserReply
 from .effectors.cdp.transport import CdpClosed, CdpConnection
@@ -26,11 +26,8 @@ from .pointer_trace import CLOCK, uptime_raw_ns
 # Relative wheel deltas and the shortest interval between their starts. Landing
 # and ownership checks can extend an interval. No catch-up after a slow frame.
 _PROFILES = {
-    "natural": ((1, 3, 4, 3, 2, 1), .048),
-    "presenter": ((1, 2, 3, 4, 4, 3, 2, 1), .075),
-    "precise": ((1, 2, 2, 2, 2, 2, 2, 1), .060),
-    "reduced-motion": ((1, 1, 1, 1, 1, 1), .090),
-    "efficient": ((2, 3, 3, 2), .036),
+    name: (p.scroll.weights, p.scroll.interval_s)
+    for name, p in performance.PROFILES.items() if p.scroll is not None
 }
 MAX_PX = 1200
 

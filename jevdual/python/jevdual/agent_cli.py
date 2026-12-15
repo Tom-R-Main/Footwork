@@ -582,6 +582,10 @@ def _schema(args: list[str]) -> dict:
         "arguments": options,
         "subcommands": sorted(children[0].choices) if children else [],
     }
+    if not cdp_schema and not lightpanda_schema and selected == ["start"]:
+        from .performance import describe
+
+        result["performance_profiles"] = describe()
     if not cdp_schema and not lightpanda_schema and selected in (["do"], ["grant"]):
         from .session import DO_OPERATIONS
 

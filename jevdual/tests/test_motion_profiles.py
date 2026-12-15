@@ -454,3 +454,30 @@ def test_glide_legs_carry_gesture_ids_planning_and_measured_dwell(isolated_desk,
     assert len(set(ids)) == 2 and [r["gesture_id"] for r in _rows(rec)] == ids
     assert all(leg["planning"]["planner"] == "cua_driver.plan_cursor_move" for leg in said["legs"])
     assert all(leg["dwell"]["planned_s"] == 0.05 and math.isclose(leg["dwell"]["actual_s"], 0.05) for leg in said["legs"])
+
+
+@pytest.mark.parametrize("profile", performance.PROFILE_NAMES)
+def test_start_schema_describes_the_actual_wheel_and_phrase_plans(profile):
+    from jevdual import agent_cli, filmed_scroll, typed_input
+
+    settings = agent_cli._schema(["start"])["performance_profiles"][profile]
+    assert settings == performance.resolve(profile).to_record()
+    assert settings == json.loads(json.dumps(settings))
+    wheel = settings["scroll"]
+    pace = settings["typing"]
+    if profile == "legacy":
+        assert wheel is None and pace is None
+        assert profile not in filmed_scroll._PROFILES and profile not in typed_input.PROFILES
+        return
+    deltas = wheel["weights"]
+    assert filmed_scroll._steps(profile, sum(deltas)) == deltas
+    assert wheel["interval_s"] == filmed_scroll._PROFILES[profile][1]
+    assert wheel["interval_s"] > 0 and "settle_s" not in wheel and "step_px" not in wheel
+    cycle = pace["sizes"]
+    sample = "A" * (2 * sum(cycle)) + " word. Next\nAnd"
+    plan = typed_input.plan_typing(sample, profile)
+    assert [len(b.text) for b in plan[:len(cycle)]] == cycle
+    assert plan[0].pause_ms == 0
+    for burst in plan[1:]:
+        assert burst.pause_ms == pace[burst.boundary + "_ms"]
+    assert {b.boundary for b in plan} >= {"start", "within", "word", "phrase", "line"}

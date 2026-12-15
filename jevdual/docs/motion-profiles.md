@@ -1,34 +1,59 @@
 # Motion profiles, protected regions and voluntary parking
 
-Phase 1 motion for filmed sessions (`--pointer-motion filmed`). Everything here is opt-in: a take
-whose record has no `profile`, or `profile: "legacy"`, plans, admits, dwells and records as it did
-before, plus three additive record keys (`gesture_id`, `planning`, `dwell`; see
-[pointer records](pointer-records.md)). Notebook: `docs/notebook/2026-12-14-motion-profiles.md`.
+Choose a profile at session start with `--pointer-motion filmed --performance-profile natural`.
+Omitting the profile keeps the legacy behavior. A profile changes presentation only. The
+application, target, permission and result checks still apply.
 
-This package owns `jevdual.performance` and the `Filmed` API below. Session wiring (a `start`
-flag, a `profile` command, when to call `voluntary_park`, timeline correlation) belongs to the
-session and is not in this package.
+Use `footwork --json schema start` to inspect `data.performance_profiles`. The driver
+and the machine-readable schema use the same settings in `jevdual.performance`.
+`performance.resolve(name)` returns a profile and `performance.describe()` returns
+all six. A blank name resolves to legacy. Unknown names raise `profile_unknown`.
 
-## Profiles (`jevdual.performance`)
+## Pointer and reading time
 
-| name | timing | arcs | dwell s | type ms | reading s | scroll px / interval s / settle s | target bounds | reduced motion | voluntary park |
-|---|---|---|---|---|---|---|---|---|---|
-| `legacy` (default) | DELIBERATE | .18 .1 .05 0 | 0.18 | 65 | 0 | 100 / .05 / .15 | no | no | no |
-| `efficient` | FITTS | .1 .05 0 | 0.06 | 25 | 0.2 | 160 / .03 / .1 | yes | no | no |
-| `natural` | STEADY | .18 .1 .05 0 | 0.18 | 65 | 0.6 | 100 / .05 / .2 | yes | no | no |
-| `presenter` | CALM | .18 .1 .05 0 | 0.45 | 110 | 1.2 | 60 / .08 / .4 | yes | no | yes |
-| `precise` | DELIBERATE | .05 0 | 0.25 | 65 | 0.4 | 40 / .06 / .25 | yes | no | no |
-| `reduced-motion` | DELIBERATE | 0 | 0.12 | 65 | 0.6 | 200 / 0 / .2 | yes | yes | no |
+| Profile | Planner | Arc magnitudes in order | Dwell in seconds | Reading hold in seconds |
+|---|---|---|---:|---:|
+| legacy | DELIBERATE | .18 .1 .05 0 | .18 | 0 |
+| efficient | FITTS | .1 .05 0 | .06 | .2 |
+| natural | STEADY | .18 .1 .05 0 | .18 | .6 |
+| presenter | CALM | .18 .1 .05 0 | .45 | 1.2 |
+| precise | DELIBERATE | .05 0 | .25 | .4 |
+| reduced-motion | DELIBERATE | 0 | .12 | .6 |
 
-These are recorded starting points; changing one is a settings change (CONTRIBUTING.md).
+All five named profiles pass target bounds to the planner. Reduced motion requests
+the planner's simplified path. The dwell comes before dispatch. Reading holds begin
+after an explicit wait observes its result. `--hold-ms` overrides the reading hold.
+Neither pause implies a successful application action.
 
-- `performance.PROFILE_NAMES`: accepted names, `legacy` first.
-- `performance.resolve(name) -> MotionProfile`: `None` or blank means `legacy`; case, `_` and `-`
-  are normalized. Anything else raises `performance.UnknownProfile` (a `ValueError`, `code ==
-  "profile_unknown"`).
-- `MotionProfile.to_record()`, `performance.describe()`: JSON-safe settings for logs and `--json`.
-- `scroll` and `reading_pause_s` are settings for whoever delivers wheel input or paces a script;
-  `Filmed` itself does not scroll or read.
+## Wheel and phrase pacing
+
+| Profile | Relative wheel increments | Minimum interval in ms | Graphemes per burst | Within word / word / phrase / line pauses in ms |
+|---|---|---:|---|---|
+| efficient | 2 3 3 2 | 36 | 6 5 7 | 30 / 65 / 130 / 175 |
+| natural | 1 3 4 3 2 1 | 48 | 3 2 4 3 | 65 / 115 / 235 / 310 |
+| presenter | 1 2 3 4 4 3 2 1 | 75 | 3 4 2 | 85 / 160 / 360 / 475 |
+| precise | 1 2 2 2 2 2 2 1 | 60 | 1 2 1 | 90 / 145 / 250 / 330 |
+| reduced-motion | 1 1 1 1 1 1 | 90 | 12 | 20 / 40 / 90 / 120 |
+
+The legacy profile has no filmed wheel or phrase schedule. The browser rounds
+cumulative wheel distances to whole CSS pixels, skips zero increments and waits
+for each measured offset. A slow observation can extend the interval. The final
+position is checked again. For example, a natural scroll of 140 CSS pixels uses
+10, 30, 40, 30, 20 and 10 when the full requested distance is available.
+
+[Phrase typing](filmed-typing.md) preserves graphemes and actual text. Its first
+insertion has no pause. Word and line breaks can shorten bursts. The separate
+`type_delay_ms` value applies to native single-call typing routes that accept
+a character delay. Protected inputs never become demonstrative typing samples.
+
+## Result placement
+
+Declare one or more viewport rectangles with repeated `--keep-out X,Y,W,H` options
+and allowed landing sites with `--rest-candidate X,Y`. A caller that knows the
+result rectangle can request `footwork park --reveal X,Y,W,H`. Use
+`--hover-dependent` for a result that would disappear if the pointer left it.
+The CLI checks the request on any profile. The API's default voluntary behavior
+is enabled only for `presenter`.
 
 ## `Filmed`
 
@@ -36,10 +61,14 @@ These are recorded starting points; changing one is a settings change (CONTRIBUT
   `type_delay_ms`; an unknown name raises and changes nothing. Persisted in `to_record()`;
   `from_record()` of an older record loads as `legacy`.
 - `performance() -> MotionProfile`: the take's resolved profile.
-- `approach(frame, label)`: still ends exactly on the centre of `frame` (the hit-tested point). On a
-  target-aware profile `frame` is also handed to the planner as `CursorMotionRect`; on `legacy` the
-  planner request is the same as before. A frame that does not hold the centre is refused
-  (`target_rect_mismatch`). The gesture record gets `target_rect` in every case.
+- `approach(frame, label, at=...)` defaults to the center of a visible target. A named
+  profile can supply an interior landing point. The planner still gets the original
+  rectangle. A point outside the target is refused. A legacy request keeps its original
+  center and planner behavior. Both record `target_rect`.
+- On eligible simple buttons in an owned, non-private browser, `natural`, `presenter`
+  and `precise` can place the hand clear of the caption. An isolated read measures
+  rendered text and returns only a candidate index. The current ref must still hit the
+  chosen point before and after movement. A custom cursor footprint skips this aid.
 - `protect(*rects)` / `protected`: any number of protected regions (screen points). Each planned
   segment is clipped against each region grown by `cursor_footprint` (`grow`, `segment_hits_rect`),
   so a step that jumps a thin region, or a cursor image that hangs into one, is refused. Codes:
@@ -66,4 +95,6 @@ These are recorded starting points; changing one is a settings change (CONTRIBUT
 - Voluntary parking checks re-entry over the result only for the arc that admission picks first; a
   candidate refused for re-entry is not retried on the mirrored arc.
 - Protected regions and footprint are static per take; nothing tracks a region that moves.
-- `scroll` and `reading_pause_s` are read by callers; this package does not deliver wheel input.
+- The standard hand and arrow margin is a composition aid for plain buttons. Small
+  buttons and unsupported markup can retain the center. Check the actual recorded
+  hand, especially with enlarged or customized system cursors.
