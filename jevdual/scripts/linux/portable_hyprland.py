@@ -71,9 +71,20 @@ def readiness(mode):
             config = work / "sway.conf"
             config.write_text("xwayland disable\noutput * mode 1440x960\n")
             existing = set(RUNTIME.glob("wayland-*"))
+            # Arch's executable asks for CAP_SYS_NICE. A user copy keeps the same binary
+            # and omits the file capabilities. Never add privileges to this container.
+            package = Path("/usr/bin/sway")
+            ordinary = work / "sway-user"
+            ordinary.write_bytes(package.read_bytes())
+            ordinary.chmod(0o700)
+            if ordinary.read_bytes() != package.read_bytes() or "security.capability" in os.listxattr(
+                ordinary
+            ):
+                raise ValueError("ordinary Sway copy does not match the packaged binary")
+            result["sway_copy_without_capabilities"] = True
             parent = start(
                 "sway",
-                "sway",
+                str(ordinary),
                 "--config",
                 str(config),
                 extra={
