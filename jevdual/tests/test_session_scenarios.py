@@ -6921,7 +6921,12 @@ def test_native_gtk_writer_on_hyprland_requires_exact_full_tree_and_one_scratch_
 def test_native_gtk_writer_with_pinned_offscreen_fillers(world, monkeypatch, tmp_path, capsys):
     from jevdual import linux_ax, linux_wayland_writer
 
-    from tests.test_linux_wayland_writer import _proc_identity, _snapshot, inactive_popovers, native_gtk_window
+    from tests.test_linux_wayland_writer import (
+        _proc_identity,
+        _snapshot,
+        inactive_popovers,
+        native_gtk_window,
+    )
 
     client, bus = native_gtk_window(large=True)
     inactive_popovers(bus)
