@@ -68,6 +68,9 @@ ALLOWLISTED_LOG_MARKERS: tuple[str, ...] = (
     "softpipe",
     "swrast",
     "pixman",
+    "surfaceless renderer",
+    "added virtual monitor",
+    "failed to start x wayland",
     "no drm",
     "drm device",
     "failed to open drm",
@@ -935,9 +938,9 @@ def run_container_stack(
     )
 
     pkg_list = (
-        ["mutter", "xdg-desktop-portal", "xdg-desktop-portal-gnome", "libei1", "dbus"]
+        ["mutter", "xdg-desktop-portal", "xdg-desktop-portal-gnome", "libei1", "dbus-daemon"]
         if stack == "gnome"
-        else ["kwin-wayland", "xdg-desktop-portal", "xdg-desktop-portal-kde", "libei1", "dbus"]
+        else ["kwin-wayland", "xdg-desktop-portal", "xdg-desktop-portal-kde", "libei1", "dbus-daemon"]
     )
     receipt: dict[str, Any] = {
         "schema_version": 1,
@@ -1012,7 +1015,14 @@ def run_container_stack(
                 receipt["compositor"] = {"started": False, "blocker": "mutter_binary_missing"}
                 assert_receipt_sanitized(receipt)
                 return receipt
-            comp_cmd = [comp_bin, "--headless", "--virtual-monitor", "1440x960"]
+            comp_cmd = [
+                comp_bin,
+                "--headless",
+                "--no-x11",
+                "--sm-disable",
+                "--virtual-monitor",
+                "1440x960",
+            ]
         else:
             comp_bin = _find_libexec("kwin_wayland")
             if not comp_bin:

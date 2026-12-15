@@ -17,3 +17,20 @@ Test: After removing the GNOME guest, run archived `scripts/linux/portable_porta
 Predicts: Virtual `kwin_wayland` exposes a Wayland socket with `wl_compositor` and `wl_output` (and no `zwlr_virtual_pointer_manager_v1`), real `xdg-desktop-portal` exports `RemoteDesktop` with pointer capability and reports its real version (`1` or `2`), production `linux_dev_qualify` reports `portal` `ready`, and `JeepneyRemoteDesktopClient` completes `CreateSession`, `SelectDevices`, and self-cancels `Start` with `PortalRequestCancelled` before timeout and with zero input/tokens.
 Against: `kwin_wayland` fails to start a virtual output without DRM/seat, `xdg-desktop-portal-kde` fails to export `RemoteDesktop`, `JeepneyRemoteDesktopClient` fails on `persist_mode`/`SelectSources`/early-signal race or hangs until timeout on cancellation, or `linux_dev_qualify` disagrees with independent D-Bus discovery.
 Refs: docs/experiments/portable-linux-portal-v1.md, python/jevdual/linux_portal_pointer.py, python/jevdual/linux_dev_qualify.py
+
+## FWLPU1 · update · 2026-12-15 01:02
+Resolves: FWLP1 = inconclusive
+Observed: On commit `823e211c` inside offline unprivileged guest `fw-portal-gnome-20261215` (Ubuntu 24.04.5 ARM64, `mutter 46.2-1ubuntu0.24.04.18`, `Mounts=0`, `Networks=0`, `Privileged=false`, no `/dev/dri`), Mutter created a surfaceless renderer without GPU and added virtual monitor `Meta-0`, then exited with signal 5 (`SIGTRAP`, `exit_code: -5`) attempting to initialize XWayland because `/tmp/.X11-unix` was absent and `--no-x11` was not passed. No portal daemon ran yet.
+Inferred: This is a harness launch-flag omission rather than a missing compositor prerequisite; Mutter's software-rendered headless Wayland backend itself started without DRM.
+Next: Add `--no-x11 --sm-disable` to the Mutter invocation and retain XWayland/surfaceless log markers, then re-run on a new named commit.
+Refs: 823e211c, results/portable-linux-portal-v1-20261215/gnome-823e211c.json, scripts/linux/portable_portal.py
+
+## FWLP3 · prediction · 2026-12-15 01:02
+Revises: FWLP1
+Question: With `--no-x11 --sm-disable`, does headless `mutter 46.2` start cleanly and enable real `xdg-desktop-portal` + `xdg-desktop-portal-gnome` discovery, version/capability reporting, and pre-grant request cancellation?
+Hypothesis: Disabling XWayland (`--no-x11 --sm-disable`) allows `mutter --headless --virtual-monitor 1440x960` to expose its Wayland socket and `org.gnome.Mutter.RemoteDesktop` / `org.gnome.Mutter.ScreenCast` D-Bus services without `/dev/dri`, letting real `xdg-desktop-portal` + `xdg-desktop-portal-gnome` export `org.freedesktop.portal.RemoteDesktop` v2 (pointer-capable, `ConnectToEIS` present), matching production `linux_dev_qualify` and enabling pre-grant `CreateSession`, `SelectDevices`, and `Start` self-cancellation via `Request.Close`.
+Alternatives: `xdg-desktop-portal-gnome` requires `gnome-shell` or PipeWire to advertise or create a `RemoteDesktop` session, or production `JeepneyRemoteDesktopClient` hits a real D-Bus signal-ordering or `ScreenCast.SelectSources` integration bug against real `xdg-desktop-portal`.
+Test: Archive the updated `portable_portal.py` commit into the same offline, unmounted, non-root `fw-portal-gnome-20261215` guest and execute `portable_portal.sh gnome <rev>`.
+Predicts: Mutter stays running with a valid Wayland socket (`wl_compositor`, `wl_output`, no `zwlr_virtual_pointer_manager_v1`), `xdg-desktop-portal` exports `RemoteDesktop` v2 with pointer support and `ConnectToEIS`, `linux_dev_qualify` reports `portal` `ready`, and production `JeepneyRemoteDesktopClient` completes `CreateSession`, `SelectDevices`, and self-cancels `Start` via `Request.Close` before timeout with zero input/tokens.
+Against: Mutter still exits, `xdg-desktop-portal` fails to export `RemoteDesktop`, `CreateSession`/`SelectDevices` fails or times out, or `Start` fails to self-cancel before timeout.
+Refs: 823e211c, docs/experiments/portable-linux-portal-v1.md, scripts/linux/portable_portal.py
