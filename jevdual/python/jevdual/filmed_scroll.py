@@ -10,17 +10,15 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-import json
 import math
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, build_opener
 
 from . import browser_target
 from .coordination import CoordinationError
 from .effectors.base import BrowserRefusal, BrowserReply
 from .effectors.cdp.transport import CdpClosed, CdpConnection
+from .effectors.typed_input import _browser_url as _endpoint
 from .filmed import Filmed, FilmedRefusal, browser_scene_change
 from .pointer_trace import CLOCK, uptime_raw_ns
 
@@ -116,15 +114,6 @@ _BIND = r"""function(x, y, horizontal, viewport, url) {
 
 class _Stop(Exception):
     """A known reason to stop. Dispatch evidence comes from the event ledger."""
-
-
-def _endpoint(port: int) -> str:
-    with build_opener(ProxyHandler({})).open(f"http://127.0.0.1:{port}/json/version", timeout=2) as resp:
-        endpoint = json.loads(resp.read(65536))["webSocketDebuggerUrl"]
-    if urlsplit(endpoint).port != port:
-        raise _Stop("target_changed")
-    # CdpConnection.open also requires the literal loopback browser endpoint.
-    return endpoint
 
 
 async def _bind(conn: CdpConnection, pin: dict, url: str, point: list, horizontal: bool, viewport: bool):

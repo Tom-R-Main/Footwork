@@ -71,8 +71,10 @@ code, login link or token to Footwork.
 
 The grant binds the Chrome root process, start time, private profile, loopback
 endpoint, browser context, page ID, main frame, document loader, root node and
-origin. Each holder request checks the document before work and again before
-returning data. Filmed scroll checks the grant for each additional wheel delta.
+origin. Each authorized holder request checks the document before work and again
+before returning data. Filmed typing and scrolling recheck access between bursts.
+The separate surface inspector and standalone coordinate gestures cannot borrow
+the grant. Use a regular `footwork look` to observe the authorized workspace.
 The supported scope is one visible tab in one workspace. Same-document route
 changes can remain in scope. Reloading, replacing the document, adding a tab or
 showing a detected password field ends access when observed. A later return to

@@ -534,3 +534,42 @@ def test_private_cli_start_rebind_and_lost_holder_never_falls_back(tmp_path, mon
     with pytest.raises(session.NativeBridgeError, match="holder unavailable"):
         asyncio.run(session.bind(state))
     assert private._read(KEY)["state"] == "revoked"
+
+
+@pytest.mark.parametrize("drift", ["pin", "postcheck"])
+async def test_private_typing_inspection_and_unsupported_surface(monkeypatch, drift):
+    from jevdual.effectors import typed_input
+
+    pin = setup_record()
+    private._change(KEY, ("setup",), "bound", pin=pin)
+    inspected = []
+
+    async def stable(*args):
+        return pin, ORIGIN
+
+    async def inspect(*args, **kw):
+        inspected.append("inspect")
+        private.revoke(KEY)
+        return BrowserReply("ok", MARKER, False, {"private": MARKER}, dispatched=False)
+
+    monkeypatch.setattr(private, "_inspect", stable)
+    monkeypatch.setattr(typed_input, "inspect_typing", inspect)
+    holder = make_holder(pin, Operations(ORIGIN, None))
+    assert not (await ask(holder, "bind", pid=pin["pid"], window_id=8)).refused
+    db = coordination.Coordinator()
+    async with db.claim("private test", ["desktop"]) as claim:
+        reservation = db.reserve(claim, ["desktop"])
+    async with db.claim("private test", ["desktop"], reservation=reservation) as claim:
+        with coordination.activated(claim):
+            refused = await ask(holder, "inspect_surface")
+            assert refused.refusal.code == "private_browser_action_denied"
+            assert private._read(KEY)["state"] == "bound"
+            assert not (await ask(holder, "snapshot", target_id="browser", tab_id="t")).refused
+            result = await ask(holder, "inspect_typing", target_id="browser", tab_id="t", ref="p1:1",
+                               pin=dict(pin, target="wrong") if drift == "pin" else pin,
+                               url=ORIGIN, filmed_point=[10, 20], expected="", units=3,
+                               multiline=False, preserve=False)
+            assert result.refused and result.dispatched is False
+            assert result.refusal.code == "private_browser_revoked"
+            assert private._read(KEY)["state"] == "revoked"
+            assert inspected == (["inspect"] if drift == "postcheck" else [])

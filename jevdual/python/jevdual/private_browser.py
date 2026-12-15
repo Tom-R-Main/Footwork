@@ -431,7 +431,7 @@ class PrivateGuard:
 
         if self.ended:
             return refusal()
-        if method == "navigate" or (method in SENDING and (not claim or clients is None)):
+        if method in {"navigate", "inspect_surface"} or (method in SENDING and (not claim or clients is None)):
             return refusal(denied=True)
         if method in ("prepare", "bind"):
             if args["pid"] != self.pid or args["window_id"] != self.window:
