@@ -20,3 +20,16 @@ Test: Run the checked-in recipe on the same pinned Ubuntu base and revision with
 Predicts: The standalone recipe completes offline after the fetch, both trajectories match the first run, and no experiment-owned container is left behind. Byte-for-byte equality is an additional observation only.
 Against: The fresh script needs a host runtime change, wider network access, altered sources, a different planner result or leaves its container running.
 Refs: scripts/linux/build_cua_arm64.sh, docs/experiments/cua-linux-arm64-build-v1.md.
+
+## FWCBU2 · update · 2026-12-14 23:18
+Resolves: FWCB2 = held
+Observed: The clean recipe fetched its locked inputs, disconnected the container, rebuilt the release and passed the original Python motion check. The verification files were byte-identical and both wheel digests matched. The independent evaluator verified transfer integrity and imported the SDK in the disposable desktop worker. Both temporary builders and private transfer directories were removed.
+Inferred: The pinned build can be repeated on this ARM64 Docker host without using a host runtime or an existing cache. The separate verification exercises only the pure planner API.
+Next: Retain the recipe and evidence. Assess actual desktop operations under their separate protocols.
+Refs: 4c00c16b, e97d503c, 6974bd2b, results/cua-linux-arm64-build-20261214/replay.json.
+
+## FWCBS1 · summary · 2026-12-14 23:18
+Established: Two native builds from the unmodified pinned archive produced matching full wheels. The narrow build predictions held because the exact toolchain and locked packages were available for the target, and the real planner loaded in a clean Python environment.
+Uncertain: The wheel is local to the tested Linux ABI. A locked crate emitted a future-compiler compatibility warning. Other distributions, driver execution and actual pointer delivery were outside this experiment.
+Decision: Keep the public reproducible recipe and small reports. Do not check in binaries, adjust the desktop experiment's resource limits, or substitute a different CUA release.
+Refs: FWCBU1, FWCBU2, docs/experiments/cua-linux-arm64-build-v1.md, scripts/linux/build_cua_arm64.sh.
