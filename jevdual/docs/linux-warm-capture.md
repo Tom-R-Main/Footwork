@@ -56,6 +56,16 @@ remains `unassessed` pending independent review. Digests provide consistency
 checks without a signature. These modes establish no speed or visual quality
 result on their own.
 
+## Checking a transferred take
+
+Keep the private `command-stamps.json` beside `capture/` and `export/` when
+transferring a warm run. Invoke `python -m scripts.linux.portable_proof` with
+the private take directory, guest receipt, DemoGeek assessment and reopen
+receipt. It checks the digest, command order, preflight and focus probe counts,
+clean process exit and every operation's time bracket against the exported
+ledger. It rejects stamps on a cold take. Only the guest can check the full
+preflights and the original ledger before redaction.
+
 ## Offline checks
 
 From `jevdual/` with the existing dev environment, run

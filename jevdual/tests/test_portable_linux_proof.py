@@ -1,5 +1,7 @@
 """Offline checks for the fixed X11 publication projection."""
 
+import hashlib
+import json
 from copy import deepcopy
 
 import pytest
@@ -10,11 +12,13 @@ from scripts.linux import portable_proof as proof
 
 def arm():
     checks = dict.fromkeys(("accessibility", "start", "holder", "geometry", "initial", "journey", "result",
-                            "operator", "export", "done", "released", "cleanup", "capacity", "descendants"), True)
+                            "operator", "export", "done", "released", "cleanup", "capacity", "descendants",
+                            "warm_commands", "worker_exit", "command_stamps"), True)
     return {
         "record_mode": "capture_warm_harbor", "scenario": "journey_harbor", "commit": "c" * 40,
         "checks": checks, "errors": {}, "arm_passed": True, "qualified": False, "input": "PRIVATE_TOKEN",
-        "evidence": {"denied_before": 4, "denied_after": 4, "verified": True, "journey": {
+        "evidence": {"warm_commands": {"started": True, "reaped": True, "exit": 0, "stamps_sha256": "a" * 64},
+                     "denied_before": 4, "denied_after": 4, "verified": True, "journey": {
             "matched_form": True, "mandatory_arrivals": True, "capture": "unassessed", "steps": 9, "phase": 9,
             "arrived": 7, "confirmed": 7, "focus_observed": 2, "private": "PRIVATE_TOKEN",
         }},
@@ -24,6 +28,16 @@ def arm():
 @pytest.mark.parametrize("change", [
     lambda r: r["checks"].update(released=False),
     lambda r: r["checks"].pop("operator"),
+    lambda r: r["checks"].pop("worker_exit"),
+    lambda r: r["checks"].pop("command_stamps"),
+    lambda r: r["checks"].pop("warm_commands"),
+    lambda r: r.update(record_mode="capture_harbor"),
+    lambda r: r["evidence"].pop("warm_commands"),
+    lambda r: r["evidence"]["warm_commands"].update(started=False),
+    lambda r: r["evidence"]["warm_commands"].update(reaped=False),
+    lambda r: r["evidence"]["warm_commands"].update(exit=False),
+    lambda r: r["evidence"]["warm_commands"].update(exit=1),
+    lambda r: r["evidence"]["warm_commands"].update(stamps_sha256="wrong"),
     lambda r: r.update(record_mode="capture_folio"),
     lambda r: r["evidence"].update(verified=False),
     lambda r: r["evidence"].update(denied_after=5),
@@ -92,3 +106,100 @@ def test_decoded_position_requires_same_media():
     members["video"] = "a" * 64
     with pytest.raises(Refused, match="decoded_unbound"):
         proof._analysis(doc, members, 59, 99)
+
+
+def stamped_take():
+    commands, events = [], []
+
+    def add(command, code=0):
+        start = 100 * (len(commands) + 1)
+        row = {"command": command, "exit_code": code, "request_ns": start, "return_ns": start + 90}
+        if command in ("look", "preflight", "do"):
+            row.update(started_ns=start+10, ended_ns=start+80)
+        if command == "preflight":
+            row.update(preflight_sha256="b" * 64)
+        if command == "do":
+            ref = "act_" + str(len(commands))
+            row.update(action_id=ref)
+            events.extend([{"action_id": ref, "what": "action_start", "host_ns": start+15},
+                           {"action_id": ref, "what": "action_end", "host_ns": start+60}])
+        if command.startswith("take "):
+            events.append({"what": "take_start" if command == "take begin" else "take_end", "host_ns": start+40})
+        commands.append(row)
+
+    add("start")
+    for i in range(9):
+        if i in (4, 6):
+            add("look")
+            add("preflight", 4)
+        add("look")
+        add("preflight")
+        if not i:
+            add("take begin")
+        add("do")
+        if i in (2, 8):
+            add("look")
+    add("take end")
+    add("done")
+    return {"schema": "film-command-stamps/1", "clock": "CLOCK_MONOTONIC", "ledger_sha256": "c" * 64,
+            "route": "journey", "commands": commands}, events
+
+
+def save_stamps(base, receipt, obj):
+    raw = json.dumps(obj).encode()
+    dest = base / "command-stamps.json"
+    dest.write_bytes(raw)
+    dest.chmod(0o600)
+    receipt["evidence"]["warm_commands"]["stamps_sha256"] = hashlib.sha256(raw).hexdigest()
+
+
+@pytest.mark.parametrize("change", [
+    lambda stamps, rows: stamps.update(clock="CLOCK_UPTIME_RAW"),
+    lambda stamps, rows: stamps.update(route="panel_filter"),
+    lambda stamps, rows: stamps.update(ledger_sha256=""),
+    lambda stamps, rows: rows[2].pop("preflight_sha256"),
+    lambda stamps, rows: rows[2].update(preflight_sha256="private"),
+    lambda stamps, rows: rows[3].update(return_ns=433),
+    lambda stamps, rows: rows[4].update(started_ns=521),
+    lambda stamps, rows: rows[4].update(ended_ns=550),
+    lambda stamps, rows: rows[4].update(action_id=rows[7]["action_id"]),
+    lambda stamps, rows: rows[5].update(request_ns=580),
+    lambda stamps, rows: rows[7].update(exit_code=False),
+    lambda stamps, rows: rows[7].update(secret="PRIVATE_TOKEN"),
+    lambda stamps, rows: rows.pop(5),
+    lambda stamps, rows: rows.insert(-2, rows[4]),
+    lambda stamps, rows: rows.append(rows[1]),
+    lambda stamps, rows: next(r for r in rows if r["exit_code"] == 4).update(exit_code=0),
+    lambda stamps, rows: rows[-2].update(request_ns=rows[-2]["return_ns"]),
+])
+def test_exported_warm_schedule_checks_even_rehashed_commands(tmp_path, change):
+    receipt = arm()
+    stamps, events = stamped_take()
+    save_stamps(tmp_path, receipt, stamps)
+    valid = proof._command_stamps(tmp_path, receipt, events)
+    assert valid["dispatches"] == 9 and valid["preflights"] == 11
+    assert "act_" not in str(valid)
+    change(stamps, stamps["commands"])
+    save_stamps(tmp_path, receipt, stamps)
+    with pytest.raises(Refused):
+        proof._command_stamps(tmp_path, receipt, events)
+
+
+def test_missing_replaced_and_mislabeled_command_evidence(tmp_path):
+    receipt = arm()
+    stamps, events = stamped_take()
+    with pytest.raises(Refused):
+        proof._command_stamps(tmp_path, receipt, events)
+    save_stamps(tmp_path, receipt, stamps)
+    receipt["evidence"]["warm_commands"]["stamps_sha256"] = "e" * 64
+    with pytest.raises(Refused):
+        proof._command_stamps(tmp_path, receipt, events)
+    receipt["record_mode"] = "capture_harbor"
+    del receipt["evidence"]["warm_commands"]
+    for check in ("command_stamps", "worker_exit", "warm_commands"):
+        del receipt["checks"][check]
+    assert proof._guest(receipt)["commands"] == "cold"
+    with pytest.raises(Refused):
+        proof._command_stamps(tmp_path, receipt, events)
+    (tmp_path / "command-stamps.json").unlink()
+    assert proof._command_stamps(tmp_path, receipt, events) is None

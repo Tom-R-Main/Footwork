@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from jevdual import take_export as tx
 
 from evals.film_recorder import operator
-from evals.film_take import require
+from evals.film_take import Refused, require, warm_commands
 from evals.film_take.filter_summary import _count, _object, _sha
 from evals.film_take.journey_summary import PROOF, _reopened, _time_spans
 
@@ -27,6 +27,16 @@ def _guest(receipt):
     require(receipt["arm_passed"] is True and receipt["qualified"] is False and not receipt["errors"]
             and need <= checks.keys() and all(value is True for value in checks.values())
             and _count(evidence["denied_before"]) == _count(evidence["denied_after"]), "arm_incomplete")
+    worker_checks = {"warm_commands", "worker_exit", "command_stamps"}
+    if match[1]:
+        status = evidence.get("warm_commands")
+        require(worker_checks <= checks.keys() and isinstance(status, dict)
+                and status.get("started") is status.get("reaped") is True
+                and type(status.get("exit")) is int and status["exit"] == 0
+                and isinstance(status.get("stamps_sha256"), str)
+                and re.fullmatch("[a-f0-9]{64}", status["stamps_sha256"]), "worker_unconfirmed")
+    else:
+        require(not worker_checks.intersection(checks) and "warm_commands" not in evidence, "unexpected_worker")
     journey = evidence["journey"]
     require(evidence["verified"] is True and journey["matched_form"] is True
             and journey["mandatory_arrivals"] is True and journey["capture"] == "unassessed"
@@ -35,6 +45,48 @@ def _guest(receipt):
             "application_unconfirmed")
     return {"app": match[2], "commands": "warm" if match[1] else "cold", "commit": receipt["commit"],
             "guest_checks": True, "single_save_verified_by_guest": True}
+
+
+def _command_stamps(base, guest, events):
+    """Check the guest's exact stamp bytes against the exported action intervals.
+
+    Original preflights and the pre-projection ledger were checked on the guest.
+    The exported ledger intentionally has a different digest.
+    """
+    path = base / warm_commands.STAMPS
+    if not guest["record_mode"].startswith("capture_warm_"):
+        require(not path.exists() and not path.is_symlink(), "unexpected_worker")
+        return None
+    try:
+        raw = tx._read(path, tx.MAX_SIDECAR, private=True)
+        digest = _sha(raw)
+        obj = tx._json(raw, "stamps")
+        require(digest == guest["evidence"]["warm_commands"]["stamps_sha256"]
+                and set(obj) == {"schema", "route", "clock", "commands", "ledger_sha256"}
+                and obj["schema"] == warm_commands.SCHEMA and obj["clock"] == "CLOCK_MONOTONIC"
+                and obj["route"] == "journey" and re.fullmatch("[a-f0-9]{64}", obj["ledger_sha256"]),
+                "warm_stamps_invalid")
+        actions = {}
+        for event in events:
+            if event["what"] == "action_start":
+                aid = event["action_id"]
+                require(aid not in actions, "warm_stamps_invalid")
+                actions[aid] = {"start_ns": event["host_ns"]}
+            elif event["what"] == "action_end":
+                action = actions[event["action_id"]]
+                require("end_ns" not in action, "warm_stamps_invalid")
+                action["end_ns"] = event["host_ns"]
+        require(len(actions) == 9 and events[0]["what"] == "take_start" and events[-1]["what"] == "take_end",
+                "warm_stamps_invalid")
+        take = {"start_ns": events[0]["host_ns"], "end_ns": events[-1]["host_ns"]}
+        commands = obj["commands"]
+        warm_commands.verify_intervals(commands, obj["route"], take, actions, read=None)
+        probes = [row for row in commands if row["command"] == "preflight"]
+        require(all(re.fullmatch("[a-f0-9]{64}", row["preflight_sha256"]) for row in probes), "warm_stamps_invalid")
+        return {"commands": len(commands), "preflights": len(probes), "dispatches": len(actions),
+                "focus_probes": sum(row["exit_code"] == 4 for row in probes), "stamps_sha256": digest}
+    except (KeyError, TypeError, IndexError, ValueError, OSError, AttributeError):
+        raise Refused("warm_stamps_invalid") from None
 
 
 def _actions(session, events, gestures, binding):
@@ -138,6 +190,8 @@ def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path) -> dict
     events, gestures, session = (tx._jsonl(raw[k], k) for k in ("take-events", "pointer-gestures", "proof-session"))
     binding = tx._json(raw["take-binding"], "binding")
     timing = _actions(session, events, gestures, binding)
+    if stamps := _command_stamps(base, guest, events):
+        summary["worker"] = stamps
     members, recorder, frames = _verify_recording(base / "capture", binding, evidence, events)
     members.update({k: _sha(v) for k, v in raw.items()})
     for name, role in (("media", "video"), ("capture", "capture"), ("frames", "frames"),

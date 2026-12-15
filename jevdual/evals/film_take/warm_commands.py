@@ -139,7 +139,18 @@ def _verify(root):
             and all(row["command"] == "do" for row in rows if row["what"] == "action_start")
             and all(a["end"]["status"] == "returned" and a["end"]["dispatched"] is True
                     and a["end"]["exit_code"] == 0 for a in actions.values()), "warm_stamps_invalid")
-    entries = iter(stamps["commands"])
+    verify_intervals(stamps["commands"], route, take, actions, read=read)
+    return hashlib.sha256(stamp_bytes).hexdigest()
+
+
+def verify_intervals(commands, route, take, actions, *, read):
+    """Join each timed command to its action. Only the guest can reread original preflights.
+
+    A host with the fixed nine-action X11 export can check the exact sequence and
+    timings, including the two failed focus probes, without the original session.
+    """
+    require(isinstance(commands, list), "warm_stamps_invalid")
+    entries = iter(commands)
     last = 1
 
     def read_row(command, *, warm=False, code=0):
@@ -171,7 +182,10 @@ def _verify(root):
             begin = read_row("take begin")
             require(begin["request_ns"] <= take["start_ns"] <= begin["return_ns"], "warm_stamps_invalid")
         ready = True
-        if name == "preflight":
+        if name == "preflight" and read is None:
+            require(route == "journey" and len(actions) == 9, "warm_route_invalid")
+            ready = not shot.probe
+        elif name == "preflight":
             raw = read(f"preflight-{shot.suffix}.json")
             preflight = json.loads(raw)
             ready = preflight["ready"]
@@ -183,7 +197,7 @@ def _verify(root):
                 require(ready is False and shot.probe and preflight["first_blocker"]["code"] == "target_unfocused",
                         "warm_stamps_invalid")
         row = read_row(name, warm=True, code=0 if ready else 4)
-        if name == "preflight":
+        if name == "preflight" and read is not None:
             require(row["preflight_sha256"] == hashlib.sha256(raw).hexdigest(), "warm_stamps_invalid")
         if name == "do":
             aid = row["action_id"]
@@ -199,4 +213,3 @@ def _verify(root):
     read_row("done")
     require(end["request_ns"] <= take["end_ns"] <= end["return_ns"] and seen == list(actions)
             and not list(entries), "warm_stamps_invalid")
-    return hashlib.sha256(stamp_bytes).hexdigest()
