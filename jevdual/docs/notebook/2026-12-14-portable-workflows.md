@@ -1,0 +1,44 @@
+# Portable performance and evidence integration
+
+## FWPW1 · prediction · 2026-12-14 21:57
+Question: Can the same session guard decisions provide useful per-step planning without granting future authority?
+Hypothesis: An admission-only evaluation against the current observation and bound route, with per-axis unknowns for future or unsupported evidence, will distinguish the supported paths without mutating the app, session revision or desktop.
+Test: CLI fixtures for owned browser, native tab, headless and Wayland, plus missing, ambiguous and future recipients. Change focus after planning and exercise the normal action route.
+Predicts: Planning sends no input and never upgrades an unsupported route. A missing qualification or stale recipient prevents an optimistic ready result. Normal dispatch independently refuses drift.
+Against: New authority or session state appears, a blocked step is green, or a stale action is dispatched.
+Refs: python/jevdual/session.py, python/jevdual/browser_driver.py, tests/test_session_scenarios.py
+
+## FWPW2 · prediction · 2026-12-14 21:57
+Hypothesis: Matching only the named control and its geometry across observations, under a fixed monotonic deadline, will allow delayed results and transient animations without retrying the operation or waiting for unrelated motion.
+Test: Simulated native and browser sessions with delayed state changes, changing bounds, ambiguous targets, a moving sibling and no result. Count submissions, observations and holds.
+Predicts: A stable result resolves once and a hold starts after that observation. An absent result after dispatch remains uncertain. A pre-action timeout submits nothing.
+Against: A duplicate input, early success, ignored recipient drift, a hold before evidence, or a wait extended by unrelated changes.
+Refs: python/jevdual/session.py, tests/test_session_scenarios.py
+
+## FWPW3 · prediction · 2026-12-14 21:57
+Hypothesis: Take-scoped identifiers, monotonic host samples with explicit uncertainty and independent frame evidence can identify repeated actions without exposing user text or promoting a posted input to a captured or successful result.
+Test: Produce fresh timeline fixtures and run the DemoGeek import and capture checks. Exercise repeated labels, interrupted legs, wrong video, ambiguous mapping, large clock uncertainty, missing samples, uncertain release and legacy inputs.
+Predicts: Every eligible arrival binds once. Absent or inconsistent measurements fail or remain unassessed, legacy proof digests stay stable and the timeline contains no private marker.
+Against: A row is joined twice, an unsupported observation gains a pass, a legacy proof changes, or a private marker crosses into the export.
+Refs: docs/pointer-records.md, docs/rubric-verdict-ledger.md, DemoGeek app/src/proof_bundle.rs and app/direction/src/take_log.rs
+
+## FWPW4 · prediction · 2026-12-14 21:57
+Hypothesis: Keeping private setup outside the recorded session and pinning a grant to the current owned process, page, document and approved origin will exclude sign-in activity and stop later authority drift.
+Test: Simulate an owned headful holder and exercise the isolated loopback browser fixture. Attempt input before grant, after a tab switch, after document replacement, after explicit withdrawal and after process loss. Check evidence for private markers.
+Predicts: Only an unchanged, explicitly authorized workspace can receive input. No sign-in page, password or neighboring page is exported. A revoked binding cannot resume with stale state.
+Against: An out-of-scope send, retained secret or private observation, or reuse of a revoked binding.
+Refs: docs/desktop-coordination.md, python/jevdual/browser_session_holder.py
+
+## FWPW5 · prediction · 2026-12-14 21:57
+Hypothesis: Making the new performance and capability routes opt-in preserves legacy behavior while exposing the same contracts through the direct CLI and its structured interface.
+Test: Exercise new commands, typed flags and structured envelopes with simulated sessions. Run the existing CLI, redaction and session suites, headless Chromium tests and resource checks.
+Predicts: The opt-in profiles reach their selected consumer, refusal and uncertain exit semantics persist, and legacy invocations and public schemas remain interoperable.
+Against: A new bypass of session ownership or privacy, a silent capability upgrade, a duplicate mutation or a broken existing invocation.
+Refs: python/jevdual/cli.py, python/jevdual/agent_cli.py, docs/unified-cli.md
+
+## FWPW6 · prediction · 2026-12-14 21:57
+Hypothesis: A disposable app exposing the same stable control identifiers on Android and iOS will supply a reproducible mobile qualification target independent of existing accounts and shared desktop interactions.
+Test: Build isolated scratch apps, attempt installation and qualification using only the assigned emulator or simulator and bound commands. Check screen readback before and after the authorized action and review app state after cancellation.
+Predicts: Each available runtime exposes the scratch app and a fresh, single-action outcome. An unavailable runner remains explicitly unqualified.
+Against: A claimed pass without device readback, an effect in another app, lost custody, or incompatible identifier semantics on a working runtime.
+Refs: docs/notebook/2026-12-14-mobile-scratch.md, python/jevdual/mobile/
