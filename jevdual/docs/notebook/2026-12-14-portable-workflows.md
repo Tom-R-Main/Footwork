@@ -69,3 +69,16 @@ Test: Exercise the public session with generated exact, partial, interrupted and
 Predicts: Confirmations require matching identity and complete evidence. The session never automatically resends or reports partial as exact. Pre-dispatch refusals send no text.
 Against: A preview upgrades an uncertain write, any secret enters filmed evidence, a duplicate insertion, or a profiled failure exits as successful.
 Refs: docs/filmed-typing.md, python/jevdual/session.py, python/jevdual/typed_input.py
+
+## FWPWU2 · update · 2026-12-14 22:35
+Resolves: FWPW6 = held
+Observed: Fresh app runs on Android Emulator API 36 and iOS Simulator 27.2 confirmed the filter, exact edit, save and two bounded gestures. A downward contact over a child was refused. Both cancelled sessions rejected look. The simulator swipe scenario first failed with an incomplete tree. The explicit wait in 83548827 allowed a fresh displacement measurement, while a changed panel and truncated tree stayed uncertain. The mobile and mobile-scenario suite passed 215 tests after restoring the existing post-cancellation readback rule.
+Inferred: This establishes scoped accessibility readback for the two disposable builds. There is no video or general mobile app claim.
+Next: Preserve uncertain development receipts as such. Evaluate film independently.
+Refs: results/mobile-scratch-20261214/, fef2d158, 83548827
+
+## FWPWU3 · update · 2026-12-14 22:35
+Resolves: FWPW8 = held
+Observed: The inertial read scenario reproduced an incomplete first tree in two cases before the change. With the pause taken out of the original time budget, the final simulator swipe moved five anchors by 385 points. Persistent truncation, changed bounds and insufficient time stayed unknown in tests.
+Next: Keep contact intent distinct from measured displacement and independently decoded video.
+Refs: tests/test_session_scenarios.py, results/mobile-scratch-20261214/summary.json, 83548827
