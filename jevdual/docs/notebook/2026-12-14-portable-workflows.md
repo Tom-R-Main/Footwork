@@ -974,3 +974,10 @@ Observed: Across all 32 intervals, every duration matched the original action bo
 Inferred: The unexplained host category is the next measurement target. Command reuse and CLI startup alone cannot address this cost.
 Next: Measure recorder checks and contention directly. Preserve one-command-at-a-time delivery and current authorization.
 Refs: d869fb63, docs/experiments/film-gap-accounting-v1.md, results/film-gap-accounting-v1-20261215
+
+## FWPW69 · prediction · 2026-12-15 03:03
+Hypothesis: A synthetic click acknowledgement prefix can also occur when a dialog interrupted the sequence. DOM activeElement alone can remain set when the page loses keyboard focus. Both ambiguities can be excluded without affecting a measured successful press.
+Test: Reproduce each through simulated field clicks, an isolated driver acknowledgement, and post-receipt ledger checks. Exercise failed status, a real partial after down, missing or false page focus, unsupported input, a late scene change and mismatched observation predicates. Use a confirmed plain-field indicator from the existing isolated identity read rather than the projected role alone. Recheck the prior projects, binder, typing and Chromium tests.
+Predicts: A dialog or unsupported reply cannot create a press marker. A proved partial down stays distinguishable. No interrupted or page-blurred input can earn field_focus_changed. A focused predicate must agree on both projections. The registered earlier clean exports remain usable.
+Against: Losing an acknowledged complete press, claiming an unknown press, mistake on a password, accepting a mislabeled predicate or changing prior verdicts.
+Refs: 1b245066, 078aabb4, tests/test_session_scenarios.py, tests/test_filmed_page_pointer.py, python/jevdual/effectors/field_identity.py
