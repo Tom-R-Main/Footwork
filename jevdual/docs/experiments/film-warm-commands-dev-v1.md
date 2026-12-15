@@ -62,3 +62,6 @@ The receipt is temporary. To produce another one, use a clean checkout
 and run `python -m tests.film_command_startup` from `jevdual/` with the
 project interpreter and the checkout's `python/` on `PYTHONPATH`. Keep
 each new receipt separately. The script accepts no session or command.
+
+2026-12-15 integration. The original [measurement receipt](../../results/film-warm-commands-dev-v1-85b9d212/summary.json)
+is preserved in this repository. Its digest matches the temporary receipt above after the redaction check.

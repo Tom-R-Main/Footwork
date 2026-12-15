@@ -1,0 +1,37 @@
+{
+  "active_claims": 0,
+  "batch": 8,
+  "children_reaped": 36,
+  "median_paired_ratio": 0.19943666090443926,
+  "pairs": [
+    {
+      "cold_ns": 1238137834,
+      "first": "cold",
+      "ratio": 0.16882402771321825,
+      "warm_ns": 209027416
+    },
+    {
+      "cold_ns": 1224742667,
+      "first": "warm",
+      "ratio": 0.1703377890075581,
+      "warm_ns": 208619958
+    },
+    {
+      "cold_ns": 1164932375,
+      "first": "cold",
+      "ratio": 0.23296477445740144,
+      "warm_ns": 271388208
+    },
+    {
+      "cold_ns": 1234115166,
+      "first": "warm",
+      "ratio": 0.2285355328013204,
+      "warm_ns": 282039167
+    }
+  ],
+  "refusal": "session_not_found",
+  "revision": "85b9d21268cb476bfe67842694ffcf80f6eaa124",
+  "schema": "film-warm-commands-dev/1",
+  "status": "complete",
+  "supported": true
+}

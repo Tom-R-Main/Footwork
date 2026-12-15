@@ -88,3 +88,5 @@ FOOTWORK_LIVE=0 uv run --no-sync pytest -q tests/test_film_warm_commands.py test
 The [registered dev comparison](experiments/film-warm-commands-dev-v1.md)
 uses a separate test-only peer for a missing-session refusal. It measures
 startup and routing without admitting any live operation.
+The [offline receipt](../results/film-warm-commands-dev-v1-85b9d212/summary.json)
+records the four paired batches and cleanup counters.
