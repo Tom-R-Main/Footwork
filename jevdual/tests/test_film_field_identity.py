@@ -122,3 +122,37 @@ async def test_non_plain_control_cannot_claim_focus_proof(real_page, attribute):
     async with owned_take():
         await bind_fields(page.bridge, page.bridge.last)
         assert not any(fp.get("isolated_plain_field") for fp in page.bridge.last.fingerprints.values())
+
+
+@pytest.mark.browser
+@LIVE
+@pytest.mark.parametrize("change", [
+    "", "field.textContent='existing'", "field.innerHTML='<span></span>'", "field.removeAttribute('role')",
+    "field.setAttribute('aria-label', 'Other')", "field.removeAttribute('aria-multiline')",
+    "field.setAttribute('aria-readonly','true')", "field.setAttribute('aria-disabled','true')",
+    "field.setAttribute('autocomplete','current-password')", "field.parentElement.contentEditable='true'",
+    "field.contentEditable='false'", "field.style.webkitTextSecurity='disc'",
+])
+async def test_empty_editing_host_can_prove_focus_only_when_explicit(real_page, change):  # noqa: F811
+    page = real_page
+    await page.setup('<div id="field" aria-label="Note" role="textbox" aria-multiline="true" '
+                     'contenteditable="true"></div>', "")
+    if change:
+        await page.evaluate(change)
+    async with owned_take():
+        bridge = page.bridge
+        await page.evaluate("field.blur()")
+        await bind_fields(bridge, bridge.last)
+        assert await page.evaluate("document.activeElement !== field")
+        before = dict(bridge.last.fingerprints[1])
+        assert bool(before.get("isolated_plain_field")) == (not change)
+        if not change:
+            await page.evaluate("field.focus()")
+            seen = await bridge.operations.inspect_fields(
+                fields=[{"label": "Note", "ref": "snap:1"}], pin=bridge.target_pin, url="about:blank",
+                target_id=bridge.target_id, tab_id=bridge.tab_id,
+            )
+            assert seen.payload["document"] == before["backend_document"]
+            assert seen.payload["nodes"] == [before["backend_node_id"]]
+            assert await page.evaluate("document.activeElement === field && !field.hasChildNodes()")
+        assert not page.attempts

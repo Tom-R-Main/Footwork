@@ -20,9 +20,17 @@ _FIELDS = r"""function(url, fields) {
     for (const {rect, label} of fields) {
         const [x,y,w,h] = rect;
         const el = doc.elementFromPoint(x+w/2, y+h/2);
-        if (!el || !el.isConnected || el.getRootNode() !== doc || found.includes(el) ||
-            !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) ||
-            !['text','textarea','search'].includes(el.type) || el.matches(':disabled,[readonly]') ||
+        if (!el || !el.isConnected || el.getRootNode() !== doc || found.includes(el)) return null;
+        const plain = (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) &&
+            ['text','textarea','search'].includes(el.type);
+        // Focus only. A populated editing host needs a separate structural reader.
+        const emptyHost = el instanceof HTMLDivElement && el.getAttribute('role') === 'textbox' &&
+            el.getAttribute('aria-multiline') === 'true' && el.hasAttribute('aria-label') &&
+            ['true', 'plaintext-only'].includes(el.contentEditable) && el.isContentEditable &&
+            !el.parentElement?.isContentEditable && !el.hasChildNodes() &&
+            !el.hasAttribute('aria-activedescendant') && !el.hasAttribute('type') &&
+            !el.hasAttribute('autocomplete') && !el.hasAttribute('disabled');
+        if ((!plain && !emptyHost) || el.matches(':disabled,[readonly]') ||
             el.closest('[inert],[aria-hidden=true],[aria-readonly=true],[aria-disabled=true]') ||
             el.hasAttribute('aria-labelledby') || el.hasAttribute('aria-owns') ||
             /(?:^|\s)(?:current-password|new-password|one-time-code|cc-\S+)(?:$|\s)/i.test(el.autocomplete) ||
@@ -31,7 +39,7 @@ _FIELDS = r"""function(url, fields) {
         if ([box.x,box.y,box.width,box.height].some((v,i) => Math.abs(v-rect[i]) > 0.5)) return null;
         const labels = el.labels;
         const name = el.getAttribute('aria-label') ||
-            (labels.length === 1 && labels[0].control === el ? labels[0].textContent : '');
+            (labels?.length === 1 && labels[0].control === el ? labels[0].textContent : '');
         if (!name || name.trim().replace(/\s+/g, ' ') !== label) return null;
         found.push(el);
     }
