@@ -184,3 +184,10 @@ Test: Repeat with diagnostics for the two document roles, paragraphs, modal bits
 Predicts: One of the additional roles is present despite the single visible, focused paragraph.
 Against: A coordinate mismatch or an alternate frame in the forward tree alone, or an unreproduced failure.
 Refs: python/jevdual/linux_ax.py, results/portable-linux-v1-20261214/x11-writer-e7b64ab6.json
+
+## FWLQU13 · update · 2026-12-14 22:58
+Resolves: FWLQ14 = held
+Observed: The GTK frame has nine childless panel siblings marked MODAL with ACTIVE, SHOWING and VISIBLE all absent. There are no dialog, alert or file chooser roles. One document text and one paragraph were observed. The requested frame matches and the alternate frame is absent from the forward search. Its null sentinel belongs to the same process and bus owner.
+Inferred: The intentionally broad modal guard blocks a read in this concrete Writer topology. Any narrower handling must distinguish inactive leaves from a real blocker and remain read-only.
+Next: Share the sanitized projection and await the production owner's guarded revision.
+Refs: fafba4c0, results/portable-linux-v1-20261214/x11-writer-fafba4c0.json
