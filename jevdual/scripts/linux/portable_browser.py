@@ -40,7 +40,18 @@ from scripts.linux.portable_desktop import (
 )
 
 ARMS = ("cdp-filmed", "cdp-control", "motion", "cua-filmed")
-COMMON = ("launch", "window", "wrong_pid", "geometry", "setup", "target", "scene", "moved_scene", "cleanup")
+COMMON = (
+    "accessibility",
+    "launch",
+    "window",
+    "wrong_pid",
+    "geometry",
+    "setup",
+    "target",
+    "scene",
+    "moved_scene",
+    "cleanup",
+)
 MOTION = ("trace", "endpoint", "page_motion")
 ACTION = ("dispatch", "readback")
 CHECKS = {
@@ -491,6 +502,30 @@ def isolated():
         raise Blocked("outside_test_container")
 
 
+def start_accessibility(evidence):
+    """Set up the new isolated session as a screen-reader desktop before the browser starts."""
+    from jeepney import DBusAddress, new_method_call
+    from jeepney.io.blocking import open_dbus_connection
+    from jeepney.wrappers import unwrap_msg
+
+    dest = DBusAddress("/org/a11y/bus", bus_name="org.a11y.Bus", interface="org.freedesktop.DBus.Properties")
+    with open_dbus_connection(bus="SESSION", auth_timeout=3) as conn:
+        for prop in ("IsEnabled", "ScreenReaderEnabled"):
+            fields = ("org.a11y.Status", prop)
+            write = new_method_call(dest, "Set", "ssv", (*fields, ("b", True)))
+            unwrap_msg(conn.send_and_get_reply(write, timeout=3))
+            read = new_method_call(dest, "Get", "ss", fields)
+            value = unwrap_msg(conn.send_and_get_reply(read, timeout=3))
+            require(value == (("b", True),), "accessibility_disabled")
+            evidence[prop] = True
+    with linux_ax._Bus() as bus:
+        result = bus.call(
+            linux_ax._DBUS, "org.freedesktop.DBus", "StartServiceByName", "su", (linux_ax._ROOT[0], 0)
+        )
+        require(result[0] in (1, 2) and bus.unique(linux_ax._ROOT), "registry_unavailable")
+        evidence["registry_active"] = True
+
+
 def run(arm, commit):
     require(arm in ARMS and re.fullmatch("[0-9a-f]{40}", commit), "invalid_invocation")
     result = {
@@ -522,8 +557,8 @@ def run(arm, commit):
                     and "Openbox" in command("wmctrl", "-m")
                 )
             )
-            with linux_ax._Bus():
-                pass
+            with stage(result, "accessibility"):
+                start_accessibility(result["evidence"])
             with serving("visible_filter") as server:
                 url = server.info()["url"]
                 with chrome_process(url) as chrome:
@@ -549,6 +584,9 @@ def run(arm, commit):
 if __name__ == "__main__":
     isolated()
     if sys.argv[1] == "--observer":
-        inspect_browser(int(sys.argv[2]))
+        try:
+            inspect_browser(int(sys.argv[2]))
+        except Exception as exc:  # noqa: BLE001 - export only the fixed class or stage code
+            print(json.dumps({"error": code_for(exc)}))
     else:
         run(*sys.argv[1:])
