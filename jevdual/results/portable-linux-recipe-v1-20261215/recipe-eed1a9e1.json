@@ -1,0 +1,75 @@
+{
+  "schema": "footwork.recipe_holder/v1",
+  "source": "eed1a9e16cfd34479dc52c7827bda5f68b4adee5",
+  "driver": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1",
+  "checks": {
+    "accessibility": true,
+    "start": true,
+    "holder": true,
+    "plan": true,
+    "send": true,
+    "compare": true,
+    "done": true,
+    "released": false,
+    "cleanup": true
+  },
+  "errors": {
+    "released": "claim_cleanup",
+    "runtime": "claim_cleanup"
+  },
+  "calls": [
+    {
+      "step": "start",
+      "exit": 0
+    },
+    {
+      "step": "look",
+      "exit": 0
+    },
+    {
+      "step": "plan",
+      "exit": 0
+    },
+    {
+      "step": "check",
+      "exit": 0
+    },
+    {
+      "step": "--session",
+      "exit": 0
+    },
+    {
+      "step": "look",
+      "exit": 0
+    },
+    {
+      "step": "verify",
+      "exit": 0
+    },
+    {
+      "step": "done",
+      "exit": 0
+    },
+    {
+      "step": "control",
+      "exit": 7,
+      "code": "coordination_refused",
+      "markers": [
+        "coordination_refused"
+      ]
+    }
+  ],
+  "evidence": {
+    "IsEnabled": true,
+    "ScreenReaderEnabled": true,
+    "registry_active": true,
+    "events": 8,
+    "exact": true,
+    "actions": 1,
+    "receipts": 1,
+    "session_effect": "partial",
+    "dispatched": true,
+    "comparison": "confirmed"
+  },
+  "qualified": false
+}
