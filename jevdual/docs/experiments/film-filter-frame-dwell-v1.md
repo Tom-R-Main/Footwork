@@ -44,3 +44,9 @@ motion and capture gates passing on each take. Any miss fails the decision.
 This establishes feasibility on these fixtures. It cannot establish a
 viewer preference, smoothness on other hosts or reliability over repeated
 use.
+
+## Result
+
+At `0329ee35`, all four dwells had three distinct frame times and passed
+G5. Both first attempts met the registered guardrails. See the
+[reconciled report](../../results/film-filter-frame-dwell-v1-20261215/report.md).

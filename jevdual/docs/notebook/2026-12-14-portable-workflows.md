@@ -1029,3 +1029,10 @@ Observed: All 166 focused cases passed, then 146 with an explicit 022 umask afte
 Inferred: Foreground checking accounted for 99.35% of the time outside the command brackets within the action gaps. The scene check dominated. Time preceding the guard includes lock wait and other work. No single bus operation has yet been timed.
 Next: Assess back-to-back checks separately with fresh command, custody and release checks preserved.
 Refs: FWPW70, 29e677b3, results/film-guard-timing-v1-20261215/report.md, scripts/linux/portable_check_timing.py
+
+## FWPWU79 · update · 2026-12-15 03:20
+Resolves: FWPW72 = held
+Observed: The opt-in Linux modes and producer passed 371 focused controls. Re-reading the prior 60 ms records matched exactly. At 0329ee35 all four dwells included three distinct frame times and passed G5. Both capture verdicts were verified and every applicable gate passed. Both apps verified the 400 px panel displacement and the single selection. Both projects reopened and rejected all three altered members.
+Inferred: A declared 30 fps planning floor makes these efficient approaches measurable on the tested recorder. The declaration does not establish any clock or frame evidence.
+Next: Keep the explicit request optional and keep decoding actual dwell windows. The first pair cannot establish viewer preference.
+Refs: FWPW72, fe96ee14, 0329ee35, results/film-filter-frame-dwell-v1-20261215/report.md
