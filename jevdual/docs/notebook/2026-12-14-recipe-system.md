@@ -8,3 +8,15 @@ Test: tests/test_recipes.py against synthetic SessionState directories (no live 
 Predicts: Every rejection case raises a typed code; the two first-party recipes plan from a fresh observation and their verifiers separate confirmed, mismatch and unreadable; no recipe output contains a secret value or a raw ID from the recipe text; the existing suite is unaffected because cli.py and session.py are untouched.
 Against: A recipe with an ID, coordinate or grant validates; a plan made on one generation is accepted on another; a truncated or stripped value is reported as an exact match; pointer-only movement confirms a viewport change; a proposal reads outside the session or runs in a secret session.
 Refs: jevdual/docs/app-extenders.md; jevdual/python/jevdual/visual_native.py; jevdual/python/jevdual/session.py SessionState.remember.
+
+## FWRPU1 · update · 2026-12-14 22:14
+Resolves: FWRP1 = held
+Observed: tests/test_recipes.py 56 passed at abec3da9, after one test-authoring correction (a NaN case that replaced a key absent from that recipe, so the input never changed); no product assertion failed. Every rejection case (unknown and forbidden fields, numeric targets and labels, hotkey/navigate, modifier keys, literal text, NaN, duplicates) raised its typed code. Scope, generation, origin and recipe-hash drift each refused. Pointer-only movement verified as mismatch no_viewport_change_at_bound. A truncated, absent or route-clipped value was unreadable, never matched. Proposals refused secret sessions, outside paths, '..', symlinks, a changed hash and non-PNG input. The full suite passed with 5447 passed and 353 skipped, and cli.py and session.py are unchanged.
+Inferred: the saved observation (candidates with role/label/section/operations/value/value_truncated, visual_generation, last_snapshot) was enough for unique selection and exact readback on synthetic surfaces, so the Alternatives (new core fields) were not needed here. That is untested on a live app: real label ambiguity and AX whitespace loss may make more plans refuse or more verifications unreadable.
+Next: the parent wires add_parser(sub) into cli.py; a live candidate run on a local fixture editor and map is required before any recipe is marked qualified.
+
+## FWRPS1 · summary · 2026-12-14 22:14
+Established: jevdual.recipes plans existing do operations from fresh IDs, binds plans to scope, generation and recipe content, refuses drift, and verifies exact structured text and viewport coordinates without pointer input. Advisory region proposals are local (Pillow only), bound by path and hash, and refused in secret sessions (abec3da9, docs/recipes.md).
+Uncertain: behaviour on live applications. The proposal heuristic is uncalibrated on real screenshots, and verify cannot prove that the planned do, rather than another actor, caused the observed change. The prediction may have been safe: all checks were synthetic and written alongside the code.
+Decision: hand off to the parent for CLI wiring. Keep the four first-party recipes as candidates until a live fixture qualification records evidence.
+Refs: jevdual/tests/test_recipes.py; jevdual/docs/recipes.md
