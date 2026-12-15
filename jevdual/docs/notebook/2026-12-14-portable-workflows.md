@@ -793,3 +793,24 @@ Test: Reproduce with the mobile CLI's simulated devices. Use value and placehold
 Predicts: Indeterminate contact surfaces refuse before posting. A missing unambiguous field value or driver contradiction after sending stays unknown and blocks the next input. Unambiguous text and readable focus remain supported with no content in public records.
 Against: Any misleading confirmation, an overlapping target admitted, reissue of uncertain input, exposing literal text or losing a previously verified clean shape without contrary evidence.
 Refs: python/jevdual/mobile/gestures.py, python/jevdual/mobile/driver.py, tests/test_mobile.py, installed agent-device 0.22.0 interaction2.js and RunnerTests+SnapshotAcquisition.swift
+
+## FWPW58 · prediction · 2026-12-15 02:16
+Hypothesis: Synchronous cancellation revocation still blocks the event loop behind a writer. A failed revoke can skip the worker's release checks and allow a caller to close a desktop that is still unsafe.
+Test: Exercise cancellation in owned_thread using a real competing SQLite writer, delayed cleanup, repeated task cancellation, a simulated ButtonMayBeDown and an injected revoke failure. Test the same registry from another caller, including after ownership has been abandoned. Keep the normal write wait policy. Check the claim, worker and drag suites without any desktop input.
+Predicts: The loop services a heartbeat before the writer releases. The owned thread sees cancellation immediately even if the registry is unavailable. Cancellation never completes ahead of cleanup or a pending write. A failed revoke or uncertain button release fences the old owner and holds the desktop until explicit recovery.
+Against: A late post, loop starvation, a swallowed cancellation, a worker running after its owner exits, an orphan that can still act, an unbounded retry, or any weakened grant or reservation fence.
+Refs: BLW1, tests/test_coordination_live_check.py, python/jevdual/coordination.py
+
+## FWPW59 · prediction · 2026-12-15 02:16
+Hypothesis: Full-suite visual path checks depend on the test process umask. Making the broad-directory fixture explicitly 0755 will exercise the same refusal under either common mask.
+Test: Drive the fixture under umask 077 and 022 before and after specifying its mode explicitly. Check the entire visual suite and repository lint. No change to the path guard or product permissions.
+Predicts: Only a restrictive umask defeats the fixture before correction. Both masks refuse before taking a screenshot after correction.
+Against: The broad directory is admitted, the test needs a product change, or its failure persists on an explicit broad directory.
+Refs: tests/test_visual_native.py, tests/test_film_recorder.py
+
+## FWPW60 · prediction · 2026-12-15 02:16
+Hypothesis: The Linux guest already checks its warm command stamps, but the external proof can accept a warm receipt with missing or changed stamps unless it independently checks the file and ledger.
+Test: Compare cold and warm receipts with the portable proof validator. Substitute missing, reordered, retimed and rehashed stamps, inconsistent warm flags, unverified exits and extra dispatches. Check the original five completed transfers with their exact exported bytes and reopen each in DemoGeek. Preserve the stopped primary arm.
+Predicts: The host can reject incomplete or contradictory warm evidence while preserving cold receipts. The nine dispatches and all preflights in each successful warm run are inside monotone worker intervals and each operation joins the corresponding ledger action. Only public counts, times and hashes are disclosed.
+Against: A contradictory stamp or extra action passes, an original complete take cannot be explained, cold proofs lose compatibility, or any disclosure of private field or app data.
+Refs: FWPW53, FWPW56, docs/experiments/film-x11-command-reuse-v1.md, scripts/linux/portable_proof.py
