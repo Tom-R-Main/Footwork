@@ -285,3 +285,10 @@ Test: Use the production depth cap only for the diagnostic projection. Never mod
 Predicts: All nine paths terminate consistently and safely within the existing production depth and owner bounds.
 Against: Ambiguous, foreign or drifting parentage, absent termination or diagnostic timeout.
 Refs: c68292e1, docs/experiments/portable-linux-v1.md
+
+## FWLQU20 · update · 2026-12-14 23:04
+Resolves: FWLQ21 = held
+Observed: The nine reverse paths all converge on the exact retained root pane after 16 or 17 nodes. Roles match the numerical enums. The same owner and stable parent checks hold throughout. Every intermediate index agrees except the common last hidden scroll pane, whose index equals the root's child count and whose reference does not occur in that list.
+Inferred: There is a consistent GTK signature for this revision, with an explicit final asymmetry. An arbitrary reverse link would still be insufficient evidence.
+Next: Return this diagnostic to the production owner and retain the read-only scope.
+Refs: 8eeb642e, results/portable-linux-v1-20261214/x11-writer-8eeb642e.json
