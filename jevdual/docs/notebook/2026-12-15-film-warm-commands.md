@@ -28,3 +28,10 @@ Test: Exercise the private pipes with a test-only child using the synthetic held
 Predicts: One child handles every short command of a complete journey with a new active claim on each invocation. Its successful stamps verify after closure. With a lost response or early exit there is no further input or export and the matching take can still close.
 Against: An interpreter boundary changes a decision, affects the next command's state, leaves a claim, requires a relaxed timeout or lets the host issue a replacement input after losing contact.
 Refs: FWWCU1, evals/film_take/_command_pipe.py, evals/film_take/_warm_worker.py
+
+## FWWCU2 · update · 2026-12-15 01:38
+Resolves: FWWC3 = held
+Observed: The full synthetic journey passed through one real child and the parent's one-shot boundaries. Each invocation activated a distinct claim under the original reservation. The child's raw temporary registry had no requests at each response. The parent rechecked the ledger and command stamps and exported. With the first executed response lost or the child stopped before the next command, the first action was the last input, the ledger closed and no export was written.
+Inferred: The private process boundary can preserve the per-command CLI lifecycle under these simulated conditions. This still exercises no physical driver or host recording.
+Next: Run the pre-registered, bounded missing-session comparison on a frozen revision. Keep the speed result separate from the synthetic functional evidence.
+Refs: 66e01f5a, tests/test_film_warm_commands.py test_host_and_real_worker_share_only_registered_evidence, tests/_film_warm_peer.py
