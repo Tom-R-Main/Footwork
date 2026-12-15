@@ -67,6 +67,7 @@ _PRE_DISPATCH_REFUSAL_CODES = frozenset(
         "stale_ref",
         "navigate_unsupported_on_native",
         "select_menu_would_raise_window",
+        "foreground_selection_runtime_unqualified",
     }
 )
 _ALWAYS_NONZERO_REFUSAL_CODES = frozenset(
@@ -75,6 +76,7 @@ _ALWAYS_NONZERO_REFUSAL_CODES = frozenset(
         "unsupported_operation",
         "navigate_unsupported_on_native",
         "select_menu_would_raise_window",
+        "foreground_selection_runtime_unqualified",
     }
 )
 _REFUSAL_SLUG_RE = re.compile(r"^[a-z][a-z0-9_:-]{1,63}$")
@@ -1203,6 +1205,7 @@ def _outside_receipt(r: Any, pending: dict[str, Any], *, pid: int | None = None,
         delivery = pending.get("native_delivery") or {}
         confirmed = (pending.get("driver_effect") == "confirmed" and pending.get("dispatched") is True
                      and delivery.get("delivery_basis") == "ax_focused_element_readback"
+                     and proof.get("move_attempted") is True and proof.get("pointer_confirmed") is True
                      and proof.get("click_attempted") is True and proof.get("click_acknowledged") is True
                      and proof.get("focus_confirmed") is True and proof.get("identity_retained") is True
                      and proof.get("value_retained") is True)
@@ -3629,7 +3632,7 @@ async def cmd_do(args: Any) -> int:
     if click_delivery:
         from jevdual.native import require_foreground_click_runtime
 
-        if (state.mode != "native" or op != "click" or state.posture == "background_only"
+        if (state.mode != "native" or op != "click" or raw_text is not None or state.posture == "background_only"
                 or getattr(args, "no_judge", False) or str(cid).startswith("file:")
                 or getattr(args, "route", None) or web_text_delivery
                 or getattr(args, "web_text_range", None) is not None):

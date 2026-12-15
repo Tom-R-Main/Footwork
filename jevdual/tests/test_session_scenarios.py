@@ -2450,7 +2450,7 @@ def _foreground_styles_fixture(
     row = _native_styles_field(world, monkeypatch, initial=initial)
     row["in_web_content"] = True
     selection = [(0, 0)]
-    monkeypatch.setattr(native, "_foreground_web_text_version", lambda: "0.46.0+footwork.5486b624.cleanup2.focus1",
+    monkeypatch.setattr(native, "_foreground_web_text_version", lambda: native.BACKGROUND_WEB_TEXT_CUA_VERSION,
                         raising=False)
     monkeypatch.setattr(posture, "MacActivity", lambda: Activity(idle=idle, fronts=(77,)))
     monkeypatch.setattr(ax, "raise_window", lambda *a: None)
@@ -7530,3 +7530,85 @@ def test_closed_recording_export_is_offline_and_keeps_action_links(world, fw, tm
     if case == "yielded":
         assert fw("do", "click", "8", "--no-judge")[0] != 0
         assert Poster.events == before
+
+
+@pytest.mark.parametrize("fault", ["up_failed", "still_down", "unreadable", "down_unknown", "clear"])
+def test_web_field_release_custody(world, fw, monkeypatch, fault):
+    from jevdual import drag, posture
+    from jevdual.coordination import Coordinator
+
+    from tests.test_posture import Activity
+
+    _, attempts, _ = _web_field_click_fixture(
+        world, monkeypatch, outcome=OSError("press unknown") if fault == "down_unknown" else None)
+    activity = Activity(fronts=(77,))
+    monkeypatch.setattr(posture, "MacActivity", lambda: activity)
+    before = posture.ExecutionPolicy.before_foreground
+
+    def previous(policy):
+        return {**before(policy), "front_before": 88}
+
+    monkeypatch.setattr(posture.ExecutionPolicy, "before_foreground", previous)
+    pointer = drag.QuartzPoster()
+    released = []
+    up = pointer.up
+
+    def release(x, y):
+        released.append((x, y))
+        if fault == "up_failed":
+            raise OSError("post failed")
+        up(x, y)
+
+    def state():
+        if released and fault == "unreadable":
+            raise OSError("state unavailable")
+        return bool(released) and fault in ("still_down", "down_unknown")
+
+    monkeypatch.setattr(pointer, "up", release)
+    monkeypatch.setattr(pointer, "left_button_down", state)
+    code, out, err = _web_field_click_run(fw)
+    assert released == attempts == [(250, 220)] and _no_text_input(world)
+    held = [r for r in Coordinator().status()["requests"] if "desktop" in r["resources"]]
+    if fault == "clear":
+        assert code == 0 and not held and activity.activated == [77, 88], (out, err)
+        return
+    assert activity.activated == [77], (out, err)
+    assert len(held) == 1 and held[0]["state"] == "orphaned"
+    assert f"footwork control recover {held[0]['token']} --input-cleaned" in out
+    assert _receipt(fw)["effect"] == "unverifiable"
+
+
+@pytest.mark.parametrize("key", ["move_attempted", "pointer_confirmed"])
+def test_web_field_proof_requires_placement(key):
+    from jevdual.receipts import Receipt
+    from jevdual.session import _outside_receipt
+
+    proof = {"producer": "footwork.ax.web_field_focus", "click_attempted": True, "click_acknowledged": True,
+             "focus_confirmed": True, "identity_retained": True, "value_retained": True,
+             "move_attempted": True, "pointer_confirmed": True}
+    pending = {"op": "click", "dispatched": True, "driver_effect": "confirmed", "native_readback": proof,
+               "native_delivery": {"delivery_basis": "ax_focused_element_readback"}}
+    receipt = Receipt(1, ("click",), "unverifiable", "review")
+    assert _outside_receipt(receipt, pending).effect == "confirmed"
+    proof.pop(key)
+    assert _outside_receipt(receipt, pending).effect == "unverifiable"
+
+
+def test_legacy_foreground_replacement_never_selects_outer_composer(world, fw, monkeypatch):
+    from jevdual import native
+
+    row = _foreground_styles_fixture(world, monkeypatch, initial="untouched")
+    monkeypatch.setattr(native, "_foreground_web_text_version", lambda: native.FOREGROUND_EDGE_CUA_VERSION)
+    assert fw("start", "Edit owned styles", "--app", "Calculator", "--mode", "foreground_permitted")[0] == 0
+    code, out, err = fw("do", "type", "Styles", "signal", "--web-text-delivery", "foreground", "--authorize", "replace")
+    assert _no_text_input(world), (out, err)
+    assert code != 0 and row["value"] == "untouched"
+    assert _receipt(fw)["dispatched"] is False
+
+
+def test_web_field_click_refuses_trailing_input(world, fw, monkeypatch):
+    _, attempts, _ = _web_field_click_fixture(world, monkeypatch)
+    assert fw("start", "Focus own editor note", "--app", "Calculator", "--mode", "foreground_permitted")[0] == 0
+    code, _, _ = fw("do", "click", "Editor note", "extra", "--click-delivery", "foreground",
+                    "--authorize", "Editor note")
+    assert code == 2 and attempts == [] and _no_text_input(world)

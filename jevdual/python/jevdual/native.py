@@ -26,6 +26,7 @@ items are reachable through ``invoke_menu`` when we add a ``menu`` operation.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -2272,10 +2273,17 @@ class NativeBridge:
                 return self._not_sent(operation, target, label, "foreground_unavailable",
                                       str(outcome.text), "foreground")
             return self._effect(operation, target, label, outcome, "foreground")
+        from jevdual.drag import ButtonMayBeDown
+
         before = self.policy.before_foreground()
         prior_inputs = self._foreground_inputs
         try:
             outcome = await call()
+        except ButtonMayBeDown:
+            # Stop observing without activating anything while the button may be held.
+            with contextlib.suppress(Exception):
+                self.policy.after_foreground(before)
+            raise
         except Exception as exc:  # noqa: BLE001 - delivery may be uncertain
             outcome = exc
         # Give the front back when our window still holds it (bring_to_front leaves it there, and
@@ -2810,6 +2818,10 @@ class NativeBridge:
                 if not selection_matches:
                     raise NativeBridgeError("selection_unqualified", "the exact selected range/text does not match the request")
             elif before:
+                if _foreground_web_text_version() != BACKGROUND_WEB_TEXT_CUA_VERSION:
+                    return self._not_sent("type", id, cand.label, "foreground_selection_runtime_unqualified",
+                                          "Replacing web text requires the pinned focus2 driver before Select All.",
+                                          "foreground")
                 selection_attempted = True
                 outcome = await self.driver.call_tool("press_key", json.dumps({
                     "pid": self.pid, "window_id": self.window_id, "element_token": token,
@@ -2984,6 +2996,8 @@ class NativeBridge:
         tested screen point. SDK screenshot coordinates depend on a separate resize ratio.
         Never type or retry a click here.
         """
+        from jevdual import drag
+
         role, frame = nm.ax_roles.get(id), nm.frames.get(id)
         if (role not in _WEB_FIELD_FOCUS_ROLES or cand.role != "textbox" or "type" not in cand.operations
                 or cand.offscreen or frame is None or frame[2] <= 0 or frame[3] <= 0
@@ -3045,7 +3059,6 @@ class NativeBridge:
                     "the bound window must lie wholly on the main display with the field centre inside it")
             if not self.ax.same_element(self.ax.element_at(x, y), element):
                 raise NativeBridgeError("target_covered", "a hit test at the field centre does not find the exact field")
-            from jevdual import drag
             from jevdual.coordination import CoordinationError, abandon_current
 
             readback.update(target_id=target_id, frame=[live.x, live.y, live.w, live.h],
@@ -3103,16 +3116,18 @@ class NativeBridge:
                     if release:
                         try:
                             poster.up(x, y)
+                            deadline = time.monotonic() + 0.15
+                            while poster.left_button_down() is not False:
+                                if time.monotonic() >= deadline:
+                                    raise TimeoutError("left button still held")
+                                time.sleep(0.005)
                         except BaseException as exc:
-                            abandon_current()
-                            raise drag.ButtonMayBeDown("the web field click release is uncertain") from exc
+                            token = abandon_current()
+                            warning = "left button may be down"
+                            if token:
+                                warning += f". After checking input run footwork control recover {token} --input-cleaned"
+                            raise drag.ButtonMayBeDown(warning, type(exc).__name__) from exc
                 readback["click_acknowledged"] = True
-                deadline = time.monotonic() + 0.15
-                while poster.left_button_down():
-                    if time.monotonic() >= deadline:
-                        abandon_current()
-                        raise drag.ButtonMayBeDown("the web field click release is unconfirmed")
-                    time.sleep(0.005)
                 readback["pointer_confirmed"] = on_point() and not poster.foreign_input()
 
             await owned_thread(post)
@@ -3154,6 +3169,8 @@ class NativeBridge:
         async def call() -> NativeEffect:
             try:
                 return await dispatch()
+            except drag.ButtonMayBeDown:
+                raise
             except Exception as exc:  # noqa: BLE001 - distinguish a pre-input refusal from a lost reply
                 if not attempted:
                     return self._not_sent("click", id, cand.label, getattr(exc, "reason", "web_field_focus_refused"),

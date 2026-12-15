@@ -100,8 +100,9 @@ can follow an earlier selection. The receipt keeps that earlier input.
 
 `footwork do type "Observed web field" "Text" --web-text-delivery foreground`
 explicitly uses the focus-guarded native web text route. It accepts the
-current pin or an earlier explicitly qualified foreground build and requires
-a session started with
+current pin or an earlier explicitly qualified foreground build. Whole-field replacement
+of existing text needs the pinned `focus2` build because earlier drivers could send Select All
+to another field. Start a session with
 `--mode foreground_permitted` or `exclusive_desktop`. Shared foreground mode still requires three
 seconds without human input. Existing action and replacement authorization gates apply;
 `--no-judge`, browser mode, append and other operations refuse this option. A non-web target also
@@ -175,8 +176,11 @@ does not establish that the menu opened; reobserve its actual controls before co
 The same option focuses a web text field inside a native window when AXFocused and AXPress are
 acknowledged but leave another control focused (a nested frame keeps the outer composer focused):
 `footwork do click "Editor note" --click-delivery foreground`. Only an unambiguous, visible, enabled
-web `AXTextArea` or `AXTextField` qualifies. Secure, search, combo-box and non-web fields refuse,
-and so do ordinary `do click` and background posture. After the usual gates and exact-window activation,
+web `AXTextArea` or `AXTextField` qualifies. Secure, search, combo-box and non-web controls
+cannot use this focus route. Controls that already offer click keep their ordinary click route.
+Give the field name alone. Trailing text and background posture are refused. If a release is
+uncertain, Footwork keeps the desktop claimed and skips app restoration. Check that the
+button is up and input is clean before running the reported recovery command. After the usual gates and exact-window activation,
 the route resolves the fresh exact field. It refuses before any input when its live frame differs, a
 system hit test at its centre does not return that same element, the bound window is not wholly on the
 main display, or that display's scale is not 1x or 2x. Footwork moves the pointer to the tested
