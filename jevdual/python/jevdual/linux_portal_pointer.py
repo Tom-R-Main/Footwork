@@ -19,13 +19,15 @@ import ctypes
 import json
 import math
 import os
+import re
 import select
 import stat
 import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Sequence
+import xml.etree.ElementTree as ET
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -50,6 +52,14 @@ _RD_IFACE = "org.freedesktop.portal.RemoteDesktop"
 _SC_IFACE = "org.freedesktop.portal.ScreenCast"
 _REQ_IFACE = "org.freedesktop.portal.Request"
 _SESSION_IFACE = "org.freedesktop.portal.Session"
+_INTROSPECT_IFACE = "org.freedesktop.DBus.Introspectable"
+_PROPS_IFACE = "org.freedesktop.DBus.Properties"
+_IMPL_RD_IFACE = "org.freedesktop.impl.portal.RemoteDesktop"
+
+_IMPL_BUS_RE = re.compile(r"^org\.freedesktop\.impl\.portal\.desktop\.[A-Za-z0-9_-]+$")
+_SENDER_TOKEN_RE = re.compile(r"^[A-Za-z0-9_]+$")
+_REQUEST_HANDLE_RE = re.compile(r"^/org/freedesktop/portal/desktop/request/[A-Za-z0-9_]+/[A-Za-z0-9_]+$")
+_SESSION_HANDLE_RE = re.compile(r"^/org/freedesktop/portal/desktop/session/[A-Za-z0-9_]+/[A-Za-z0-9_]+$")
 
 # libei constants (libei 1.x ABI)
 _EI_DEVICE_CAP_POINTER_ABSOLUTE = 1 << 1
@@ -78,7 +88,34 @@ class PortalEisUnavailable(LinuxPointerUnavailable):
 class PortalGrantRevoked(PortalRemoteDesktopUnavailable):
     """Raised when a portal grant/restore token is denied, missing pointer access, or closed."""
 
-    def __init__(self, message: str, *, code: str = "portal_grant_revoked") -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "portal_grant_revoked",
+        dbus_error: str | None = None,
+    ) -> None:
+        self.dbus_error = dbus_error
+        if dbus_error:
+            self.name = dbus_error
+        super().__init__(message, code=code)
+
+
+class PortalBackendError(PortalRemoteDesktopUnavailable):
+    """Raised on non-revoking portal backend/compositor failures (e.g. response=2 or protocol error)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "portal_backend_error",
+        response_code: int | None = None,
+        dbus_error: str | None = None,
+    ) -> None:
+        self.response_code = response_code
+        self.dbus_error = dbus_error
+        if dbus_error:
+            self.name = dbus_error
         super().__init__(message, code=code)
 
 
@@ -780,23 +817,253 @@ class EisSenderTransport(Protocol):
     def close(self) -> None: ...
 
 
-def portal_remote_desktop_available() -> bool:
-    """Return True iff ``org.freedesktop.portal.RemoteDesktop`` is introspectable on the session D-Bus."""
-    if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
-        return False
+def _parse_portal_introspection_xml(xml_text: str, *, rd_iface: str = _RD_IFACE) -> dict[str, Any]:
+    """Strictly parse D-Bus introspection XML for ``rd_iface`` without substring matching."""
+    out: dict[str, Any] = {
+        "valid_xml": False,
+        "remote_desktop_present": False,
+        "methods": (),
+        "properties": (),
+    }
+    if not xml_text or not isinstance(xml_text, str):
+        return out
     try:
-        from jeepney import DBusAddress, new_method_call
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return out
+    out["valid_xml"] = True
+    methods: list[str] = []
+    props: list[str] = []
+    present = False
+    for iface in root.findall("interface"):
+        if iface.attrib.get("name") == rd_iface:
+            present = True
+            for child in iface:
+                cname = child.attrib.get("name")
+                if not cname:
+                    continue
+                if child.tag == "method":
+                    methods.append(cname)
+                elif child.tag == "property":
+                    props.append(cname)
+    out["remote_desktop_present"] = present
+    out["methods"] = tuple(sorted(set(methods)))
+    out["properties"] = tuple(sorted(set(props)))
+    return out
+
+
+def _as_nonneg_int(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return int(value)
+    return None
+
+
+def _is_dbus_error_msg(msg: Any, message_type_enum: Any) -> bool:
+    header = getattr(msg, "header", None)
+    return getattr(header, "message_type", None) == getattr(message_type_enum, "error", object())
+
+
+def probe_portal_remote_desktop(
+    *,
+    env: Mapping[str, str] | None = None,
+    timeout_s: float = 2.0,
+) -> dict[str, Any]:
+    """Read-only probe of ``org.freedesktop.portal.RemoteDesktop`` pointer & backend EIS capabilities.
+
+    - Respects an explicit ``env`` mapping instead of leaking ambient ``os.environ``.
+    - Parses introspection XML strictly (no substring match) and requires
+      ``AvailableDeviceTypes`` to include the pointer bit (``2``) for ``available=True``.
+    - Inspects active ``org.freedesktop.impl.portal.desktop.*`` backends exposing
+      ``org.freedesktop.impl.portal.RemoteDesktop`` so frontend XML ``ConnectToEIS``
+      advertisements never overclaim backend EIS support (e.g. KDE 5.27 v1 backend).
+    """
+    source = os.environ if env is None else env
+    dbus_addr = str(source.get("DBUS_SESSION_BUS_ADDRESS") or "").strip()
+    result: dict[str, Any] = {
+        "available": False,
+        "dbus_session_configured": bool(dbus_addr),
+        "remote_desktop_present": False,
+        "frontend_version": None,
+        "available_device_types_mask": None,
+        "pointer_supported": False,
+        "keyboard_supported": False,
+        "frontend_connect_to_eis_advertised": False,
+        "frontend_notify_pointer_absolute_advertised": False,
+        "backend_impls": {},
+        "backend_eis_supported": None,
+        "backend_eis_status": "unavailable",
+    }
+    if not dbus_addr:
+        return result
+    try:
+        from jeepney import DBusAddress, MessageType, new_method_call
+        from jeepney.bus_messages import message_bus
         from jeepney.io.blocking import open_dbus_connection
     except ImportError:
-        return False
+        return result
+
+    bus_target = "SESSION" if env is None else dbus_addr
     try:
-        with open_dbus_connection(bus="SESSION") as conn:
-            addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface="org.freedesktop.DBus.Introspectable")
-            reply = conn.send_and_get_reply(new_method_call(addr, "Introspect"), timeout=2.0)
-            xml = reply.body[0] if reply.body else ""
-            return _RD_IFACE in str(xml)
+        with open_dbus_connection(bus=bus_target) as conn:
+            intro_addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_INTROSPECT_IFACE)
+            intro_reply = conn.send_and_get_reply(new_method_call(intro_addr, "Introspect"), timeout=timeout_s)
+            if _is_dbus_error_msg(intro_reply, MessageType):
+                return result
+            xml_text = str(intro_reply.body[0]) if intro_reply.body else ""
+            parsed_fe = _parse_portal_introspection_xml(xml_text, rd_iface=_RD_IFACE)
+            result["remote_desktop_present"] = bool(parsed_fe["remote_desktop_present"])
+            if not result["remote_desktop_present"]:
+                return result
+
+            fe_methods = set(parsed_fe["methods"])
+            result["frontend_connect_to_eis_advertised"] = "ConnectToEIS" in fe_methods
+            result["frontend_notify_pointer_absolute_advertised"] = "NotifyPointerMotionAbsolute" in fe_methods
+
+            props_addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_PROPS_IFACE)
+            props_reply = conn.send_and_get_reply(
+                new_method_call(props_addr, "GetAll", "s", (_RD_IFACE,)),
+                timeout=timeout_s,
+            )
+            if _is_dbus_error_msg(props_reply, MessageType):
+                return result
+            raw_props = props_reply.body[0] if props_reply.body and isinstance(props_reply.body[0], dict) else {}
+            props = {str(k): _unwrap_variant(v) for k, v in raw_props.items()}
+            dev_mask = _as_nonneg_int(props.get("AvailableDeviceTypes"))
+            fe_version = _as_nonneg_int(props.get("version"))
+            result["available_device_types_mask"] = dev_mask
+            result["frontend_version"] = fe_version
+            result["pointer_supported"] = dev_mask is not None and (dev_mask & _DEVICE_POINTER) != 0
+            result["keyboard_supported"] = dev_mask is not None and (dev_mask & _DEVICE_KEYBOARD) != 0
+            result["available"] = bool(result["remote_desktop_present"] and result["pointer_supported"])
+            if not result["available"]:
+                return result
+
+            # Inspect active desktop backend implementations directly to avoid overclaiming EIS
+            # from xdg-desktop-portal frontend XML alone.
+            backend_impls: dict[str, dict[str, Any]] = {}
+            try:
+                names_reply = conn.send_and_get_reply(message_bus.ListNames(), timeout=timeout_s)
+                if not _is_dbus_error_msg(names_reply, MessageType) and names_reply.body:
+                    candidate_names = sorted(
+                        name
+                        for name in names_reply.body[0]
+                        if isinstance(name, str) and _IMPL_BUS_RE.match(name)
+                    )
+                else:
+                    candidate_names = []
+            except Exception:  # noqa: BLE001
+                candidate_names = []
+
+            for impl_bus in candidate_names:
+                parsed_impl: dict[str, Any] | None = None
+                with contextlib.suppress(Exception):
+                    impl_intro_addr = DBusAddress(_PORTAL_PATH, bus_name=impl_bus, interface=_INTROSPECT_IFACE)
+                    impl_intro = conn.send_and_get_reply(
+                        new_method_call(impl_intro_addr, "Introspect"),
+                        timeout=timeout_s,
+                    )
+                    if not _is_dbus_error_msg(impl_intro, MessageType):
+                        impl_xml = str(impl_intro.body[0]) if impl_intro.body else ""
+                        parsed_impl = _parse_portal_introspection_xml(impl_xml, rd_iface=_IMPL_RD_IFACE)
+                if not parsed_impl or not parsed_impl["remote_desktop_present"]:
+                    continue
+
+                impl_methods = set(parsed_impl["methods"])
+                impl_connect_eis = "ConnectToEIS" in impl_methods
+                impl_version: int | None = None
+                impl_mask: int | None = None
+                with contextlib.suppress(Exception):
+                    impl_props_addr = DBusAddress(_PORTAL_PATH, bus_name=impl_bus, interface=_PROPS_IFACE)
+                    impl_props_reply = conn.send_and_get_reply(
+                        new_method_call(impl_props_addr, "GetAll", "s", (_IMPL_RD_IFACE,)),
+                        timeout=timeout_s,
+                    )
+                    if not _is_dbus_error_msg(impl_props_reply, MessageType) and impl_props_reply.body:
+                        raw_impl_props = (
+                            impl_props_reply.body[0] if isinstance(impl_props_reply.body[0], dict) else {}
+                        )
+                        impl_props = {str(k): _unwrap_variant(v) for k, v in raw_impl_props.items()}
+                        impl_version = _as_nonneg_int(impl_props.get("version"))
+                        impl_mask = _as_nonneg_int(impl_props.get("AvailableDeviceTypes"))
+
+                if not impl_connect_eis or (impl_version is not None and impl_version < 2):
+                    impl_eis_supported: bool | None = False
+                elif impl_version is not None and impl_version >= 2:
+                    impl_eis_supported = True
+                else:
+                    impl_eis_supported = None
+
+                backend_impls[impl_bus] = {
+                    "remote_desktop_present": True,
+                    "version": impl_version,
+                    "available_device_types_mask": impl_mask,
+                    "pointer_supported": (
+                        (impl_mask & _DEVICE_POINTER) != 0 if impl_mask is not None else None
+                    ),
+                    "connect_to_eis_method_present": impl_connect_eis,
+                    "eis_supported": impl_eis_supported,
+                }
+
+            result["backend_impls"] = backend_impls
+            if not result["frontend_connect_to_eis_advertised"] or (
+                fe_version is not None and fe_version < 2
+            ):
+                result["backend_eis_supported"] = False
+                result["backend_eis_status"] = "unsupported_frontend"
+            elif not backend_impls:
+                # Never overclaim backend EIS from frontend XML alone.
+                result["backend_eis_supported"] = None
+                result["backend_eis_status"] = "unverified_backend"
+            else:
+                verdicts = [entry["eis_supported"] for entry in backend_impls.values()]
+                if all(v is True for v in verdicts):
+                    result["backend_eis_supported"] = True
+                    result["backend_eis_status"] = "supported"
+                elif all(v is False for v in verdicts):
+                    result["backend_eis_supported"] = False
+                    result["backend_eis_status"] = "unsupported_backend"
+                elif len(backend_impls) > 1:
+                    result["backend_eis_supported"] = None
+                    result["backend_eis_status"] = "ambiguous_backends"
+                else:
+                    result["backend_eis_supported"] = None
+                    result["backend_eis_status"] = "unverified_backend"
+            return result
     except Exception:  # noqa: BLE001 - unavailability probe must never crash caller
-        return False
+        return result
+
+
+def portal_remote_desktop_available(*, env: Mapping[str, str] | None = None) -> bool:
+    """Return True iff ``org.freedesktop.portal.RemoteDesktop`` is present and supports pointer devices."""
+    return bool(probe_portal_remote_desktop(env=env)["available"])
+
+
+def _is_valid_request_path(path: Any, expected_prefix: str) -> bool:
+    return (
+        isinstance(path, str)
+        and bool(_REQUEST_HANDLE_RE.match(path))
+        and path.startswith(expected_prefix)
+    )
+
+
+def _parse_response_body(body: Any) -> tuple[int, dict[str, Any]]:
+    if not isinstance(body, (list, tuple)) or len(body) < 2:
+        raise PortalBackendError(
+            "portal Response signal had malformed body",
+            code="portal_invalid_response",
+        )
+    raw_code, raw_results = body[0], body[1]
+    if not isinstance(raw_code, int) or isinstance(raw_code, bool):
+        raise PortalBackendError(
+            f"portal Response signal had non-integer response code {raw_code!r}",
+            code="portal_invalid_response",
+        )
+    if not isinstance(raw_results, dict):
+        raise PortalBackendError(
+            "portal Response signal had non-mapping results payload",
+            code="portal_invalid_response",
+        )
+    return raw_code, {str(k): _unwrap_variant(v) for k, v in raw_results.items()}
 
 
 class JeepneyRemoteDesktopClient:
@@ -808,27 +1075,192 @@ class JeepneyRemoteDesktopClient:
         timeout_s: float = 5.0,
         cancel_event: threading.Event | None = None,
         select_screencast_sources: bool = True,
+        env: Mapping[str, str] | None = None,
+        close_timeout_s: float = 0.5,
     ) -> None:
         try:
             from jeepney.io.blocking import open_dbus_connection
         except ImportError as exc:
             raise PortalRemoteDesktopUnavailable("jeepney is required for RemoteDesktop portal") from exc
-        self._timeout_s = timeout_s
+        self._timeout_s = float(timeout_s)
+        self._close_timeout_s = max(0.05, min(1.0, float(close_timeout_s)))
         self._cancel_event = cancel_event
         self._select_screencast_sources = select_screencast_sources
         self._session_closed: set[str] = set()
         self._used_restore_token = False
+        if env is not None:
+            dbus_addr = str(env.get("DBUS_SESSION_BUS_ADDRESS") or "").strip()
+            if not dbus_addr:
+                raise PortalRemoteDesktopUnavailable(
+                    "DBUS_SESSION_BUS_ADDRESS is unset in provided environment",
+                    code="portal_dbus_unconfigured",
+                )
+            bus_target = dbus_addr
+        else:
+            bus_target = "SESSION"
         try:
-            self._conn = open_dbus_connection(bus="SESSION", enable_fds=True)
+            self._conn = open_dbus_connection(bus=bus_target, enable_fds=True)
         except Exception as exc:
             raise PortalRemoteDesktopUnavailable(f"could not connect to session D-Bus: {exc}") from exc
 
-    def _close_request(self, req_path: str) -> None:
+    def _next_serial(self) -> int:
+        return int(next(self._conn.outgoing_serial))
+
+    def _record_signal(
+        self,
+        msg: Any,
+        *,
+        buffered_responses: dict[str, Any] | None = None,
+        expected_prefix: str | None = None,
+    ) -> str | None:
+        from jeepney import MessageType
+
+        if msg.header.message_type != MessageType.signal:
+            return None
+        iface = msg.header.fields.get(2)
+        member = msg.header.fields.get(3)
+        path = str(msg.header.fields.get(1) or "")
+        if iface == _SESSION_IFACE and member == "Closed":
+            if path:
+                self._session_closed.add(path)
+                return path
+            return None
+        if (
+            buffered_responses is not None
+            and iface == _REQ_IFACE
+            and member == "Response"
+            and path
+            and (expected_prefix is None or path.startswith(expected_prefix))
+        ):
+            buffered_responses.setdefault(path, msg.body)
+        return None
+
+    def _send_and_await_reply(
+        self,
+        msg: Any,
+        *,
+        timeout_s: float,
+        buffered_responses: dict[str, Any] | None = None,
+        expected_prefix: str | None = None,
+    ) -> Any:
+        from jeepney import MessageType
+
+        serial = self._next_serial()
+        self._conn.send(msg, serial=serial)
+        deadline = time.monotonic() + max(0.05, float(timeout_s))
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("timed out waiting for D-Bus reply")
+            slice_s = min(0.05, max(0.005, remaining))
+            try:
+                incoming = self._conn.receive(timeout=slice_s)
+            except TimeoutError:
+                continue
+            mtype = incoming.header.message_type
+            if mtype == MessageType.signal:
+                self._record_signal(
+                    incoming,
+                    buffered_responses=buffered_responses,
+                    expected_prefix=expected_prefix,
+                )
+                continue
+            if incoming.header.fields.get(5) == serial and mtype in (
+                MessageType.method_return,
+                MessageType.error,
+            ):
+                return incoming
+
+    def _close_request(self, req_path: str, *, timeout_s: float | None = None) -> None:
         from jeepney import DBusAddress, new_method_call
 
+        if not _REQUEST_HANDLE_RE.match(req_path):
+            return
+        budget = min(self._close_timeout_s, float(timeout_s) if timeout_s is not None else self._close_timeout_s)
         with contextlib.suppress(Exception):
             addr = DBusAddress(req_path, bus_name=_PORTAL_BUS, interface=_REQ_IFACE)
-            self._conn.send_and_get_reply(new_method_call(addr, "Close"), timeout=1.0)
+            self._send_and_await_reply(new_method_call(addr, "Close"), timeout_s=budget)
+
+    def _cancel_inflight_request(
+        self,
+        *,
+        serial: int,
+        method_replied: bool,
+        actual_req_path: str | None,
+        expected_req_path: str,
+        expected_prefix: str,
+    ) -> None:
+        """Bounded, race-safe cleanup of a cancelled or timed-out portal request."""
+        from jeepney import MessageType
+
+        if method_replied:
+            if actual_req_path is not None and _is_valid_request_path(actual_req_path, expected_prefix):
+                self._close_request(actual_req_path)
+            return
+
+        # Method reply has not arrived yet: wait briefly (strictly bounded) for the actual
+        # request handle or error reply so we close the true object path without hanging.
+        grace_deadline = time.monotonic() + min(0.2, self._close_timeout_s * 0.5)
+        resolved_path: str | None = None
+        while time.monotonic() < grace_deadline:
+            remaining = grace_deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                incoming = self._conn.receive(timeout=min(0.05, max(0.005, remaining)))
+            except TimeoutError:
+                continue
+            except Exception:  # noqa: BLE001
+                break
+            mtype = incoming.header.message_type
+            if mtype == MessageType.signal:
+                self._record_signal(incoming)
+                continue
+            if incoming.header.fields.get(5) == serial:
+                if mtype == MessageType.error:
+                    return
+                if mtype == MessageType.method_return:
+                    raw_path = incoming.body[0] if incoming.body else None
+                    if _is_valid_request_path(raw_path, expected_prefix):
+                        resolved_path = raw_path
+                    else:
+                        return
+                    break
+
+        target_path = resolved_path or expected_req_path
+        self._close_request(target_path, timeout_s=min(0.25, self._close_timeout_s))
+
+    def _handle_portal_response(
+        self,
+        method: str,
+        interface: str,
+        body: Any,
+        *,
+        used_restore_token: bool,
+    ) -> dict[str, Any]:
+        code, results = _parse_response_body(body)
+        if code == 0:
+            return results
+        if code == 1:
+            if used_restore_token:
+                raise PortalGrantRevoked(
+                    f"{interface}.{method} denied or stored grant revoked (response=1)"
+                )
+            raise PortalRequestCancelled(
+                f"{interface}.{method} cancelled by user (response=1)",
+                code="portal_user_cancelled",
+            )
+        if code == 2:
+            raise PortalBackendError(
+                f"{interface}.{method} failed in portal backend (response=2)",
+                code="portal_backend_error",
+                response_code=2,
+            )
+        raise PortalBackendError(
+            f"{interface}.{method} ended with unexpected portal response (response={code})",
+            code="portal_backend_error",
+            response_code=code,
+        )
 
     def _call_request(
         self,
@@ -839,6 +1271,7 @@ class JeepneyRemoteDesktopClient:
         *,
         interface: str = _RD_IFACE,
         session_handle: str | None = None,
+        used_restore_token: bool = False,
     ) -> dict[str, Any]:
         from jeepney import DBusAddress, MatchRule, MessageType, new_method_call
         from jeepney.bus_messages import message_bus
@@ -849,68 +1282,234 @@ class JeepneyRemoteDesktopClient:
                 f"portal session {session_handle} closed before {method}",
                 code="portal_session_closed",
             )
-        sender = self._conn.unique_name.lstrip(":").replace(".", "_")
-        req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
-        rule = MatchRule(type="signal", interface=_REQ_IFACE, member="Response", path=req_path)
-        self._conn.send_and_get_reply(message_bus.AddMatch(rule), timeout=2.0)
+        raw_sender = str(getattr(self._conn, "unique_name", "") or "")
+        sender = raw_sender.lstrip(":").replace(".", "_")
+        if not sender or not _SENDER_TOKEN_RE.match(sender):
+            raise PortalBackendError(
+                "D-Bus connection reported invalid unique sender name",
+                code="portal_invalid_sender",
+            )
+        expected_prefix = f"/org/freedesktop/portal/desktop/request/{sender}/"
+        expected_req_path = f"{expected_prefix}{token}"
+        expected_rule = MatchRule(type="signal", interface=_REQ_IFACE, member="Response", path=expected_req_path)
+
+        active_rules: list[Any] = []
+        buffered_responses: dict[str, Any] = {}
         try:
+            add_reply = self._send_and_await_reply(
+                message_bus.AddMatch(expected_rule),
+                timeout_s=min(2.0, max(0.2, self._timeout_s)),
+                buffered_responses=buffered_responses,
+                expected_prefix=expected_prefix,
+            )
+            if add_reply.header.message_type == MessageType.error:
+                err_name = str(add_reply.header.fields.get(4) or "")
+                raise PortalBackendError(
+                    f"D-Bus AddMatch failed before {interface}.{method} ({err_name or 'dbus_error'})",
+                    code="portal_dbus_error",
+                    dbus_error=err_name or None,
+                )
+            active_rules.append(expected_rule)
+        except TimeoutError as exc:
+            raise PortalRemoteDesktopUnavailable(
+                f"D-Bus AddMatch timed out before {interface}.{method}",
+                code="portal_timeout",
+            ) from exc
+
+        try:
+            _check_cancel(self._cancel_event, f"portal.{method}")
+            if session_handle is not None and session_handle in self._session_closed:
+                raise PortalGrantRevoked(
+                    f"portal session {session_handle} closed before {method}",
+                    code="portal_session_closed",
+                )
             addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=interface)
-            self._conn.send_and_get_reply(new_method_call(addr, method, signature, body), timeout=self._timeout_s)
+            call_msg = new_method_call(addr, method, signature, body)
+            serial = self._next_serial()
+            self._conn.send(call_msg, serial=serial)
+
+            method_replied = False
+            actual_req_path: str | None = None
             deadline = time.monotonic() + self._timeout_s
-            while time.monotonic() < deadline:
+            while True:
                 try:
                     _check_cancel(self._cancel_event, f"portal.{method}")
                 except (PortalRequestCancelled, CoordinationError):
-                    self._close_request(req_path)
+                    self._cancel_inflight_request(
+                        serial=serial,
+                        method_replied=method_replied,
+                        actual_req_path=actual_req_path,
+                        expected_req_path=expected_req_path,
+                        expected_prefix=expected_prefix,
+                    )
                     raise
-                slice_s = min(0.1, max(0.01, deadline - time.monotonic()))
+
+                if session_handle is not None and session_handle in self._session_closed:
+                    self._cancel_inflight_request(
+                        serial=serial,
+                        method_replied=method_replied,
+                        actual_req_path=actual_req_path,
+                        expected_req_path=expected_req_path,
+                        expected_prefix=expected_prefix,
+                    )
+                    raise PortalGrantRevoked(
+                        f"portal session closed during {method} (org.freedesktop.portal.Session.Closed)",
+                        code="portal_session_closed",
+                    )
+
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                slice_s = min(0.1, max(0.005, remaining))
                 try:
                     msg = self._conn.receive(timeout=slice_s)
                 except TimeoutError:
                     continue
-                if (
-                    msg.header.message_type == MessageType.signal
-                    and msg.header.fields.get(3) == "Closed"
-                    and msg.header.fields.get(2) == _SESSION_IFACE
-                ):
-                    closed_path = str(msg.header.fields.get(1) or "")
-                    if closed_path:
-                        self._session_closed.add(closed_path)
-                        if session_handle is not None and closed_path == session_handle:
-                            self._close_request(req_path)
+
+                mtype = msg.header.message_type
+                if mtype == MessageType.signal:
+                    iface = msg.header.fields.get(2)
+                    member = msg.header.fields.get(3)
+                    sig_path = str(msg.header.fields.get(1) or "")
+                    if iface == _SESSION_IFACE and member == "Closed":
+                        if sig_path:
+                            self._session_closed.add(sig_path)
+                            if session_handle is not None and sig_path == session_handle:
+                                self._cancel_inflight_request(
+                                    serial=serial,
+                                    method_replied=method_replied,
+                                    actual_req_path=actual_req_path,
+                                    expected_req_path=expected_req_path,
+                                    expected_prefix=expected_prefix,
+                                )
+                                raise PortalGrantRevoked(
+                                    f"portal session closed during {method} (org.freedesktop.portal.Session.Closed)",
+                                    code="portal_session_closed",
+                                )
+                        continue
+
+                    if iface == _REQ_IFACE and member == "Response":
+                        if not method_replied:
+                            if sig_path.startswith(expected_prefix):
+                                buffered_responses.setdefault(sig_path, msg.body)
+                            continue
+                        if actual_req_path is not None and sig_path == actual_req_path:
+                            _check_cancel(self._cancel_event, f"portal.{method}")
+                            if session_handle is not None and session_handle in self._session_closed:
+                                raise PortalGrantRevoked(
+                                    f"portal session closed during {method} (org.freedesktop.portal.Session.Closed)",
+                                    code="portal_session_closed",
+                                )
+                            return self._handle_portal_response(
+                                method,
+                                interface,
+                                msg.body,
+                                used_restore_token=used_restore_token,
+                            )
+                        continue
+                    continue
+
+                reply_serial = msg.header.fields.get(5)
+                if reply_serial != serial or method_replied:
+                    continue
+
+                if mtype == MessageType.error:
+                    err_name = str(msg.header.fields.get(4) or "")
+                    if session_handle is not None and any(
+                        tok in err_name for tok in ("AccessDenied", "NotAllowed", "UnknownObject")
+                    ):
+                        self._session_closed.add(session_handle)
+                        raise PortalGrantRevoked(
+                            f"{interface}.{method} rejected ({err_name})",
+                            code="portal_session_closed" if "UnknownObject" in err_name else "portal_grant_revoked",
+                            dbus_error=err_name,
+                        )
+                    raise PortalBackendError(
+                        f"{interface}.{method} failed ({err_name or 'dbus_error'})",
+                        code="portal_dbus_error",
+                        dbus_error=err_name or None,
+                    )
+
+                if mtype == MessageType.method_return:
+                    method_replied = True
+                    raw_path = msg.body[0] if msg.body else None
+                    if not _is_valid_request_path(raw_path, expected_prefix):
+                        raise PortalBackendError(
+                            f"{interface}.{method} returned invalid portal request path",
+                            code="portal_invalid_request_path",
+                        )
+                    actual_req_path = raw_path
+                    if actual_req_path != expected_req_path:
+                        actual_rule = MatchRule(
+                            type="signal",
+                            interface=_REQ_IFACE,
+                            member="Response",
+                            path=actual_req_path,
+                        )
+                        try:
+                            add_actual_reply = self._send_and_await_reply(
+                                message_bus.AddMatch(actual_rule),
+                                timeout_s=min(1.0, max(0.05, deadline - time.monotonic())),
+                                buffered_responses=buffered_responses,
+                                expected_prefix=expected_prefix,
+                            )
+                        except TimeoutError as exc:
+                            self._close_request(actual_req_path)
+                            raise PortalRemoteDesktopUnavailable(
+                                f"D-Bus AddMatch timed out for returned path during {interface}.{method}",
+                                code="portal_timeout",
+                            ) from exc
+                        if add_actual_reply.header.message_type == MessageType.error:
+                            err_name = str(add_actual_reply.header.fields.get(4) or "")
+                            self._close_request(actual_req_path)
+                            raise PortalBackendError(
+                                f"D-Bus AddMatch failed for returned path during {interface}.{method}",
+                                code="portal_dbus_error",
+                                dbus_error=err_name or None,
+                            )
+                        active_rules.append(actual_rule)
+
+                    if actual_req_path in buffered_responses:
+                        try:
+                            _check_cancel(self._cancel_event, f"portal.{method}")
+                        except (PortalRequestCancelled, CoordinationError):
+                            self._close_request(actual_req_path)
+                            raise
+                        if session_handle is not None and session_handle in self._session_closed:
+                            self._close_request(actual_req_path)
                             raise PortalGrantRevoked(
                                 f"portal session closed during {method} (org.freedesktop.portal.Session.Closed)",
                                 code="portal_session_closed",
                             )
-                    continue
-                if (
-                    msg.header.message_type == MessageType.signal
-                    and msg.header.fields.get(1) == req_path
-                    and msg.header.fields.get(3) == "Response"
-                ):
-                    code, results = msg.body
-                    if code == 1:
-                        if self._used_restore_token:
-                            raise PortalGrantRevoked(
-                                f"RemoteDesktop.{method} denied or stored grant revoked (response=1)"
-                            )
-                        raise PortalRequestCancelled(
-                            f"RemoteDesktop.{method} cancelled by user (response=1)",
-                            code="portal_user_cancelled",
+                        return self._handle_portal_response(
+                            method,
+                            interface,
+                            buffered_responses[actual_req_path],
+                            used_restore_token=used_restore_token,
                         )
-                    if code != 0:
-                        raise PortalGrantRevoked(
-                            f"RemoteDesktop.{method} refused (response={code})"
-                        )
-                    return {k: v[1] for k, v in results.items()}
-            self._close_request(req_path)
+
+            self._cancel_inflight_request(
+                serial=serial,
+                method_replied=method_replied,
+                actual_req_path=actual_req_path,
+                expected_req_path=expected_req_path,
+                expected_prefix=expected_prefix,
+            )
             raise PortalRemoteDesktopUnavailable(
-                f"RemoteDesktop.{method} timed out waiting for portal Response",
+                f"{interface}.{method} timed out waiting for portal Response",
                 code="portal_timeout",
             )
         finally:
-            with contextlib.suppress(Exception):
-                self._conn.send_and_get_reply(message_bus.RemoveMatch(rule), timeout=1.0)
+            remove_deadline = time.monotonic() + min(0.25, self._close_timeout_s)
+            for rule in active_rules:
+                remaining_cleanup = remove_deadline - time.monotonic()
+                if remaining_cleanup <= 0:
+                    break
+                with contextlib.suppress(Exception):
+                    self._send_and_await_reply(
+                        message_bus.RemoveMatch(rule),
+                        timeout_s=max(0.05, remaining_cleanup),
+                    )
 
     def _watch_session_closed(self, session_handle: str) -> None:
         from jeepney import MatchRule
@@ -918,35 +1517,30 @@ class JeepneyRemoteDesktopClient:
 
         with contextlib.suppress(Exception):
             rule = MatchRule(type="signal", interface=_SESSION_IFACE, member="Closed", path=session_handle)
-            self._conn.send_and_get_reply(message_bus.AddMatch(rule), timeout=1.0)
+            self._send_and_await_reply(message_bus.AddMatch(rule), timeout_s=min(1.0, self._timeout_s))
 
     def is_session_closed(self, session_handle: str) -> bool:
         """Poll non-blockingly for ``org.freedesktop.portal.Session.Closed`` signals."""
         if session_handle in self._session_closed:
             return True
-        from jeepney import MessageType
-
         with contextlib.suppress(Exception):
             while True:
                 msg = self._conn.receive(timeout=0.0)
-                if (
-                    msg.header.message_type == MessageType.signal
-                    and msg.header.fields.get(2) == _SESSION_IFACE
-                    and msg.header.fields.get(3) == "Closed"
-                ):
-                    path = str(msg.header.fields.get(1) or "")
-                    if path:
-                        self._session_closed.add(path)
+                self._record_signal(msg)
         return session_handle in self._session_closed
 
     def create_session(self) -> str:
+        self._used_restore_token = False
         tok = f"fw_{uuid.uuid4().hex[:12]}"
         sess_tok = f"fws_{uuid.uuid4().hex[:12]}"
         opts = {"handle_token": ("s", tok), "session_handle_token": ("s", sess_tok)}
-        res = self._call_request("CreateSession", "a{sv}", (opts,), tok)
+        res = self._call_request("CreateSession", "a{sv}", (opts,), tok, used_restore_token=False)
         handle = res.get("session_handle")
-        if not isinstance(handle, str) or not handle:
-            raise PortalRemoteDesktopUnavailable("RemoteDesktop.CreateSession returned no session_handle")
+        if not isinstance(handle, str) or not _SESSION_HANDLE_RE.match(handle):
+            raise PortalBackendError(
+                "RemoteDesktop.CreateSession returned missing or invalid session_handle",
+                code="portal_invalid_session_handle",
+            )
         self._watch_session_closed(handle)
         return handle
 
@@ -963,7 +1557,12 @@ class JeepneyRemoteDesktopClient:
         if restore_token is not None:
             opts["restore_token"] = ("s", restore_token.reveal())
         self._call_request(
-            "SelectDevices", "oa{sv}", (session_handle, opts), tok, session_handle=session_handle
+            "SelectDevices",
+            "oa{sv}",
+            (session_handle, opts),
+            tok,
+            session_handle=session_handle,
+            used_restore_token=(restore_token is not None),
         )
         if self._select_screencast_sources:
             sc_tok = f"fw_{uuid.uuid4().hex[:12]}"
@@ -980,11 +1579,12 @@ class JeepneyRemoteDesktopClient:
                     sc_tok,
                     interface=_SC_IFACE,
                     session_handle=session_handle,
+                    used_restore_token=False,
                 )
             except (PortalRequestCancelled, PortalGrantRevoked, CoordinationError):
                 raise
             except Exception as exc:
-                err_name = str(getattr(exc, "name", "") or exc)
+                err_name = str(getattr(exc, "dbus_error", None) or getattr(exc, "name", "") or exc)
                 if "UnknownInterface" not in err_name and "UnknownMethod" not in err_name:
                     raise
 
@@ -992,7 +1592,12 @@ class JeepneyRemoteDesktopClient:
         tok = f"fw_{uuid.uuid4().hex[:12]}"
         opts = {"handle_token": ("s", tok)}
         res = self._call_request(
-            "Start", "osa{sv}", (session_handle, parent_window, opts), tok, session_handle=session_handle
+            "Start",
+            "osa{sv}",
+            (session_handle, parent_window, opts),
+            tok,
+            session_handle=session_handle,
+            used_restore_token=self._used_restore_token,
         )
         raw_tok = res.get("restore_token")
         tok_obj = RedactedToken(raw_tok) if isinstance(raw_tok, str) and raw_tok else None
@@ -1007,13 +1612,33 @@ class JeepneyRemoteDesktopClient:
         )
 
     def _check_dbus_session_error(self, session_handle: str, exc: Exception, stage: str) -> None:
-        err_name = str(getattr(exc, "name", "") or exc)
+        err_name = str(getattr(exc, "dbus_error", None) or getattr(exc, "name", "") or exc)
         if any(tok in err_name for tok in ("AccessDenied", "NotAllowed", "UnknownObject")):
             self._session_closed.add(session_handle)
             raise PortalGrantRevoked(
                 f"portal session rejected {stage} ({err_name})",
                 code="portal_session_closed",
+                dbus_error=err_name if "." in err_name else None,
             ) from exc
+
+    def _check_reply_error(self, session_handle: str, reply: Any, stage: str) -> None:
+        from jeepney import MessageType
+
+        if reply.header.message_type != MessageType.error:
+            return
+        err_name = str(reply.header.fields.get(4) or "")
+        if any(tok in err_name for tok in ("AccessDenied", "NotAllowed", "UnknownObject")):
+            self._session_closed.add(session_handle)
+            raise PortalGrantRevoked(
+                f"portal session rejected {stage} ({err_name})",
+                code="portal_session_closed",
+                dbus_error=err_name,
+            )
+        raise PortalBackendError(
+            f"RemoteDesktop.{stage} failed ({err_name or 'dbus_error'})",
+            code="portal_dbus_error",
+            dbus_error=err_name or None,
+        )
 
     def connect_to_eis(self, session_handle: str) -> int:
         from jeepney import DBusAddress, new_method_call
@@ -1026,14 +1651,26 @@ class JeepneyRemoteDesktopClient:
             )
         addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_RD_IFACE)
         try:
-            reply = self._conn.send_and_get_reply(
+            reply = self._send_and_await_reply(
                 new_method_call(addr, "ConnectToEIS", "oa{sv}", (session_handle, {})),
-                timeout=self._timeout_s,
+                timeout_s=self._timeout_s,
             )
+            self._check_reply_error(session_handle, reply, "ConnectToEIS")
+            if not reply.body:
+                raise PortalEisUnavailable("RemoteDesktop.ConnectToEIS returned no file descriptor")
             fd_obj = reply.body[0]
             return fd_obj.to_raw_fd() if hasattr(fd_obj, "to_raw_fd") else int(fd_obj)
-        except (PortalRequestCancelled, PortalGrantRevoked, CoordinationError):
+        except (PortalRequestCancelled, PortalGrantRevoked, PortalEisUnavailable, CoordinationError):
             raise
+        except TimeoutError as exc:
+            raise PortalRemoteDesktopUnavailable(
+                "RemoteDesktop.ConnectToEIS timed out",
+                code="portal_timeout",
+            ) from exc
+        except PortalBackendError as exc:
+            raise PortalEisUnavailable(
+                f"RemoteDesktop.ConnectToEIS unavailable ({exc.dbus_error or exc.code})"
+            ) from exc
         except Exception as exc:
             self._check_dbus_session_error(session_handle, exc, "ConnectToEIS")
             raise PortalEisUnavailable(f"RemoteDesktop.ConnectToEIS unavailable: {type(exc).__name__}") from exc
@@ -1047,12 +1684,15 @@ class JeepneyRemoteDesktopClient:
             raise PortalGrantRevoked("portal session closed before motion", code="portal_session_closed")
         addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_RD_IFACE)
         try:
-            self._conn.send_and_get_reply(
+            reply = self._send_and_await_reply(
                 new_method_call(
                     addr, "NotifyPointerMotionAbsolute", "oa{sv}udd", (session_handle, {}, stream_node_id, x, y)
                 ),
-                timeout=2.0,
+                timeout_s=2.0,
             )
+            self._check_reply_error(session_handle, reply, "NotifyPointerMotionAbsolute")
+        except (PortalGrantRevoked, PortalBackendError):
+            raise
         except Exception as exc:
             self._check_dbus_session_error(session_handle, exc, "NotifyPointerMotionAbsolute")
             raise
@@ -1064,10 +1704,13 @@ class JeepneyRemoteDesktopClient:
             raise PortalGrantRevoked("portal session closed before button", code="portal_session_closed")
         addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_RD_IFACE)
         try:
-            self._conn.send_and_get_reply(
+            reply = self._send_and_await_reply(
                 new_method_call(addr, "NotifyPointerButton", "oa{sv}iu", (session_handle, {}, button, state)),
-                timeout=2.0,
+                timeout_s=2.0,
             )
+            self._check_reply_error(session_handle, reply, "NotifyPointerButton")
+        except (PortalGrantRevoked, PortalBackendError):
+            raise
         except Exception as exc:
             self._check_dbus_session_error(session_handle, exc, "NotifyPointerButton")
             raise
@@ -1079,13 +1722,20 @@ class JeepneyRemoteDesktopClient:
             raise PortalGrantRevoked("portal session closed before key", code="portal_session_closed")
         addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_RD_IFACE)
         try:
-            self._conn.send_and_get_reply(
+            reply = self._send_and_await_reply(
                 new_method_call(addr, "NotifyKeyboardKeycode", "oa{sv}iu", (session_handle, {}, keycode, state)),
-                timeout=2.0,
+                timeout_s=2.0,
             )
+            self._check_reply_error(session_handle, reply, "NotifyKeyboardKeycode")
+        except (PortalGrantRevoked, PortalBackendError):
+            raise
         except Exception as exc:
             self._check_dbus_session_error(session_handle, exc, "NotifyKeyboardKeycode")
             raise
+
+    def close(self) -> None:
+        with contextlib.suppress(Exception):
+            self._conn.close()
 
     def close_session(self, session_handle: str) -> None:
         from jeepney import DBusAddress, new_method_call
@@ -1093,9 +1743,11 @@ class JeepneyRemoteDesktopClient:
         self._session_closed.add(session_handle)
         with contextlib.suppress(Exception):
             addr = DBusAddress(session_handle, bus_name=_PORTAL_BUS, interface=_SESSION_IFACE)
-            self._conn.send_and_get_reply(new_method_call(addr, "Close"), timeout=1.0)
-        with contextlib.suppress(Exception):
-            self._conn.close()
+            self._send_and_await_reply(
+                new_method_call(addr, "Close"),
+                timeout_s=min(1.0, self._close_timeout_s),
+            )
+        self.close()
 
 
 class LibeiSenderTransport:
@@ -1332,6 +1984,7 @@ class PortalRemoteDesktopPoster:
         edge_barrier_workaround: bool = False,
         revoke_token_on_denial: bool = True,
         select_screencast_sources: bool = True,
+        env: Mapping[str, str] | None = None,
     ) -> None:
         self._cancel_event = cancel_event
         _check_cancel(self._cancel_event, "init")
@@ -1341,6 +1994,7 @@ class PortalRemoteDesktopPoster:
             else JeepneyRemoteDesktopClient(
                 cancel_event=cancel_event,
                 select_screencast_sources=select_screencast_sources,
+                env=env,
             )
         )
         self._extent = extent
@@ -1360,10 +2014,12 @@ class PortalRemoteDesktopPoster:
         self.output_map: PortalOutputMap | None = None
 
         stored = load_restore_token(token_path) if token_path is not None else None
-        self._used_stored_token = stored is not None
-        self._session_handle = self._portal.create_session()
+        self._used_stored_token = False
+        self._session_handle = ""
         try:
+            self._session_handle = self._portal.create_session()
             _check_cancel(self._cancel_event, "select_devices")
+            self._used_stored_token = stored is not None
             self._portal.select_devices(self._session_handle, restore_token=stored)
             _check_cancel(self._cancel_event, "start")
             self._session_info = self._portal.start(self._session_handle)
@@ -1436,8 +2092,14 @@ class PortalRemoteDesktopPoster:
             with contextlib.suppress(Exception):
                 self._eis.close()
             self._eis = None
-        with contextlib.suppress(Exception):
-            self._portal.close_session(self._session_handle)
+        if self._session_handle:
+            with contextlib.suppress(Exception):
+                self._portal.close_session(self._session_handle)
+        else:
+            close_fn = getattr(self._portal, "close", None)
+            if callable(close_fn):
+                with contextlib.suppress(Exception):
+                    close_fn()
 
     def record_posts(self, trace: Any) -> None:
         self._pointer_trace = trace
@@ -1451,6 +2113,11 @@ class PortalRemoteDesktopPoster:
             if release_context and self._left_down:
                 self._button_uncertain = True
             raise LinuxPointerUnavailable("PortalRemoteDesktopPoster is closed")
+        if not release_context and self._button_uncertain:
+            raise PortalRemoteDesktopUnavailable(
+                "portal button state is uncertain; refusing further input",
+                code="portal_button_uncertain",
+            )
         check_closed = getattr(self._portal, "is_session_closed", None)
         if callable(check_closed) and check_closed(self._session_handle):
             self._revoked = True
@@ -1531,7 +2198,11 @@ class PortalRemoteDesktopPoster:
 
         def send() -> None:
             self._send_motion(x, y)
-            self._send_button(True)
+            try:
+                self._send_button(True)
+            except Exception:
+                self._button_uncertain = True
+                raise
 
         self._run_traced("down", x, y, send)
         self._last_posted = (x, y)
@@ -1560,7 +2231,7 @@ class PortalRemoteDesktopPoster:
         self._button_uncertain = False
 
     def escape(self) -> None:
-        if self._closed or self._revoked:
+        if self._closed or self._revoked or self._button_uncertain:
             return
         if self._eis is not None:
             self._eis.key(KEY_ESC, True)
@@ -1590,14 +2261,14 @@ class PortalRemoteDesktopPoster:
 
     def left_button_down(self) -> bool:
         if self._button_uncertain:
-            raise RuntimeError("button_state_unreadable: portal release failed; physical button state unknown")
+            raise RuntimeError("button_state_unreadable: portal button state unknown after failed press/release")
         return self._left_down
 
     def close(self) -> None:
         if self._closed:
             return
         try:
-            if self._left_down and not self._revoked:
+            if self._left_down and not self._revoked and not self._button_uncertain:
                 with contextlib.suppress(Exception):
                     self._send_button(False)
                 self._left_down = False
@@ -1607,8 +2278,9 @@ class PortalRemoteDesktopPoster:
                 with contextlib.suppress(Exception):
                     self._eis.close()
                 self._eis = None
-            with contextlib.suppress(Exception):
-                self._portal.close_session(self._session_handle)
+            if self._session_handle:
+                with contextlib.suppress(Exception):
+                    self._portal.close_session(self._session_handle)
 
     def __del__(self) -> None:
         with contextlib.suppress(Exception):

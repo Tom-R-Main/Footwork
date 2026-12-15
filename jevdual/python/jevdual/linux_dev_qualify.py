@@ -83,6 +83,7 @@ def probe_linux_host(
     wayland_socket_fn: Callable[[dict[str, str] | None], Path | None] | None = None,
     x11_status_fn: Callable[[str | None], dict[str, Any]] | None = None,
     portal_available_fn: Callable[[], bool] | None = None,
+    portal_probe_fn: Callable[[Mapping[str, str]], dict[str, Any]] | None = None,
     libei_available_fn: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Read-only host and surface prerequisite inventory (never posts input or opens consent dialogs)."""
@@ -105,6 +106,9 @@ def probe_linux_host(
             },
             "dbus_session_configured": False,
             "portal_remote_desktop_available": False,
+            "portal_pointer_supported": False,
+            "portal_backend_eis_supported": None,
+            "portal_backend_eis_status": "unavailable",
             "libei_available": False,
             "atspi_bus_configured": False,
         }
@@ -112,18 +116,49 @@ def probe_linux_host(
     hypr_fn = hypr_socket_fn if hypr_socket_fn is not None else linux_pointer.hyprland_socket_path
     wl_fn = wayland_socket_fn if wayland_socket_fn is not None else linux_wayland_pointer.wayland_socket_path
     x11_fn = x11_status_fn if x11_status_fn is not None else linux_guards.x11_display_socket_status
-    portal_fn = (
-        portal_available_fn
-        if portal_available_fn is not None
-        else linux_portal_pointer.portal_remote_desktop_available
-    )
     libei_fn = libei_available_fn if libei_available_fn is not None else _libei_available
 
     wl_sock = wl_fn(source)
     hypr_sock = hypr_fn(source)
     x11_status = x11_fn(source.get("DISPLAY"))
     dbus_configured = bool(source.get("DBUS_SESSION_BUS_ADDRESS", "").strip())
-    portal_ok = bool(portal_fn()) if dbus_configured else False
+    if not dbus_configured:
+        portal_probe: dict[str, Any] = {
+            "available": False,
+            "dbus_session_configured": False,
+            "remote_desktop_present": False,
+            "frontend_version": None,
+            "available_device_types_mask": None,
+            "pointer_supported": False,
+            "keyboard_supported": False,
+            "frontend_connect_to_eis_advertised": False,
+            "frontend_notify_pointer_absolute_advertised": False,
+            "backend_impls": {},
+            "backend_eis_supported": None,
+            "backend_eis_status": "unavailable",
+        }
+    elif portal_probe_fn is not None:
+        portal_probe = dict(portal_probe_fn(source))
+    elif portal_available_fn is not None:
+        avail = bool(portal_available_fn())
+        portal_probe = {
+            "available": avail,
+            "dbus_session_configured": True,
+            "remote_desktop_present": avail,
+            "frontend_version": None,
+            "available_device_types_mask": None,
+            "pointer_supported": avail,
+            "keyboard_supported": False,
+            "frontend_connect_to_eis_advertised": False,
+            "frontend_notify_pointer_absolute_advertised": False,
+            "backend_impls": {},
+            "backend_eis_supported": None,
+            "backend_eis_status": "unverified_backend" if avail else "unavailable",
+        }
+    else:
+        portal_probe = linux_portal_pointer.probe_portal_remote_desktop(env=source)
+
+    portal_ok = bool(portal_probe.get("available", False))
     libei_ok = bool(libei_fn())
     atspi_configured = bool(source.get("AT_SPI_BUS_ADDRESS", "").strip()) or dbus_configured
 
@@ -145,6 +180,10 @@ def probe_linux_host(
         },
         "dbus_session_configured": dbus_configured,
         "portal_remote_desktop_available": portal_ok,
+        "portal_pointer_supported": bool(portal_probe.get("pointer_supported", False)),
+        "portal_backend_eis_supported": portal_probe.get("backend_eis_supported"),
+        "portal_backend_eis_status": str(portal_probe.get("backend_eis_status") or "unavailable"),
+        "portal_probe": portal_probe,
         "libei_available": libei_ok,
         "atspi_bus_configured": atspi_configured,
     }
@@ -238,32 +277,60 @@ def _evaluate_probe_surfaces(host: dict[str, Any], selected: Sequence[str]) -> l
                 )
         elif surface == "portal":
             missing_p: list[str] = []
+            portal_probe = host.get("portal_probe") or {}
             if not host["wayland_socket_present"]:
                 missing_p.append("WAYLAND_DISPLAY")
             if not host["dbus_session_configured"]:
                 missing_p.append("DBUS_SESSION_BUS_ADDRESS")
             elif not host["portal_remote_desktop_available"]:
-                missing_p.append("org.freedesktop.portal.RemoteDesktop")
+                if portal_probe.get("remote_desktop_present") and not host.get("portal_pointer_supported", False):
+                    missing_p.append("org.freedesktop.portal.RemoteDesktop:pointer")
+                else:
+                    missing_p.append("org.freedesktop.portal.RemoteDesktop")
             if missing_p:
+                detail = (
+                    "RemoteDesktop portal is exported but AvailableDeviceTypes does not advertise pointer support."
+                    if "org.freedesktop.portal.RemoteDesktop:pointer" in missing_p
+                    else "GNOME/KDE Wayland RemoteDesktop portal is not available on this host."
+                )
                 verdicts.append(
                     SurfaceVerdict(
                         surface=surface,
                         status="missing_host",
-                        detail="GNOME/KDE Wayland RemoteDesktop portal is not available on this host.",
+                        detail=detail,
                         missing=tuple(missing_p),
+                        evidence={"portal_probe": portal_probe} if portal_probe else None,
                     )
                 )
             else:
+                backend_eis_supported = host.get("portal_backend_eis_supported")
+                backend_eis_status = host.get("portal_backend_eis_status", "unverified_backend")
+                if backend_eis_supported is True:
+                    eis_note = "backend_eis=supported"
+                elif backend_eis_supported is False:
+                    eis_note = f"backend_eis={backend_eis_status} (D-Bus NotifyPointer fallback expected)"
+                else:
+                    eis_note = f"backend_eis={backend_eis_status} (not inferred from frontend XML)"
                 verdicts.append(
                     SurfaceVerdict(
                         surface=surface,
                         status="ready",
                         detail=(
-                            "RemoteDesktop portal is introspectable "
-                            f"(libei_available={host['libei_available']}); pass --execute-live "
+                            "RemoteDesktop portal is pointer-capable "
+                            f"(libei_available={host['libei_available']}, {eis_note}); pass --execute-live "
                             "--allow-portal-session on an isolated scratch host to verify live session setup."
                         ),
-                        evidence={"libei_available": host["libei_available"]},
+                        evidence={
+                            "libei_available": host["libei_available"],
+                            "pointer_supported": host.get("portal_pointer_supported", True),
+                            "backend_eis_supported": backend_eis_supported,
+                            "backend_eis_status": backend_eis_status,
+                            "frontend_version": portal_probe.get("frontend_version"),
+                            "frontend_connect_to_eis_advertised": portal_probe.get(
+                                "frontend_connect_to_eis_advertised"
+                            ),
+                            "backend_impls": portal_probe.get("backend_impls", {}),
+                        },
                     )
                 )
     return verdicts
@@ -282,6 +349,7 @@ def _execute_live_surface(
     document_name: str | None,
     title_contains: str | None,
     allow_portal_session: bool,
+    env: Mapping[str, str] | None = None,
     monitors_fn: Callable[[], list[linux_pointer.LogicalDisplay]] | None = None,
     x11_displays_fn: Callable[[], list[linux_pointer.LogicalDisplay]] | None = None,
     resolve_geometry_fn: Callable[..., linux_filmed.LinuxFilmedGeometry] | None = None,
@@ -485,7 +553,11 @@ def _execute_live_surface(
                     "RemoteDesktop portal is available; pass --allow-portal-session to opt into opening "
                     "a live scratch portal session (may display a compositor consent dialog)."
                 ),
-                evidence={"libei_available": host["libei_available"]},
+                evidence={
+                    "libei_available": host["libei_available"],
+                    "backend_eis_supported": host.get("portal_backend_eis_supported"),
+                    "backend_eis_status": host.get("portal_backend_eis_status", "unverified_backend"),
+                },
             )
         poster_cls = (
             portal_poster_cls
@@ -494,7 +566,10 @@ def _execute_live_surface(
         )
         poster = None
         try:
-            poster = poster_cls()
+            if portal_poster_cls is None and env is not None:
+                poster = poster_cls(env=env)
+            else:
+                poster = poster_cls()
             evidence = {
                 "transport_mode": poster.transport_mode,
                 "posted_basis": poster.posted_basis,
@@ -508,11 +583,21 @@ def _execute_live_surface(
                 evidence=evidence,
             )
         except linux_portal_pointer.PortalRemoteDesktopUnavailable as exc:
+            err_evidence: dict[str, Any] = {
+                "code": exc.code,
+                "error_type": type(exc).__name__,
+            }
+            response_code = getattr(exc, "response_code", None)
+            if response_code is not None:
+                err_evidence["response_code"] = response_code
+            dbus_error = getattr(exc, "dbus_error", None)
+            if dbus_error:
+                err_evidence["dbus_error"] = dbus_error
             return SurfaceVerdict(
                 surface=surface,
                 status="failed",
                 detail=f"RemoteDesktop portal live session failed: {exc}",
-                evidence={"code": exc.code},
+                evidence=err_evidence,
             )
         finally:
             if poster is not None:
@@ -534,13 +619,14 @@ def run_linux_dev_qualification(
     document_name: str | None = None,
     title_contains: str | None = None,
     allow_portal_session: bool = False,
+    env: Mapping[str, str] | None = None,
     host_probe_fn: Callable[[], dict[str, Any]] | None = None,
     live_hooks: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run read-only Linux scratch-host prerequisite check or opt-in live scratch qualification."""
     checkpoint()
     selected = tuple(surfaces) if surfaces else SURFACES
-    host = host_probe_fn() if host_probe_fn is not None else probe_linux_host()
+    host = host_probe_fn() if host_probe_fn is not None else probe_linux_host(env=env)
 
     if not execute_live:
         verdicts = _evaluate_probe_surfaces(host, selected)
@@ -568,6 +654,7 @@ def run_linux_dev_qualification(
                 document_name=document_name,
                 title_contains=title_contains,
                 allow_portal_session=allow_portal_session,
+                env=env,
                 monitors_fn=hooks.get("monitors_fn"),
                 x11_displays_fn=hooks.get("x11_displays_fn"),
                 resolve_geometry_fn=hooks.get("resolve_geometry_fn"),

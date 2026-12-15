@@ -6151,3 +6151,297 @@ def test_rehearsal_preserves_original_mark_across_recorder_start(
     assert poster.moves() == 1 and all(report["cleanup"].values())
     assert not (w.root / "capture" / "geometry.json").exists()
     assert not (w.root / "export").exists()
+
+
+def test_kde_missing_pipewire_response2_preserves_restore_token_and_reports_backend_error(
+    tmp_path, monkeypatch, capsys
+):
+    """Observed KDE 5.27 missing PipeWire response=2 fault (FWLP5 / kde-f2a3007f.json).
+
+    Drives real ``footwork linux-dev-qualify --surface portal --execute-live --allow-portal-session``
+    and real ``PortalRemoteDesktopPoster(token_path=...)`` against a fake Jeepney session bus
+    modeling xdg-desktop-portal 1.18.4 frontend v2 XML over xdg-desktop-portal-kde 5.27.11 v1
+    backend returning ``Response(2, {})`` on ``RemoteDesktop.Start``.
+    """
+    import itertools
+    import sys
+    import types
+    from collections import deque
+    from enum import Enum
+
+    from jevdual import linux_dev_qualify, linux_portal_pointer
+
+    class _MessageType(Enum):
+        method_call = 1
+        method_return = 2
+        error = 3
+        signal = 4
+
+    class _Header:
+        def __init__(self, mtype, fields):
+            self.message_type = mtype
+            self.fields = dict(fields)
+
+    class _Message:
+        def __init__(self, mtype, fields, body=()):
+            self.header = _Header(mtype, fields)
+            self.body = body
+
+    class _DBusAddress:
+        def __init__(self, object_path, *, bus_name=None, interface=None):
+            self.object_path = object_path
+            self.bus_name = bus_name
+            self.interface = interface
+
+    class _MatchRule:
+        def __init__(self, *, type=None, interface=None, member=None, path=None):
+            self.type = type
+            self.interface = interface
+            self.member = member
+            self.path = path
+
+    def _new_method_call(addr, method, signature="", body=()):
+        return _Message(
+            _MessageType.method_call,
+            {1: addr.object_path, 2: addr.interface, 3: method, 6: addr.bus_name, 8: signature},
+            body,
+        )
+
+    class _MessageBus:
+        def AddMatch(self, rule):
+            return _Message(
+                _MessageType.method_call,
+                {1: "/org/freedesktop/DBus", 2: "org.freedesktop.DBus", 3: "AddMatch", 6: "org.freedesktop.DBus"},
+                (rule,),
+            )
+
+        def RemoveMatch(self, rule):
+            return _Message(
+                _MessageType.method_call,
+                {1: "/org/freedesktop/DBus", 2: "org.freedesktop.DBus", 3: "RemoveMatch", 6: "org.freedesktop.DBus"},
+                (rule,),
+            )
+
+        def ListNames(self):
+            return _Message(
+                _MessageType.method_call,
+                {1: "/org/freedesktop/DBus", 2: "org.freedesktop.DBus", 3: "ListNames", 6: "org.freedesktop.DBus"},
+                (),
+            )
+
+    frontend_xml = (
+        "<node>"
+        '<interface name="org.freedesktop.portal.RemoteDesktop">'
+        '<method name="CreateSession"/><method name="SelectDevices"/><method name="Start"/>'
+        '<method name="ConnectToEIS"/><method name="NotifyPointerMotionAbsolute"/>'
+        '<property name="AvailableDeviceTypes" type="u" access="read"/>'
+        '<property name="version" type="u" access="read"/>'
+        "</interface>"
+        '<interface name="org.freedesktop.portal.ScreenCast">'
+        '<method name="SelectSources"/>'
+        "</interface>"
+        "</node>"
+    )
+    kde_backend_xml = (
+        "<node>"
+        '<interface name="org.freedesktop.impl.portal.RemoteDesktop">'
+        '<method name="CreateSession"/><method name="SelectDevices"/><method name="Start"/>'
+        '<method name="NotifyPointerMotionAbsolute"/>'
+        '<property name="AvailableDeviceTypes" type="u" access="read"/>'
+        '<property name="version" type="u" access="read"/>'
+        "</interface>"
+        "</node>"
+    )
+
+    events = []
+
+    class _FakeKdeBusConnection:
+        def __init__(self, bus="SESSION", enable_fds=False):
+            self.bus = bus
+            self.enable_fds = enable_fds
+            self.unique_name = ":1.77"
+            self.outgoing_serial = itertools.count(1)
+            self._inbox = deque()
+            self._closed = False
+            self._session_counter = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.close()
+
+        def close(self):
+            self._closed = True
+
+        def _dispatch(self, msg, serial):
+            dest = msg.header.fields.get(6)
+            iface = msg.header.fields.get(2)
+            member = msg.header.fields.get(3)
+            path = msg.header.fields.get(1)
+            events.append((dest, iface, member, path))
+            sender = self.unique_name.lstrip(":").replace(".", "_")
+
+            if dest == "org.freedesktop.DBus":
+                if member == "ListNames":
+                    self._inbox.append(
+                        _Message(
+                            _MessageType.method_return,
+                            {5: serial},
+                            (["org.freedesktop.portal.Desktop", "org.freedesktop.impl.portal.desktop.kde", "org.kde.KWin"],),
+                        )
+                    )
+                    return
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, ()))
+                return
+
+            if iface == "org.freedesktop.DBus.Introspectable" and member == "Introspect":
+                xml = kde_backend_xml if dest == "org.freedesktop.impl.portal.desktop.kde" else frontend_xml
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, (xml,)))
+                return
+
+            if iface == "org.freedesktop.DBus.Properties" and member == "GetAll":
+                target_iface = msg.body[0] if msg.body else ""
+                if dest == "org.freedesktop.impl.portal.desktop.kde" and target_iface == "org.freedesktop.impl.portal.RemoteDesktop":
+                    props = {"version": ("u", 1), "AvailableDeviceTypes": ("u", 7)}
+                else:
+                    props = {"version": ("u", 2), "AvailableDeviceTypes": ("u", 7)}
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, (props,)))
+                return
+
+            if iface == "org.freedesktop.portal.Session" and member == "Close":
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, ()))
+                return
+
+            if iface == "org.freedesktop.portal.Request" and member == "Close":
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, ()))
+                return
+
+            if member == "CreateSession":
+                opts = msg.body[0]
+                tok = opts["handle_token"][1]
+                req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{tok}"
+                self._session_counter += 1
+                sess_path = f"/org/freedesktop/portal/desktop/session/{sender}/fws_kde_{self._session_counter}"
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, (req_path,)))
+                self._inbox.append(
+                    _Message(
+                        _MessageType.signal,
+                        {1: req_path, 2: "org.freedesktop.portal.Request", 3: "Response"},
+                        (0, {"session_handle": ("s", sess_path)}),
+                    )
+                )
+                return
+
+            if member in ("SelectDevices", "SelectSources"):
+                opts = msg.body[1]
+                tok = opts["handle_token"][1]
+                req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{tok}"
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, (req_path,)))
+                self._inbox.append(
+                    _Message(
+                        _MessageType.signal,
+                        {1: req_path, 2: "org.freedesktop.portal.Request", 3: "Response"},
+                        (0, {}),
+                    )
+                )
+                return
+
+            if member == "Start":
+                opts = msg.body[2]
+                tok = opts["handle_token"][1]
+                req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{tok}"
+                self._inbox.append(_Message(_MessageType.method_return, {5: serial}, (req_path,)))
+                # Real KDE 5.27 without PipeWire returns response=2 (OTHER / backend error).
+                self._inbox.append(
+                    _Message(
+                        _MessageType.signal,
+                        {1: req_path, 2: "org.freedesktop.portal.Request", 3: "Response"},
+                        (2, {}),
+                    )
+                )
+                return
+
+            self._inbox.append(
+                _Message(
+                    _MessageType.error,
+                    {4: "org.freedesktop.DBus.Error.UnknownMethod", 5: serial},
+                    (f"unexpected {iface}.{member}",),
+                )
+            )
+
+        def send(self, msg, serial=None):
+            if serial is None:
+                serial = next(self.outgoing_serial)
+            self._dispatch(msg, serial)
+
+        def receive(self, timeout=None):
+            if not self._inbox:
+                raise TimeoutError("no queued D-Bus messages")
+            return self._inbox.popleft()
+
+        def send_and_get_reply(self, msg, timeout=None):
+            serial = next(self.outgoing_serial)
+            self._dispatch(msg, serial)
+            while self._inbox:
+                reply = self._inbox.popleft()
+                if reply.header.fields.get(5) == serial:
+                    return reply
+            raise TimeoutError("no matching reply")
+
+    jeepney_pkg = types.ModuleType("jeepney")
+    jeepney_pkg.DBusAddress = _DBusAddress
+    jeepney_pkg.MatchRule = _MatchRule
+    jeepney_pkg.MessageType = _MessageType
+    jeepney_pkg.new_method_call = _new_method_call
+    jeepney_bus = types.ModuleType("jeepney.bus_messages")
+    jeepney_bus.message_bus = _MessageBus()
+    jeepney_io = types.ModuleType("jeepney.io")
+    jeepney_blocking = types.ModuleType("jeepney.io.blocking")
+    jeepney_blocking.open_dbus_connection = lambda bus="SESSION", enable_fds=False: _FakeKdeBusConnection(
+        bus=bus, enable_fds=enable_fds
+    )
+    monkeypatch.setitem(sys.modules, "jeepney", jeepney_pkg)
+    monkeypatch.setitem(sys.modules, "jeepney.bus_messages", jeepney_bus)
+    monkeypatch.setitem(sys.modules, "jeepney.io", jeepney_io)
+    monkeypatch.setitem(sys.modules, "jeepney.io.blocking", jeepney_blocking)
+
+    runtime_dir = tmp_path / "run"
+    runtime_dir.mkdir(mode=0o700)
+    (runtime_dir / "wayland-0").write_text("", encoding="utf-8")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime_dir))
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-kde-portal-bus")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    monkeypatch.setattr(linux_dev_qualify.sys, "platform", "linux")
+
+    # 1) Real Footwork CLI command: `footwork linux-dev-qualify --surface portal --execute-live --allow-portal-session --json`
+    rc = cli.main(
+        ["linux-dev-qualify", "--surface", "portal", "--execute-live", "--allow-portal-session", "--json"]
+    )
+    out = capsys.readouterr().out
+    report = json.loads(out)
+    assert rc == linux_dev_qualify.EXIT_FAILED
+    assert report["host"]["portal_remote_desktop_available"] is True
+    portal_surface = report["surfaces"][0]
+    assert portal_surface["status"] == "failed"
+    assert portal_surface["evidence"]["code"] == "portal_backend_error"
+    assert report["host"]["portal_backend_eis_supported"] is False
+
+    # 2) Real production PortalRemoteDesktopPoster with a pre-existing valid 0600 restore token:
+    # KDE missing-PipeWire response=2 must preserve the token, close the session, and never retry or post input.
+    events.clear()
+    tok_path = tmp_path / "kde-restore-token.json"
+    original_secret = "VALID_KDE_RESTORE_TOKEN_PRESERVE_ME"
+    linux_portal_pointer.save_restore_token(tok_path, linux_portal_pointer.RedactedToken(original_secret))
+
+    with pytest.raises(linux_portal_pointer.PortalRemoteDesktopUnavailable) as exc_info:
+        linux_portal_pointer.PortalRemoteDesktopPoster(token_path=tok_path)
+
+    assert not isinstance(exc_info.value, linux_portal_pointer.PortalGrantRevoked)
+    assert exc_info.value.code == "portal_backend_error"
+    kept = linux_portal_pointer.load_restore_token(tok_path)
+    assert kept is not None and kept.reveal() == original_secret
+    assert sum(1 for _d, _i, m, _p in events if m == "Start") == 1
+    assert sum(1 for _d, i, m, _p in events if i == "org.freedesktop.portal.Session" and m == "Close") == 1
+    assert not any(m.startswith("Notify") for _d, _i, m, _p in events)

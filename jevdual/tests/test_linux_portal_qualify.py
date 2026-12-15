@@ -19,6 +19,7 @@ from jevdual.linux_portal_pointer import (
     BTN_LEFT,
     KEY_ESC,
     EisRegion,
+    PortalBackendError,
     PortalEisUnavailable,
     PortalGrantRevoked,
     PortalOutputMappingAmbiguous,
@@ -105,7 +106,12 @@ class _SimulatedPortalClient:
             self.request_closed = True
             raise PortalRequestCancelled("RemoteDesktop.Start cancelled during consent wait")
         if self.deny_start_code is not None:
-            if self.used_restore_token or self.deny_start_code == 2:
+            if self.deny_start_code == 2:
+                raise PortalBackendError(
+                    f"RemoteDesktop.Start failed in portal backend (response={self.deny_start_code})",
+                    response_code=2,
+                )
+            if self.used_restore_token:
                 raise PortalGrantRevoked(
                     f"RemoteDesktop.Start denied / grant revoked (response={self.deny_start_code})"
                 )
@@ -471,3 +477,38 @@ def test_invalidate_restore_token_refuses_symlinks(tmp_path: Path) -> None:
     link.symlink_to(target)
     assert linux_portal_pointer.invalidate_restore_token(link) is False
     assert target.exists()
+
+
+def test_backend_error_and_cancellation_preserve_existing_valid_restore_token(tmp_path: Path) -> None:
+    d_left = LogicalDisplay(0, "HDMI-A-1", 0.0, 0.0, 1920.0, 1080.0, 1.0, 1920, 1080)
+    stream = PortalStream(node_id=10, position=(0.0, 0.0), size=(1920.0, 1080.0))
+
+    # 1) response=2 backend error preserves valid restore token (e.g. KDE missing PipeWire)
+    tok_be = tmp_path / "backend-err-token.json"
+    save_restore_token(tok_be, RedactedToken("SECRET_KEEP_ON_BACKEND_ERR"))
+    p_be = _SimulatedPortalClient(streams=(stream,), deny_start_code=2)
+    with pytest.raises(PortalBackendError) as exc_be:
+        PortalRemoteDesktopPoster(portal=p_be, displays=[d_left], token_path=tok_be)
+    assert exc_be.value.code == "portal_backend_error"
+    assert exc_be.value.response_code == 2
+    assert p_be.session_closed is True
+    assert not any(c[0].startswith("dbus_") for c in p_be.calls)
+    kept_be = load_restore_token(tok_be)
+    assert kept_be is not None and kept_be.reveal() == "SECRET_KEEP_ON_BACKEND_ERR"
+
+    # 2) Cancellation during Start preserves an existing valid restore token
+    cancel_ev = threading.Event()
+    tok_cancel = tmp_path / "keep-on-cancel.json"
+    save_restore_token(tok_cancel, RedactedToken("SECRET_KEEP_ON_CANCEL"))
+    p_cancel = _SimulatedPortalClient(streams=(stream,), cancel_during_start=cancel_ev)
+    with pytest.raises(PortalRequestCancelled) as exc_cancel:
+        PortalRemoteDesktopPoster(
+            portal=p_cancel,
+            displays=[d_left],
+            token_path=tok_cancel,
+            cancel_event=cancel_ev,
+        )
+    assert exc_cancel.value.code == "portal_cancelled"
+    assert p_cancel.request_closed and p_cancel.session_closed
+    kept_cancel = load_restore_token(tok_cancel)
+    assert kept_cancel is not None and kept_cancel.reveal() == "SECRET_KEEP_ON_CANCEL"
