@@ -321,3 +321,9 @@ Observed: Both 5074681c desktop archives verified initial exact text, a stale ap
 Inferred: The narrow Writer fix supports an exact read on this GTK build. It leaves the original writable-document prediction unsatisfied.
 Next: Close the document comparison and preserve both qualified and unqualified evidence.
 Refs: 5074681c, results/portable-linux-v1-20261214/x11-writer-5074681c.json, results/portable-linux-v1-20261214/x11-mousepad-5074681c.json
+
+## FWLQS1 · summary · 2026-12-14 23:11
+Established: Xvfb and Openbox established real application geometry, scene invalidation and exact text readback. The final 5074681c Mousepad workflow qualifies. The split-parent Writer path is read-only and correctly leaves the original digest unchanged. Startup diagnostics establish an unavailable native Hyprland backend within the isolation limits.
+Uncertain: Hardware-backed Wayland, portal consent, other GTK versions, Writer editing, persistence and video quality remain outside the verified evidence.
+Decision: Keep the X11 result scoped to this GTK configuration. Use a separate registered experiment for the Chromium window and real pointer.
+Refs: docs/experiments/portable-linux-v1.md, docs/portable-linux-qualification.md, results/portable-linux-v1-20261214/, tests/test_portable_linux_desktop.py
