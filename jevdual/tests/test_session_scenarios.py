@@ -6550,6 +6550,7 @@ def test_guest_recorder_success_waits_for_capacity_and_process_cleanup(tmp_path,
 
 
 def test_target_catalog_does_not_appear_as_another_recording_controller(monkeypatch, tmp_path):
+    import json
     import threading
     from concurrent.futures import ThreadPoolExecutor
     from pathlib import Path
@@ -6574,15 +6575,16 @@ def test_target_catalog_does_not_appear_as_another_recording_controller(monkeypa
     profile = str(tmp_path / "chrome")
     holder = {"pid": 111, "start": 22, "boot": "boot", "runtime": str(runtime)}
     pin = {"pid": 222, "port": 3128, "profile": profile, "incarnation": 33, "target": "T"}
-    owner = {"browser_holder": holder, "browser_target": pin, "pid": 222, "window_id": 17, "last_url": "fixture",
+    url = "http://127.0.0.1:3129/" + "a" * 32 + "/"
+    owner = {"browser_holder": holder, "browser_target": pin, "pid": 222, "window_id": 17, "last_url": url,
                  "coordination_token": "local"}
     state = SimpleNamespace(**owner, mode="browser", status="open", dir=str(tmp_path / "session"),
                             posture="exclusive_desktop", filmed={"profile": "natural"}, pending={}, secret_names=[])
     live = dict(holder, chrome_pid=222, window_id=17, chrome_incarnation="33")
-    observer = object.__new__(capture._Window)
-    observer.browser = SimpleNamespace(owner=owner, channel=threading.Lock(), session=Path(state.dir))
-    observer.display, observer.port, observer.token = (), 3129, "test"
+    browser = SimpleNamespace(owner=owner, channel=threading.Lock(), session=Path(state.dir))
     monkeypatch.setattr(capture, "_display", lambda: ())
+    observer = capture._Window(browser, "harbor")
+    assert observer.profile == "natural"
     monkeypatch.setattr(capture, "load_session", lambda _: state)
     monkeypatch.setattr(capture, "psutil", SimpleNamespace(Process=lambda _: SimpleNamespace(exe=lambda: executable)))
     monkeypatch.setattr(capture.scope, "_reservation", lambda _: None)
@@ -6611,7 +6613,7 @@ def test_target_catalog_does_not_appear_as_another_recording_controller(monkeypa
             reading.set()
             assert ready.wait(2)
             observed.wait(0.05)
-            return b'[{"type":"page","id":"T","url":"fixture"}]'
+            return json.dumps([{"type": "page", "id": "T", "url": url}]).encode()
 
         def __exit__(self, *_):
             history.append("closed")
@@ -6624,12 +6626,12 @@ def test_target_catalog_does_not_appear_as_another_recording_controller(monkeypa
     monkeypatch.setattr(browser_session_holder, "devtools_clients", clients)
     monkeypatch.setattr(capture.scope, "_get", complete)
     with observer.browser.channel, ThreadPoolExecutor(max_workers=1) as pool:
-        request = pool.submit(browser_target._resolve, 222, "fixture", pin)
+        request = pool.submit(browser_target._resolve, 222, url, pin)
         assert reading.wait(2)
         ready.set()
         with pytest.raises(CompletedCensus):
             observer._snapshot(False)
-        assert request.result(timeout=2) == (pin, "fixture")
+        assert request.result(timeout=2) == (pin, url)
     assert history == ["closed", "scan"]
 
 
