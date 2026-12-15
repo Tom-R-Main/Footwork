@@ -198,3 +198,17 @@ Test: Call status and close with a new empty local job directory and the same ex
 Predicts: Privacy-safe stage codes identify the failed boundary. A clean launch emits a protocol status and exits successfully without opening a stream. The corrected live path can reach a registered action or report an independent refusal.
 Against: The status probe starts a recording, an unverifiable operation is accepted, a diagnostic includes private payloads, or more than one click is issued.
 Refs: evals/film_recorder/__init__.py, evals/film_recorder/protocol.py, tests/test_film_take.py
+
+## FWPWU14 · update · 2026-12-14 23:36
+Resolves: FWPW17 = held
+Observed: Idle status and an absent-target prepare returned the expected protocol replies, no files, and successful shutdown. Two routed faults demonstrated loss of the original refusal on exit. After preserving both codes, a new Harbor legacy rehearsal selected Open, verified the result, returned all resources and bound a 119-frame silent take. The earlier helper's primary failure remains unknown.
+Inferred: Startup is available. The native 1200 by 887 point window is not an exact tested detector fit. The first decoder report bound the clock, files and one confirmed receipt but had no cursor measurements. Its lack of a sample says nothing about the actual recorded cursor pixels.
+Next: Evaluate the window fit and the native pointer appearance without replaying input. Preserve the first-attempt and recovery evidence separately.
+Refs: ec601b1b, docs/experiments/film-filter-local-v1.md, tests/test_session_scenarios.py
+
+## FWPW18 · prediction · 2026-12-14 23:36
+Hypothesis: The integrated editor should be able to use a fractional window fit and the system pointing hand as well as the arrow. A scale verified against independent reference positions and an observed system cursor shape can supply decoded evidence without trusting a controller position as truth.
+Test: Inspect only the approved window recording and system cursor templates. Check a range of exact fractional fits, contrast and subpixel phases with the real decoder before accepting a localization bound. Include blank footage, a shifted target, unrelated marks and a shape transition. Use only the measured pixels for dwell and arrival. Preserve the existing clock, spatial and lag limits. Recheck the original media and remaining planned cases. Verify that registering the operator proof and reopening it bind both new members.
+Predicts: A detector with evidence at the actual fit and shape can recover a visible cursor, or report a specific unassessed condition. Blank, ambiguous, mismatched or shifted frames cannot become proof by matching a hint alone. Mutating either stored timeline member fails verification.
+Against: An undocumented scale assumption, a false acceptance of a negative control, an error larger than the claimed bound, any new threshold selected from the live take or the lost integrity of a stored member.
+Refs: docs/experiments/film-filter-local-v1.md, tests/contract/test_recorded_take.py, DemoGeek verify-media and project tests
