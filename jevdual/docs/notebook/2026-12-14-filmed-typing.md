@@ -15,3 +15,9 @@ Test: Exercise changed focus, block, caret, node, page, text, ownership, cancell
 Predicts: A failed initial guard sends no text. After a possible send, failure stops further input with an explicit incomplete or uncertain result. No raw input fragments or page values are needed in the pacing evidence.
 Against: A continuation reaches a changed recipient, input is replayed, a possible send is reported as unsent or confirmed without qualified readback, or private fragments reach pacing evidence.
 Refs: python/jevdual/browser_driver.py BrowserEffect and _validate_pin, python/jevdual/effectors/cua.py CuaBrowserOperations, python/jevdual/coordination.py checkpoint.
+
+## FWTP-U1 · update · 2026-12-14 21:56
+Observed: A disposable Chrome headless probe using the pinned driver's insertText command kept a leading space inserted together with the next word after ordinary text. In a default rich host, a space at the beginning or end of a line and repeated spaces produced nonbreaking spaces. The pre-wrap and plaintext-only controls preserved them. Newlines produced sibling DIV or P elements with a solitary BR in a new empty block. The pinned semantic wire omits the backend node ID.
+Inferred: A plan that ends bursts on a space can manufacture a mismatch on an ordinary rich editor. Exact readback needs explicit block separators and cannot equate nonbreaking and ordinary spaces.
+Next: Keep inter-word spaces with the following burst and reject predictable transformations before sending. Re-prove the focused ref through the existing driver and retain the isolated document, node and block identities independently. Exercise those cases in the local headless tests.
+Refs: vendor/cua-driver/patches/ref-locate.patch DOM_FILMED_INSERT, vendor/cua-driver/native-source.tar.gz browser/tools.rs semantic_ref_value, tests/test_typed_input_browser.py.
