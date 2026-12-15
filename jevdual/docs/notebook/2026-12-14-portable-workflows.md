@@ -772,3 +772,17 @@ Test: Derive intervals inside the verified timeline only after the exact receipt
 Predicts: Returned half-open ranges include only full source frames strictly inside the gap. Durations and timestamps remain unchanged. No range adjacent to the two suspected focus actions is presented for review.
 Against: Claiming an automatic cut, changing the source or the director's fixed duration, extending a range into the display interval of an action, relying on an absent result or approving a gap next to an unresolved operation.
 Refs: FWPW44, FWPWU55, DemoGeek app/src/director/timing.rs and app/src/proof_bundle/recording.rs
+
+## FWPWU59 · update · 2026-12-15 02:07
+Resolves: FWPW53 = failed
+Observed: The 196 integrated synthetic checks passed. The 518943fd cold Harbor take completed all nine actions and recorded 1867 frames. Warm Harbor completed one action and another observation and preflight. Its recorder refused other_client before the scroll. It independently closed the ledger, reaped the child and released custody. No stamps or positive save verdict were issued. There was one dispatch and no replay.
+Inferred: The primary comparison cannot meet its completion guardrail. A transient local HTTP read of the pinned page can overlap the guard's socket census. No original PID evidence identifies the offending connection.
+Next: Reproduce the overlap and distinguish extra, missing and unmeasurable clients. Retain this first pair as stopped.
+Refs: docs/experiments/film-x11-command-reuse-v1.md, 518943fd, scripts/linux/portable_capture.py
+
+## FWPW56 · prediction · 2026-12-15 02:07
+Hypothesis: An ordinary synchronous browser_target catalog GET can overlap a concurrent recorder client census in either cold or warm commands. Bounded serialization of just the GET and census can keep the self-read out of the census without allowing an extra controller.
+Test: With the existing observer and simulated owned browser, hold the actual catalog read across a concurrent census. Verify that completion precedes the scan, a persistent second client still refuses, an unknown or empty census refuses distinctly and a busy or replaced synchronization resource fails closed. Check a separate four-arm recovery only after these controls.
+Predicts: No observer accepts unaudited connection ownership. The original holder alone is required. The new diagnostic series can finish both pairs without an extra client, holder change, missing stamp or replay.
+Against: A real additional controller escapes the guard, any dispatch is replayed, the observer waits without a deadline, command checks are skipped or another diagnostic series fails a safeguard.
+Refs: FWPWU59, docs/experiments/film-x11-command-reuse-v1.md, python/jevdual/browser_target.py

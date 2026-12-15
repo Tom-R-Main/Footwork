@@ -49,3 +49,24 @@ attempt in the report. Halt an interrupted attempt and diagnose it. A new
 preregistered recovery remains distinct from the original pair. Do not
 replay uncertain commands. Report pointer and video quality separately
 even if the duration decision passes.
+
+## Amendment 2026-12-15 after the first pair
+
+At `518943fd` cold Harbor completed and warm Harbor stopped on
+`other_client` after the first action and the next preflight. The one
+dispatch remains the only dispatch. The arm released its claims and reaped
+the private worker. The current code cannot distinguish no client snapshot,
+a transient catalog request or an unrelated client in this report.
+
+The primary comparison no longer qualifies. Retain the stopped pair. Before
+the next attempt separate a failed client scan from an extra client and
+simulate a target-catalog read overlapping the guard. In the private guest
+only, serialize the short, read-only target list request with its process
+scan. Never allow an extra client by process name, PID, lifetime, expected
+command or warm status. A missing identity, lock contention past the bound
+or scan failure remains a refusal. Keep all recorder checks.
+
+On one frozen correction run a new diagnostic series in the same four-arm
+order. The two Folio attempts are still first attempts. Do not pool the
+new Harbor attempts with the stopped pair. Report all failures and compare
+only intact pairs from one revision.
