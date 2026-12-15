@@ -42,3 +42,16 @@ Test: Reproduce the live scratch look refusal through the real CLI in tests/test
 Predicts: The initial simulated look reproduces incomplete_snapshot. Only the qualified scratch path with a stable on-screen target dispatches once. A foreign window, a second scene, a covered target or weak evidence does not receive input.
 Against: The scenario already passes, or any unsafe variation can send an action after the change.
 Refs: tests/test_session_scenarios.py; tests/test_mobile.py
+
+## FWMBU4 · update · 2026-12-14 22:11
+Resolves: FWMB4 = held
+Observed: test_mobile_ios_observe_only_single_scene[none] failed at look with incomplete_snapshot before the change. The scenario then passed the one qualified path and refused seven negative controls.
+Inferred: On a healthy runner-observed scratch app the single full-screen accessibility root and positive hit evidence support limited admission. This does not establish exclusive visual ownership or qualify other applications.
+Next: Keep this exception app-scoped. Separately verify scrolling against short, intermediate movement.
+
+## FWMB5 · prediction · 2026-12-14 22:11
+Hypothesis: A bounded one-finger scroll can be checked before a destination marker appears by measuring displacement of stable visible descendants in the granted panel.
+Test: Compare scripted pre- and post-action trees for both directions, unchanged and wrong-axis movement, repeated labels, replacement content and a moving container. Record only measured displacement, units and anonymous support count.
+Predicts: Distinct visible descendants that move together in the commanded content direction support changed-state readback. A moving viewport, missing or conflicting evidence or a different direction remains unknown.
+Against: A retry is sent, an unrelated movement is accepted or labels are retained in a receipt.
+Refs: tests/test_mobile.py; python/jevdual/mobile/gestures.py
