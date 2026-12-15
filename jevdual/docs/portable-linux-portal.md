@@ -97,25 +97,43 @@ without adding capabilities.
 | Pre-grant `Start` self-cancellation (`Request.Close`) | **passed** (`445.42 ms`, `PortalRequestCancelled`, `request_close_replied_ok=true`) | **blocked** (`response=2`, missing PipeWire context) | **blocked** (immediate `response=0` in `3.46 ms`, no interactive consent dialog; zero input/tokens, immediate `Session.Close`) |
 | Verdict | `passed_pregrant` | `blocked_prerequisite` | `blocked_prerequisite` |
 
-## Production integration gaps observed
+## Production integration gaps observed (and follow-up fixes)
 
-1. **`linux_portal_pointer.py:901-904,1424-1426` (`response=2` misclassified as grant revocation):**
-   `JeepneyRemoteDesktopClient._call_request` maps any non-zero `Response` code
-   other than `1` to `PortalGrantRevoked`, and `PortalRemoteDesktopPoster`
-   deletes any stored restore token on `PortalGrantRevoked`. On KDE 5.27
-   without PipeWire, `Start` returned `response=2` (backend/PipeWire error),
-   which should raise a non-revoking backend error rather than revoking a valid
-   restore token.
-2. **`linux_portal_pointer.py:783-799` & `linux_dev_qualify.py:125-128,239-268` (frontend vs backend capability overstatement):**
-   `portal_remote_desktop_available()` checks only XML substring presence and
-   neither verifies `AvailableDeviceTypes & 2` nor distinguishes
-   `xdg-desktop-portal` 1.18.4's v2/`ConnectToEIS` frontend XML from a v1
-   backend such as `xdg-desktop-portal-kde 5.27.11` (`connect_to_eis_method_present=false`).
-   Additionally, `probe_linux_host(env=...)` calls `portal_remote_desktop_available()`,
-   which reads `os.environ` instead of the passed `env`.
-3. **`linux_portal_pointer.py:852-858` (latent `jeepney` early-signal drop):**
-   `send_and_get_reply` discards signals arriving before the matching method
-   reply serial and ignores the returned request handle path `reply.body[0]`.
-   While Ubuntu 24.04 did not trigger an early signal in these runs, reading
-   method replies and `Request.Response` signals in a single receive loop
-   eliminates the race.
+All three production integration gaps identified at `5a49062d` were addressed in
+`3403159d` and verified offline with fake-Jeepney scenario and negative-control
+tests (`tests/test_session_scenarios.py`, `tests/test_linux_portal_pointer.py`,
+`tests/test_linux_portal_qualify.py`, `tests/test_linux_dev_qualify.py`; live
+re-qualification inside isolated GNOME/KDE containers remains a separate step):
+
+1. **`response=2` misclassified as grant revocation (fixed in `3403159d`):**
+   At `5a49062d`, `JeepneyRemoteDesktopClient._call_request` mapped `response=2`
+   (such as KDE 5.27 without PipeWire) to `PortalGrantRevoked`, causing
+   `PortalRemoteDesktopPoster` to delete stored restore tokens. Production code
+   now raises a non-revoking `PortalBackendError` (`code="portal_backend_error"`,
+   `response_code=2`) on `response=2` and D-Bus backend/protocol errors, scopes
+   `response=1` revocation strictly to calls where a stored restore token was
+   actually presented (never `CreateSession` or `ScreenCast.SelectSources`), and
+   preserves valid stored restore tokens across backend errors, timeouts, and
+   cancellations while still invalidating them on true denial/revocation
+   (`PortalGrantRevoked`).
+2. **Frontend vs backend capability overstatement and explicit `env` (fixed in `3403159d`):**
+   `probe_portal_remote_desktop(env=...)` and `portal_remote_desktop_available(env=...)`
+   now parse introspection XML strictly (rejecting substring/comment matches),
+   require `AvailableDeviceTypes & 2` (pointer bit), inspect active
+   `org.freedesktop.impl.portal.desktop.*` backends exposing
+   `org.freedesktop.impl.portal.RemoteDesktop` (reporting `backend_eis_supported`
+   as `True` only on verified v2 + `ConnectToEIS` backends, `False` on KDE 5.27
+   v1 backends, and `None` / `unverified_backend` or `ambiguous_backends` when
+   backend EIS cannot be established from frontend XML alone), and honor an
+   explicit `env` mapping in `linux_dev_qualify.probe_linux_host(env=...)`.
+3. **`jeepney` early-signal drop, returned request path validation, and bounded cancellation (fixed in `3403159d`):**
+   `JeepneyRemoteDesktopClient._call_request` now reads method replies,
+   `Request.Response` signals, and `Session.Closed` signals in a single receive
+   loop so early `Response` signals arriving before `method_return` are buffered
+   rather than discarded, validates the actual returned request object path
+   against the caller's D-Bus sender (failing closed on malformed/foreign paths
+   and subscribing/closing on the actual path when it differs from the predicted
+   token), performs strictly bounded race-safe `Request.Close` and `RemoveMatch`
+   cleanup on pre-reply or in-flight cancellations without accepting racing
+   grants, and refuses further input or blind retries on uncertain outcomes
+   (`ConnectToEIS` timeout, malformed responses, or failed button press/release).
