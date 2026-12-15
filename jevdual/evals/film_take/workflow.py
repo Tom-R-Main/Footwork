@@ -19,6 +19,7 @@ from . import Refused, require, save
 # The Filters heading is sticky. Filmed wheel admission requires a fully visible, nonsticky
 # anchor in its scroller. This row stays connected while the page recycles its six slots.
 ANCHOR = "All orders"
+WHEEL_PX = 400
 
 
 class Evidence:
@@ -142,10 +143,46 @@ def _prepare(browser, index, op, label, *, previous=None):
     return str(target), snapshot
 
 
-def _perform(browser, op, prepared, expected):
+def _motion(browser, op, actions):
+    """The general exporter permits partial takes. These shots require one approach per action."""
+    from jevdual import take_events, take_export
+
+    def rows(name):
+        # Reuse the exporter's bounded, private, no-symlink readers while the ledger is open.
+        raw = take_export._read(browser.session / name, take_export.MAX_SIDECAR, private=True)
+        return take_export._jsonl(raw, name)
+
+    try:
+        ledger = rows(take_events.NAME)
+        gestures = rows("pointer-gestures.jsonl")
+    except take_export.ExportRefused:
+        raise Refused("action_trace_unavailable") from None
+    ends = [row for row in ledger if row["what"] == "action_end"]
+    require(
+        [row["action_id"] for row in ends] == actions == [g["action_id"] for g in gestures]
+        and all(row["take"] == browser.take_id for row in ledger)
+        and all(row["status"] == "returned" and row["exit_code"] == 0 and row["gesture_count"] == 1
+                and row["dispatched"] is True and row["application_effect"] == "confirmed" for row in ends)
+        and all(g["take"] == browser.take_id and g["kind"] == "approach" and g["outcome"] == "arrived"
+                for g in gestures),
+        "action_trace_mismatch",
+    )
+    if op == "scroll":
+        wheel = [row for row in ledger if row["what"] in ("scrolling", "scrolled")]
+        require(
+            [row["what"] for row in wheel] == ["scrolling", "scrolled"]
+            and all(row["action_id"] == actions[-1] for row in wheel)
+            and wheel[0]["wheel_events"] > 0 and 0 < wheel[1]["moved_px"] <= WHEEL_PX,
+            "wheel_unconfirmed",
+        )
+        return wheel[1]["moved_px"]
+    return None
+
+
+def _perform(browser, op, prepared, expected, actions):
     target, snapshot = prepared
     condition = "visible" if op == "scroll" else "result"
-    extra = ["down", "400"] if op == "scroll" else []
+    extra = ["down", str(WHEEL_PX)] if op == "scroll" else []
     data = browser.command(
         "do", op, target, *extra, "--snapshot-id", snapshot, "--no-judge",
         "--until", expected, "--condition", condition, "--timeout", "5",
@@ -158,12 +195,15 @@ def _perform(browser, op, prepared, expected):
         and wait.get("condition") == condition,
         "effect_unconfirmed",
     )
+    actions.append(receipt["action_id"])
+    return _motion(browser, op, actions)
 
 
 def _record(options, browser, evidence, report, check_cancelled):
     root = browser.root
     panel = options.scenario == "panel_filter"
     result = SCENARIOS[options.scenario].result
+    actions = []
     report["stage"] = "setup"
     before = evidence.settled("before")
     save(root / "before.json", before)
@@ -196,10 +236,11 @@ def _record(options, browser, evidence, report, check_cancelled):
                 report["stage"] = "scroll"
                 check()
                 sent = time.monotonic_ns()
-                _perform(browser, "scroll", prepared, "Closed")
+                moved = _perform(browser, "scroll", prepared, "Closed", actions)
                 check()
                 revealed = evidence.settled("panel", since=sent)
                 save(root / "panel.json", revealed)
+                require(revealed["after"]["data"]["panel"] == moved, "panel_distance_mismatch")
                 report["stage"] = "reacquire"
                 check()
                 prepared = _prepare(browser, 2, "click", "Closed", previous=prepared[1])
@@ -209,7 +250,7 @@ def _record(options, browser, evidence, report, check_cancelled):
             report["stage"] = "click"
             check()
             sent = time.monotonic_ns()
-            _perform(browser, "click", prepared, result)
+            _perform(browser, "click", prepared, result, actions)
             check()
             report["stage"] = "readback"
             after = evidence.settled("after", since=sent)
