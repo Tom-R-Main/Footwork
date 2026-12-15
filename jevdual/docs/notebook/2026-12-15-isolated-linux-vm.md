@@ -174,3 +174,16 @@ Test: Convert the existing serial data and launcher completions into bounded rec
 Predicts: Only f270c4ce and 98ee0851 meet their respective complete checks. A guest kernel error or any missing required value prevents confirmation. The first attempt remains in the recorded denominator.
 Against: A malformed or unclean boot qualifies, invalid fields escape into results, or an earlier failure is dropped.
 Refs: FWVM9, FWVM12, docs/experiments/portable-linux-vm-v1.md
+
+## FWVMU13 · update · 2026-12-15 04:36
+Resolves: FWVM13 = held
+Observed: The f6627a36 collector kept 11 distinct guest reports with two qualifying edits, separated inspections, refusers and the unmount warning. All 34 offline probe and collection tests passed. The redactor changed zero files.
+Inferred: The bounded reports establish an exact edit for the recorded single paragraph on the two display configurations. They cannot establish reliability for repeated runs, other toolkits or arbitrary documents.
+Next: Preserve the base package and use a separate protocol for concurrent workers.
+Refs: f6627a36, results/portable-linux-vm-v1-20261215/report.md, scripts/linux/arm_vm/README.md
+
+## FWVMS1 · summary · 2026-12-15 04:36
+Uncertain: Both positive cases started focused. Unfocused startup, the single guest kernel issue and older refusals remain explicit.
+Established: A virtual DRM device and guest-local seat enabled real Hyprland. The native GTK arm needed a supported registry property, a larger bounded tree, exact inactive popover evidence and coordinated mutation. Checks do not relax any X11, portal or general desktop permission.
+Decision: Close the registered guest and supplemental fractional check. Keep direct API and CLI evidence separate. Further compositor, device and focus recovery qualifications require fresh development cases.
+Refs: FWVM1, FWVM9, FWVM12, FWVM13, docs/experiments/portable-linux-vm-v1.md, results/portable-linux-vm-v1-20261215/report.md
