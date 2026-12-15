@@ -314,6 +314,15 @@ def _analysis(doc, members, event_count, samples, focus=0, *, panel=False):
             "detected_shapes": detected, "decoded_lag_frames": lag}
 
 
+def _observer(report, take_ns):
+    require(isinstance(report, dict) and set(report) == {"completed", "max_gap_ns", "elapsed_ns"}
+            and all(type(v) is int for v in report.values()), "observer_invalid")
+    count, gap, elapsed = report["completed"], report["max_gap_ns"], report["elapsed_ns"]
+    require(count >= 2 and 0 < gap <= min(3_000_000_000, elapsed)
+            and take_ns <= elapsed <= min(600_000_000_000, count * gap), "observer_invalid")
+    return {"completed": count, "max_gap_ns": gap, "elapsed_ns": elapsed}
+
+
 def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path, *, gaps=False) -> dict:
     guest = _object(receipt)
     summary = _guest(guest)
@@ -324,6 +333,8 @@ def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path, *, gaps
     focus = summary.get("focus_transitions", 0)
     panel = guest["record_mode"] in FILTER_MODES
     timing = _actions(session, events, gestures, binding, focus, panel=panel, framed=guest["record_mode"] in DWELL_MODES)
+    if "observer" in evidence:
+        summary["observer"] = _observer(evidence["observer"], timing["take_ns"])
     if stamps := _command_stamps(base, guest, events, gaps=gaps):
         if gaps:
             require([r["total_ns"] for r in stamps["accounting"]["gaps"]] == timing["between_actions_ns"],

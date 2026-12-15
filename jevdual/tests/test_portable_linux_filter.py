@@ -125,7 +125,8 @@ def test_filter_must_survive_close_and_late_readback(monkeypatch, tmp_path, faul
     @contextlib.contextmanager
     def recording(**kwargs):
         order.append("opening")
-        yield SimpleNamespace(check=lambda: None, seal=None if fault == "lost_marker" else object())
+        yield SimpleNamespace(check=lambda: None, seal=None if fault == "lost_marker" else object(),
+                              observer_health=lambda: {"completed": 3, "elapsed_ns": 6, "max_gap_ns": 3})
         order.append("closed")
 
     def settled(stage, **kwargs):

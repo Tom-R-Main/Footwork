@@ -348,6 +348,8 @@ def _record(browser, observer, first, report, guard, root, probe):
                 else:
                     _journey(browser, observer, report, check, first)
     require(recording.seal is not None, "capture_not_sealed")
+    if not probe:
+        browser.result["evidence"]["observer"] = recording.observer_health()
     if standalone:
         _filter_result(browser.result, observer, sent, held)
     return recording.seal

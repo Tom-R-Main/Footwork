@@ -1216,3 +1216,10 @@ Test: Reject missing, edited and relabeled rate, stationary and observer evidenc
 Predicts: Both first attempts pass all required moving-motion gates, keep two stationary approaches unassessed and satisfy the full registered application, release, observer and original-file controls.
 Against: Any required gate failing or lacking evidence, dropped frames, a missing project or any attempt that stops short of a required check.
 Refs: FWPW84, FWPWU91, docs/experiments/film-journey-frame-dwell-v1.md
+
+## FWPWU93 · update · 2026-12-15 03:58
+Resolves: FWPW84 = held
+Observed: All ten delayed expiry and concurrent revoke cases failed before the change. All sixteen deadline and clean-exit tests and 622 combined recorder, journey, Linux and notebook checks passed after it. Deadlines now apply on entry, after the guard and on accepting the status reply. Clean monitor reports contain three integers only.
+Inferred: The polling thread can remain independent of a stalled guard without allowing an expired observation to reset its clock. A foreground interval alone cannot tell whether another thread completed a check.
+Next: Validate the emitted aggregate in the new full journey study.
+Refs: FWPW84, tests/test_film_recorder_deadline.py, scripts/linux/portable_proof.py

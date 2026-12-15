@@ -317,3 +317,15 @@ def test_gap_analysis_rejects_invalid_or_missing_evidence(tmp_path, fault):
             receipt["evidence"]["warm_commands"]["stamps_sha256"] = "e" * 64
     with pytest.raises(Refused):
         proof._command_stamps(tmp_path, receipt, events, gaps=True)
+
+
+@pytest.mark.parametrize("change", [
+    {"completed": True}, {"completed": 1}, {"max_gap_ns": 3_000_000_001}, {"elapsed_ns": 0},
+    {"elapsed_ns": 600_000_000_001, "completed": 300}, {"elapsed_ns": 7_000_000_000},
+    {"extra": "PRIVATE"}, {"max_gap_ns": 6, "elapsed_ns": 3}, {"elapsed_ns": 3_000_000_000},
+])
+def test_recording_observer_receipt_owns_only_bounded_aggregates(change):
+    info = {"completed": 2, "max_gap_ns": 3_000_000_000, "elapsed_ns": 6_000_000_000}
+    assert proof._observer(info, 4_000_000_000) == info
+    with pytest.raises(Refused, match="observer_invalid"):
+        proof._observer({**info, **change}, 4_000_000_000)

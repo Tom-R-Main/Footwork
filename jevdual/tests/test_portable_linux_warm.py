@@ -126,7 +126,8 @@ def run(tmp_path, monkeypatch):
             if world.fault == "cancel" and world.sent:
                 raise RecordingRefused("recording_interrupted")
 
-        peer = SimpleNamespace(check=check, seal=None)
+        peer = SimpleNamespace(check=check, seal=None,
+                               observer_health=lambda: {"completed": 3, "elapsed_ns": 6, "max_gap_ns": 3})
         yield peer
         state = capture.SessionState.load(home / "session")
         example = recorder(output, state)

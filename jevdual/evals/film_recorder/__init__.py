@@ -55,13 +55,38 @@ class Recording:
         self._lock = threading.Lock()
         self._done = threading.Event()
         self._failed = None
-        self._last = time.monotonic()
+        self._status = threading.Lock()
+        self._started = self._last = time.monotonic_ns()
+        self._completed = self._max_gap = 0
+        self._closed_cleanly = False
 
     def _revoke(self, reason):
-        if self._failed is None:
+        with self._status:
+            if self._failed is not None:
+                return
             self._failed = reason
-            # EOF ends even a take whose controller is stuck, before waiting for its caller.
-            self._native.abort()
+        # The watchdog must be able to abort even while a guard or status call is stuck.
+        self._native.abort()
+
+    def _check_time(self, *, complete=False):
+        with self._status:
+            if self._failed:
+                raise RecordingRefused(self._failed)
+            now = time.monotonic_ns()
+            gap = now - self._last
+            require(0 <= gap <= 3_000_000_000 and now - self._started <= 600_000_000_000,
+                    "observer_timeout")
+            if complete:
+                self._completed += 1
+                self._max_gap = max(self._max_gap, gap)
+                self._last = now
+
+    def observer_health(self):
+        """Aggregate successful observer completions, including lock holders on either thread."""
+        with self._status:
+            require(self._closed_cleanly and self._failed is None, "observer_incomplete")
+            return {"completed": self._completed, "max_gap_ns": self._max_gap,
+                    "elapsed_ns": self._last - self._started}
 
     def check(self):
         with self._lock:
@@ -70,9 +95,11 @@ class Recording:
             require(not self._done.is_set(), "take_closed")
             try:
                 with _sanitize():
+                    self._check_time()
                     self._guard.check()
+                    self._check_time()
                     self._native.check()
-                    self._last = time.monotonic()
+                    self._check_time(complete=True)
             except RecordingRefused as exc:
                 self._revoke(str(exc))
                 raise
@@ -85,11 +112,11 @@ class Recording:
                 return
 
     def _deadline(self):
-        started = time.monotonic()
         while not self._done.wait(0.1):
-            now = time.monotonic()
-            if now - self._last > 3 or now - started > 600:
-                self._revoke("observer_timeout")
+            try:
+                self._check_time()
+            except RecordingRefused as exc:
+                self._revoke(str(exc))
                 return
 
     @contextlib.contextmanager
@@ -106,8 +133,10 @@ class Recording:
             for thread in threads:
                 thread.join(timeout=3)
         require(not any(t.is_alive() for t in threads), "observer_timeout")
-        if self._failed:
-            raise RecordingRefused(self._failed)
+        with self._status:
+            if self._failed:
+                raise RecordingRefused(self._failed)
+            self._closed_cleanly = True
 
 
 @contextlib.contextmanager

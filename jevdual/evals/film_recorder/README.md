@@ -60,7 +60,12 @@ exact URL, live foreground AX window and web area, WindowServer owner and bounds
 fixture revision, setup digest and monotonic freshness. A temporary CUA tab handle can change
 across commands. The persistent page ID cannot. The observer checks during recording, with a
 300 ms pause between samples. It closes the helper's input on observed scope loss, a three-second
-observation lapse or the ten-minute development limit. This is a sampled guard. It cannot prove
+observation lapse or the ten-minute development limit. The observer checks
+both deadlines on entry, after the guard and before accepting a status
+reply. A delayed watchdog cannot extend the observation deadline. A clean
+monitor exposes only a completion count, the maximum gap between checks
+(including startup) and elapsed time. The Linux guest includes these
+aggregates in its local evidence. This is a sampled guard. It cannot prove
 the absence of transient content between samples. Isolation and synthetic inputs are essential.
 
 ## Artifacts and interpretation
