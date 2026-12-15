@@ -10,8 +10,9 @@ footwork --json mobile capabilities
 ```
 
 This offline command lists the adapter contract. It does not discover devices or establish runtime
-access. The supported CLI grammar is agent-device 0.22.0. See the [scratch app sources](../evals/mobile_scratch/)
-and [mobile contract tests](../tests/test_mobile.py).
+access. The supported CLI grammar is agent-device 0.22.0. See the
+[scratch app sources](../evals/mobile_scratch/), [mobile contract tests](../tests/test_mobile.py) and the
+[reference revisions, design tradeoffs and remaining tests](mobile-reference-patterns.md).
 
 ## Bind a device and grant actions
 
@@ -24,8 +25,9 @@ and [mobile contract tests](../tests/test_mobile.py).
    substitute a shell snippet or an untrusted file. The command is an executable.
 3. Open the authorized scratch app first using that exact T3 launcher, in the same device session.
    Leave the device open. Avoid concurrent automation and manual interaction while a gesture is in
-   progress. Footwork never selects a default device, launches or closes an app, dismisses alerts,
-   changes permissions or transfers a session.
+   progress. Footwork sends no launch, close, alert, permission or session-transfer commands.
+   On Android the driver itself can close and relaunch an unresponsive app during a command.
+   See the [recovery boundary](mobile-reference-patterns.md#agent-device).
 4. Set `BINDING`, `HOST_ID` and `DEVICE_ID` to the private file path and the exact identities from
    T3. Choose a fresh Footwork session name and fresh operation IDs. The session name is distinct
    from the T3 driver session. Use the identifiers shown by the app's own snapshot.
@@ -142,7 +144,8 @@ finger path, an exact scroll offset or whether an off-screen destination was rea
 By default there is one post-action observation. `--wait-ms` from 1 to 10000 sets a total
 monotonic readback budget after acknowledgement. Only an unchanged, scoped observation can
 be polled again. A tap with an already-visible iOS keyboard and at least 1000 ms of budget
-uses 500 ms before the first read to allow dismissal. A refused scene, scope change, unexpected
+uses 500 ms before the first read to allow dismissal. An iOS swipe with at least 2000 ms of budget
+uses 1000 ms before the first read for inertia. A refused scene, scope change, unexpected
 value, label fallback or negative hit disclosure stops verification. Waiting never sends input.
 
 ## Evidence and recovery
