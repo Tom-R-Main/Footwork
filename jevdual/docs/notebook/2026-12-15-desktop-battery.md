@@ -267,3 +267,18 @@ Test: Add a fixed allowlist of virtual interface categories to the existing refu
 Predicts: The diagnostic returns at least one known additional virtual adapter. No arbitrary name is emitted and the browser cannot start.
 Against: Only unknown, physical or tunnel interfaces, no class evidence, disclosure of arbitrary text or any acceptance of a non-loopback interface.
 Refs: FWDBU18, scripts/linux/arm_vm/probe.py
+
+## FWDBU19 · update · 2026-12-15 05:55
+Resolves: FWDB20 = held
+Observed: The new guest stopped before opening a window. The fixed projection reported one each of bond, dummy, teql and an unclassified entry, plus loopback. All interface tests passed. The built-in kernel options include bonding.max_bonds, dummy.numdummies and sch_teql.max_equalizers. The same image contains the sysfs class attribute bonding_masters.
+Inferred: The earlier probe treated every directory entry as a network device. A non-interface file may account for the remaining entry. The known adapters must be absent regardless.
+Next: Disable creation of each default adapter and compare sysfs with an independent interface enumeration. Preserve a strict refusal for anything besides actual loopback and a structurally checked empty kernel metadata file.
+Refs: 108a2101, scripts/linux/arm_vm/probe.py, tests/test_portable_arm_vm.py
+
+## FWDB21 · prediction · 2026-12-15 05:55
+Revises: FWDB19
+Hypothesis: A kernel with the default virtual adapters disabled can satisfy the loopback-only requirement. The remaining entry may be the empty bonding class attribute, which has no interface index.
+Test: Set the three default device counts to zero on the disposable battery launcher only. Require both system interface indexes and the sysfs device tree to agree on loopback alone. Accept the known attribute only as an empty regular file without following a link. Exercise non-empty, renamed, symlinked, indexed, unreadable and extraneous entries. Probe the panel and multiline cases in new guests, checking full recordings on any passing route.
+Predicts: No adapter is present beyond loopback. An indexed or non-empty extra entry refuses before input. Both attempts pass their independent host checks.
+Against: Any interface escapes either check, any unexpected device is present at boot, or the original recording and execution checks fail.
+Refs: FWDBU19, scripts/linux/arm_vm/Boot.swift, scripts/linux/arm_vm/probe.py
