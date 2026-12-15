@@ -1,5 +1,8 @@
 """Qualification harness unit tests. All desktop calls remain in the disposable container."""
 
+from pathlib import Path
+from unittest.mock import Mock
+
 import pytest
 from jevdual.ax import AXError
 
@@ -58,10 +61,38 @@ def test_refusal_requires_specific_code_and_discards_exception_text():
         probe.expect_refusal(lambda: True, "not_writable")
 
 
-def test_owner_check_is_independent_of_filename(monkeypatch):
+@pytest.mark.parametrize(
+    ("owner", "group", "refusal"),
+    [
+        ("other-editor", 1, "wrong_owner"),
+        ("mousepad", 1, None),
+        ("mousepad", 2, "unexpected_process_group"),
+        (PermissionError("private path"), 1, "owner_unavailable"),
+        (FileNotFoundError("private path"), 1, "owner_unavailable"),
+        ("mousepad", ProcessLookupError("private process"), "owner_unavailable"),
+        ("mousepad", PermissionError("private process"), "owner_unavailable"),
+    ],
+)
+def test_owner_check_is_independent_of_filename(monkeypatch, owner, group, refusal):
     monkeypatch.setattr(probe, "command", lambda *_: "0x100000 0 1234 host Scratch.txt")
-    with pytest.raises(probe.Blocked, match="wrong_owner"):
-        probe.top_window("Scratch.txt", "mousepad", 1)
+    paths, processes = Mock(), Mock()
+    paths.return_value.resolve.side_effect = [owner if isinstance(owner, OSError) else Path("/usr/bin") / owner]
+    processes.getpgid.side_effect = [group]
+    monkeypatch.setattr(probe, "Path", paths)
+    monkeypatch.setattr(probe, "os", processes)
+
+    if refusal:
+        with pytest.raises(probe.Blocked) as caught:
+            probe.top_window("Scratch.txt", "mousepad", 1)
+        assert str(caught.value) == refusal
+    else:
+        assert probe.top_window("Scratch.txt", "mousepad", 1) == (1234, 0x100000)
+    paths.assert_called_once_with("/proc/1234/exe")
+    paths.return_value.resolve.assert_called_once_with(strict=True)
+    if owner == "mousepad":
+        processes.getpgid.assert_called_once_with(1234)
+    else:
+        processes.getpgid.assert_not_called()
 
 
 def test_independent_reader_uses_text_interface_not_accessible_getter():

@@ -150,8 +150,11 @@ def top_window(name, exe, group):
         return None
     xid, _, pid, _, _ = matches[0]
     pid = int(pid)
-    require(Path(f"/proc/{pid}/exe").resolve().name == exe, "wrong_owner")
-    require(os.getpgid(pid) == group, "unexpected_process_group")
+    try:
+        require(Path(f"/proc/{pid}/exe").resolve(strict=True).name == exe, "wrong_owner")
+        require(os.getpgid(pid) == group, "unexpected_process_group")
+    except OSError:
+        raise Blocked("owner_unavailable") from None
     return pid, int(xid, 16)
 
 
