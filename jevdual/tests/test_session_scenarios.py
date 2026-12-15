@@ -6999,22 +6999,25 @@ def test_wayland_writer_requires_custody_before_edit(world, monkeypatch, capsys,
 ])
 def test_worker_final_step_requires_completed_wait_and_sealed_capture(tmp_path, capsys, mode, expected):
     """Exercise a real local worker process and recorder under a disposable registry."""
-    from tests.test_workers import _script, job, manifest_dict
+    from tests.test_workers import TOOL, _script, job, manifest_dict
 
     recorder = _script(tmp_path / "local-recorder", """#!{py}
 import signal, sys, time
 out, mode = sys.argv[1:]
+if mode == "ok":
+    time.sleep(0.6)
 def stop(*_):
     if mode != "unresponsive":
         sys.exit(3 if mode == "stop-error" else 0)
 signal.signal(signal.SIGINT, stop)
 with open(out, "x") as stream:
-    stream.write("test recording")
+    stream.write("test recording frame\\n")
 time.sleep(0.5 if mode == "dies" else 12)
 """)
     shared = tmp_path / "g-check" / "exchange"
     registry = tmp_path / "disposable.sqlite"
-    spec = manifest_dict({"root": tmp_path, "tool": recorder, "recorder": recorder,
+    first_frame = _script(tmp_path / "fixture-tool", TOOL)
+    spec = manifest_dict({"root": tmp_path, "tool": first_frame, "recorder": recorder,
                           "log": tmp_path / "actions.log"}, "g-check")
     spec["recorder"].update(argv=[str(recorder), "{output}", mode], settle_ms=200, stop_timeout_s=1)
     if mode == "omitted":
@@ -7022,8 +7025,9 @@ time.sleep(0.5 if mode == "dies" else 12)
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(spec))
     key = "fixture-recording"
-    action = job(key, [{"wait_ms": {"dies": 800, "wait-deadline": 2000}.get(mode, 80)}],
-                 record=mode != "wait-deadline", max_seconds=1 if mode == "wait-deadline" else 7)
+    steps = [] if mode == "wait-deadline" else [{"tool": "first-frame"}]
+    steps.append({"wait_ms": {"dies": 800, "wait-deadline": 2000}.get(mode, 80)})
+    action = job(key, steps, record=mode != "wait-deadline", max_seconds=1 if mode == "wait-deadline" else 7)
     (shared / "inbox").mkdir(parents=True)
     (shared / "inbox" / (key + ".json")).write_text(json.dumps(action))
     args = ["worker", "guest", "serve", "--once", "--manifest", str(path), "--registry", str(registry)]
@@ -7040,7 +7044,7 @@ time.sleep(0.5 if mode == "dies" else 12)
     assert any(event["stage"] == "custody_released" for event in journal)
     if mode == "omitted":
         assert "recording.txt" not in result["files"] and result["omitted"]
-        assert (job_dir / "artifacts" / "recording.txt").read_text() == "test recording"
+        assert (job_dir / "artifacts" / "recording.txt").read_text() == "test recording frame\n"
     if mode == "wait-deadline":
         assert result["steps"][0]["outcome"] == "timeout"
     assert cli.main(args) == 0

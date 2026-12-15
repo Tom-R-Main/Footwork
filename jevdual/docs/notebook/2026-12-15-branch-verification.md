@@ -85,3 +85,10 @@ Test: Add delayed startup on the successful case and reproduce the failure. Run 
 Predicts: A 600 ms delay changes the original success to failure. After synchronization only a successful stop with complete evidence counts as completed. All five error cases still fail with the original reasons.
 Against: The slow recorder succeeds before synchronization, a missing frame is accepted, or a documented refusal changes.
 Refs: bd67989e, tests/test_session_scenarios.py, tests/test_workers.py
+
+## FWVU7 · update · 2026-12-15 10:38
+Resolves: FWV7 = held
+Observed: The delayed recorder changed the previously successful path to failure. When the recorded cases waited for the first actual fixture frame, all six CLI outcomes matched their original expectations. Earlier production and test deadlines are intact.
+Inferred: First-frame detection also separates the intended exit behavior from setup time in the CLI suite. These are controlled fixture checks.
+Next: Exercise the whole installed suite.
+Refs: 14c0ced2, tests/test_session_scenarios.py, tests/test_workers.py
