@@ -7,7 +7,7 @@ Alternatives: some Footwork session kinds (do_interrupted, wait, reading_hold) f
 Test: tests/test_take_export.py drives the real take ledger producer through a simulated take (take_events.begin/action/gesture/end), then builds fixture media, CaptureRecord and Frames bytes and runs export_take. It checks file set, modes, digests, the binding fields, schema shapes mirrored from proof_bundle.rs and the absence of sentinel text. Negative cases, one at a time: open take, gesture or action outside the take, unknown ledger event, label not equal to the ledger target, secret block, symlinked or oversized input, existing output, unfinalized capture, window id mismatch, take outside the frame span, receipt claiming an unsent effect.
 Predicts: the clean take exports four 0600 files in a fresh 0700 directory, whose rows parse under the mirrored DemoGeek rules and carry no sentinel string. Each negative case refuses, writes no output directory and leaves inputs unchanged. Interrupted actions stay present as attempted_action and action_end status interrupted.
 Against: a sentinel string, URL or label survives in an exported file; a negative case still produces output; an interrupted action disappears; or the export can only pass by synthesizing timestamps or positives absent from the inputs.
-Refs: python/jevdual/take_events.py, /Users/thomasmain/demogeek/app/src/proof_bundle.rs, capture/crates/capture-proto/src/lib.rs
+Refs: python/jevdual/take_events.py, DemoGeek app/src/proof_bundle.rs, capture/crates/capture-proto/src/lib.rs
 
 ## TXU1 · update · 2026-12-14 22:58
 Resolves: TX1 = held
