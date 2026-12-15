@@ -202,6 +202,14 @@ async def _stage(args: argparse.Namespace) -> None:
             await started()
             with activated(claim):
                 rows = await owned_thread(_play_cell, cell, seeds)
+    import jevdual
+    from jevdual.coordination import Coordinator as Imported
+
+    expected = Path(args.expect_root).resolve() if args.expect_root else ROOT / "python"
+    if not Path(jevdual.__file__).resolve().is_relative_to(expected):
+        raise SystemExit(f"jevdual imported from {jevdual.__file__}, not {expected}")
+    for row in rows:
+        row.update(import_verified=True, has_read=hasattr(Imported, "read"))
     Path(args.rows).write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
 
 
@@ -232,10 +240,10 @@ async def _waiter(args: argparse.Namespace) -> None:
 # ---- the orchestrator ------------------------------------------------------------------------------
 
 
-def _spawn(mode: str, *extra: str, grant: str | None = None) -> subprocess.Popen:
+def _spawn(mode: str, *extra: str, grant: str | None = None, python_root: Path | None = None) -> subprocess.Popen:
     from jevdual.coordination import GRANT_ENV
 
-    env = os.environ | {"PYTHONPATH": os.pathsep.join([str(ROOT / "python"), str(ROOT)])}
+    env = os.environ | {"PYTHONPATH": os.pathsep.join([str(python_root or ROOT / "python"), str(ROOT)])}
     env.pop(GRANT_ENV, None)
     if grant is not None:  # only the opaque reference travels, as a recording worker passes it
         env[GRANT_ENV] = grant
@@ -251,10 +259,13 @@ def _wait_file(path: Path, proc: subprocess.Popen, timeout: float) -> None:
         time.sleep(0.01)
 
 
-async def _run_cell(cell: dict[str, Any], seeds: list[int], tmp: Path) -> list[dict[str, Any]]:
+async def _run_cell(cell: dict[str, Any], seeds: list[int], tmp: Path, *, python_root: Path | None = None,
+                    tag: str = "") -> list[dict[str, Any]]:
+    """One stage over ``seeds`` in a fresh registry. ``python_root`` is the jevdual tree the stage imports
+    (an arm); the orchestrator, parent claim, grant and waiter always use this checkout."""
     from jevdual.coordination import Coordinator
 
-    name = "-".join(str(cell[k]) for k in ("ownership", "contention", "ack_lag_ms", "timing"))
+    name = "-".join(str(cell[k]) for k in ("ownership", "contention", "ack_lag_ms", "timing")) + tag
     work = tmp / name
     work.mkdir()
     registry_path = work / "coordination.sqlite"
@@ -262,6 +273,8 @@ async def _run_cell(cell: dict[str, Any], seeds: list[int], tmp: Path) -> list[d
     rows_path, ready = work / "rows.jsonl", work / "ready"
     stage_args = ["--cell", json.dumps(cell), "--seeds", ",".join(map(str, seeds)),
                   "--registry", str(registry_path), "--rows", str(rows_path), "--ready", str(ready)]
+    if python_root is not None:
+        stage_args += ["--expect-root", str(python_root)]
     waiter = None
     parent = None
     try:
@@ -269,10 +282,10 @@ async def _run_cell(cell: dict[str, Any], seeds: list[int], tmp: Path) -> list[d
             parent = await registry.claim("diag-parent", ["desktop"], timeout=10).__aenter__()
         if cell["ownership"] == "grant":
             token = registry.issue_grant(parent, ["desktop"], ttl_s=600, label="g2-cadence")
-            stage = _spawn("stage", *stage_args, grant=token)
+            stage = _spawn("stage", *stage_args, grant=token, python_root=python_root)
             registry.bind_grant(token, stage.pid)
         else:
-            stage = _spawn("stage", *stage_args)
+            stage = _spawn("stage", *stage_args, python_root=python_root)
         _wait_file(ready, stage, 15)
         if cell["contention"] == "waiter":
             # A desktop owner is active (the stage's claim or the parent's), so the waiter queues behind it.
@@ -298,9 +311,11 @@ def _git(*args: str) -> str:
 
 def _summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     cells: dict[str, Any] = {}
-    for key, group in itertools.groupby(
-            sorted(rows, key=lambda r: (r["ownership"], r["contention"], r["ack_lag_ms"], r["timing"])),
-            key=lambda r: (r["ownership"], r["contention"], r["ack_lag_ms"], r["timing"])):
+
+    def cell_key(r: dict[str, Any]) -> tuple:
+        return ((r["arm"],) if "arm" in r else ()) + (r["ownership"], r["contention"], r["ack_lag_ms"], r["timing"])
+
+    for key, group in itertools.groupby(sorted(rows, key=cell_key), key=cell_key):
         group = list(group)
         lateness = [v for r in group for v in r["post_lateness_ms"]]
         checks = [r["checks"] for r in group]
@@ -321,6 +336,36 @@ def _summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return cells
 
 
+def _pooled(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Pooled claim and grant figures per contention level: the registered primary metric's inputs."""
+    out: dict[str, Any] = {}
+    for contention in CONTENTION:
+        sel = [r for r in rows if r["ownership"] in {"claim", "grant"} and r["contention"] == contention]
+        if not sel:
+            continue
+        lateness = [v for r in sel for v in r["post_lateness_ms"]]
+        out[contention] = {
+            "gestures": len(sel), "g2_pass": sum(r["g2"] is True for r in sel),
+            "post_lateness_ms_p50": round(_nearest_rank(lateness, 0.5), 3),
+            "post_lateness_ms_p99": round(_nearest_rank(lateness, 0.99), 3),
+            "check_ms_p99_median": round(_nearest_rank([r["check_ms_p99"] for r in sel], 0.5), 4),
+        }
+    return out
+
+
+def _decision(pooled: dict[str, Any], baseline: str, candidate: str) -> dict[str, Any]:
+    b, c = pooled[baseline], pooled[candidate]
+    rise = b["waiter"]["post_lateness_ms_p99"] - b["idle"]["post_lateness_ms_p99"]
+    gain = b["waiter"]["post_lateness_ms_p99"] - c["waiter"]["post_lateness_ms_p99"]
+    idle_delta = c["idle"]["post_lateness_ms_p99"] - b["idle"]["post_lateness_ms_p99"]
+    return {
+        "baseline_contended_rise_ms": round(rise, 3), "contended_gain_ms": round(gain, 3),
+        "idle_p99_delta_ms": round(idle_delta, 3),
+        "gain_at_least_half_rise": gain >= rise / 2, "idle_within_0_2_ms": idle_delta <= 0.2,
+        "check_p99_lower_contended": c["waiter"]["check_ms_p99_median"] < b["waiter"]["check_ms_p99_median"],
+    }
+
+
 def _report(summary: dict[str, Any]) -> str:
     dirty = " (dirty)" if summary["dirty"] else ""
     lines = [f"# G2 cadence offline diagnostic: {summary['label']}", "",
@@ -330,11 +375,18 @@ def _report(summary: dict[str, Any]) -> str:
              ("| Ownership / contention / ack lag ms / timing | G2 pass | Lateness p50 | p99 | max "
               "| Max excess gap p50 | max | Checks per post | Check p99 max, ms |"),
              "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
-    for name, c in summary["cells"].items():
+    for name, c in summary["cells"].items():  # an arm, when present, leads the name
         lines.append(f"| {name} | {c['g2_pass']}/{c['gestures']} | {c['post_lateness_ms_p50']:.3f} "
                      f"| {c['post_lateness_ms_p99']:.3f} | {c['post_lateness_ms_max']:.3f} "
                      f"| {c['max_excess_gap_ms_p50']:.3f} | {c['max_excess_gap_ms_max']:.3f} "
                      f"| {c['checks_per_post']:.2f} | {c['check_ms_p99_max']:.3f} |")
+    for arm, pooled in summary.get("pooled", {}).items():
+        for contention, p in pooled.items():
+            lines.append(f"- {arm} claim+grant {contention}: G2 {p['g2_pass']}/{p['gestures']}, lateness p50 "
+                         f"{p['post_lateness_ms_p50']:.3f} ms, p99 {p['post_lateness_ms_p99']:.3f} ms, "
+                         f"median check p99 {p['check_ms_p99_median']:.3f} ms")
+    if "decision" in summary:
+        lines += ["", "Decision inputs: " + json.dumps(summary["decision"])]
     lines += ["", ("Offline figures describe this host's registry and scheduler only. They cannot establish the "
                    "live cause of a miss, WindowServer delivery or a physical press time."), ""]
     return "\n".join(lines)
@@ -351,6 +403,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--registry")
     parser.add_argument("--rows")
     parser.add_argument("--ready")
+    parser.add_argument("--expect-root")
+    parser.add_argument("--arms", default="",
+                        help="baseline=REV,candidate=REV: interleave stages importing each revision, ABBA per cell")
     args = parser.parse_args(argv)
     if args.mode == "stage":
         asyncio.run(_stage(args))
@@ -369,14 +424,34 @@ def main(argv: list[str] | None = None) -> int:
     only = set(filter(None, args.only.split(","))) or set(OWNERSHIP)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    arms = dict(item.split("=", 1) for item in filter(None, args.arms.split(",")))
+    if arms and (list(arms) != ["baseline", "candidate"] or "none" in only):
+        raise SystemExit("--arms takes baseline=REV,candidate=REV and only the claim and grant cells")
+    if arms:
+        only &= {"claim", "grant"}
     rows: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="g2-cadence-") as tmp:
+        roots: dict[str, Path] = {}
+        for arm, rev in arms.items():
+            roots[arm] = Path(tmp) / f"arm-{arm}"
+            roots[arm].mkdir()
+            archive = subprocess.run(["git", "archive", rev, "python"], cwd=ROOT, capture_output=True, check=True)
+            subprocess.run(["tar", "-x", "-C", str(roots[arm])], input=archive.stdout, check=True)
+            roots[arm] = roots[arm] / "python"
+        half = (len(seeds) + 1) // 2
+        blocks = [("baseline", seeds[:half]), ("candidate", seeds[:half]),
+                  ("candidate", seeds[half:]), ("baseline", seeds[half:])]
         for ownership, contention, lag, timing in itertools.product(OWNERSHIP, CONTENTION, ACK_LAG_MS, TIMINGS):
             if ownership not in only:
                 continue
             cell = {"ownership": ownership, "contention": contention, "ack_lag_ms": lag, "timing": timing}
-            rows += asyncio.run(_run_cell(cell, seeds, Path(tmp)))
+            if not arms:
+                rows += asyncio.run(_run_cell(cell, seeds, Path(tmp)))
+            for i, (arm, block) in enumerate(blocks if arms else []):
+                got = asyncio.run(_run_cell(cell, block, Path(tmp), python_root=roots[arm], tag=f"-{i}-{arm}"))
+                rows += [r | {"arm": arm, "block": i} for r in got]
             print(json.dumps(cell), file=sys.stderr, flush=True)
+    pooled = {arm: _pooled([r for r in rows if r.get("arm") == arm]) for arm in arms}
     summary = {
         "schema": "g2-cadence-offline/1", "label": args.label, "revision": _git("rev-parse", "HEAD"),
         "dirty": bool(_git("status", "--porcelain", "--", "python", "evals/g2_cadence.py")),
@@ -384,6 +459,12 @@ def main(argv: list[str] | None = None) -> int:
         "python": platform.python_version(), "platform": sys.platform, "machine": platform.machine(),
         "seeds": len(seeds), "dwell_s": DWELL_S, "status_hz": STATUS_HZ, "cells": _summarize(rows),
     }
+    if arms:
+        summary |= {"arms": {arm: _git("rev-parse", rev) for arm, rev in arms.items()}, "order": "ABBA",
+                    "pooled": pooled, "decision": _decision(pooled, "baseline", "candidate"),
+                    "has_read": {arm: sorted({r["has_read"] for r in rows if r["arm"] == arm}) for arm in arms}}
+    else:
+        summary["pooled"] = {"all": _pooled(rows)}
     (out / "rows.jsonl").write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     (out / "report.md").write_text(_report(summary))
