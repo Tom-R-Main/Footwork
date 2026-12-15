@@ -39,7 +39,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping
-from dataclasses import asdict, fields
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -193,7 +193,11 @@ def _plain(value: Any) -> Any:
 
 def reply_to_wire(reply: BrowserReply) -> dict[str, Any]:
     row = {f.name: _plain(getattr(reply, f.name)) for f in fields(BrowserReply) if f.name != "refusal"}
-    row["refusal"] = None if reply.refusal is None else _plain(asdict(reply.refusal))
+    # asdict deep-copies MappingProxyType details from both adapters and raises
+    # TypeError, changing a known refusal into an unknown delivery on the wire.
+    row["refusal"] = None if reply.refusal is None else {
+        f.name: _plain(getattr(reply.refusal, f.name)) for f in fields(BrowserRefusal)
+    }
     return row
 
 

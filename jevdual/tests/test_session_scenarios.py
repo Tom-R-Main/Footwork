@@ -5475,3 +5475,37 @@ def test_cdp_look_preserves_map_fragment_and_refuses_mid_snapshot_drift(tmp_path
         assert not observed.last_snapshot and not ops._refs
     else:
         assert code == 0 and observed.last_snapshot and observed.last_url == url
+
+
+@pytest.mark.parametrize("adapter", ["cdp", "cua"])
+async def test_browser_holder_preserves_frozen_typed_refusals(tmp_path, adapter):
+    """An unsupported editor route is a refusal even when adapter details are immutable."""
+    import asyncio
+
+    from jevdual import browser_session_holder as holder
+    from jevdual.effectors.cdp.operations import _refused
+    from jevdual.effectors.cua import browser_reply
+
+    from tests.test_browser_session_holder import FakeOperations, _held
+
+    expected = _refused("browser_mutation_unqualified", "not qualified",
+                        detail_extra={"retryable": False, "checks": [{"passed": False}]})
+    if adapter == "cua":
+        expected = browser_reply(SimpleNamespace(structured_json=json.dumps(dict(expected.payload)),
+                                                text=expected.text, is_error=False))
+
+    class Operations(FakeOperations):
+        async def type_text(self, **kwargs):
+            return expected
+
+    task, _ = await _held(tmp_path, Operations())
+    try:
+        actual = await holder.RemoteBrowserOperations(tmp_path).type_text(
+            target_id="target-1", tab_id="tab-1", ref="snap-1:1", text="a", replace=True,
+        )
+        assert actual.refusal == expected.refusal and actual.dispatched is expected.dispatched
+        assert actual.refusal.delivery == "not_sent" and actual.refusal.retryable is False
+        assert holder.reply_from_wire(json.loads(json.dumps(holder.reply_to_wire(expected)))) == expected
+    finally:
+        await holder.stop_async(tmp_path)
+        await asyncio.wait_for(task, 5)
