@@ -1,0 +1,60 @@
+# One private filmed filter rehearsal
+
+Run this command only on an authorized, isolated Mac desktop with the project desktop
+dependencies and the trusted DemoGeek native macOS helper. Follow the
+[recorder prerequisites](../film_recorder/README.md). The operator must have Accessibility
+and Screen Recording permission. Use a local, private parent directory outside version control.
+The output leaf must be new. One invocation performs one attempt, with no retry.
+
+From `jevdual/`, set `DEMOGEEK` to the host checkout, `HELPER` to its native
+`capture-helper` executable and `TAKES` to the existing private parent. For example:
+
+```sh
+uv run --no-sync python -m evals.film_take \
+  --scenario visible_filter --app harbor --profile natural \
+  --takeover "$DEMOGEEK/tools/takeover.sh" --helper "$HELPER" \
+  --output "$TAKES/harbor-open-01" --execute-live
+```
+
+Use `--scenario panel_filter` for the wheel and reacquisition route, or `--app folio`
+for the other layout. The motion profile is passed to Footwork as `--performance-profile`.
+The legacy profile supports only the visible filter. The recorder admits these two tasks
+and a separate engineering journey. This command covers the two registered filter tasks.
+It accepts no caller-supplied URL, profile directory, port, arbitrary command or field value.
+
+The harness calls the host takeover script itself. Cancel its start prompt to decline.
+Once accepted, leave the mouse, keyboard and window alone until the done prompt. Keep the
+pointer within the expected Chrome window at the start. A blocked path or a background
+window can fail preflight. There is no setup gesture, foreground recovery or second start.
+
+- A loopback battery and a fresh holder-backed Chrome session run under an exclusive desktop
+  reservation. The commands use Footwork's JSON stdin router. Only these isolated synthetic
+  actions and offline closure use the authorized `--no-judge` mode.
+- The current semantic ID and snapshot are preflighted together before capture. For a panel,
+  the wheel targets the nonsticky All orders row, moves down 400 CSS pixels and waits for
+  Closed. A settled, fully exposed row, fresh look and second preflight are required before
+  the click. A driver receipt alone cannot pass the application check.
+- The helper must report a written frame before `take begin`. The action ledger ends inside
+  the recording. On success the adapter confirms stop and readback, Footwork closes offline,
+  the owned components are retired and the host gets the done notice before local export.
+- Check the exit status and `report.json`. A nonzero status means the attempt failed.
+  Keep failed attempts separate. If cleanup is incomplete, inspect the recorded resource
+  flags, private session and `runtime.json` before another attempt. Never recover by
+  terminating unrelated Chrome or yielding a different desktop reservation.
+
+Keep the entire output private. The session and raw video can contain the ephemeral fixture
+URL. The battery is retired before export. The folder contains the original `session/`,
+`setup.json`, `before.json`, shot plans and preflight reports, `panel.json` when applicable,
+`after.json` or available failure evidence, and the recorder's original `capture/` files.
+A failure inside the recorder discards partial capture files according to its contract.
+A clean run also writes the four bound files to `export/`. The fixture verdict concerns
+the ordered application effects. Media decode, captured pointer visibility, presentation
+quality and human comprehension still need independent review.
+
+Offline tests use an in-memory battery, simulated CLI browser operations and a pipe peer.
+They open no application, desktop, network listener or capture stream.
+
+```sh
+uv run --no-sync pytest -q tests/test_film_take*.py tests/test_notebook.py
+uv run --no-sync ruff check evals/film_take tests/test_film_take*.py
+```

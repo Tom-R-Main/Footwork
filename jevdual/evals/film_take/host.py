@@ -1,0 +1,307 @@
+"""Own exactly one fresh Chrome launch. Cleanup never opens a browser or rebinds a session."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import psutil
+
+from . import Refused, require, save
+
+
+def trusted(path: Path, name: str) -> Path:
+    meta = path.lstat()
+    require(
+        path.name == name
+        and stat.S_ISREG(meta.st_mode)
+        and meta.st_uid in (os.getuid(), 0)
+        and not meta.st_mode & 0o022
+        and os.access(path, os.X_OK),
+        "untrusted_tool",
+    )
+    return path.resolve(strict=True)
+
+
+def _environment() -> dict[str, str]:
+    # No inherited session, provider keys, browser override, proxy or private grants.
+    env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "LANG", "TMPDIR") if k in os.environ}
+    env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+    return env
+
+
+def notice(script: Path, mode: str) -> None:
+    starting = mode == "start"
+    message = (
+        "Footwork will drive and record one disposable Chrome window with synthetic orders."
+        if starting else "The Footwork rehearsal has stopped."
+    )
+    result = subprocess.run(
+        [str(script), mode, message, "2"],
+        stdin=subprocess.DEVNULL, capture_output=True, env=_environment(), timeout=40, check=False,
+    )
+    require(result.returncode == 0 and result.stdout.strip() == (b"go" if starting else b"shown"),
+            "takeover_declined" if starting else "return_unconfirmed")
+
+
+def _port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _invoke(env, command, args):
+    """The normal Footwork CLI. Keep the one-shot URL off argv and its output off the terminal."""
+    payload = json.dumps({"command": command, "args": args}).encode()
+    with subprocess.Popen(
+        [sys.executable, "-m", "jevdual.cli", "invoke"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        env=env, start_new_session=True,
+    ) as child:
+        try:
+            raw, _ = child.communicate(payload, timeout=90)
+        except subprocess.TimeoutExpired:
+            # Give asyncio.run a chance to unwind the command's own guards before hard shutdown.
+            child.send_signal(signal.SIGINT)
+            try:
+                child.communicate(timeout=20)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            raise Refused("command_timeout") from None
+        return child.returncode, json.loads(raw)
+
+
+def _early_launch(output: str):
+    # Start prints its launch identity before navigation, even if it never publishes session.json.
+    match = re.search(
+        r"^footwork's Chrome pid (\d+) started (\d+(?:\.\d+)?): launched by this start$",
+        output, re.MULTILINE,
+    )
+    if match:
+        return {"pid": int(match[1]), "incarnation": float(match[2]), "new_process": True}
+    return None
+
+
+class Browser:
+    """Parent-owned paths plus the immutable identities learned from the single start."""
+
+    def __init__(self, root: Path, scratch: Path, port: int):
+        self.root, self.scratch, self.port = root, scratch, port
+        self.session = root / "session"
+        self.profile = scratch / "profile"
+        self.profile.mkdir(mode=0o700)
+        self.directories = {path: path.lstat() for path in (root, scratch, self.profile)}
+        self.env = {
+            **_environment(),
+            "TMPDIR": str(scratch),  # private, short holder runtime and socket, even on failed start
+            "FOOTWORK_CHROME_PROFILE": str(self.profile),
+            "FOOTWORK_CHROME_PORT": str(port),
+            "FOOTWORK_BROWSER_HOLDER": "1",
+            "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "python"),
+        }
+        self.launch = self.holder = self.target = self.token = None
+        self.started = False
+
+    def _intact(self):
+        return all(os.path.samestat(before, path.lstat()) for path, before in self.directories.items())
+
+    def _runtime(self, record):
+        path = Path(record["runtime"])
+        require(
+            path.parent == self.scratch / f"fw-bh-{os.getuid()}"
+            and path.resolve(strict=True) == path and path.is_dir(),
+            "holder_mismatch",
+        )
+        return path
+
+    def command(self, name: str, *args) -> dict:
+        require(self._intact(), "path_replaced")
+        if name == "start":
+            require(not self.started and not self.session.exists() and not self.session.is_symlink(),
+                    "session_not_new")
+            self.started = True
+        else:
+            self.check()
+        code, reply = _invoke(self.env, name, [*args, "--session", str(self.session)])
+        if name == "start":
+            self.launch = _early_launch(reply.get("output", ""))
+        data = reply.get("data")
+        if name == "preflight" and isinstance(data, dict):
+            # Preflight's public shape never contains selectors, observations or command output.
+            save(self.root / Path(args[1]).name.replace("shot-", "preflight-"), data)
+        require(
+            code == 0 and reply.get("exit_code") == 0 and reply.get("command_completed") is True
+            and reply.get("error") is None and isinstance(data, dict),
+            f"{name}_refused",
+        )
+        return data
+
+    def start(self, url: str, profile: str):
+        from jevdual import browser_driver as driver
+        from jevdual.surface_inspect import load_session
+
+        require(
+            driver.PROFILE_DIR == self.profile and driver.PORT == self.port and driver.chrome_pid() is None,
+            "browser_not_new",
+        )
+        data = self.command(
+            "start", "Filter the synthetic orders once", "--browser", "--url", url,
+            "--mode", "exclusive_desktop", "--pointer-motion", "filmed", "--performance-profile", profile,
+        )
+        state = load_session(self.session)
+        self.launch = state.browser_launch
+        self.target = state.browser_target
+        self.holder = state.browser_holder
+        self.token = state.coordination_token
+        self.directories[self.session] = self.session.lstat()
+        require(
+            data["session"] == str(self.session) and data["url"] == state.last_url == url
+            and data["pid"] == state.pid == self.launch["pid"] == self.target["pid"]
+            and data["window_id"] == state.window_id and data["browser_target"] == self.target
+            and data["coordination_token"] == self.token and self.token
+            and state.posture == "exclusive_desktop" and state.mode == "browser"
+            and state.filmed["profile"] == profile and not state.take and not state.pending
+            and self.launch["new_process"] is True and self.target["incarnation"] == self.launch["incarnation"]
+            and self.target["profile"] == str(self.profile) and self.target["port"] == self.port,
+            "start_mismatch",
+        )
+        self.check()
+
+    def check(self):
+        from jevdual import browser_session_holder as holders
+        from jevdual.surface_inspect import load_session
+
+        state = load_session(self.session)
+        require(
+            self.holder and state.browser_holder == self.holder and state.browser_launch == self.launch
+            and state.browser_target == self.target and state.coordination_token == self.token,
+            "binding_changed",
+        )
+        live = holders.holder_live(self._runtime(self.holder))
+        require(
+            live and all(live.get(k) == self.holder[k] for k in ("pid", "boot", "start", "runtime"))
+            and live.get("launch_identity") == self.launch and live["port"] == self.port
+            and live["chrome_pid"] == state.pid and live["window_id"] == state.window_id,
+            "holder_mismatch",
+        )
+
+    def _stop_holder(self):
+        from jevdual import browser_session_holder as holders
+
+        # The private TMPDIR is unique to this start. An interrupted start can lose its CLI reply.
+        base = self.scratch / f"fw-bh-{os.getuid()}"
+        require(not base.is_symlink(), "holder_mismatch")
+        records = list(base.glob("*/holder.json"))
+        require(len(records) <= 1, "holder_ambiguous")
+        if records:
+            runtime = self._runtime({"runtime": str(records[0].parent)})
+            live = holders.holder_live(runtime)
+            require(live and live["runtime"] == str(runtime) and live["port"] == self.port, "holder_mismatch")
+            launch = live["launch_identity"]
+            require(
+                launch.get("new_process") is True and launch["pid"] == live["chrome_pid"]
+                and repr(launch["incarnation"]) == live["chrome_incarnation"]
+                and (not self.launch or launch == self.launch)
+                and (not self.holder or all(live.get(k) == v for k, v in self.holder.items())),
+                "holder_mismatch",
+            )
+            self.launch = launch
+            self.holder = {key: live[key] for key in ("boot", "pid", "start", "runtime")}
+        if self.holder:
+            runtime = self._runtime(self.holder)
+            asyncio.run(holders.retire_settled(runtime, expected=self.holder))
+            require(holders.holder_live(runtime) is None, "holder_survived")
+
+    def _stop_browser(self):
+        from jevdual import browser_driver as driver
+
+        pid = driver.chrome_pid()  # checks executable, uid, port, exact profile and uniqueness
+        if pid is not None:
+            launch = self.launch
+            require(launch and launch.get("new_process") is True and pid == launch["pid"], "browser_mismatch")
+            process = psutil.Process(pid)
+            require(process.create_time() == launch["incarnation"] and driver.chrome_pid() == pid,
+                    "browser_replaced")
+            # psutil checks PID reuse again at signal time. Never signal a process group.
+            process.terminate()
+            process.wait(timeout=10)
+        require(driver.chrome_pid() is None, "browser_survived")
+
+    def _release(self):
+        from jevdual.coordination import Coordinator, app_resource, desktop_id
+
+        registry = Coordinator()
+
+        def owned():
+            status = registry.status()
+            rows = [r for r in status["reservations"]
+                    if r["state"] == "active" and r["owner"] == str(self.session)]
+            requests = [r for r in status["requests"] if r["owner"] == str(self.session)]
+            require(not requests and len(rows) <= 1, "uncertain_ownership")
+            return rows
+
+        for row in owned():
+            require(
+                row["desktop"] == desktop_id()
+                and set(row["resources"]) == {"desktop", app_resource("Google Chrome")}
+                and (not self.token or row["token"] == self.token),
+                "reservation_mismatch",
+            )
+            registry.revoke(row["token"])
+        require(not owned(), "reservation_survived")
+
+    def cleanup(self, status: dict):
+        # Keep trying independent exits even when one fails. An uncertain owner retains private bytes.
+        for name, operation in (("holder", self._stop_holder), ("browser", self._stop_browser),
+                                ("reservation", self._release)):
+            try:
+                if self.started:
+                    if name != "reservation":
+                        require(self._intact(), "path_replaced")
+                    operation()
+                status[name] = True
+            except Exception:  # noqa: BLE001 - report which resource needs operator inspection
+                status[name] = False
+        status["scratch"] = False
+        if status["holder"] and status["browser"] and self._intact():
+            shutil.rmtree(self.scratch)
+            status["scratch"] = True
+        require(all(status.values()), "cleanup_incomplete")
+
+
+@contextlib.contextmanager
+def owned_browser(root: Path, status: dict):
+    """Configure the parent recorder before it imports browser_driver's module-level binding."""
+    require(not os.environ.get("FOOTWORK_CUSTODY_GRANT"), "inherited_custody")
+    port = _port()
+    scratch = Path(tempfile.mkdtemp(prefix="fw-take-", dir="/tmp")).resolve()
+    browser = Browser(root, scratch, port)
+    keys = ("FOOTWORK_CHROME_PROFILE", "FOOTWORK_CHROME_PORT", "FOOTWORK_CHROME_EXECUTABLE")
+    previous = {name: os.environ.get(name) for name in keys}
+    try:
+        for name in keys[:2]:
+            os.environ[name] = browser.env[name]
+        os.environ.pop(keys[2], None)
+        save(root / "runtime.json", {"scratch": str(scratch)})
+        yield browser
+    finally:
+        try:
+            browser.cleanup(status)
+        finally:
+            for name, value in previous.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
