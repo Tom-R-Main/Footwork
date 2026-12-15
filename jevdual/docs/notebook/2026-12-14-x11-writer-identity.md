@@ -100,3 +100,16 @@ Test: Reproduce the isolated hidden-toggle path in the CLI before editing produc
 Predicts: The simulated scenario initially lacks the exact value. Only a fully proven inactive route exposes the two matching paragraph reads. Actual modal surfaces, unproven target links and writes stay blocked. The isolated Writer confirms its text unchanged after refusal, while Mousepad still qualifies.
 Against: An unresolved positive read, an unproven panel admitted, a write allowed on the split route, a timeout under the original bounds or a regression in Mousepad.
 Refs: results/portable-linux-v1-20261214/x11-writer-8eeb642e.json, tests/test_session_scenarios.py, tests/test_linux_ax_writer.py.
+
+## FWXIU8 · update · 2026-12-14 23:09
+Resolves: FWXI7 = held
+Observed: The original sibling scenario passed while the new hidden-toolbar CLI case first failed. With the exact reverse closure, 694 offline checks passed, including varying panel counts and broken, active or changed toolbar links. The isolated ARM64 Linux probe on 5074681c read Writer's exact paragraph and refused the stale precondition. It reported the split route as readable and non-writable, refused append with not_writable and rejected both moved scene and stale element. The fresh independent digest matched the original and differed from the expected edited text. Mousepad passed the complete workflow.
+Inferred: The GTK layout permits the constrained read. The registered Writer workflow remains unqualified because its completion requires mutation and fresh edited text.
+Next: Retain the full-workflow failure and publish only this bounded read result.
+Refs: 3e44160d, 5074681c, tests/test_linux_ax_writer.py, tests/test_linux_x11_writer.py, tests/test_session_scenarios.py, results/portable-linux-v1-20261214/x11-writer-5074681c.json, results/portable-linux-v1-20261214/x11-mousepad-5074681c.json.
+
+## FWXIS1 · summary · 2026-12-14 23:09
+Established: The isolated X11 scene reader now releases its original Xlib allocations. The GTK Writer adapter can read a single focused paragraph in the tested dual-parent layout. It retains the hidden panel endpoints and exact toolbar ancestry during repeated checks. Both mutation paths stay refused there. The sibling diagnostic predictions failed several times because the initial test double represented only the target path. Independent projections established the omitted GTK structure.
+Uncertain: No live installed CLI, native Wayland session, saved-document identity, broader Writer layout, timing or filming quality was measured. AT-SPI reads are separate calls and cannot detect every transient change.
+Decision: Keep all Writer editability and modal protections. Report the verified read-only subset separately from the failed write workflow. Keep the original traversal bounds, deadlines and symmetric X11 behavior.
+Refs: FWXIU3, FWXIU8, docs/linux-x11-writer.md, 6f826be7, docs/notebook/2026-12-14-portable-linux.md.
