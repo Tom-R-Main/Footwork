@@ -292,7 +292,9 @@ def main():
     except Exception as exc:  # noqa: BLE001 - allow only bounded diagnostics in the console projection
         reason = str(exc) if isinstance(exc, Blocked) else type(exc).__name__
         report["reason"] = reason if re.fullmatch("[a-zA-Z0-9_]{1,72}", reason) else "unavailable"
-    print(json.dumps(report, allow_nan=False, sort_keys=True))
+    report.update(layout=sys.argv[1], scenario=sys.argv[2])
+    with (Path.home() / "battery-status.json").open("x") as stream:
+        json.dump(report, stream, allow_nan=False, sort_keys=True)
 
 
 if __name__ == "__main__":

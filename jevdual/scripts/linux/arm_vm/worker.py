@@ -98,7 +98,14 @@ def display(report, layout, scenario=None):
             if key in text
         ]
         raise Stop("display_failed")
-    report["worker"] = json.loads(result.stdout)
+    if scenario:
+        from jevdual.artifacts import read_regular
+
+        status = json.loads(read_regular(Path.home() / "battery-status.json", limit=32768))
+        require(status["scenario"] == scenario and status["layout"] == layout, "identity_changed")
+        report["worker"] = status
+    else:
+        report["worker"] = json.loads(result.stdout)
     require(report["worker"].get("passed") is True, "worker_failed")
     report["status"] = "released"
 
