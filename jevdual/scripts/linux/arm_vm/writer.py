@@ -223,19 +223,31 @@ def inspect_tree(report, client):
         root = ax._application(bus, pid)
         stack = [(root,)]
         seen, hits, modal = set(), [], []
+        targets, paths = {}, {}
         count = {"paragraph": 0, "document text": 0, "document frame": 0}
         while stack:
             chain = stack.pop()
             node = chain[-1]
             require(node not in seen and len(seen) < 4096 and len(chain) <= 64, "diagnostic_bound")
             seen.add(node)
+            paths[node] = chain
             role = ax._role(bus, node)
             state = ax._state(bus, node)
             if role in count:
                 count[role] += 1
-            if state & (1 << 16) or role in {"dialog", "alert"}:
+            if state & (1 << 16) or role in {"dialog", "alert", "file chooser"}:
                 require(len(modal) < 24, "modal_bound")
-                modal.append({"panel": role == "panel", "depth": len(chain), "state": state})
+                children = [bus.unique(child, pid) for child in bus.children(node)]
+                item = {
+                    "panel": role == "panel",
+                    "depth": len(chain),
+                    "state": state,
+                    "children": len(children),
+                    "child_states": [ax._state(bus, child) for child in children[:12]],
+                }
+                if role == "panel" and len(chain) == 3:
+                    item.update(fixture.panel_identity(bus, pid, chain, targets))
+                modal.append(item)
             if role == "paragraph":
                 hits.append(chain)
             stack.extend((*chain, bus.unique(child, pid)) for child in bus.children(node))
@@ -246,6 +258,7 @@ def inspect_tree(report, client):
         for node in links["nodes"]:
             node["title_matches"] = node.pop("name_matches_x11")
         report["links"] = links
+        report["controls"] = fixture.panel_controls(bus, pid, targets, paths, hits[0][4])
 
 
 def run(report, runtime, *, inspect_only=False):
