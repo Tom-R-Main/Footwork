@@ -13,7 +13,7 @@ _FIRST_PARTY = "footwork first-party"
 BLOCK_EDITOR_REPLACE: dict[str, Any] = {
     "schema": 1,
     "id": "footwork.block-editor.replace-text",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "title": "Replace a block editor's text and read it back exactly",
     "provenance": {
         "author": _FIRST_PARTY,
@@ -33,7 +33,8 @@ BLOCK_EDITOR_REPLACE: dict[str, Any] = {
         "Selects the single editable text region of the observation; narrow with --section when there are several.",
         ("Exactness is limited by the observation: a truncated, clipped (browser route at 200 characters) or "
          "absent value is reported unreadable, never matched."),
-        "Only CRLF is normalized to LF; trailing whitespace and blank lines count.",
+        "Current browser observations collapse whitespace. Their saved values cannot establish exact text.",
+        "CRLF and CR become LF. Trailing whitespace and blank lines count.",
         "Block structure means lines split on LF; rich formatting, block types and embeds are not read.",
     ],
 }
@@ -41,7 +42,7 @@ BLOCK_EDITOR_REPLACE: dict[str, Any] = {
 MAP_ZOOM_IN: dict[str, Any] = {
     "schema": 1,
     "id": "footwork.map.zoom-in",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "title": "Zoom a web map in with its own control and verify the viewport from the URL",
     "provenance": {
         "author": _FIRST_PARTY,
@@ -51,7 +52,7 @@ MAP_ZOOM_IN: dict[str, Any] = {
     },
     "match": {"modes": ["browser"], "surface": "web map exposing #map=ZOOM/LAT/LON in its URL and a 'Zoom in' button"},
     "targets": {
-        "zoom_in": {"role": ["button"], "label": {"match": "prefix", "text": "Zoom in"}, "operation": "click"},
+        "zoom_in": {"role": ["button"], "label": {"match": "equals", "text": "Zoom in"}, "operation": "click"},
     },
     "stages": [{"op": "click", "target": "zoom_in"}],
     "postcondition": {
@@ -97,7 +98,7 @@ MAP_PAN_SCROLL: dict[str, Any] = {
 MAP_ZOOM_IN_READOUT: dict[str, Any] = {
     "schema": 1,
     "id": "footwork.map.zoom-in-readout",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "title": "Zoom a map in and verify from an on-screen coordinate readout",
     "provenance": {
         "author": _FIRST_PARTY,
@@ -107,7 +108,7 @@ MAP_ZOOM_IN_READOUT: dict[str, Any] = {
     },
     "match": {"modes": ["browser", "native"], "surface": "map with a 'Zoom in' button and a visible coordinate/zoom readout"},
     "targets": {
-        "zoom_in": {"role": ["button", "AXButton"], "label": {"match": "prefix", "text": "Zoom in"},
+        "zoom_in": {"role": ["button", "AXButton"], "label": {"match": "equals", "text": "Zoom in"},
                     "operation": "click"},
         "readout": {"role": ["status", "text", "statictext", "AXStaticText"],
                     "label": {"match": "contains", "text": "zoom"}},

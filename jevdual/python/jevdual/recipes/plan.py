@@ -108,8 +108,8 @@ def _narrow(selector: dict[str, Any], section: str | None) -> dict[str, Any]:
     return {**selector, "section": {"match": "equals", "text": section}}
 
 
-def _argv(directory: Path, stage: dict[str, Any], resolved: dict[str, int], inputs: dict[str, str]) -> list[str]:
-    head = ["footwork", "do", "--session", str(directory)]
+def _argv(obs: Observation, stage: dict[str, Any], resolved: dict[str, int], inputs: dict[str, str]) -> list[str]:
+    head = ["footwork", "do", "--session", str(obs.directory), "--snapshot-id", obs.generation["snapshot"]]
     op = stage["op"]
     if op == "key":
         return [*head, "key", stage["keys"][0]]
@@ -189,7 +189,7 @@ def make_plan(recipe: Recipe, source: str, directory: Path, *, inputs: dict[str,
         select_unique(obs, target, _narrow(recipe.targets[target], sections.get(target)))
     plans = private_dir(obs.directory)
     path = plans / f"plan-{run_id}-{stage_index}.json"
-    commands = [_argv(obs.directory, stage, resolved, values),
+    commands = [_argv(obs, stage, resolved, values),
                 ["footwork", "look", "--session", str(obs.directory)]]
     last = stage_index == len(recipe.stages) - 1
     follow = (["footwork", "recipe", "verify", "--plan", str(path), "--session", str(obs.directory)] if last else
@@ -261,7 +261,10 @@ def verify_plan(recipe: Recipe, plan: dict[str, Any], directory: Path) -> dict[s
         except RecipeError as exc:
             c = None
             missing = exc.code
-        result = verify_structured_text(plan["inputs"][post["input"]], c, mode=obs.mode)
+        # Both current browser semantic readers collapse whitespace before saving values.
+        # A match could hide lost blank lines, and a mismatch could be an intact field.
+        result = verify_structured_text(plan["inputs"][post["input"]], c, mode=obs.mode,
+                                        normalized=obs.mode == "browser")
         if c is None:
             result["reason"] = missing
     else:

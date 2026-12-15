@@ -25,7 +25,8 @@ def _blank(lines: list[str]) -> int:
     return sum(1 for line in lines if line == "")
 
 
-def verify_structured_text(expected: str, candidate: dict[str, Any] | None, *, mode: str) -> dict[str, Any]:
+def verify_structured_text(expected: str, candidate: dict[str, Any] | None, *, mode: str,
+                           normalized: bool = False) -> dict[str, Any]:
     """Compare a field's read-back value with the text a recipe typed, line for line.
 
     Only CRLF/CR are normalized to LF (recorded in the result). No stripping: a lost trailing
@@ -47,6 +48,8 @@ def verify_structured_text(expected: str, candidate: dict[str, Any] | None, *, m
     if mode == "browser" and len(have) == BROWSER_VALUE_CLIP and len(want) > BROWSER_VALUE_CLIP \
             and want.startswith(have):
         return {**base, "status": "unreadable", "reason": "value_clipped_by_route"}
+    if normalized:
+        return {**base, "status": "unreadable", "reason": "value_normalized_by_route"}
     hl, wl = _lines(have), _lines(want)
     out = {**base, "observed_lines": len(hl), "observed_blank_lines": _blank(hl), "observed_chars": len(have)}
     if have == want:
@@ -99,6 +102,9 @@ def parse_viewport(text: str | None, fmt: str) -> Viewport | None:
         return _valid(float(m[1]), float(m[2]), float(m[3])) if m else None
     if fmt == "hash_zoom_lat_lon":
         fragment = urlsplit(text).fragment if "://" in text else text.lstrip("#")
+        # A second viewport, even a malformed one, makes the page claim ambiguous.
+        if len(re.findall(r"(?:^|[#&])map=", fragment)) != 1:
+            return None
         m = _HASH.search(fragment)
         return _valid(float(m[2]), float(m[3]), float(m[1])) if m else None
     if fmt == "text_lat_lon_zoom":

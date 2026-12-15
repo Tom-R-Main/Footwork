@@ -72,14 +72,24 @@ class Observation:
     @property
     def scope(self) -> dict[str, Any]:
         """What must not change between a plan and its use: session, process, window, tab and origin."""
+        # A CUA tab handle is local to one binding and can rotate on every look.
+        # Only a complete persistent pin can stand in for that transient handle.
+        tab = str(self.raw.get("browser_tab") or "")
+        pin = self.raw.get("browser_target")
+        if self.mode == "browser" and pin:
+            require(isinstance(pin, dict) and pin.get("pid") == self.raw.get("pid")
+                    and all(pin.get(k) for k in ("target", "incarnation", "profile", "port")),
+                    "browser_pin_incomplete")
+            tab = ""
         return {
+            **({"browser_pin_sha256": _digest(pin)} if self.mode == "browser" and pin else {}),
             "dir": str(self.directory),
             "session_id": str(self.raw.get("session_id") or ""),
             "app": self.app,
             "mode": self.mode,
             "pid": self.raw.get("pid"),
             "window_id": self.raw.get("window_id"),
-            "browser_tab": str(self.raw.get("browser_tab") or ""),
+            "browser_tab": tab,
             "native_scope": self.raw.get("native_scope") or {},
             "posture": str(self.raw.get("posture") or ""),
             "authority": str(self.raw.get("authority") or ""),

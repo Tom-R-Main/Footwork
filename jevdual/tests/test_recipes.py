@@ -151,7 +151,8 @@ def test_block_editor_plan_uses_fresh_id_and_only_existing_commands(tmp_path):
     _, plan = _plan("footwork.block-editor.replace-text", d, inputs={"text": text},
                          sections={"editor": "Document"})
     do, look, verify = plan["commands"]
-    assert do == ["footwork", "do", "--session", str(d), "--", "type", "9", text]
+    assert do == ["footwork", "do", "--session", str(d), "--snapshot-id", plan["generation"]["snapshot"],
+                  "--", "type", "9", text]
     assert look == ["footwork", "look", "--session", str(d)]
     assert verify[:3] == ["footwork", "recipe", "verify"]
     assert plan["targets"]["editor"]["id"] == 9
@@ -274,7 +275,8 @@ def test_plan_outside_session_is_refused(tmp_path):
 
 def test_block_editor_verify_end_to_end_exact_and_blank_line_loss(tmp_path):
     text = "Verse one\n\nVerse two\n\n\nOutro\n"
-    d = _session(tmp_path, candidates=EDITOR)
+    # The native route can supply verbatim values. Browser semantic observations cannot.
+    d = _session(tmp_path, mode="native", candidates=EDITOR)
     recipe, plan = _plan("footwork.block-editor.replace-text", d, inputs={"text": text},
                          sections={"editor": "Document"})
     stored = load_plan(Path(plan["path"]), d)
@@ -433,7 +435,8 @@ def test_cli_list_show_validate_select(tmp_path):
 
 
 def test_cli_plan_with_input_file_then_verify(tmp_path):
-    d = _session(tmp_path, candidates=EDITOR)
+    # The native route can supply verbatim values. Browser semantic observations cannot.
+    d = _session(tmp_path, mode="native", candidates=EDITOR)
     (d / "lyrics.txt").write_text("one\n\ntwo")
     code, out = _run(["recipe", "plan", "footwork.block-editor.replace-text", "--session", str(d),
                       "--input", "text=lyrics.txt", "--section", "editor=Document"])
@@ -525,3 +528,55 @@ def test_observation_reader_matches_session_state_fields(tmp_path):
     state = SessionState.load(d)
     assert obs.generation == {"generation": state.visual_generation, "snapshot": state.last_snapshot}
     assert obs.scope["window_id"] == state.window_id and obs.scope["browser_tab"] == state.browser_tab
+
+
+def test_planned_do_rejects_a_different_snapshot_at_the_actual_command_boundary(tmp_path):
+    from jevdual.cli import build_parser
+
+    directory = _session(tmp_path, candidates=MAP)
+    _, plan = _plan("footwork.map.zoom-in", directory)
+    args = build_parser().parse_args(plan["commands"][0][1:])
+    assert args.snapshot_id == plan["generation"]["snapshot"]
+    assert not args.no_judge and not args.authorize and not args.route
+
+
+def test_persistent_page_survives_handle_rotation_but_never_a_new_pin(tmp_path):
+    directory = _session(tmp_path, candidates=MAP)
+    pin = {"target": "real-page", "pid": 4242, "incarnation": 1.0, "port": 2222, "profile": "/temporary"}
+    _observe(directory, browser_target=pin)
+    recipe, plan = _plan("footwork.map.zoom-in", directory)
+    assert "real-page" not in json.dumps(plan)
+    _observe(directory, browser_tab="transient-2", last_url="https://maps.example.test/#map=13/51.5/-0.12")
+    assert verify_plan(recipe, plan, directory)["status"] == "confirmed"
+    for key, changed in (("target", "new-page"), ("incarnation", 2.0), ("port", 2223), ("profile", "/other")):
+        _observe(directory, browser_target={**pin, key: changed})
+        with pytest.raises(RecipeError, match="scope_changed"):
+            verify_plan(recipe, plan, directory)
+    legacy = _session(tmp_path, candidates=MAP)
+    recipe, plan = _plan("footwork.map.zoom-in", legacy)
+    _observe(legacy, browser_tab="other")
+    with pytest.raises(RecipeError, match="scope_changed"):
+        verify_plan(recipe, plan, legacy)
+
+
+@pytest.mark.parametrize("expected", ["first second", "first\n\nsecond"])
+def test_saved_normalized_browser_value_cannot_settle_exact_text(tmp_path, expected):
+    directory = _session(tmp_path, candidates=[EDITOR[1]])
+    recipe, plan = _plan("footwork.block-editor.replace-text", directory, inputs={"text": expected})
+    _observe(directory, last_candidates=[{**EDITOR[1], "value": "first second"}])
+    result = verify_plan(recipe, plan, directory)
+    assert result["status"] == "unreadable" and result["reason"] == "value_normalized_by_route"
+    assert "first" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("fragment", ["map=4/2/3&map=5/2/3", "map=invalid&map=5/2/3", "map=4/2/3#map=5/2/3"])
+def test_map_requires_a_unique_readout(tmp_path, fragment):
+    directory = _session(tmp_path, candidates=MAP, url="https://maps.example.test/#" + fragment)
+    with pytest.raises(RecipeError, match="viewport_unreadable"):
+        _plan("footwork.map.zoom-in", directory)
+
+
+def test_bundled_zoom_does_not_plan_a_different_command_with_the_same_prefix(tmp_path):
+    directory = _session(tmp_path, candidates=[{**MAP[0], "label": "Zoom into the selection"}])
+    with pytest.raises(RecipeError, match="target_missing"):
+        _plan("footwork.map.zoom-in", directory)
