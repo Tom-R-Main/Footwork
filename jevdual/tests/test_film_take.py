@@ -161,6 +161,15 @@ class World:
         self.replies.append(reply)
         if self.fault == "lost-start" and command == "start":
             raise RuntimeError(SENTINEL)
+        if self.fault == "lost-begin" and command == "take" and args[0] == "begin":
+            raise RuntimeError(SENTINEL)
+        if self.fault == "lost-holder" and command == "do":
+            (Path(self.live["runtime"]) / "holder.json").unlink()
+            self.live = None
+        if self.fault == "other-take" and command == "do":
+            state = session.SessionState.load(self.root / "session")
+            state.take["id"] = "another-take"
+            state.save()
         if self.fault == "profile" and command == "look":
             profile = self.scratch / "profile"
             profile.rename(self.scratch / "retired-profile")
@@ -529,7 +538,7 @@ def test_opt_in_is_exact_and_only_fresh_output_is_allowed(world, capsys):
     w = world
     for args in (
         w.args()[:-1], [*w.args()[:-1], "--execute"], w.args("panel_filter", profile="legacy"),
-        w.args("drag_card"), w.args(app="other"), [*w.args(), "--url", "untrusted"],
+        w.args("drag_card"), w.args(app="other"), [*w.args(), "--url", SENTINEL],
     ):
         with pytest.raises(SystemExit) as exc:
             main.main(args)
@@ -539,7 +548,7 @@ def test_opt_in_is_exact_and_only_fresh_output_is_allowed(world, capsys):
     prior = w.root / "prior"
     prior.write_text("kept")
     assert main.main(w.args()) == 1 and list(w.root.iterdir()) == [prior] and not w.events
-    capsys.readouterr()
+    assert SENTINEL not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("problem", ["script", "helper", "platform", "symlink"])
@@ -605,3 +614,25 @@ def test_shutdown_verifies_original_incarnation(world, monkeypatch, fault):
     assert world.scratch.exists() == replaced
     assert (world.root / "export").is_dir() != replaced
     assert world.events[-1] == "notice-done"
+
+
+@pytest.mark.parametrize("fault", ["lost-begin", "lost-holder", "other-take", "cancel"])
+def test_interruption_closes_only_the_pinned_take(world, monkeypatch, capsys, fault):
+    world.fault = fault
+    if fault == "cancel":
+        def cancelled():
+            if world.inputs:
+                raise Refused("interrupted")
+
+        monkeypatch.setattr(main, "_interrupts", lambda: contextlib.nullcontext(cancelled))
+    assert main.main(world.args("panel_filter")) == 1
+    console = capsys.readouterr()
+    assert SENTINEL not in console.out + console.err
+    assert world.events[-1] == "notice-done" and world.events.count("start") == 1
+    assert not (world.root / "export").exists() and not (world.root / "capture").exists()
+    assert world.pipe.closed and "done" not in world.events
+    assert [args[0] for args in world.inputs] == ([] if fault == "lost-begin" else ["scroll"])
+    assert world.events.count("take end") == int(fault != "other-take")
+    ledger = world.root / "session" / "take-events.jsonl"
+    assert (json.loads(ledger.read_bytes().splitlines()[-1])["what"] == "take_end") == (fault != "other-take")
+    assert world.live is None and world.pid is None and not world.scratch.exists()

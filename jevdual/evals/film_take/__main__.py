@@ -19,15 +19,22 @@ from .host import notice, owned_browser, trusted
 from .workflow import export, perform
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse echoes unknown flags and rejected values, including any mistakenly pasted URL.
+        super().error("invalid arguments (see --help)")
+
+
 def parse(argv):
     from jevdual.performance import PROFILE_NAMES
 
-    parser = argparse.ArgumentParser(prog="python -m evals.film_take", description=__doc__, allow_abbrev=False)
+    parser = _Parser(prog="python -m evals.film_take", description=__doc__, allow_abbrev=False)
     parser.add_argument("--scenario", choices=("visible_filter", "panel_filter"), required=True)
     parser.add_argument("--app", choices=APPS, required=True)
-    parser.add_argument("--profile", choices=PROFILE_NAMES, required=True)
     parser.add_argument("--starting-mark", action="store_true",
                         help="place the real pointer once off camera at a fixed viewport fraction before preflight")
+    parser.add_argument("--profile", choices=PROFILE_NAMES, required=True,
+                        help="motion profile (legacy supports visible_filter only)")
     parser.add_argument("--helper", type=Path, required=True, help="trusted native capture-helper")
     parser.add_argument("--takeover", type=Path, required=True, help="host tools/takeover.sh")
     parser.add_argument("--output", type=Path, required=True, help="new directory in an existing private parent")

@@ -112,10 +112,14 @@ class Browser:
             "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "python"),
         }
         self.launch = self.holder = self.target = self.token = None
+        self.binding = self.take_id = None
         self.started = False
 
     def _intact(self):
-        return all(os.path.samestat(before, path.lstat()) for path, before in self.directories.items())
+        try:
+            return all(os.path.samestat(before, path.lstat()) for path, before in self.directories.items())
+        except OSError:
+            return False
 
     def _runtime(self, record):
         path = Path(record["runtime"])
@@ -133,7 +137,14 @@ class Browser:
                     "session_not_new")
             self.started = True
         else:
-            self.check()
+            state = self._state()
+            require(
+                state.take.get("id") == self.take_id and bool(state.take.get("end_ns")) == (name == "done"),
+                "take_changed",
+            )
+            # An offline boundary can still close a failed attempt after loss of the live holder.
+            if not (name == "take" and args == ("end",)):
+                self._live(state)
         code, reply = _invoke(self.env, name, [*args, "--session", str(self.session)])
         if name == "start":
             self.launch = _early_launch(reply.get("output", ""))
@@ -164,41 +175,70 @@ class Browser:
             "--mode", "exclusive_desktop", "--pointer-motion", "filmed", "--performance-profile", profile,
         )
         state = load_session(self.session)
-        self.launch = state.browser_launch
-        self.target = state.browser_target
-        self.holder = state.browser_holder
-        self.token = state.coordination_token
+        launch, target = state.browser_launch, state.browser_target
         self.directories[self.session] = self.session.lstat()
         require(
             data["session"] == str(self.session) and data["url"] == state.last_url == url
-            and data["pid"] == state.pid == self.launch["pid"] == self.target["pid"]
-            and data["window_id"] == state.window_id and data["browser_target"] == self.target
-            and data["coordination_token"] == self.token and self.token
+            and data["pid"] == state.pid == launch["pid"] == target["pid"]
+            and data["window_id"] == state.window_id and data["browser_target"] == target
+            and data["coordination_token"] == state.coordination_token and state.coordination_token
             and state.posture == "exclusive_desktop" and state.mode == "browser"
             and state.filmed["profile"] == profile and not state.take and not state.pending
-            and self.launch["new_process"] is True and self.target["incarnation"] == self.launch["incarnation"]
-            and self.target["profile"] == str(self.profile) and self.target["port"] == self.port,
+            and launch["new_process"] is True and target["incarnation"] == launch["incarnation"]
+            and target["profile"] == str(self.profile) and target["port"] == self.port,
             "start_mismatch",
         )
-        self.check()
+        self.launch, self.target, self.token = launch, target, state.coordination_token
+        self.binding = (state.window_id, url, profile)
+        self._live(state)
+        self.holder = state.browser_holder
 
-    def check(self):
-        from jevdual import browser_session_holder as holders
+    def _state(self):
         from jevdual.surface_inspect import load_session
 
+        require(self._intact(), "path_replaced")
         state = load_session(self.session)
         require(
-            self.holder and state.browser_holder == self.holder and state.browser_launch == self.launch
+            state.mode == "browser" and state.posture == "exclusive_desktop" and state.pid == self.launch["pid"]
+            and (state.window_id, state.last_url, state.filmed["profile"]) == self.binding
+            and state.browser_holder == self.holder and state.browser_launch == self.launch
             and state.browser_target == self.target and state.coordination_token == self.token,
             "binding_changed",
         )
-        live = holders.holder_live(self._runtime(self.holder))
+        return state
+
+    def _live(self, state):
+        from jevdual import browser_session_holder as holders
+
+        record = state.browser_holder
+        live = holders.holder_live(self._runtime(record))
         require(
-            live and all(live.get(k) == self.holder[k] for k in ("pid", "boot", "start", "runtime"))
+            live and all(live.get(k) == record[k] for k in ("pid", "boot", "start", "runtime"))
             and live.get("launch_identity") == self.launch and live["port"] == self.port
             and live["chrome_pid"] == state.pid and live["window_id"] == state.window_id,
             "holder_mismatch",
         )
+
+    @contextlib.contextmanager
+    def ledger(self):
+        """Close the pinned take inside capture, even if begin committed but its reply was lost."""
+        from jevdual.take_events import NAME, uptime_raw_ns
+
+        require(not os.path.lexists(self.session / NAME), "take_not_new")
+        earliest = uptime_raw_ns()
+        try:
+            opened = self.command("take", "begin")
+            self.take_id = opened.get("take")
+            require(self.take_id and opened["boundary"] == "begin", "begin_unconfirmed")
+            yield
+        finally:
+            if not self.take_id and (self.session / NAME).is_file():
+                take = self._state().take
+                require(take.get("id") and earliest <= take["start_ns"] <= uptime_raw_ns(), "begin_unconfirmed")
+                self.take_id = take["id"]
+            if self.take_id:
+                closed = self.command("take", "end")
+                require(closed.get("take") == self.take_id and closed["boundary"] == "end", "end_unconfirmed")
 
     def _stop_holder(self):
         from jevdual import browser_session_holder as holders
