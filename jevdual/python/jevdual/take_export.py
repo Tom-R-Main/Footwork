@@ -825,5 +825,8 @@ def export_take(state, args, *, capture_hashes: dict[str, str] | None = None) ->
             _refuse(f"The exported {name} exceeds {MAX_SIDECAR} bytes.")
         _refuse_secrets(name, data, [])
     out = Path(os.path.abspath(paths["output"]))
-    _write_dir(out, files)
+    try:
+        _write_dir(out, files)
+    except (FileNotFoundError, NotADirectoryError):
+        _refuse("The output directory changed while exporting.")
     return {"output": str(out), "files": list(FILES), "binding": binding}

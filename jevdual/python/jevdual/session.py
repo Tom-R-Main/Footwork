@@ -4693,7 +4693,7 @@ async def cmd_s1(args: Any) -> int:
     state.log(
         {
             "kind": "s1",
-            **({"proposal_only": True} if state.take and not args.act else {}),
+            **({"proposal_only": True} if not args.act else {}),
             "operation": decision.operation,
             "p": decision.operation_confidence,
             "target": decision.target,

@@ -428,3 +428,27 @@ def test_action_links_stay_mandatory_for_reveals_and_s1_execution(kind):
     row = {"kind": kind, "t": 1, "step": 1, "take": scope["id"], "action_id": "unknown", "proposal_only": True}
     with pytest.raises(take_export.ExportRefused, match="outside the take"):
         take_export._session([row], scope, {})
+
+
+@pytest.mark.parametrize("link", [True, False])
+def test_export_destination_disappears_before_open(tmp_path, monkeypatch, link):
+    state = closed_take(tmp_path, monkeypatch)
+    args = recorder(tmp_path, state)
+    target = tmp_path / "export"
+    other = tmp_path / "other"
+    other.mkdir()
+    mkdir = os.mkdir
+    removed = []
+
+    def remove(name, mode, *, dir_fd):
+        mkdir(name, mode, dir_fd=dir_fd)
+        target.rmdir()
+        removed.append(name)
+        if link:
+            target.symlink_to(other, target_is_directory=True)
+
+    monkeypatch.setattr(os, "mkdir", remove)
+    with pytest.raises(take_export.ExportRefused, match="directory changed"):
+        take_export.export_take(state, args)
+    assert removed == ["export"] and not list(other.iterdir())
+    assert target.is_symlink() == link

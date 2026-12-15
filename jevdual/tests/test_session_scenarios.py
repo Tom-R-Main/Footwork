@@ -7469,7 +7469,7 @@ def test_web_field_click_without_explicit_foreground_click_stays_refused(world, 
     assert _no_text_input(world)
 
 
-@pytest.mark.parametrize("case", ["yielded", "reveal", "suppressed", "no_link_chmod", "proposal"])
+@pytest.mark.parametrize("case", ["yielded", "reveal", "suppressed", "no_link_chmod", "proposal", "pre_proposal"])
 def test_closed_recording_export_is_offline_and_keeps_action_links(world, fw, tmp_path, monkeypatch, case):
     import os
 
@@ -7486,7 +7486,12 @@ def test_closed_recording_export_is_offline_and_keeps_action_links(world, fw, tm
     monkeypatch.setattr(ax, "window_element", lambda pid, wid: object())
     monkeypatch.setattr(ax, "frame_of", lambda el: ax.Frame(*WINDOW))
     monkeypatch.setattr(ax, "web_area_frame", lambda el: ax.Frame(*CONTENT))
-    out = _start(fw, "--timeline", "--performance-profile", "presenter", "--rest-candidate", "40,40")
+    timeline = [] if case == "pre_proposal" else ["--timeline"]
+    out = _start(fw, *timeline, "--performance-profile", "presenter", "--rest-candidate", "40,40")
+    if case == "pre_proposal":
+        _Policy.script = ["8"]
+        assert fw("s1")[0] == 0
+        assert fw("take", "begin")[0] == 0
     assert fw("do", "click", str(_id(out, "7")), "--no-judge")[0] == 0
     if case in ("reveal", "suppressed"):
         extra = ["--hover-dependent"] if case == "suppressed" else []
@@ -7520,7 +7525,7 @@ def test_closed_recording_export_is_offline_and_keeps_action_links(world, fw, tm
     if case in ("reveal", "suppressed"):
         park, = [r for r in records if r["kind"] == "park"]
         assert park["action_id"] in actions
-    if case == "proposal":
+    if case in ("proposal", "pre_proposal"):
         assert all(r.get("action_id") in actions for r in records if r["kind"] == "s1")
     if case == "yielded":
         assert fw("do", "click", "8", "--no-judge")[0] != 0
