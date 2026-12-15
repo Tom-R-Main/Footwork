@@ -2375,6 +2375,8 @@ class NativeBridge:
         cand: Candidate,
         text: str,
         precondition: AppendPrecondition | None = None,
+        *,
+        delivery_check: Callable[[], None] | None = None,
     ) -> NativeEffect:
         """Insert at the end of the exact value through AX and require ``after == before + inserted``.
         Nothing is rebuilt from a preview; a value that no longer matches the decision is refused before
@@ -2463,6 +2465,8 @@ class NativeBridge:
                         "background",
                     )
             sep = "" if exact == "" or exact.endswith("\n") else "\n"
+            if delivery_check is not None:
+                delivery_check()
             insertion_started = True
             before, after = ax.insert_at_end(el, sep + text, expect=exact)
         except ax.AXError as exc:
@@ -2558,7 +2562,10 @@ class NativeBridge:
         linux_documents.revalidate(binding)
         return binding.path
 
-    def _type_linux(self, nm: NativeMenu, id: int, cand: Candidate, text: str) -> NativeEffect:
+    def _type_linux(
+        self, nm: NativeMenu, id: int, cand: Candidate, text: str, *,
+        delivery_check: Callable[[], None] | None = None,
+    ) -> NativeEffect:
         """Replace through the qualified object once, then compare complete exact text."""
         started = False
         try:
@@ -2570,6 +2577,8 @@ class NativeBridge:
             if self.ax.value(target) != nm.values[id] or not self.ax.can_set_value(target):
                 return self._not_sent("type", id, cand.label, "precondition_changed",
                                       "the original editable value changed", "background")
+            if delivery_check is not None:
+                delivery_check()
             started = True
             self.ax.set_value_ack(target, text)
             after = self.ax.value(target)
@@ -3688,6 +3697,11 @@ class NativeBridge:
         from jevdual.filmed import FilmedRefusal
 
         try:
+            if sys.platform == "linux":
+                # Target-bound Linux actions have a separate qualified path in act().
+                # Untargeted keys and menu actions have no pointer recipient proof.
+                self.filmed.check()
+                raise FilmedRefusal("linux_filmed_unsupported", "no qualified Linux filmed delivery for this action")
             if approach:
                 if frame is None or frame[2] <= 0 or frame[3] <= 0:
                     raise FilmedRefusal("frame_unavailable", f"{label!r} has no frame to travel to")
@@ -3711,6 +3725,10 @@ class NativeBridge:
         if any(c.native_window_control is not None or c.native_infobar_control is not None for c in (src, dst)):
             raise NativeBridgeError("fullscreen_operator_only", "native window controls cannot be drag endpoints")
         label = f"{src.label} -> {dst.label}"
+        if sys.platform == "linux" and self.filmed is not None:
+            # A pair of preflight checks cannot protect an entire drag under button custody.
+            return self._not_sent("drag", source, label, "linux_filmed_unsupported",
+                                  "native Linux filmed drag lacks a continuous window guard", "desktop")
         if source == destination:
             raise NativeBridgeError("drag_same_target", f"[{source}] {src.label!r} is both ends of the drag")
         if any(nm.menu.candidate(i) is not None and nm.menu.candidate(i).native_row_control is not None for i in (source, destination)):
@@ -3963,6 +3981,15 @@ class NativeBridge:
                 "background",
             )
         cand, token = self._require_fresh(nm, id)
+        linux_filmed = sys.platform == "linux" and self.filmed is not None
+        if linux_filmed and (
+            operation not in ("click", "type", "append")
+            or click_delivery is not None or web_text_delivery is not None or web_text_range is not None
+            or cand.native_row_control is not None or cand.native_window_control is not None
+            or cand.native_infobar_control is not None or id in nm.web
+        ):
+            return self._not_sent(operation, id, cand.label, "linux_filmed_unsupported",
+                                  "Linux filmed delivery requires a qualified native token", "desktop")
         if cand.native_row_control is not None:
             if (not self.window_controls or not operator_window_control or operation != "click"
                     or web_text_delivery is not None or web_text_range is not None or click_delivery is not None):
@@ -4014,6 +4041,10 @@ class NativeBridge:
         if operation in ("type", "append") and text is None:
             raise NativeBridgeError("text_required", f"{operation} on [{id}] needs a value")
         self._require_unambiguous(nm, id)
+        if linux_filmed:
+            from .linux_delivery import act_native
+
+            return await act_native(self, nm, operation, id, text, secret=secret, precondition=append_precondition)
         if operation in ("type", "append") and getattr(self.filmed, "profile", "legacy") != "legacy":
             from .native_typing import type_filmed
 

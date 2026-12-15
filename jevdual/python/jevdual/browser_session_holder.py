@@ -112,6 +112,25 @@ def ownership_refusal(claim: Mapping[str, Any]) -> BrowserReply | None:
     return None
 
 
+def _linux_wheel_bound(holder: Any, claim: dict, args: dict) -> bool:
+    """Match the caller's scene to the reserved session, never to a caller-selected path."""
+    from jevdual.linux_delivery import valid_scene
+    from jevdual.surface_inspect import Refused
+    from jevdual.surface_inspect_browser import _owned_session
+
+    try:
+        state = _owned_session(holder, claim)
+        film = state.filmed
+        return bool(
+            state.posture == "exclusive_desktop" and state.browser_target == args["pin"]
+            and state.last_url == args["url"] and film and not film.get("take_ended")
+            and valid_scene(film.get("linux_scene"), browser=True)
+            and all(film.get(key) == args.get(key) for key in ("window", "content", "profile", "linux_scene"))
+        )
+    except (Refused, KeyError, TypeError, ValueError, OSError):
+        return False
+
+
 #: how long a holder sent SIGTERM gets to exit before retirement reports it still running
 TERM_GRACE_S = 5.0
 
@@ -413,8 +432,10 @@ class Holder:
             if method == "stop":
                 self.stopping.set()
             return {"ok": True, "status": self.status()}
+        optional = (frozenset({"linux_scene"}) if method == "filmed_wheel" and sys.platform == "linux"
+                    else OPTIONAL.get(method, frozenset()))
         if method not in OPERATIONS or not isinstance(args, dict) or not (
-                OPERATIONS[method] <= set(args) <= OPERATIONS[method] | OPTIONAL.get(method, frozenset())):
+                OPERATIONS[method] <= set(args) <= OPERATIONS[method] | optional):
             return {"ok": False, "code": "holder_request_invalid"}
         self.last_request = time.monotonic()
         async with self.lock:
@@ -467,7 +488,8 @@ class Holder:
                         return {"ok": True, "reply": reply_to_wire(reply)}
 
                     def still_owned() -> bool:
-                        return not self.stopping.is_set() and ownership_refusal(claim) is None
+                        return (not self.stopping.is_set() and ownership_refusal(claim) is None
+                                and (sys.platform != "linux" or _linux_wheel_bound(self, claim, args)))
 
                     def client_check() -> str | None:
                         denial = second_client_refusal(self.clients())

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import math
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -167,11 +168,14 @@ async def _bind(conn: CdpConnection, pin: dict, url: str, point: list, horizonta
     return send, measure
 
 
-def _check_scene(identity: dict, scene: Filmed, url: str, point: list) -> None:
+def _check_scene(identity: dict, scene: Filmed, url: str, point: list, *,
+                 delivered: bool = False, hold: bool = True) -> None:
     at = scene.viewport(*point)
-    if browser_scene_change(identity["chrome_pid"], identity["window_id"], scene, url, at):
+    if browser_scene_change(identity["chrome_pid"], identity["window_id"], scene, url, at,
+                            delivered=delivered):
         raise _Stop("scene_changed")
-    scene._hold(at)
+    if hold:
+        scene._hold(at)
 
 
 def _refusal(code: str, timeline: dict) -> BrowserReply:
@@ -212,7 +216,22 @@ async def wheel_request(identity: dict, args: dict, check_owner: Callable[[], bo
                 or repr(pin.get("incarnation")) != identity["chrome_incarnation"]):
             raise _Stop("wheel_request_invalid")
         timeline.update(profile=profile, direction=direction, requested_px=amount, point_css=point)
-        scene = Filmed(window=tuple(args["window"]), content=tuple(args["content"]))
+        linux = sys.platform == "linux"
+        if linux:
+            from .linux_delivery import valid_scene
+
+            if not valid_scene(args.get("linux_scene"), browser=True):
+                raise _Stop("linux_scene_unavailable")
+        elif "linux_scene" in args:
+            raise _Stop("wheel_request_invalid")
+        scene = Filmed(window=tuple(args["window"]), content=tuple(args["content"]),
+                       linux_scene=args.get("linux_scene"))
+        if linux:
+            if not check_owner():
+                raise _Stop("ownership_revoked")
+            # The probe precedes the pointer approach. Check the planned point's owner
+            # without claiming the pointer has already arrived.
+            await asyncio.to_thread(_check_scene, identity, scene, url, point, hold=False)
         try:
             await browser_target.resolve(identity["chrome_pid"], url=url, expected=pin)
         except CoordinationError as exc:
@@ -263,6 +282,10 @@ async def wheel_request(identity: dict, args: dict, check_owner: Callable[[], bo
                 events.pop()
                 raise
             event["ack_ns"] = uptime_raw_ns()
+            if linux:
+                await asyncio.to_thread(_check_scene, identity, scene, url, point, delivered=True)
+                if not check_owner():
+                    raise _Stop("ownership_revoked")
             # Chrome can acknowledge before the compositor applies the wheel.
             # Wait for this exact increment. Never "correct" an unobserved send.
             for _ in range(24):
@@ -283,6 +306,8 @@ async def wheel_request(identity: dict, args: dict, check_owner: Callable[[], bo
         if await measure() != before:
             raise _Stop("wheel_recipient_changed")
         await asyncio.to_thread(_check_scene, identity, scene, url, point)
+        if linux and not check_owner():
+            raise _Stop("ownership_revoked")
         timeline.update(outcome="complete" if planned == amount else "boundary", moved_px=sign * planned)
         summary = f"observed the bound scroll container move {planned} CSS px {direction}"
         return BrowserReply("ok", summary, False, {"wheel_timeline": timeline}, dispatched=True,
@@ -355,6 +380,8 @@ async def filmed_scroll(bridge: Any, url: str, target: int, ref: str | None, lab
         request = {"pin": bridge.target_pin, "url": url, "window": list(film.window),
                    "content": list(film.content), "direction": parsed[0], "amount": parsed[1],
                    "profile": film.profile, "viewport": ref is None}
+        if sys.platform == "linux":
+            request["linux_scene"] = film.linux_scene
         probe = await wheel(**request, point=[x, y], expected=None)
         expected = probe.payload.get("binding")
         if probe.refused or not isinstance(expected, dict):
@@ -387,7 +414,8 @@ async def filmed_scroll(bridge: Any, url: str, target: int, ref: str | None, lab
     timeline = reply.payload.get("wheel_timeline")
     if reply.refused:
         code = reply.refusal.code if reply.refusal else "wheel_unavailable"
-        if code == "pointer_moved_idle":
+        if code == "pointer_moved_idle" or (sys.platform == "linux" and (
+                reply.dispatched is not False or code in {"ownership_revoked", "scene_changed", "linux_scene_unavailable"})):
             film.end_take(code)
         if reply.dispatched is False:
             effect = refuse(code, reply.text)

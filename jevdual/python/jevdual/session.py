@@ -2215,7 +2215,6 @@ def _filmed_setup(state: SessionState, args: Any) -> str | None:
 async def cmd_point(args: Any) -> int:
     """Filmed take: rest the pointer over the one element named LABEL. Nothing is delivered; the page's
     own hover state shows because the real pointer is there. Finds containers the Driver collapses."""
-    from jevdual import ax
     from jevdual.filmed import Filmed, FilmedRefusal
 
     fmt = getattr(args, "format", "text")
@@ -2228,6 +2227,12 @@ async def cmd_point(args: Any) -> int:
         return 2
     filmed = Filmed.from_record(state.filmed)
     filmed.trace_path = str(state.path / "pointer-gestures.jsonl")
+    if sys.platform == "linux":
+        from jevdual.linux_point import cmd_point as linux_point
+
+        return await linux_point(state, filmed, args.label, fmt=fmt)
+    from jevdual import ax
+
     try:
         hits = await asyncio.to_thread(ax.labelled, ax.window_element(state.pid, state.window_id), args.label)
     except ax.AXError as exc:
