@@ -1074,3 +1074,28 @@ def test_the_pointer_check_refuses_and_ends_the_take_when_the_pointer_was_moved(
     with pytest.raises(FilmedRefusal) as again:
         asyncio.run(filmed.held())
     assert again.value.code == "take_ended"
+
+@pytest.mark.parametrize("message,expects_press", [
+    ("clicked snap-1:1", True),
+    ("dispatched synthetic DOM click on snap-1:1 in tab-1; application effect not verified", True),
+    ("dispatched synthetic DOM click on snap-1:1 in other-tab; response", False),
+    ("clicked snap-1:10", False),
+    ("done", False),
+])
+def test_take_ack_is_bound_to_the_ref_and_has_no_raw_driver_text(take, tmp_path, message, expects_press):
+    from jevdual import take_events
+    from jevdual.session import SessionState
+
+    state = SessionState(str(tmp_path), "Scratch", 1, 2, "demo", filmed={"profile": "presenter"})
+    take_events.begin(state)
+    with take_events.action(tmp_path, vars(state), "do") as action:
+        _act(take, "click", "Go", action_text=message)
+    acknowledgments = [e for e in action.events if e["what"] in ("pressed", "click_returned")]
+    assert len(acknowledgments) == int(expects_press)
+    if acknowledgments:
+        event = acknowledgments[0]
+        assert event["basis"] == "browser_press_ack"
+        assert event["uncertainty_ns"] >= 0
+        assert (event["what"] == "pressed") == (event["uncertainty_ns"] <= 2_000_000)
+        assert "snap-" not in json.dumps(event)
+

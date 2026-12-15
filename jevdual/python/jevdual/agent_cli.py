@@ -15,6 +15,7 @@ from typing import Any
 LEGACY = (
     "mobile",
     "wayland-writer",
+    "linux-dev-qualify",
     "private-browser",
     "recipe",
     "worker",

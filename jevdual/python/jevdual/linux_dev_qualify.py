@@ -653,6 +653,12 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
     return _configure_parser(parser)
 
 
+async def async_command(args: Any) -> int:
+    import asyncio
+
+    return await asyncio.to_thread(command, args)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m jevdual.linux_dev_qualify",

@@ -851,11 +851,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     from jevdual.performance import PROFILE_NAMES
     from jevdual.take_events import cmd_take
+    from jevdual.take_export import add_arguments as add_export_arguments
 
     st.add_argument("--timeline", action="store_true", help="write an action ledger from filmed session start")
     tk = sub.add_parser("take", help="bound a private action ledger to an existing filmed session")
     common(tk)
-    tk.add_argument("boundary", choices=("begin", "end"))
+    tk.add_argument("boundary", choices=("begin", "end", "export"))
+    add_export_arguments(tk)
     tk.set_defaults(fn=cmd_take)
     st.add_argument("--performance-profile", choices=PROFILE_NAMES,
                     help="opt in to session motion, typing, wheel and reading pace with --pointer-motion filmed")
@@ -1033,6 +1035,7 @@ def build_parser() -> argparse.ArgumentParser:
     stt.add_argument("--operation", help="select one operation owned by this session")
     common(stt)
     stt.set_defaults(fn=S.cmd_status)
+    from jevdual import linux_dev_qualify
     from jevdual.coordination_cli import add_parser
     from jevdual.glide import add_parser as add_glide
     from jevdual.linux_wayland_writer_cli import add_parser as add_writer
@@ -1053,6 +1056,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_private(sub)
     add_recipes(sub)
     add_writer(sub)
+    linux_dev_qualify.add_parser(sub).set_defaults(fn=linux_dev_qualify.async_command)
     add_mobile(sub)
     add_drag_points(sub)
     add_glide(sub)

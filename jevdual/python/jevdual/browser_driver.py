@@ -1237,8 +1237,21 @@ class BrowserBridge:
             refused, moved, at = await self._filmed_approach(operation, id, c, ref, nm.menu.url, route=input_route)
             if refused is not None:
                 return refused
+            from .take_events import active, uptime_raw_ns
+
+            timeline = active()
+            started = uptime_raw_ns() if timeline is not None else 0
             out = await self.operations.click(**base, input_route=input_route, **self._filmed_point(at))
+            returned = uptime_raw_ns() if timeline is not None else 0
             eff = self._after_approach(self._incomplete_click(self._effect(out, operation, id, c.label), out), moved)
+            if timeline is not None and at is not None and not out.refused and out.dispatched is not False:
+                ack = (out.text == f"clicked {ref}"
+                       or out.text.startswith(f"dispatched synthetic DOM click on {ref} in {self.tab_id};")
+                       or "click_stopped_after_press" in eff.evidence)
+                if ack:
+                    width = returned - started
+                    timeline.add("pressed" if width <= 2_000_000 else "click_returned", returned,
+                                 basis="browser_press_ack", uncertainty_ns=width)
             eff = await self._after_delivery(eff, at, nm.menu.url)
             self._last_typed = None
             self.last = None

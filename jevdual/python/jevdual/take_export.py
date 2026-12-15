@@ -697,6 +697,8 @@ def export_take(state, args) -> dict:
         _refuse_secrets(what, raw, rows)
 
     events, actions = _ledger(ledger_rows, take)
+    if not gesture_rows:
+        _refuse("This take has no pointer records. Its timeline alone cannot establish recorded pointer motion.")
     seen: set[str] = set()
     gestures = [_gesture(r, take, actions, seen) for r in gesture_rows]
     if seen != {g for a in actions.values() for g in a["gestures"]}:

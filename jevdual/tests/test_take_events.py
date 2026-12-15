@@ -102,7 +102,7 @@ def test_optional_capabilities_and_release_never_fabricate_an_arrival(tmp_path, 
         now = pointer_trace.uptime_raw_ns()
         post = {"x": 150, "y": 92, "t_ns": now, "post_returned_ns": now + (2_100_000 if fault == "late" else 0)}
         a.gesture({"kind": "drag", "gesture_id": str(uuid.uuid4()),
-                   "posted_samples": [] if fault == "missing" else [{**post, "event": kind} for kind in ("down", "up")],
+                   "posted_samples": [] if fault == "missing" else [{**post, "event": kind} for kind in ("down", "drag", "up")],
                    "completeness": "unavailable_sdk_samples" if fault == "unavailable_sdk" else "complete",
                    "geometry_complete": True, "label": "PRIVATE_SENTINEL", "final_measured_ns": now,
                    "clock_mapping_uncertainty_ns": 2_000_001 if fault == "bad_clock" else 1,

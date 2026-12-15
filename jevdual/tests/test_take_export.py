@@ -222,7 +222,11 @@ def test_cli_take_exports_through_the_real_commands(fw, world, filmed, tmp_path,
         assert fw("do", "click", str(_id(out, label)), "--no-judge")[0] == 0
     assert fw("take", "end")[0] == 0
     state = session.SessionState.load(fw.session)
-    result = take_export.export_take(state, recorder(tmp_path, state))
+    args = recorder(tmp_path, state)
+    status, stdout, stderr = fw("take", "export", "--media", args.media, "--capture", args.capture,
+                                "--frames", args.frames, "--output", args.output)
+    assert status == 0, stderr
+    result = json.loads(stdout)
     exported = tmp_path / "export"
     for f in take_export.FILES:
         assert "Calculator" not in (exported / f).read_text()
@@ -370,3 +374,16 @@ def test_newer_producer_events_are_kept(tmp_path, monkeypatch, event):
     kept = [r for r in rows(tmp_path / "export" / "take-events.jsonl")
             if r["what"] == event and r["basis"] in ("browser_press_ack", "sdk_call")]
     assert len(kept) == 1 and kept[0]["uncertainty_ns"] == 1_500
+
+def test_empty_timeline_refuses_export_without_touching_session(fw, world, filmed, tmp_path):
+    _start(fw, "--timeline")
+    assert fw("take", "end")[0] == 0
+    state = session.SessionState.load(fw.session)
+    args = recorder(tmp_path, state)
+    before = (fw.session / "session.jsonl").read_bytes()
+    status, _, stderr = fw("take", "export", "--media", args.media, "--capture", args.capture,
+                           "--frames", args.frames, "--output", args.output)
+    assert status == 4 and "no pointer records" in stderr
+    assert (fw.session / "session.jsonl").read_bytes() == before
+    assert not (tmp_path / "export").exists()
+

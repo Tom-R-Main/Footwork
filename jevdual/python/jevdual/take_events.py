@@ -204,10 +204,11 @@ class Action:
         if drag:
             self.add("release", posts[-1]["post_returned_ns"] if posts else uptime_raw_ns(),
                      status="clean" if clean and complete else "uncertain", **common)
-        if (eligible and posts and (clean if drag else r["outcome"] == "arrived")
+        last = next((p for p in reversed(posts) if p["event"] in ("move", "drag")), None)
+        if (eligible and last and (clean if drag else r["outcome"] == "arrived")
                 and r["kind"] not in ("place", "title_bar_click") and target and actual
-                and math.dist(target, actual) <= 1.5 and math.dist(target, (posts[-1]["x"], posts[-1]["y"])) <= 1.5):
-            last = posts[-1]
+                and math.dist(target, actual) <= 1.5 and math.dist(target, (last["x"], last["y"])) <= 1.5
+                and (not drag or math.dist(target, (posts[-1]["x"], posts[-1]["y"])) <= 1.5)):
             uncertainty = max(mapping, last["post_returned_ns"] - last["t_ns"])
             if uncertainty <= 2_000_000:
                 self.add("pointer_arrived", last["t_ns"], uncertainty_ns=uncertainty,
@@ -284,6 +285,24 @@ async def cmd_take(args) -> int:
     from .session import SessionState, _record_cli_data, session_dir
 
     state = SessionState.load(session_dir(args.session))
+    if args.boundary == "export":
+        from .take_export import ExportRefused, export_take
+
+        try:
+            result = export_take(state, args)
+        except ExportRefused as exc:
+            import sys
+
+            from .session import _record_cli_error
+
+            _record_cli_error("take_export_refused", exc.reason)
+            print(f"take export refused: {exc.reason}", file=sys.stderr)
+            return 4
+        _record_cli_data(result)
+        print(json.dumps(result))
+        return 0
+    if any(getattr(args, name, None) is not None for name in ("media", "capture", "frames", "output")):
+        _fail("Recorder and output paths are accepted only by take export.")
     if args.boundary == "begin":
         begin(state)
         state.save()
