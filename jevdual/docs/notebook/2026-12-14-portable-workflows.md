@@ -1399,3 +1399,17 @@ Test: Check every case under the same offline browser test with independent seek
 Predicts: The paired control starts both clips again from the result, each individual slider and play control operates only on its own video and the full canvas remains visible without a transport overlay in the normal view.
 Against: An added source, network dependency, incorrect restart, lost independent control, forced playback, covered content or unreachable mobile layout.
 Refs: FWPWU108, results/film-desktop-battery-v1-20261215/replacement.json
+
+## FWPWU109 · update · 2026-12-15 06:35
+Resolves: FWPW95 = held
+Observed: Each browser pair reached a clean replay after a result jump. The slider test moved either member in isolation and the other clip remained at its own frame. Across all ten workflows at ten widths, transport bounds stayed below the uncropped video. Faulted controls stayed disabled until the pair was successfully reloaded.
+Inferred: The new controls permit unobstructed inspection without altering the source media. Simultaneous playback does not imply shared frame timestamps or a matched performance experiment.
+Next: Deliver both pages as private standalone files, outside the package and repository history.
+Refs: ed7a2941, FWPWU108, results/film-desktop-battery-v1-20261215
+
+## FWPW96 · prediction · 2026-12-15 06:35
+Hypothesis: The wheel still advertises just the browser and macOS. A concise package summary naming the additional scoped routes will be discoverable in the installed distribution without changing executable content, dependencies or platform capability claims.
+Test: Read the previous wheel metadata and install two clean builds through the existing offline package audit after the edit. Check the new installed summary and compare both wheels with the previous accepted build. Check dependency resolution and lint.
+Predicts: Only Summary in METADATA and its RECORD digest and length change from the previous consumer wheel. Both builds have identical hashes. Discovery still works without host drivers and reports no native qualification.
+Against: Any change outside those metadata entries, a different runtime import, a missing platform, a failed discovery assertion or a new native readiness claim.
+Refs: FWPWU102, scripts/build_capability_wheel.py, scripts/capability_package_check.py, pyproject.toml
