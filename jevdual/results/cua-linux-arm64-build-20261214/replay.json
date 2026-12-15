@@ -1,0 +1,12 @@
+{
+  "recipe_revision": "e97d503c9b888804e577a40ca17135a330fbdc18",
+  "input_revision": "5074681cddfd87d5b47b30032e82e4b4621c10ef",
+  "native_compiler": "1.97.1",
+  "architecture": "aarch64",
+  "wheel_sha256": "5f4b6b5f86fa1c06c842e7e0b8ff27a305dd4f33524edfbc03ae682fe565a27c",
+  "same_wheel_digest": true,
+  "same_planner_report": true,
+  "builder_networks_during_replay_compile": 0,
+  "builder_host_mounts": 0,
+  "builder_removed": true
+}

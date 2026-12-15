@@ -37,3 +37,34 @@ bounded planner diagnostics. If the genuine build or verification fails, report
 the failed step. Never rename another wheel or use a mock implementation. A
 passing result establishes offline planning only. Desktop delivery is a separate
 question for the isolated evaluation.
+
+## Result
+
+**Passed for the tested Ubuntu ARM64 runtime.** The [first build](../../results/cua-linux-arm64-build-20261214/verification.json)
+and [clean replay](../../results/cua-linux-arm64-build-20261214/replay.json) produced
+the same wheel SHA-256 and the same verification report. The genuine driver
+executable and SDK both had native AArch64 ELF headers. Installing the wheel
+in a clean Python 3.12.3 environment required no additional Python package.
+
+The default motion case produced 75 samples and the reduced-motion case
+produced 16. Within each build, repeated requests matched sample for sample
+and reached the exact destination with finite, monotonic samples. The first
+builder disconnected after Cargo downloaded its inputs. The scripted replay
+disconnected after a locked fetch and compiled entirely offline. Both builders
+had no host mounts and were removed. The independent desktop evaluator
+verified the transferred wheel digest and imported it as an ordinary user.
+
+Run the [isolated build script](../../scripts/linux/build_cua_arm64.sh) from
+a checkout containing the recorded input revision. It expects Docker to have
+the registered base image available locally. Supply a new output directory.
+
+```sh
+jevdual/scripts/linux/build_cua_arm64.sh ./cua-arm64-wheel
+```
+
+The output is a local Linux wheel and a verification report. The native
+libraries require a compatible glibc runtime with X11, Xi and xkbcommon
+libraries. The build emitted a future Rust compatibility warning for the
+locked dependency `nom 1.2.4`. The pinned compiler succeeded on both runs.
+The wheel has no manylinux audit. Desktop permissions, browser attachment,
+dispatch, installed sessions and film quality require separate evidence.
