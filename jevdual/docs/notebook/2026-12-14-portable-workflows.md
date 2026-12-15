@@ -1076,3 +1076,10 @@ Observed: The Harbor control and candidate stopped on client_scan_unavailable af
 Inferred: The paired ratio is undefined. Reducing the count did not ensure an improvement. A scan failure cannot be reclassified as evidence that the holder was alone.
 Next: Preserve the default and reproduce the in-flight inspector connection race separately. Keep the exact schedule comparison available as a diagnostic.
 Refs: FWPW73, e6f3fa74, results/film-command-guards-v1-20261215/report.md
+
+## FWPW75 · prediction · 2026-12-15 03:31
+Hypothesis: A holder-internal read can close a short /json/version connection or a temporary field-reader socket during the recorder's client census, even though the separate /json/list read is serialized. This can make an established client impossible to attribute. A census missing an inode is incomplete whether or not another process denied access.
+Test: Reproduce the overlap in the simulated session scenarios with the real reader and recorder guard and a blocked synthetic endpoint. Demonstrate the partial inode result on synthetic procfs. Protect the bounded discovery and normal reader shutdown intervals in a detached guest without pausing the observer across field reads, wheel input, waits or user input. Recheck interruption, changed directory, contended lock, missing client, genuine second client, browser regressions and exact release. Do not assume the live failure's cause from the interleaving alone.
+Predicts: The observer cannot inspect during the short connection teardown, still refuses uncertain ownership and never accepts a partial match. The guard remains available throughout the long middle of the read. Disabled guests retain their normal discovery behavior.
+Against: Ignoring an unidentified socket, holding the guard through an interaction, replaying an action, accepting a negative control or leaking a reader after an exception.
+Refs: FWPWU83, python/jevdual/effectors/typed_input.py, python/jevdual/browser_session_holder.py, tests/test_session_scenarios.py
