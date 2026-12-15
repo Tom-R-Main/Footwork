@@ -36,3 +36,25 @@ async def test_scratch_evidence(app):
         assert report["before"] and report["empty"] and not report["events"] and not report["exact"]
         assert set(report) == {"before", "checks", "empty", "events", "exact", "sequence"}
         assert report["checks"]["valid_stream"] and report["checks"]["fresh"]
+
+
+@pytest.mark.parametrize("drift", ["request", "reservation", "grant", "token", "registry"])
+def test_empty_registry_check_cannot_prune_or_revoke(tmp_path, drift):
+    registry = guest.coordination.Coordinator(tmp_path / "registry")
+    pin = registry.path.stat()
+    guest.check_empty(registry, pin, "")
+    if drift == "registry":
+        registry = guest.coordination.Coordinator(tmp_path / "other")
+    rows = {
+        "request": "INSERT INTO requests VALUES(1, 'a', 'owner', 'desktop', '[]', 'active', '', 1, NULL)",
+        "reservation": "INSERT INTO reservations VALUES('a', 'owner', 'desktop', '[]', 'active', NULL)",
+        "grant": "INSERT INTO grants VALUES('a', 'parent', 'desktop', '[]', 'active', NULL, 0, '')",
+    }
+    if drift in rows:
+        with registry.db() as db:
+            db.execute(rows[drift])
+    with pytest.raises(Blocked, match="claims_remaining|unexpected_reservation"):
+        guest.check_empty(registry, pin, "unexpected" if drift == "token" else "")
+    if drift in rows:
+        with registry.db() as db:
+            assert db.execute("SELECT count(*) FROM " + drift + "s").fetchone()[0] == 1

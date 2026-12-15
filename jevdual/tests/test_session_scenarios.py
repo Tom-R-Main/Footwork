@@ -5797,3 +5797,38 @@ def test_held_editor_rejects_receipt_rewritten_after_fresh_look(tmp_path):
     log.write_text("".join(json.dumps(row) + "\n" for row in rows))
     with pytest.raises(proof.RecipeError, match="proof_record_invalid"):
         witness.receipt(state, text)
+
+
+def test_ordinary_recipe_guest_cleanup_without_filmed_reservation(world, fw, monkeypatch):
+    """A stopped non-filmed browser has only command claims. No empty token may be yielded."""
+    from jevdual import browser_driver, browser_target
+    from jevdual.native import NativeBridge
+
+    from scripts.linux import recipe_holder as guest
+    from scripts.linux.portable_desktop import Blocked
+
+    async def browser(url, policy, page_accessibility=False):
+        bridge = NativeBridge(world, 77, 40335)
+        bridge.tab_id = "owned-browser-tab"
+        return world, bridge
+
+    monkeypatch.setattr(browser_target, "_catalog", lambda pid: (
+        {"pid": pid, "incarnation": 1.0}, [{"type": "page", "id": "page-1", "url": "app://Calculator"}]))
+    monkeypatch.setattr(browser_driver, "bind_footwork_chrome", browser)
+    monkeypatch.setattr(guest, "ROOT", fw.session)
+    monkeypatch.setattr(guest, "active_holder", lambda record: False)
+    requested = []
+
+    def invoke(result, *words):
+        requested.append(words[0])
+        if words[0] == "control":
+            return cli.main(list(words))
+        return fw(*words, *(["--no-judge"] if words[0] == "done" else []))[0]
+
+    monkeypatch.setattr(guest, "cli", invoke)
+    run = {"checks": {}, "errors": {}, "evidence": {}}
+    with pytest.raises(Blocked, match="holder_identity"):
+        guest.measure(run, None, "app://Calculator")
+    assert _state(fw)["coordination_token"] == ""
+    assert requested == ["start", "done"]
+    assert run["checks"]["done"] and run["checks"]["released"]

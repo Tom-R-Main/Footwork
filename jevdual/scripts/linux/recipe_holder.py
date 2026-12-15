@@ -125,8 +125,22 @@ def recipe(result, *words):
     return data
 
 
+def check_empty(registry, identity, token):
+    # Ordinary sessions acquire per-command claims. Inspect the isolated registry
+    # before any status call could prune a record. Never yield a foreign token.
+    require(token == "" and registry.path.is_file() and not registry.path.is_symlink()
+            and os.path.samestat(registry.path.stat(), identity), "unexpected_reservation")
+    with registry.db() as db:
+        counts = db.execute("SELECT (SELECT count(*) FROM requests), "
+                            "(SELECT count(*) FROM reservations), (SELECT count(*) FROM grants)").fetchone()
+    require(tuple(counts) == (0, 0, 0), "claims_remaining")
+
+
 def measure(result, chrome, url):
     evidence = result["evidence"]
+    registry = coordination.Coordinator()
+    identity = registry.path.stat()
+    check_empty(registry, identity, "")
     with stage(result, "start"):
         require(cli(result, "start", "Check local scratch field", "--browser", "--mode", "exclusive_desktop")
                 == 0, "start_failed")
@@ -134,6 +148,7 @@ def measure(result, chrome, url):
     record, token = state["browser_holder"], state["coordination_token"]
     try:
         with stage(result, "holder"):
+            check_empty(registry, identity, token)
             require(active_holder(record) and chrome.alive() and chrome.pid == state["pid"]
                     and active_window(chrome.pid) == state["window_id"] and state["last_url"] == url
                     and state["browser_target"]["pid"] == chrome.pid, "holder_identity")
@@ -155,6 +170,7 @@ def measure(result, chrome, url):
                                    "--session", directory, "--held-proof"], "unexpected_command")
         with stage(result, "send"):
             status = cli(result, *action[1:])
+            result["calls"][-1]["step"] = "type"
             rows = journal("session.jsonl")
             sent = [r for r in rows if r["kind"] == "do"]
             receipts = [r for r in rows if r["kind"] == "receipt"]
@@ -183,9 +199,8 @@ def measure(result, chrome, url):
                 require(cli(result, "done") == 0 and not active_holder(record), "holder_cleanup")
         finally:
             with stage(result, "released"):
-                require(cli(result, "control", "yield", token) == 0, "claim_cleanup")
-                claim = coordination.Coordinator().reservation_record(token)
-                require(not claim or claim["state"] == "revoked", "claim_remaining")
+                check_empty(registry, identity, token)
+                evidence["registry_empty"] = True
 
 
 def run(commit):
