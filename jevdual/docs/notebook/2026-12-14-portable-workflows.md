@@ -268,3 +268,17 @@ Test: Distinguish a changed renderer process, focus, scale, read exception and t
 Predicts: Preflight either passes or names a bounded geometry failure. Any refused or cancelled readiness check yields no recording, proof bundle, form input or click. The desktop is handed back.
 Against: A blocked probe becomes a send, affects the app, or exports a take. A private value appears in a diagnostic.
 Refs: evals/film_take/__main__.py, evals/film_take/workflow.py, tests/test_film_take.py, tests/test_caption.py
+
+## FWPWU17 · update · 2026-12-15 00:02
+Resolves: FWPW24 = held
+Observed: The first no-recorder Mac check returned caption_focus on Harbor. Chrome and the window were foreground, the starting position was verified and the isolated document reported hasFocus false. No click, typing or recorder request ran. All four cleanup flags were true. No scratch process or reservation survived.
+Inferred: The browser window's focus and keyboard focus in its visible web content are separate. The Linux document had focus at preflight. Synthetic button dispatch does not guarantee that a subsequent wheel or key targets the web content.
+Next: Explicitly prepare the bound web area once off camera and retain the independent in-document check. No focus change inside public preflight.
+Refs: c2e88dc6, docs/notebook/2026-11-12-filmed-page-pointer.md, python/jevdual/filmed_scroll.py
+
+## FWPW25 · prediction · 2026-12-15 00:02
+Hypothesis: In a newly owned Chrome window, a single off-camera AXFocused request on the unique URL-matched web area can hand the keyboard from browser chrome to the web content before the starting mark. This should satisfy the unchanged isolated-world focus guard without a click, text insertion or synthetic focus emulation.
+Test: Reproduce caption_focus through the simulated Mac path. Exercise missing, ambiguous, stale and non-settable web areas, cancellation and lost focus acknowledgments. Under the existing exclusive reservation, admit only the disposable single-window fixture at its original revision before the first mark. Journal the request before sending and require the retained window and an independent fresh content focus check. Use a fresh Mac probe first. No fallback or second focus request after a send.
+Predicts: The verified focus precedes the starting mark. The original button passes the content-focus check. Any unmeasured change, scene loss or acknowledgment failure ends preparation and prevents a take.
+Against: Focus changes on a different page, the keyboard enters a field, any action is repeated, or the preflight starts changing focus on its own.
+Refs: evals/film_recorder/mark.py, evals/film_recorder/scope.py, tests/test_session_scenarios.py
