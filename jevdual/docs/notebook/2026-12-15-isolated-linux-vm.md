@@ -76,3 +76,17 @@ Test: In a fresh inspection-only boot, capture bounded counts and allowlisted fl
 Predicts: Each unexpected modal has one identifiable type and at least one reports children or a distinct control edge. The document is unique.
 Against: Unattributed visible active dialogs, ambiguous ownership, evidence of a blinding omission in tree traversal, or no modal matching the refusal.
 Refs: FWVM5, scripts/linux/arm_vm/writer.py, scripts/linux/portable_desktop.py
+
+## FWVMU6 · update · 2026-12-15 04:24
+Resolves: FWVM6 = held
+Observed: At 12be7e7a all nine panel roots had identical single-pixel sentinel extents at the minimum signed 32-bit coordinate, an empty name and index -1. Each reported one child without SHOWING, MODAL, ACTIVE or FOCUSED. Each parent was a distinct, same-owner, non-showing toggle button. Every reverse toolbar path joined the same panel under this frame's content pane. One document was independently readable. No dispatch.
+Inferred: Assuming all closed menus lack children produced the earlier refusal. The child subtree and exact owner references can be checked without treating any displayed modal as harmless.
+Next: Establish the child closure, role and state requirements for the observed menu roots.
+Refs: 12be7e7a, FWVM5
+
+## FWVM7 · prediction · 2026-12-15 04:24
+Hypothesis: Each offscreen slot owns an unshown, provably inactive menu subtree with stable links. It can be distinguished from a presented or changing popup.
+Test: Inspect descendants read-only in a new guest and aggregate counts, roles, flags, owner and parent relationships. Do not sample raw text or dispatch input.
+Predicts: No active, focused, modal or showing descendant. All menu owners and forward edges agree and the content has a bounded shape.
+Against: Any active or ambiguous popup, foreign owner or unknown menu path.
+Refs: FWVM6, scripts/linux/arm_vm/writer.py
