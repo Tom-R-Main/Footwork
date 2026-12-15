@@ -1,0 +1,13 @@
+{
+  "label": "Open TextEdit and hold on the empty document",
+  "guest": "mac-a",
+  "app": "TextEdit",
+  "record": true,
+  "max_seconds": 120,
+  "steps": [
+    {"tool": "open-app", "params": {"app": "TextEdit"}},
+    {"wait_ms": 2500},
+    {"tool": "still", "params": {"name": "after-open"}},
+    {"wait_ms": 1500}
+  ]
+}

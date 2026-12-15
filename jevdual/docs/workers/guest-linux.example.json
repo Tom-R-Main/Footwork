@@ -1,0 +1,25 @@
+{
+  "schema": "footwork.worker.guest/1",
+  "guest_id": "linux-a",
+  "isolation": "vm",
+  "exchange": "/mnt/footwork-exchange",
+  "state": "/home/worker/.local/state/footwork/worker",
+  "apps": ["gnome-text-editor"],
+  "env": {"PATH": "/usr/bin:/bin", "DISPLAY": ":0", "LANG": "C.UTF-8"},
+  "limits": {"max_steps": 16, "max_job_seconds": 600, "max_step_seconds": 60, "custody_wait_s": 2},
+  "tools": {
+    "launch": {"argv": ["/usr/bin/gtk-launch", "{app}"], "params": {"app": "@apps"}, "timeout_s": 15,
+               "notes": "starts one allowlisted desktop entry; returns once launched"},
+    "screenshot": {"argv": ["/usr/bin/import", "-window", "root", "{artifact_dir}/still-{name}.png"],
+                   "params": {"name": "[a-z0-9-]{1,32}"}, "timeout_s": 10}
+  },
+  "recorder": {
+    "argv": ["/usr/bin/ffmpeg", "-nostdin", "-loglevel", "error", "-f", "x11grab", "-framerate", "30",
+             "-i", ":0", "-c:v", "libx264", "-preset", "veryfast", "{output}"],
+    "output": "recording.mp4",
+    "stop_signal": "SIGINT",
+    "settle_ms": 1000,
+    "stop_timeout_s": 15,
+    "notes": "unqualified example: confirm ffmpeg finalizes the file on SIGINT inside your guest"
+  }
+}

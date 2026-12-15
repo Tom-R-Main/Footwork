@@ -1,0 +1,22 @@
+{
+  "schema": "footwork.worker.guest/1",
+  "guest_id": "mac-a",
+  "isolation": "vm",
+  "exchange": "/Volumes/My Shared Files/footwork-exchange",
+  "state": "/Users/worker/.local/state/footwork/worker",
+  "apps": ["TextEdit"],
+  "env": {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"},
+  "tools": {
+    "open-app": {"argv": ["/usr/bin/open", "-a", "{app}"], "params": {"app": "@apps"}, "timeout_s": 15},
+    "still": {"argv": ["/usr/sbin/screencapture", "-x", "{artifact_dir}/still-{name}.png"],
+              "params": {"name": "[a-z0-9-]{1,32}"}, "timeout_s": 10}
+  },
+  "recorder": {
+    "argv": ["/usr/sbin/screencapture", "-v", "-x", "{output}"],
+    "output": "recording.mov",
+    "stop_signal": "SIGINT",
+    "settle_ms": 1500,
+    "stop_timeout_s": 20,
+    "notes": "unqualified example: grant Screen Recording to the guest's worker and confirm SIGINT finalizes the movie"
+  }
+}
