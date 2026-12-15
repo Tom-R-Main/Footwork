@@ -1,12 +1,15 @@
-"""GNOME / KDE Wayland RemoteDesktop portal real-pointer poster (FW-L4).
+"""GNOME / KDE Wayland RemoteDesktop portal real-pointer poster (FW-L4, WLB3).
 
 Primary transport: ``org.freedesktop.portal.RemoteDesktop`` ``ConnectToEIS`` + ``libei``
-(``libei.so.1``) sender for logical-coordinate absolute motion, button, and Escape events.
+(``libei.so.1``) sender for logical-coordinate absolute motion, button, and Escape events,
+with region-aware routing (rejecting negative layout origins, gaps, and overlaps).
 
 Fallback transport: when ``ConnectToEIS`` or ``libei`` is unavailable, explicitly falls back to
-D-Bus ``NotifyPointerMotionAbsolute`` / ``NotifyPointerButton`` / ``NotifyKeyboardKeycode`` and
-discloses the fallback in ``posted_basis``. Restore tokens are wrapped in ``RedactedToken`` so
-credentials never appear in logs, exceptions, or trace files.
+D-Bus ``NotifyPointerMotionAbsolute`` / ``NotifyPointerButton`` / ``NotifyKeyboardKeycode``
+routed through a verified multi-monitor ``PortalOutputMap`` and discloses the fallback in
+``posted_basis``. Same-size monitors without ``position`` or ``mapping_id`` fail closed unless
+disambiguated by an explicitly authorized cursor probe. Revoked grants invalidate stale restore
+tokens and block further input; cancellations close pending requests and sessions cleanly.
 """
 
 from __future__ import annotations
@@ -14,24 +17,36 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import json
+import math
 import os
 import select
+import stat
 import tempfile
+import threading
 import time
 import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from jevdual.coordination import checkpoint
-from jevdual.linux_pointer import DesktopExtent, LinuxPointerUnavailable, logical_to_virtual_pointer
+from jevdual.coordination import CoordinationError, checkpoint
+from jevdual.linux_pointer import (
+    DesktopExtent,
+    LinuxPointerUnavailable,
+    LogicalDisplay,
+    logical_to_virtual_pointer,
+)
 
 BTN_LEFT = 0x110
 KEY_ESC = 1
+_DEVICE_KEYBOARD = 1
+_DEVICE_POINTER = 2
 
 _PORTAL_BUS = "org.freedesktop.portal.Desktop"
 _PORTAL_PATH = "/org/freedesktop/portal/desktop"
 _RD_IFACE = "org.freedesktop.portal.RemoteDesktop"
+_SC_IFACE = "org.freedesktop.portal.ScreenCast"
 _REQ_IFACE = "org.freedesktop.portal.Request"
 _SESSION_IFACE = "org.freedesktop.portal.Session"
 
@@ -50,9 +65,41 @@ _EI_EVENT_DEVICE_RESUMED = 7
 class PortalRemoteDesktopUnavailable(LinuxPointerUnavailable):
     """Raised when ``org.freedesktop.portal.RemoteDesktop`` is unavailable or refused."""
 
+    def __init__(self, message: str, *, code: str = "portal_unavailable") -> None:
+        self.code = code
+        super().__init__(message)
+
 
 class PortalEisUnavailable(LinuxPointerUnavailable):
     """Raised when ``ConnectToEIS`` or ``libei`` cannot be initialized (triggers D-Bus fallback)."""
+
+
+class PortalGrantRevoked(PortalRemoteDesktopUnavailable):
+    """Raised when a portal grant/restore token is denied, missing pointer access, or closed."""
+
+    def __init__(self, message: str, *, code: str = "portal_grant_revoked") -> None:
+        super().__init__(message, code=code)
+
+
+class PortalRequestCancelled(PortalRemoteDesktopUnavailable):
+    """Raised when a portal request, calibration probe, or consent dialog is cancelled."""
+
+    def __init__(self, message: str, *, code: str = "portal_cancelled") -> None:
+        super().__init__(message, code=code)
+
+
+class PortalOutputMappingError(PortalRemoteDesktopUnavailable):
+    """Raised when portal outputs/regions cannot map a logical coordinate safely."""
+
+    def __init__(self, message: str, *, code: str = "portal_output_mapping_failed") -> None:
+        super().__init__(message, code=code)
+
+
+class PortalOutputMappingAmbiguous(PortalOutputMappingError):
+    """Raised when multiple portal outputs cannot be mapped unambiguously (e.g. same-size monitors)."""
+
+    def __init__(self, message: str, *, code: str = "portal_output_ambiguous") -> None:
+        super().__init__(message, code=code)
 
 
 class RedactedToken:
@@ -81,7 +128,7 @@ def load_restore_token(path: Path) -> RedactedToken | None:
         st = os.lstat(path)
     except OSError:
         return None
-    if not os.path.isfile(path) or (st.st_mode & 0o077) != 0 or st.st_uid != os.geteuid():
+    if not stat.S_ISREG(st.st_mode) or (st.st_mode & 0o077) != 0 or st.st_uid != os.geteuid():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -111,6 +158,590 @@ def save_restore_token(path: Path, token: RedactedToken) -> None:
                 os.unlink(tmp_name)
 
 
+def invalidate_restore_token(path: Path) -> bool:
+    """Safely delete an owned private (0600, regular, non-symlink) restore token file."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or (st.st_mode & 0o077) != 0 or st.st_uid != os.geteuid():
+        return False
+    try:
+        os.unlink(path)
+        return True
+    except OSError:
+        return False
+
+
+@dataclass(frozen=True)
+class PortalStream:
+    """One stream entry returned by ``RemoteDesktop.Start`` (``a(ua{sv})``)."""
+
+    node_id: int
+    position: tuple[float, float] | None = None
+    size: tuple[float, float] | None = None
+    mapping_id: str | None = None
+    source_type: int | None = None
+
+
+@dataclass(frozen=True)
+class EisRegion:
+    """One ``ei_device`` absolute-pointer region in compositor logical space."""
+
+    offset_x: float
+    offset_y: float
+    width: float
+    height: float
+    physical_scale: float = 1.0
+    mapping_id: str | None = None
+
+    def contains(self, x: float, y: float) -> bool:
+        return (
+            self.offset_x <= x < self.offset_x + self.width
+            and self.offset_y <= y < self.offset_y + self.height
+        )
+
+
+@dataclass(frozen=True)
+class PortalOutputMapping:
+    """Resolved correspondence between one logical desktop output and one portal stream."""
+
+    node_id: int
+    logical_x: float
+    logical_y: float
+    logical_width: float
+    logical_height: float
+    stream_width: float
+    stream_height: float
+    scale_x: float
+    scale_y: float
+    output_name: str = ""
+    mapping_id: str | None = None
+    basis: str = ""
+
+    def contains(self, x: float, y: float) -> bool:
+        return (
+            self.logical_x <= x < self.logical_x + self.logical_width
+            and self.logical_y <= y < self.logical_y + self.logical_height
+        )
+
+    def to_stream_local(self, x: float, y: float) -> tuple[float, float]:
+        return (
+            (x - self.logical_x) * self.scale_x,
+            (y - self.logical_y) * self.scale_y,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "node_id": self.node_id,
+            "logical_bounds": [self.logical_x, self.logical_y, self.logical_width, self.logical_height],
+            "stream_size": [self.stream_width, self.stream_height],
+            "scale": [self.scale_x, self.scale_y],
+            "output_name": self.output_name,
+            "mapping_id": self.mapping_id,
+            "basis": self.basis,
+        }
+
+
+@dataclass(frozen=True)
+class PortalOutputMap:
+    """Collection of non-overlapping resolved portal output mappings."""
+
+    outputs: tuple[PortalOutputMapping, ...]
+
+    def resolve_point(self, x: float, y: float) -> tuple[PortalOutputMapping, float, float]:
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise PortalOutputMappingError(f"portal point must be finite, got ({x!r}, {y!r})")
+        hits = [out for out in self.outputs if out.contains(x, y)]
+        if not hits:
+            raise PortalOutputMappingError(
+                f"logical point ({x:g}, {y:g}) lies outside all mapped portal outputs",
+                code="portal_point_outside_outputs",
+            )
+        if len(hits) > 1:
+            raise PortalOutputMappingAmbiguous(
+                f"logical point ({x:g}, {y:g}) matches {len(hits)} overlapping portal outputs",
+                code="portal_output_overlap",
+            )
+        out = hits[0]
+        lx, ly = out.to_stream_local(x, y)
+        return out, lx, ly
+
+    def extent(self) -> DesktopExtent:
+        if not self.outputs:
+            raise PortalOutputMappingError("cannot compute extent of empty PortalOutputMap")
+        min_x = min(o.logical_x for o in self.outputs)
+        min_y = min(o.logical_y for o in self.outputs)
+        max_x = max(o.logical_x + o.logical_width for o in self.outputs)
+        max_y = max(o.logical_y + o.logical_height for o in self.outputs)
+        return DesktopExtent(min_x=min_x, min_y=min_y, width=max_x - min_x, height=max_y - min_y)
+
+    def to_list(self) -> list[dict[str, Any]]:
+        return [o.to_dict() for o in self.outputs]
+
+
+def _unwrap_variant(val: Any) -> Any:
+    if isinstance(val, tuple) and len(val) == 2 and isinstance(val[0], str):
+        return val[1]
+    return val
+
+
+def parse_portal_streams(raw_streams: Any) -> tuple[PortalStream, ...]:
+    """Parse ``RemoteDesktop.Start`` / ``ScreenCast.Start`` ``streams`` into ``PortalStream`` tuples."""
+    if not raw_streams:
+        return ()
+    out: list[PortalStream] = []
+    for entry in raw_streams:
+        if isinstance(entry, PortalStream):
+            out.append(entry)
+            continue
+        if not isinstance(entry, (list, tuple)) or len(entry) < 1:
+            continue
+        node_id = int(entry[0])
+        props_raw = entry[1] if len(entry) > 1 and isinstance(entry[1], dict) else {}
+        props = {str(k): _unwrap_variant(v) for k, v in props_raw.items()}
+
+        pos: tuple[float, float] | None = None
+        raw_pos = props.get("position")
+        if (
+            isinstance(raw_pos, (list, tuple))
+            and len(raw_pos) == 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in raw_pos)
+        ):
+            pos = (float(raw_pos[0]), float(raw_pos[1]))
+
+        size: tuple[float, float] | None = None
+        raw_size = props.get("size")
+        if (
+            isinstance(raw_size, (list, tuple))
+            and len(raw_size) == 2
+            and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
+                for v in raw_size
+            )
+        ):
+            size = (float(raw_size[0]), float(raw_size[1]))
+
+        raw_mid = props.get("mapping_id")
+        mapping_id = str(raw_mid).strip() if isinstance(raw_mid, str) and raw_mid.strip() else None
+
+        raw_st = props.get("source_type")
+        source_type = int(raw_st) if isinstance(raw_st, int) and not isinstance(raw_st, bool) else None
+
+        out.append(
+            PortalStream(
+                node_id=node_id,
+                position=pos,
+                size=size,
+                mapping_id=mapping_id,
+                source_type=source_type,
+            )
+        )
+    return tuple(out)
+
+
+def route_eis_point(regions: Sequence[EisRegion], x: float, y: float) -> EisRegion | None:
+    """Validate logical ``(x, y)`` against announced ``ei_device`` regions.
+
+    Returns ``None`` when no regions were announced (caller falls back to unregioned EIS).
+    When regions exist, rejects negative coordinates (EIS region offsets are unsigned),
+    points outside every region, and overlapping regions.
+    """
+    if not regions:
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise PortalOutputMappingError(f"EIS point must be finite, got ({x!r}, {y!r})")
+    if x < 0.0 or y < 0.0:
+        raise PortalOutputMappingError(
+            f"EIS point ({x:g}, {y:g}) is left of or above layout origin (0, 0), which libei cannot address",
+            code="portal_negative_layout_origin",
+        )
+    hits = [r for r in regions if r.contains(x, y)]
+    if not hits:
+        raise PortalOutputMappingError(
+            f"EIS point ({x:g}, {y:g}) lies outside every announced pointer region",
+            code="portal_point_outside_regions",
+        )
+    if len(hits) > 1:
+        raise PortalOutputMappingAmbiguous(
+            f"EIS point ({x:g}, {y:g}) matches {len(hits)} overlapping pointer regions",
+            code="portal_region_ambiguous",
+        )
+    return hits[0]
+
+
+def _outputs_overlap(a: PortalOutputMapping, b: PortalOutputMapping) -> bool:
+    return min(a.logical_x + a.logical_width, b.logical_x + b.logical_width) > max(a.logical_x, b.logical_x) and min(
+        a.logical_y + a.logical_height, b.logical_y + b.logical_height
+    ) > max(a.logical_y, b.logical_y)
+
+
+def _stream_matches_display_size(stream: PortalStream, display: LogicalDisplay) -> bool:
+    if stream.size is None:
+        return False
+    sw, sh = stream.size
+    logical_match = abs(sw - display.logical_width) <= 1.5 and abs(sh - display.logical_height) <= 1.5
+    physical_match = abs(sw - display.physical_width) <= 1.5 and abs(sh - display.physical_height) <= 1.5
+    return logical_match or physical_match
+
+
+def _check_cancel(cancel_event: threading.Event | None, stage: str) -> None:
+    checkpoint()
+    if cancel_event is not None and cancel_event.is_set():
+        raise PortalRequestCancelled(f"portal operation cancelled during {stage}")
+
+
+def resolve_portal_outputs(
+    streams: Sequence[PortalStream],
+    *,
+    displays: Sequence[LogicalDisplay] = (),
+    eis_regions: Sequence[EisRegion] = (),
+    allow_probe_disambiguation: bool = False,
+    probe_move_fn: Callable[[int, float, float], None] | None = None,
+    cursor_pos_fn: Callable[[], tuple[float, float]] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> PortalOutputMap:
+    """Resolve GNOME/KDE portal streams into a non-overlapping logical ``PortalOutputMap``.
+
+    Resolution order:
+    1. Exact unique ``mapping_id`` matching an announced EIS region or logical display name.
+    2. Explicit portal ``position`` (GNOME Mutter / compliant portal), scaled against a
+       matching logical display when available.
+    3. Unique-size match against ``displays`` when portal omits ``position`` (KDE KWin).
+    4. For indistinguishable same-size monitors with omitted ``position`` and no ``mapping_id``:
+       fails closed with ``PortalOutputMappingAmbiguous`` unless ``allow_probe_disambiguation``
+       is explicitly enabled with ``probe_move_fn`` and ``cursor_pos_fn`` AND the probe
+       positively verifies live cursor movement to each display.
+    """
+    _check_cancel(cancel_event, "output_mapping")
+    if not streams:
+        raise PortalOutputMappingError("portal returned no screen streams", code="portal_no_streams")
+
+    seen_nodes: set[int] = set()
+    for st in streams:
+        if st.node_id in seen_nodes:
+            raise PortalOutputMappingAmbiguous(
+                f"portal reported duplicate stream node_id {st.node_id}",
+                code="portal_duplicate_stream",
+            )
+        seen_nodes.add(st.node_id)
+
+    free_displays = list(displays)
+    free_regions = [r for r in eis_regions if r.mapping_id]
+    mapped: dict[int, PortalOutputMapping] = {}
+    pending: list[PortalStream] = []
+
+    # Reject duplicate mapping_ids across streams or regions upfront.
+    stream_mids = [st.mapping_id for st in streams if st.mapping_id]
+    if len(stream_mids) != len(set(stream_mids)):
+        raise PortalOutputMappingAmbiguous(
+            "portal streams share duplicate mapping_id values",
+            code="portal_output_ambiguous",
+        )
+    region_mids = [r.mapping_id for r in free_regions if r.mapping_id]
+    if len(region_mids) != len(set(region_mids)):
+        raise PortalOutputMappingAmbiguous(
+            "EIS regions share duplicate mapping_id values",
+            code="portal_output_ambiguous",
+        )
+
+    # Pass 1: unique mapping_id against EIS regions or display names (works even for same-size monitors!).
+    for st in streams:
+        if st.mapping_id:
+            reg_hit = next((r for r in free_regions if r.mapping_id == st.mapping_id), None)
+            if reg_hit is not None:
+                sw, sh = st.size if st.size is not None else (reg_hit.width, reg_hit.height)
+                if reg_hit.width <= 0 or reg_hit.height <= 0 or sw <= 0 or sh <= 0:
+                    raise PortalOutputMappingError(f"invalid EIS region or stream size for node {st.node_id}")
+                mapped[st.node_id] = PortalOutputMapping(
+                    node_id=st.node_id,
+                    logical_x=reg_hit.offset_x,
+                    logical_y=reg_hit.offset_y,
+                    logical_width=reg_hit.width,
+                    logical_height=reg_hit.height,
+                    stream_width=sw,
+                    stream_height=sh,
+                    scale_x=sw / reg_hit.width,
+                    scale_y=sh / reg_hit.height,
+                    output_name=st.mapping_id,
+                    mapping_id=st.mapping_id,
+                    basis="mapping_id_eis_region",
+                )
+                free_regions.remove(reg_hit)
+                for d in list(free_displays):
+                    if (
+                        abs(d.x - reg_hit.offset_x) <= 1.5
+                        and abs(d.y - reg_hit.offset_y) <= 1.5
+                        and abs(d.logical_width - reg_hit.width) <= 1.5
+                        and abs(d.logical_height - reg_hit.height) <= 1.5
+                    ):
+                        free_displays.remove(d)
+                        break
+                continue
+            disp_hits = [d for d in free_displays if d.name == st.mapping_id]
+            if len(disp_hits) == 1:
+                d = disp_hits[0]
+                sw, sh = st.size if st.size is not None else (d.logical_width, d.logical_height)
+                mapped[st.node_id] = PortalOutputMapping(
+                    node_id=st.node_id,
+                    logical_x=d.x,
+                    logical_y=d.y,
+                    logical_width=d.logical_width,
+                    logical_height=d.logical_height,
+                    stream_width=sw,
+                    stream_height=sh,
+                    scale_x=sw / d.logical_width,
+                    scale_y=sh / d.logical_height,
+                    output_name=d.name,
+                    mapping_id=st.mapping_id,
+                    basis="mapping_id_display",
+                )
+                free_displays.remove(d)
+                continue
+        pending.append(st)
+
+    # Pass 2: explicit portal position (GNOME Mutter / portals publishing logical positions).
+    still_pending: list[PortalStream] = []
+    for st in pending:
+        if st.position is not None:
+            if st.size is None:
+                raise PortalOutputMappingError(
+                    f"portal stream {st.node_id} provided position without positive size",
+                    code="portal_stream_size_missing",
+                )
+            px, py = st.position
+            sw, sh = st.size
+            disp_match = [
+                d
+                for d in free_displays
+                if abs(d.x - px) <= 1.5 and abs(d.y - py) <= 1.5 and _stream_matches_display_size(st, d)
+            ]
+            if len(disp_match) == 1:
+                d = disp_match[0]
+                mapped[st.node_id] = PortalOutputMapping(
+                    node_id=st.node_id,
+                    logical_x=d.x,
+                    logical_y=d.y,
+                    logical_width=d.logical_width,
+                    logical_height=d.logical_height,
+                    stream_width=sw,
+                    stream_height=sh,
+                    scale_x=sw / d.logical_width,
+                    scale_y=sh / d.logical_height,
+                    output_name=d.name,
+                    mapping_id=st.mapping_id,
+                    basis="portal_position_display",
+                )
+                free_displays.remove(d)
+            else:
+                mapped[st.node_id] = PortalOutputMapping(
+                    node_id=st.node_id,
+                    logical_x=px,
+                    logical_y=py,
+                    logical_width=sw,
+                    logical_height=sh,
+                    stream_width=sw,
+                    stream_height=sh,
+                    scale_x=1.0,
+                    scale_y=1.0,
+                    output_name=st.mapping_id or f"stream-{st.node_id}",
+                    mapping_id=st.mapping_id,
+                    basis="portal_position",
+                )
+        else:
+            still_pending.append(st)
+
+    # Pass 3: position-omitted streams (e.g. KDE KWin) matched by unique display size.
+    if still_pending:
+        for st in still_pending:
+            if st.size is None:
+                raise PortalOutputMappingError(
+                    f"position-omitted portal stream {st.node_id} has no size metadata",
+                    code="portal_stream_size_missing",
+                )
+        if not free_displays:
+            if len(streams) == 1 and len(still_pending) == 1:
+                st = still_pending[0]
+                assert st.size is not None
+                mapped[st.node_id] = PortalOutputMapping(
+                    node_id=st.node_id,
+                    logical_x=0.0,
+                    logical_y=0.0,
+                    logical_width=st.size[0],
+                    logical_height=st.size[1],
+                    stream_width=st.size[0],
+                    stream_height=st.size[1],
+                    scale_x=1.0,
+                    scale_y=1.0,
+                    output_name=st.mapping_id or f"stream-{st.node_id}",
+                    mapping_id=st.mapping_id,
+                    basis="single_stream_default",
+                )
+                still_pending = []
+            else:
+                raise PortalOutputMappingAmbiguous(
+                    f"cannot map {len(still_pending)} position-omitted portal streams without display layout",
+                    code="portal_output_ambiguous",
+                )
+
+    ambiguous_streams: list[PortalStream] = []
+    if still_pending:
+        for st in still_pending:
+            disp_hits = [d for d in free_displays if _stream_matches_display_size(st, d)]
+            competing_streams = [
+                other
+                for other in still_pending
+                if other.node_id != st.node_id and any(_stream_matches_display_size(other, d) for d in disp_hits)
+            ]
+            if len(disp_hits) == 1 and not competing_streams:
+                d = disp_hits[0]
+                assert st.size is not None
+                mapped[st.node_id] = PortalOutputMapping(
+                    node_id=st.node_id,
+                    logical_x=d.x,
+                    logical_y=d.y,
+                    logical_width=d.logical_width,
+                    logical_height=d.logical_height,
+                    stream_width=st.size[0],
+                    stream_height=st.size[1],
+                    scale_x=st.size[0] / d.logical_width,
+                    scale_y=st.size[1] / d.logical_height,
+                    output_name=d.name,
+                    mapping_id=st.mapping_id,
+                    basis="unique_size",
+                )
+                free_displays.remove(d)
+            else:
+                ambiguous_streams.append(st)
+
+    # Pass 4: Same-size / unpositioned monitors — fail closed unless explicitly authorized probe verifies each!
+    if ambiguous_streams:
+        if not allow_probe_disambiguation or probe_move_fn is None or cursor_pos_fn is None:
+            raise PortalOutputMappingAmbiguous(
+                f"{len(ambiguous_streams)} position-omitted portal streams "
+                f"(nodes {[s.node_id for s in ambiguous_streams]}) cannot be distinguished across "
+                "same-size/ambiguous monitors without mapping_id or authorized cursor probe",
+                code="portal_output_ambiguous",
+            )
+        _disambiguate_by_probe(
+            ambiguous_streams,
+            free_displays,
+            mapped,
+            probe_move_fn=probe_move_fn,
+            cursor_pos_fn=cursor_pos_fn,
+            cancel_event=cancel_event,
+        )
+
+    ordered = tuple(mapped[st.node_id] for st in streams)
+    for i, a in enumerate(ordered):
+        for b in ordered[i + 1 :]:
+            if _outputs_overlap(a, b):
+                raise PortalOutputMappingAmbiguous(
+                    f"resolved portal outputs {a.node_id} ({a.output_name}) and "
+                    f"{b.node_id} ({b.output_name}) overlap in logical desktop space",
+                    code="portal_output_overlap",
+                )
+    return PortalOutputMap(outputs=ordered)
+
+
+def _disambiguate_by_probe(
+    ambiguous_streams: Sequence[PortalStream],
+    free_displays: list[LogicalDisplay],
+    mapped: dict[int, PortalOutputMapping],
+    *,
+    probe_move_fn: Callable[[int, float, float], None],
+    cursor_pos_fn: Callable[[], tuple[float, float]],
+    cancel_event: threading.Event | None,
+) -> None:
+    """Explicitly authorized cursor probe to distinguish same-size position-omitted streams.
+
+    Proves live responsiveness on each stream (protecting against locked/unresponsive cursors)
+    and restores the initial cursor position in ``finally`` when not cancelled.
+    """
+    _check_cancel(cancel_event, "probe_start")
+    try:
+        initial_pos = cursor_pos_fn()
+    except Exception as exc:
+        raise PortalOutputMappingAmbiguous(
+            f"cannot read initial cursor position for same-size monitor probe: {exc}",
+            code="portal_output_ambiguous",
+        ) from exc
+
+    cancelled_mid_probe = False
+    try:
+        for st in ambiguous_streams:
+            _check_cancel(cancel_event, "probe_step")
+            assert st.size is not None
+            sw, sh = st.size
+            # Choose two distinct interior points so even if cursor started at the center we prove motion.
+            p1 = (sw * 0.5, sh * 0.5)
+            p2 = (sw * 0.25, sh * 0.25)
+
+            probe_move_fn(st.node_id, p1[0], p1[1])
+            _check_cancel(cancel_event, "probe_readback")
+            cx1, cy1 = cursor_pos_fn()
+            hit1 = next(
+                (d for d in free_displays if d.contains(cx1, cy1) and _stream_matches_display_size(st, d)),
+                None,
+            )
+            if hit1 is None:
+                raise PortalOutputMappingAmbiguous(
+                    f"cursor probe for stream {st.node_id} landed at ({cx1:g}, {cy1:g}), "
+                    "not inside any remaining matching display",
+                    code="portal_output_ambiguous",
+                )
+            exp1_x = hit1.x + hit1.logical_width * 0.5
+            exp1_y = hit1.y + hit1.logical_height * 0.5
+            tol_x = max(4.0, hit1.logical_width * 0.05)
+            tol_y = max(4.0, hit1.logical_height * 0.05)
+            if abs(cx1 - exp1_x) > tol_x or abs(cy1 - exp1_y) > tol_y:
+                raise PortalOutputMappingAmbiguous(
+                    f"cursor probe for stream {st.node_id} did not land near display {hit1.name!r} center "
+                    f"(got ({cx1:g},{cy1:g}), expected ~({exp1_x:g},{exp1_y:g}))",
+                    code="portal_output_ambiguous",
+                )
+
+            # Second probe point verifies the cursor actually moved (catches locked/frozen pointer).
+            _check_cancel(cancel_event, "probe_verify_motion")
+            probe_move_fn(st.node_id, p2[0], p2[1])
+            cx2, cy2 = cursor_pos_fn()
+            exp2_x = hit1.x + hit1.logical_width * 0.25
+            exp2_y = hit1.y + hit1.logical_height * 0.25
+            if abs(cx2 - exp2_x) > tol_x or abs(cy2 - exp2_y) > tol_y or math.hypot(cx2 - cx1, cy2 - cy1) < 2.0:
+                raise PortalOutputMappingAmbiguous(
+                    f"cursor probe for stream {st.node_id} failed live movement verification "
+                    "(cursor may be locked or motion ignored)",
+                    code="portal_output_ambiguous",
+                )
+
+            mapped[st.node_id] = PortalOutputMapping(
+                node_id=st.node_id,
+                logical_x=hit1.x,
+                logical_y=hit1.y,
+                logical_width=hit1.logical_width,
+                logical_height=hit1.logical_height,
+                stream_width=sw,
+                stream_height=sh,
+                scale_x=sw / hit1.logical_width,
+                scale_y=sh / hit1.logical_height,
+                output_name=hit1.name,
+                mapping_id=st.mapping_id,
+                basis="cursor_probe_verified",
+            )
+            free_displays.remove(hit1)
+    except (PortalRequestCancelled, CoordinationError):
+        cancelled_mid_probe = True
+        raise
+    finally:
+        if not cancelled_mid_probe:
+            with contextlib.suppress(Exception):
+                for out in mapped.values():
+                    if out.contains(initial_pos[0], initial_pos[1]):
+                        lx, ly = out.to_stream_local(initial_pos[0], initial_pos[1])
+                        probe_move_fn(out.node_id, lx, ly)
+                        break
+
+
 @dataclass(frozen=True)
 class PortalSessionInfo:
     """Metadata returned by ``RemoteDesktop.Start``."""
@@ -119,6 +750,7 @@ class PortalSessionInfo:
     devices: int
     stream_node_id: int = 0
     restore_token: RedactedToken | None = None
+    streams: tuple[PortalStream, ...] = ()
 
 
 class PortalRemoteDesktopClient(Protocol):
@@ -169,44 +801,130 @@ def portal_remote_desktop_available() -> bool:
 class JeepneyRemoteDesktopClient:
     """Real session-bus ``org.freedesktop.portal.RemoteDesktop`` client backed by ``jeepney``."""
 
-    def __init__(self, *, timeout_s: float = 5.0) -> None:
+    def __init__(
+        self,
+        *,
+        timeout_s: float = 5.0,
+        cancel_event: threading.Event | None = None,
+        select_screencast_sources: bool = False,
+    ) -> None:
         try:
             from jeepney.io.blocking import open_dbus_connection
         except ImportError as exc:
             raise PortalRemoteDesktopUnavailable("jeepney is required for RemoteDesktop portal") from exc
         self._timeout_s = timeout_s
+        self._cancel_event = cancel_event
+        self._select_screencast_sources = select_screencast_sources
+        self._session_closed: set[str] = set()
+        self._used_restore_token = False
         try:
             self._conn = open_dbus_connection(bus="SESSION", enable_fds=True)
         except Exception as exc:
             raise PortalRemoteDesktopUnavailable(f"could not connect to session D-Bus: {exc}") from exc
 
-    def _call_request(self, method: str, signature: str, body: tuple[Any, ...], token: str) -> dict[str, Any]:
+    def _close_request(self, req_path: str) -> None:
+        from jeepney import DBusAddress, new_method_call
+
+        with contextlib.suppress(Exception):
+            addr = DBusAddress(req_path, bus_name=_PORTAL_BUS, interface=_REQ_IFACE)
+            self._conn.send_and_get_reply(new_method_call(addr, "Close"), timeout=1.0)
+
+    def _call_request(
+        self,
+        method: str,
+        signature: str,
+        body: tuple[Any, ...],
+        token: str,
+        *,
+        interface: str = _RD_IFACE,
+    ) -> dict[str, Any]:
         from jeepney import DBusAddress, MatchRule, MessageType, new_method_call
         from jeepney.bus_messages import message_bus
 
+        _check_cancel(self._cancel_event, f"portal.{method}")
         sender = self._conn.unique_name.lstrip(":").replace(".", "_")
         req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
         rule = MatchRule(type="signal", interface=_REQ_IFACE, member="Response", path=req_path)
         self._conn.send_and_get_reply(message_bus.AddMatch(rule), timeout=2.0)
         try:
-            addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_RD_IFACE)
+            addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=interface)
             self._conn.send_and_get_reply(new_method_call(addr, method, signature, body), timeout=self._timeout_s)
             deadline = time.monotonic() + self._timeout_s
             while time.monotonic() < deadline:
-                msg = self._conn.receive(timeout=max(0.05, deadline - time.monotonic()))
+                try:
+                    _check_cancel(self._cancel_event, f"portal.{method}")
+                except (PortalRequestCancelled, CoordinationError):
+                    self._close_request(req_path)
+                    raise
+                slice_s = min(0.1, max(0.01, deadline - time.monotonic()))
+                try:
+                    msg = self._conn.receive(timeout=slice_s)
+                except TimeoutError:
+                    continue
+                if (
+                    msg.header.message_type == MessageType.signal
+                    and msg.header.fields.get(3) == "Closed"
+                    and msg.header.fields.get(2) == _SESSION_IFACE
+                ):
+                    closed_path = str(msg.header.fields.get(1) or "")
+                    if closed_path:
+                        self._session_closed.add(closed_path)
+                    continue
                 if (
                     msg.header.message_type == MessageType.signal
                     and msg.header.fields.get(1) == req_path
                     and msg.header.fields.get(3) == "Response"
                 ):
                     code, results = msg.body
+                    if code == 1:
+                        if self._used_restore_token:
+                            raise PortalGrantRevoked(
+                                f"RemoteDesktop.{method} denied or stored grant revoked (response=1)"
+                            )
+                        raise PortalRequestCancelled(
+                            f"RemoteDesktop.{method} cancelled by user (response=1)",
+                            code="portal_user_cancelled",
+                        )
                     if code != 0:
-                        raise PortalRemoteDesktopUnavailable(f"RemoteDesktop.{method} refused (response={code})")
+                        raise PortalGrantRevoked(
+                            f"RemoteDesktop.{method} refused (response={code})"
+                        )
                     return {k: v[1] for k, v in results.items()}
-            raise PortalRemoteDesktopUnavailable(f"RemoteDesktop.{method} timed out waiting for portal Response")
+            self._close_request(req_path)
+            raise PortalRemoteDesktopUnavailable(
+                f"RemoteDesktop.{method} timed out waiting for portal Response",
+                code="portal_timeout",
+            )
         finally:
             with contextlib.suppress(Exception):
                 self._conn.send_and_get_reply(message_bus.RemoveMatch(rule), timeout=1.0)
+
+    def _watch_session_closed(self, session_handle: str) -> None:
+        from jeepney import MatchRule
+        from jeepney.bus_messages import message_bus
+
+        with contextlib.suppress(Exception):
+            rule = MatchRule(type="signal", interface=_SESSION_IFACE, member="Closed", path=session_handle)
+            self._conn.send_and_get_reply(message_bus.AddMatch(rule), timeout=1.0)
+
+    def is_session_closed(self, session_handle: str) -> bool:
+        """Poll non-blockingly for ``org.freedesktop.portal.Session.Closed`` signals."""
+        if session_handle in self._session_closed:
+            return True
+        from jeepney import MessageType
+
+        with contextlib.suppress(Exception):
+            while True:
+                msg = self._conn.receive(timeout=0.0)
+                if (
+                    msg.header.message_type == MessageType.signal
+                    and msg.header.fields.get(2) == _SESSION_IFACE
+                    and msg.header.fields.get(3) == "Closed"
+                ):
+                    path = str(msg.header.fields.get(1) or "")
+                    if path:
+                        self._session_closed.add(path)
+        return session_handle in self._session_closed
 
     def create_session(self) -> str:
         tok = f"fw_{uuid.uuid4().hex[:12]}"
@@ -216,6 +934,7 @@ class JeepneyRemoteDesktopClient:
         handle = res.get("session_handle")
         if not isinstance(handle, str) or not handle:
             raise PortalRemoteDesktopUnavailable("RemoteDesktop.CreateSession returned no session_handle")
+        self._watch_session_closed(handle)
         return handle
 
     def select_devices(
@@ -224,12 +943,27 @@ class JeepneyRemoteDesktopClient:
         tok = f"fw_{uuid.uuid4().hex[:12]}"
         opts: dict[str, tuple[str, Any]] = {
             "handle_token": ("s", tok),
-            "types": ("u", 1 | 2),  # keyboard + pointer
+            "types": ("u", _DEVICE_KEYBOARD | _DEVICE_POINTER),
             "persist_mode": ("u", persist_mode),
         }
+        self._used_restore_token = restore_token is not None
         if restore_token is not None:
             opts["restore_token"] = ("s", restore_token.reveal())
         self._call_request("SelectDevices", "oa{sv}", (session_handle, opts), tok)
+        if self._select_screencast_sources:
+            sc_tok = f"fw_{uuid.uuid4().hex[:12]}"
+            sc_opts: dict[str, tuple[str, Any]] = {
+                "handle_token": ("s", sc_tok),
+                "types": ("u", 1),  # MONITOR
+                "multiple": ("b", True),
+            }
+            self._call_request(
+                "SelectSources",
+                "oa{sv}",
+                (session_handle, sc_opts),
+                sc_tok,
+                interface=_SC_IFACE,
+            )
 
     def start(self, session_handle: str, *, parent_window: str = "") -> PortalSessionInfo:
         tok = f"fw_{uuid.uuid4().hex[:12]}"
@@ -237,18 +971,20 @@ class JeepneyRemoteDesktopClient:
         res = self._call_request("Start", "osa{sv}", (session_handle, parent_window, opts), tok)
         raw_tok = res.get("restore_token")
         tok_obj = RedactedToken(raw_tok) if isinstance(raw_tok, str) and raw_tok else None
-        streams = res.get("streams") or []
-        stream_node = int(streams[0][0]) if streams and isinstance(streams[0], (list, tuple)) else 0
+        parsed_streams = parse_portal_streams(res.get("streams") or [])
+        stream_node = parsed_streams[0].node_id if parsed_streams else 0
         return PortalSessionInfo(
             session_handle=session_handle,
             devices=int(res.get("devices", 0)),
             stream_node_id=stream_node,
             restore_token=tok_obj,
+            streams=parsed_streams,
         )
 
     def connect_to_eis(self, session_handle: str) -> int:
         from jeepney import DBusAddress, new_method_call
 
+        _check_cancel(self._cancel_event, "connect_to_eis")
         addr = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_RD_IFACE)
         try:
             reply = self._conn.send_and_get_reply(
@@ -294,6 +1030,7 @@ class JeepneyRemoteDesktopClient:
     def close_session(self, session_handle: str) -> None:
         from jeepney import DBusAddress, new_method_call
 
+        self._session_closed.add(session_handle)
         with contextlib.suppress(Exception):
             addr = DBusAddress(session_handle, bus_name=_PORTAL_BUS, interface=_SESSION_IFACE)
             self._conn.send_and_get_reply(new_method_call(addr, "Close"), timeout=1.0)
@@ -341,6 +1078,29 @@ class LibeiSenderTransport:
         lib.ei_device_frame.argtypes = [ptr, c_u64]
         lib.ei_now.argtypes, lib.ei_now.restype = [ptr], c_u64
 
+        # Optional libei region inspection symbols (libei >= 1.0)
+        self._has_region_api = all(
+            hasattr(lib, sym)
+            for sym in (
+                "ei_device_get_region",
+                "ei_region_get_x",
+                "ei_region_get_y",
+                "ei_region_get_width",
+                "ei_region_get_height",
+                "ei_region_get_physical_scale",
+            )
+        )
+        if self._has_region_api:
+            lib.ei_device_get_region.argtypes, lib.ei_device_get_region.restype = [ptr, ctypes.c_size_t], ptr
+            lib.ei_region_get_x.argtypes, lib.ei_region_get_x.restype = [ptr], c_uint
+            lib.ei_region_get_y.argtypes, lib.ei_region_get_y.restype = [ptr], c_uint
+            lib.ei_region_get_width.argtypes, lib.ei_region_get_width.restype = [ptr], c_uint
+            lib.ei_region_get_height.argtypes, lib.ei_region_get_height.restype = [ptr], c_uint
+            lib.ei_region_get_physical_scale.argtypes, lib.ei_region_get_physical_scale.restype = [ptr], c_double
+            if hasattr(lib, "ei_region_get_mapping_id"):
+                lib.ei_region_get_mapping_id.argtypes = [ptr]
+                lib.ei_region_get_mapping_id.restype = ctypes.c_char_p
+
         self._ei = lib.ei_new_sender(None)
         if not self._ei:
             os.close(eis_fd)
@@ -354,8 +1114,44 @@ class LibeiSenderTransport:
 
         self._pointer_dev: ctypes.c_void_p | None = None
         self._keyboard_dev: ctypes.c_void_p | None = None
+        self._regions: tuple[EisRegion, ...] = ()
         self._seq = 1
         self._negotiate(timeout_s)
+
+    def _read_device_regions(self, dev: ctypes.c_void_p) -> tuple[EisRegion, ...]:
+        if not self._has_region_api:
+            return ()
+        lib = self._lib
+        out: list[EisRegion] = []
+        idx = 0
+        while idx < 64:
+            reg = lib.ei_device_get_region(dev, idx)
+            if not reg:
+                break
+            w = float(lib.ei_region_get_width(reg))
+            h = float(lib.ei_region_get_height(reg))
+            if w > 0 and h > 0:
+                mid: str | None = None
+                if hasattr(lib, "ei_region_get_mapping_id"):
+                    raw_mid = lib.ei_region_get_mapping_id(reg)
+                    if raw_mid:
+                        mid = raw_mid.decode("utf-8", errors="replace").strip() or None
+                scale = float(lib.ei_region_get_physical_scale(reg))
+                out.append(
+                    EisRegion(
+                        offset_x=float(lib.ei_region_get_x(reg)),
+                        offset_y=float(lib.ei_region_get_y(reg)),
+                        width=w,
+                        height=h,
+                        physical_scale=scale if math.isfinite(scale) and scale > 0 else 1.0,
+                        mapping_id=mid,
+                    )
+                )
+            idx += 1
+        return tuple(out)
+
+    def regions(self) -> tuple[EisRegion, ...]:
+        return self._regions
 
     def _negotiate(self, timeout_s: float) -> None:
         lib = self._lib
@@ -384,15 +1180,20 @@ class LibeiSenderTransport:
                         )
                     elif ev_type in (_EI_EVENT_DEVICE_ADDED, _EI_EVENT_DEVICE_RESUMED):
                         dev = lib.ei_event_get_device(ev)
-                        if dev and self._pointer_dev is None and lib.ei_device_has_capability(
-                            dev, _EI_DEVICE_CAP_POINTER_ABSOLUTE
+                        if (
+                            dev
+                            and self._pointer_dev is None
+                            and lib.ei_device_has_capability(dev, _EI_DEVICE_CAP_POINTER_ABSOLUTE)
                         ):
                             self._pointer_dev = lib.ei_device_ref(dev)
+                            self._regions = self._read_device_regions(self._pointer_dev)
                             if ev_type == _EI_EVENT_DEVICE_RESUMED:
                                 lib.ei_device_start_emulating(self._pointer_dev, self._seq)
                                 self._seq += 1
-                        if dev and self._keyboard_dev is None and lib.ei_device_has_capability(
-                            dev, _EI_DEVICE_CAP_KEYBOARD
+                        if (
+                            dev
+                            and self._keyboard_dev is None
+                            and lib.ei_device_has_capability(dev, _EI_DEVICE_CAP_KEYBOARD)
                         ):
                             self._keyboard_dev = lib.ei_device_ref(dev)
                             if ev_type == _EI_EVENT_DEVICE_RESUMED:
@@ -444,32 +1245,66 @@ class PortalRemoteDesktopPoster:
         portal: PortalRemoteDesktopClient | None = None,
         eis_factory: Any = LibeiSenderTransport,
         extent: DesktopExtent | None = None,
+        displays: Sequence[LogicalDisplay] | None = None,
         token_path: Path | None = None,
         stream_node_id: int | None = None,
+        cancel_event: threading.Event | None = None,
+        allow_probe_disambiguation: bool = False,
+        cursor_pos_fn: Callable[[], tuple[float, float]] | None = None,
+        edge_barrier_workaround: bool = False,
+        revoke_token_on_denial: bool = True,
     ) -> None:
-        self._portal: PortalRemoteDesktopClient = portal if portal is not None else JeepneyRemoteDesktopClient()
+        self._cancel_event = cancel_event
+        _check_cancel(self._cancel_event, "init")
+        self._portal: PortalRemoteDesktopClient = (
+            portal if portal is not None else JeepneyRemoteDesktopClient(cancel_event=cancel_event)
+        )
         self._extent = extent
+        self._displays: tuple[LogicalDisplay, ...] = tuple(displays or ())
         self._token_path = token_path
+        self._revoke_token_on_denial = revoke_token_on_denial
+        self._edge_barrier_workaround = edge_barrier_workaround
         self._pointer_trace: Any = None
         self._left_down = False
         self._button_uncertain = False
         self._closed = False
+        self._revoked = False
         self._last_posted: tuple[float, float] = (0.0, 0.0)
+        self._last_stream_node: int | None = None
         self._eis: EisSenderTransport | None = None
+        self.eis_regions: tuple[EisRegion, ...] = ()
+        self.output_map: PortalOutputMap | None = None
 
         stored = load_restore_token(token_path) if token_path is not None else None
+        self._used_stored_token = stored is not None
         self._session_handle = self._portal.create_session()
         try:
+            _check_cancel(self._cancel_event, "select_devices")
             self._portal.select_devices(self._session_handle, restore_token=stored)
+            _check_cancel(self._cancel_event, "start")
             self._session_info = self._portal.start(self._session_handle)
+            if (self._session_info.devices & _DEVICE_POINTER) == 0:
+                if self._used_stored_token and self._token_path is not None and self._revoke_token_on_denial:
+                    invalidate_restore_token(self._token_path)
+                raise PortalGrantRevoked(
+                    f"portal RemoteDesktop session granted devices={self._session_info.devices} "
+                    "(pointer access denied or revoked)",
+                    code="portal_pointer_not_granted",
+                )
             if token_path is not None and self._session_info.restore_token is not None:
                 save_restore_token(token_path, self._session_info.restore_token)
+
             self._stream_node_id = (
                 stream_node_id if stream_node_id is not None else self._session_info.stream_node_id
             )
+
             try:
+                _check_cancel(self._cancel_event, "connect_to_eis")
                 eis_fd = self._portal.connect_to_eis(self._session_handle)
                 self._eis = eis_factory(eis_fd)
+                regions_fn = getattr(self._eis, "regions", None)
+                if callable(regions_fn):
+                    self.eis_regions = tuple(regions_fn() or ())
                 self.transport_mode = "eis"
                 self.posted_basis = "xdg-desktop-portal RemoteDesktop ConnectToEIS/libei; not compositor delivery"
             except (PortalEisUnavailable, OSError):
@@ -479,18 +1314,72 @@ class PortalRemoteDesktopPoster:
                     "xdg-desktop-portal RemoteDesktop D-Bus NotifyPointer fallback (EIS unavailable); "
                     "not compositor delivery"
                 )
-        except Exception:
-            self._portal.close_session(self._session_handle)
+
+            if self._session_info.streams:
+                self.output_map = resolve_portal_outputs(
+                    self._session_info.streams,
+                    displays=self._displays,
+                    eis_regions=self.eis_regions,
+                    allow_probe_disambiguation=allow_probe_disambiguation,
+                    probe_move_fn=lambda node, lx, ly: self._portal.notify_pointer_motion_absolute(
+                        self._session_handle, node, lx, ly
+                    ),
+                    cursor_pos_fn=cursor_pos_fn,
+                    cancel_event=self._cancel_event,
+                )
+                if self._extent is None:
+                    self._extent = self.output_map.extent()
+        except PortalGrantRevoked:
+            if self._used_stored_token and self._token_path is not None and self._revoke_token_on_denial:
+                invalidate_restore_token(self._token_path)
+            self._cleanup_after_init_error()
             raise
+        except BaseException:
+            self._cleanup_after_init_error()
+            raise
+
+    def _cleanup_after_init_error(self) -> None:
+        self._closed = True
+        if self._eis is not None:
+            with contextlib.suppress(Exception):
+                self._eis.close()
+            self._eis = None
+        with contextlib.suppress(Exception):
+            self._portal.close_session(self._session_handle)
 
     def record_posts(self, trace: Any) -> None:
         self._pointer_trace = trace
 
-    def _validate(self, x: float, y: float) -> None:
+    def _check_session_active(self, *, release_context: bool = False) -> None:
+        if self._revoked:
+            if release_context and self._left_down:
+                self._button_uncertain = True
+            raise PortalGrantRevoked("portal grant has been revoked; session closed")
         if self._closed:
+            if release_context and self._left_down:
+                self._button_uncertain = True
             raise LinuxPointerUnavailable("PortalRemoteDesktopPoster is closed")
+        check_closed = getattr(self._portal, "is_session_closed", None)
+        if callable(check_closed) and check_closed(self._session_handle):
+            self._revoked = True
+            if self._token_path is not None and self._revoke_token_on_denial:
+                invalidate_restore_token(self._token_path)
+            if release_context and self._left_down:
+                self._button_uncertain = True
+            self.close()
+            raise PortalGrantRevoked(
+                "portal session was closed/revoked mid-session (org.freedesktop.portal.Session.Closed)",
+                code="portal_session_closed",
+            )
+
+    def _validate(self, x: float, y: float, *, release_context: bool = False) -> None:
+        self._check_session_active(release_context=release_context)
         if self._extent is not None:
             logical_to_virtual_pointer(x, y, self._extent)
+        if self._eis is not None and self.eis_regions:
+            route_eis_point(self.eis_regions, x, y)
+        if self._eis is None and self.output_map is not None:
+            self.output_map.resolve_point(x, y)
 
     def _run_traced(self, event_name: str, x: float, y: float, fn: Any) -> None:
         if self._pointer_trace is None:
@@ -500,9 +1389,29 @@ class PortalRemoteDesktopPoster:
 
     def _send_motion(self, x: float, y: float) -> None:
         if self._eis is not None:
+            if self.eis_regions:
+                route_eis_point(self.eis_regions, x, y)
             self._eis.motion_absolute(x, y)
-        else:
-            self._portal.notify_pointer_motion_absolute(self._session_handle, self._stream_node_id, x, y)
+            return
+        if self.output_map is not None:
+            out, lx, ly = self.output_map.resolve_point(x, y)
+            if (
+                self._edge_barrier_workaround
+                and len(self.output_map.outputs) > 1
+                and self._last_stream_node is not None
+                and self._last_stream_node != out.node_id
+                and not self._left_down
+            ):
+                self._portal.notify_pointer_motion_absolute(
+                    self._session_handle,
+                    out.node_id,
+                    out.stream_width / 2.0,
+                    out.stream_height / 2.0,
+                )
+            self._portal.notify_pointer_motion_absolute(self._session_handle, out.node_id, lx, ly)
+            self._last_stream_node = out.node_id
+            return
+        self._portal.notify_pointer_motion_absolute(self._session_handle, self._stream_node_id, x, y)
 
     def _send_button(self, pressed: bool) -> None:
         if self._eis is not None:
@@ -511,13 +1420,13 @@ class PortalRemoteDesktopPoster:
             self._portal.notify_pointer_button(self._session_handle, BTN_LEFT, 1 if pressed else 0)
 
     def move(self, x: float, y: float) -> None:
-        checkpoint()
+        _check_cancel(self._cancel_event, "move")
         self._validate(x, y)
         self._run_traced("move", x, y, lambda: self._send_motion(x, y))
         self._last_posted = (x, y)
 
     def down(self, x: float, y: float) -> None:
-        checkpoint()
+        _check_cancel(self._cancel_event, "down")
         self._validate(x, y)
 
         def send() -> None:
@@ -529,13 +1438,13 @@ class PortalRemoteDesktopPoster:
         self._left_down = True
 
     def drag(self, x: float, y: float) -> None:
-        checkpoint()
+        _check_cancel(self._cancel_event, "drag")
         self._validate(x, y)
         self._run_traced("drag", x, y, lambda: self._send_motion(x, y))
         self._last_posted = (x, y)
 
     def up(self, x: float, y: float) -> None:
-        self._validate(x, y)
+        self._validate(x, y, release_context=True)
 
         def send() -> None:
             self._send_motion(x, y)
@@ -551,7 +1460,7 @@ class PortalRemoteDesktopPoster:
         self._button_uncertain = False
 
     def escape(self) -> None:
-        if self._closed:
+        if self._closed or self._revoked:
             return
         if self._eis is not None:
             self._eis.key(KEY_ESC, True)
@@ -567,6 +1476,14 @@ class PortalRemoteDesktopPoster:
         return abs(loc[0] - expected[0]) <= 1.0 and abs(loc[1] - expected[1]) <= 1.0
 
     def foreign_input(self) -> str | None:
+        if self._revoked:
+            return "portal_grant_revoked"
+        check_closed = getattr(self._portal, "is_session_closed", None)
+        if callable(check_closed) and check_closed(self._session_handle):
+            self._revoked = True
+            return "portal_session_closed"
+        if self._cancel_event is not None and self._cancel_event.is_set():
+            return "cancelled"
         return None
 
     def left_button_down(self) -> bool:
@@ -578,7 +1495,7 @@ class PortalRemoteDesktopPoster:
         if self._closed:
             return
         try:
-            if self._left_down:
+            if self._left_down and not self._revoked:
                 with contextlib.suppress(Exception):
                     self._send_button(False)
                 self._left_down = False
