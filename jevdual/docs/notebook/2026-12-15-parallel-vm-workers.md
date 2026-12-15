@@ -90,3 +90,17 @@ Test: With fresh boot disks and job identities, gate serving by the exact active
 Predicts: Both clients are pinned and observed without startup events. The pair meets the existing overlap, capture, endpoint, readback, tamper, duplicate and clean-shutdown checks.
 Against: A shifted initial state, any failure to collect both valid videos or a missed negative control.
 Refs: FWVGU6, docs/experiments/parallel-vm-workers-v1.md
+
+## FWVGU7 · update · 2026-12-15 05:00
+Resolves: FWVG7 = held
+Observed: All 69 offline controls passed. At 5bf0cba8 both guests reached the barrier inside the same recorder process on their own boot. The host collected two verified bundles, decoded 109 H.264 frames per window with no audio and measured the sequential patch crossings. Each altered copy and duplicate send was rejected. The guests recorded one completed glide each, X11 and page endpoints agreed, and both halted with no claims. Both FFmpeg recorders exited 255 on the requested SIGINT.
+Inferred: Delaying fixture serving is sufficient on this revision. The dual-host test demonstrates overlapping controlled recording in independent guest boots. It does not prove the exact earlier startup event or general recorder finalization.
+Next: Distinguish an expected signal-driven recorder exit from a truncated file or unexpectedly stopped recorder. Check the ordinary worker status independent of the stricter host decoding protocol.
+Refs: 5bf0cba8, scripts/linux/arm_vm/worker_host.py, scripts/linux/arm_vm/worker_media.py
+
+## FWVG8 · prediction · 2026-12-15 05:00
+Hypothesis: The generic worker considers any previously nonempty file sufficient on its final step, even after recorder failure or when the recording is omitted during sealing. A wait cut short by the job deadline may also report completed.
+Test: Use the registered CLI and disposable local scripts with a recorder that exits during the last wait, fails on stop, ignores stop, exceeds an artifact limit or finalizes with an expected status. Check a wait beyond its deadline. Compare sealed, reported and journaled verdicts, no replay and safe custody. Exercise invalid manifest and tamper controls. Repeat the registered isolated pair on the result, allowing the recorded 255 only for the qualified FFmpeg stop contract.
+Predicts: The current worker falsely reports success on at least one fault. With the correction, all faults fail explicitly with evidence preserved. Normal and declared stop exits work with no new default acceptance. Both guests still pass all the original checks.
+Against: Any dropped evidence, unexpected exit accepted, replay after failure, missing recorder considered complete, or change to the authorized use of a successfully finalized guest.
+Refs: FWVGU7, python/jevdual/workers/guest.py, python/jevdual/workers/evidence.py, tests/test_workers.py
