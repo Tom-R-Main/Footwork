@@ -69,3 +69,38 @@ the sticky Filters header itself to stay fixed. Apply the same independent
 offset, full Closed target, single selection and postcondition checks.
 Fulfilling this control cannot qualify a failed sticky arm. Do not retry
 any action in a profile or change the production route.
+
+## Result
+
+At `b0ad232e` the primary result was **one of two**. Each fresh profile
+bound the intended Chromium process, active XID and original fixture
+through a live Footwork browser holder. Each session closed offline and
+released its reservation. See the [three receipts](../../results/portable-linux-input-v1-20261214/).
+
+- The [sticky Filters attempt](../../results/portable-linux-input-v1-20261214/panel_filter-b0ad232e.json)
+  refused with `wheel_recipient_unsafe` and exit 4. There were zero
+  pointer posts, wheel sends and app events. The fixture stayed unchanged.
+- The [field check](../../results/portable-linux-input-v1-20261214/multi_field-b0ad232e.json)
+  verified all four planned bursts, the complete field and caret. The app
+  independently observed four strictly increasing prefixes and the exact
+  five-character result. City stayed empty and there was no save. The
+  preceding focus click had an unverifiable driver effect and a
+  `suspected_noop` receipt. The typing operation rechecked focus and
+  delivered its own evidence. The timeline has one arrival and one
+  unassessed gesture. No independent claim is made for the click or a
+  complete form submission.
+
+The [ordinary-row control](../../results/portable-linux-input-v1-20261214/panel_row-b0ad232e.json)
+passed separately. All eight CDP wheel deltas had matching measured
+offsets. The first send to final offset measurement spanned
+2,508,880,918 ns. Two subsequent fresh samples agreed on 400 CSS pixels
+of panel travel. The eight page wheel events were at the same screen
+point. The page and sticky header stayed put. After Closed became fully
+visible, one verified selection yielded eight expected rows. The action
+timeline includes two pointer arrivals and one scroll start and finish.
+The wheel timeline is event evidence only. No video capture was judged.
+
+On this fixture, anchor filmed wheel input on the initially visible
+All orders row. The sticky Filters header remains a valid negative
+control. The ordinary-row result stays outside the primary denominator.
+See the [reproduction guide](../portable-linux-qualification.md).
