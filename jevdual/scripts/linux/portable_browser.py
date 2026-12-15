@@ -321,6 +321,34 @@ def inspect_browser(pid):
     print(json.dumps(summary))
 
 
+def screen_delta(report):
+    first, current = report["before"], report["after"]
+    projected = (
+        "active",
+        "app",
+        "view",
+        "viewport",
+        "page",
+        "targets",
+        "data",
+        "result",
+        "resultBounds",
+        "visible",
+    )
+    viewport = first["viewport"]
+    require(
+        len(viewport) == 3 and all(type(v) in (int, float) and math.isfinite(v) for v in viewport),
+        "viewport_invalid",
+    )
+    return {
+        "initial_viewport": viewport,
+        "changed": [k for k in projected if first.get(k) != current.get(k)],
+        "events": len(report["events"]),
+        "filter_changed": first["data"]["filter"] != current["data"]["filter"],
+        "rows_changed": first["data"]["rows"] != current["data"]["rows"],
+    }
+
+
 def setup(result, pid, xid, url, client, outer):
     evidence = result["evidence"]
     with stage(result, "wrong_pid"):
@@ -355,6 +383,7 @@ def setup(result, pid, xid, url, client, outer):
         require(geo.display_bounds == ((0, 0, 1440, 960),) and geo.window == outer, "outer_mismatch")
         require(native.process_start == geo.process_start, "identity_changed")
         report = fixture(url)
+        evidence["at_geometry"] = screen_delta(report)
         vw, vh, scale = report["after"]["viewport"]
         evidence["viewport"] = [vw, vh, scale]
         require(scale == 1 and geo.content[2:] == (vw, vh), "web_area_mismatch")
@@ -385,6 +414,7 @@ async def action(result, bridge, take, url):
             nm.menu.url == url and len(controls) == 1 and controls[0].role == "button", "ambiguous_target"
         )
         before = fixture(url)
+        evidence["before_input"] = screen_delta(before)
         require(not before["events"] and before["before"] == before["after"], "changed_before")
         box = rect(before["after"])
         frame = (*take.viewport(*box[:2]), *box[2:])

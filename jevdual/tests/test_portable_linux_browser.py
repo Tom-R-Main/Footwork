@@ -122,3 +122,17 @@ def test_ax_failure_chain_omits_object_and_page_text():
         result = probe.ax_chain(error)
     assert [row["error"] for row in result] == ["linux_web_area_unavailable", "lost_identity"]
     assert "private" not in str(result)
+
+
+def test_pre_action_screen_projection_never_exports_order_or_result_text():
+    initial = {
+        "viewport": [1200, 900, 1],
+        "data": {"rows": ["private"], "filter": "private"},
+        "result": "private",
+    }
+    screen = probe.screen_delta(
+        {"before": initial, "after": initial | {"viewport": [1200, 802, 1]}, "events": []}
+    )
+    assert screen["changed"] == ["viewport"] and screen["events"] == 0
+    assert not screen["filter_changed"] and not screen["rows_changed"]
+    assert "private" not in str(screen)
