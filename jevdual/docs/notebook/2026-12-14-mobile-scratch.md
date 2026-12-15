@@ -94,3 +94,16 @@ Test: Simulate a first unchanged observer followed by the expected change, an ex
 Predicts: Only a single input is sent. Only unchanged scoped observations may be polled again. Overlay admission sends nothing. Missing or conflicting dispatch evidence remains uncertain. No caller-supplied free text is retained as a backend name.
 Against: A secondary send occurs, a different target is confirmed, an explicitly unknown dispatch can be retried, or a measured host interval is presented as device time.
 Refs: agent-device contracts/fixtures/dispatch-disclosure.json and ios-presented-surface.json; AXe AgentTypedTextSettle.swift and AgentModePathAdmissionGuard.swift; tests/test_mobile.py
+
+## FWMBU8 · update · 2026-12-14 22:22
+Resolves: FWMB8 = held
+Observed: test_observe_only_after_one_dispatch exercised a transient unchanged observer, a wrong recipient, deadline expiry, conflicting driver evidence and a classified pre-dispatch refusal. Each path submitted one command and the unchanged observer alone qualified for another observation. The contact and metadata tests rejected actionable/foreign overlaps and omitted arbitrary backend names.
+Inferred: An opt-in readback window can accommodate delayed state without extending the input grant. It does not make a just-closed keyboard window trustworthy.
+Next: Check the timing of the first observation after an acknowledged tap with a previously visible keyboard.
+
+## FWMB9 · prediction · 2026-12-14 22:22
+Hypothesis: The iOS scratch save action can complete while the keyboard is leaving. When the operator opts into a sufficient wait budget, a short delay before the first read may avoid the transient scene without accepting an uncertain observation.
+Test: Reproduce a single save press followed by an ambiguous scene with the real CLI in tests/test_session_scenarios.py. Contrast the default immediate path, a budgeted read after dismissal and persistent ambiguity.
+Predicts: The default path and persistent ambiguity stay unknown, one acknowledged press with sufficient budget sees a verified marker after settling and no branch reads again after a scene refusal.
+Against: A second input is dispatched, an ambiguous scene becomes accepted, a post-scope refusal is polled again or the wait budget is exceeded without withholding verification.
+Refs: tests/test_session_scenarios.py
