@@ -20,3 +20,18 @@ Test: On separate fresh local profiles and otherwise matched windows, run the re
 Predicts: The direct filmed attempt refuses target_unlocated before input. The ordinary control produces one verified filter action. The move-only control has a complete pointer path without a filter change.
 Against: The direct adapter provides filmed delivery, the ordinary action does not verify, or the production pointer path is incomplete or changes application state. Missing earlier prerequisites leave dependent checks unassessed.
 Refs: docs/experiments/portable-linux-browser-v1.md, python/jevdual/effectors/cdp/operations.py, python/jevdual/browser_driver.py
+
+## FWLBU1 · update · 2026-12-14 23:16
+Resolves: FWLB1 = inconclusive
+Observed: The headful Chromium package and verified pinned ARM64 driver installed. Docker reported no networks, mounts or published ports. The wrapper rejected startup before Xvfb because LinuxKit publishes inactive tunnel interfaces and bonding_masters alongside loopback in sysfs. Loopback alone had IFF_UP, a configured IPv6 address and no non-local route.
+Inferred: Requiring precisely one sysfs entry overconstrains isolation without measuring active adapters. The first command produced no receipt or input.
+Next: Check the actual interface flags, retain the separate empty routing table and Docker network checks, and reject unknown devices or any up non-loopback interface.
+Refs: 55160de6, scripts/linux/portable_browser.sh, results/cua-linux-arm64-build-20261214/verification.json
+
+## FWLB4 · prediction · 2026-12-14 23:16
+Revises: FWLB1
+Hypothesis: Requiring a confirmed up loopback and every known tunnel down will admit a fully disconnected LinuxKit guest. The fresh accessible Chromium web area can then be checked against the fixture viewport.
+Test: Add positive and negative sysfs interface checks, including a non-loopback interface with IFF_UP, then run the same direct archived arm with no Docker networks or host mounts.
+Predicts: A detached guest opens Chromium headfully, reports one matching owner and web area, and reaches the visible target and scene guard.
+Against: Any accepted active external interface, a blocked disconnected guest, ambiguous browser ownership, missing web area or mismatch at unit scale.
+Refs: 55160de6, docs/experiments/portable-linux-browser-v1.md
