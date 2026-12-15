@@ -170,3 +170,17 @@ Test: Fresh scratch sessions on e7b64ab6 with the same registered guardrails. In
 Predicts: Neither app aborts. Writer binds and reads the exact initial value, refuses the stale precondition and then the requested append, and remains unchanged. Mousepad passes all checks.
 Against: A crash, failed initial read or geometry, accidental Writer write, missing refusal or incomplete Mousepad sequence.
 Refs: 401f99c0, e7b64ab6, docs/experiments/portable-linux-v1.md
+
+## FWLQU12 · update · 2026-12-14 22:57
+Resolves: FWLQ13 = failed
+Observed: The corrected X11 release allowed both desktops to complete without abort. Mousepad passed, but Writer stopped at resolve's ambiguity and modal gate before the split-frame verifier. The independent sample matched and no append ran.
+Inferred: A duplicate role, modal marker, exact frame difference or separate reference to the secondary frame still blocks the new route.
+Next: Classify each of those predicates on a fresh bounded read-only walk.
+Refs: e7b64ab6, results/portable-linux-v1-20261214/x11-writer-e7b64ab6.json, results/portable-linux-v1-20261214/x11-mousepad-e7b64ab6.json
+
+## FWLQ14 · prediction · 2026-12-14 22:57
+Hypothesis: A hidden modal-role descendant or embedded second document role prevents the strict Writer read path from being selected.
+Test: Repeat with diagnostics for the two document roles, paragraphs, modal bits and roles, bounded role ancestry, showing and active states, exact frame equality, alternate frame visibility in the forward tree and the null owner's identity. Do not store names or paths or retry a rejected operation.
+Predicts: One of the additional roles is present despite the single visible, focused paragraph.
+Against: A coordinate mismatch or an alternate frame in the forward tree alone, or an unreproduced failure.
+Refs: python/jevdual/linux_ax.py, results/portable-linux-v1-20261214/x11-writer-e7b64ab6.json
