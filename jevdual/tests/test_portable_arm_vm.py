@@ -183,3 +183,129 @@ def test_delayed_focus_is_observed_without_resending(guest, monkeypatch):
     )
     check._admit(guest.report, guest.binding, guest.content)
     assert calls == [True] and guest.report["focus_reads"] == 2
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "kernel",
+        "lost",
+        "stale",
+        "digest",
+        "cli",
+        "ownership",
+        "release",
+        "ambiguous",
+        "reused",
+        "wrong_commit",
+        "boolean",
+        "unreadable",
+        "unknown",
+        "inactive",
+    ],
+)
+def test_guest_projection_keeps_only_verified_outcomes(fault, tmp_path):
+    import json
+
+    from scripts.linux.arm_vm import receipts
+
+    directory = tmp_path / "abcde123-fractional"
+    directory.mkdir()
+    launcher = directory / "boot.log"
+    launcher.write_text("guest_started\nguest_stopped\n" if fault != "lost" else "guest_started\n")
+
+    def observed(text):
+        return {"sha256": check.digest(text), "characters": len(text), "visited": 2110}
+
+    def refusal(code):
+        return {
+            "code": code,
+            "dispatched": False,
+            "delivery": "not_sent",
+            "outcome": "refused",
+            "readback_matches": False,
+        }
+
+    w = {
+        "initial": observed(check.INITIAL),
+        "final": observed(check.INITIAL + check.APPEND),
+        "registry_active": True,
+        "IsEnabled": True,
+        "native": True,
+        "owned": True,
+        "exact_title": True,
+        "clients": 1,
+        "scene": {
+            "native_address": True,
+            "process_start": True,
+            "content_is_window": True,
+            "display_count": 1,
+        },
+        "bound": True,
+        "stale": refusal("precondition_changed"),
+        "unchanged": True,
+        "append": {
+            "dispatched": True,
+            "outcome": "confirmed",
+            "delivery": "sent",
+            "code": None,
+            "readback_matches": True,
+        },
+        "inactive": refusal("window_not_on_active_workspace"),
+        "scene_blocked": True,
+        "restored": True,
+        "logical_1280x800": True,
+        "cli_status": 0,
+        "custody_released": True,
+        "released": True,
+        "forced_writer": False,
+        "stage": "complete",
+        "editable": True,
+        "focus_requested": False,
+        "free_text": "NEVER_PUBLISH",
+    }
+    data = {
+        "schema": "footwork.arm-display/1",
+        "commit": "abcde123" + "4" * 32,
+        "boot_digest": "f" * 64,
+        "status": "native_writer_confirmed",
+        "uid": 1000,
+        "isolated": True,
+        "seat": True,
+        "cards": 1,
+        "render_nodes": 1,
+        "exit_code": 0,
+        "writer": w,
+        "monitor": {"width": 1600, "height": 1000, "scale": 1.25, "focused": True},
+    }
+    if fault == "wrong_commit":
+        data["commit"] = "0" * 40
+    if fault == "stale":
+        w["stale"]["dispatched"] = True
+    if fault == "digest":
+        w["final"] = w["initial"]
+    if fault == "cli":
+        w["cli_status"] = False
+    if fault == "ownership":
+        w["custody_released"] = False
+    if fault == "release":
+        w["forced_writer"] = True
+    if fault == "inactive":
+        w["inactive"]["code"] = "other"
+    if fault == "boolean":
+        w["append"]["dispatched"] = 1
+    if fault == "unreadable":
+        w.pop("initial")
+    if fault == "unknown":
+        w["append"]["outcome"] = "unknown"
+    line = receipts.PREFIX + json.dumps(data).encode() + b"\n"
+    serial = directory / "serial.log"
+    serial.write_bytes(line + (b"kernel BUG" if fault == "kernel" else line if fault == "ambiguous" else b""))
+    if fault in ("ambiguous", "reused", "wrong_commit"):
+        with pytest.raises(ValueError):
+            receipts.collect([directory] * (2 if fault == "reused" else 1))
+        return
+    result = receipts.collect([directory])
+    assert result["attempts"][0]["qualified"] is (fault is None)
+    assert "NEVER_PUBLISH" not in json.dumps(result) and data["boot_digest"] not in json.dumps(result)
