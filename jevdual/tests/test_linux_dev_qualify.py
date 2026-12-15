@@ -164,3 +164,153 @@ def test_linux_dev_qualify_add_parser_hook() -> None:
     assert parsed.surface == "hyprland"
     assert parsed.json is True
     assert parsed.fn is linux_dev_qualify.command
+
+
+def test_probe_linux_host_respects_explicit_env_for_portal_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen_envs: list[dict[str, str]] = []
+
+    def fake_probe(*, env=None, timeout_s=2.0):
+        seen_envs.append(dict(env or {}))
+        return {
+            "available": True,
+            "dbus_session_configured": True,
+            "remote_desktop_present": True,
+            "frontend_version": 2,
+            "available_device_types_mask": 7,
+            "pointer_supported": True,
+            "keyboard_supported": True,
+            "frontend_connect_to_eis_advertised": True,
+            "frontend_notify_pointer_absolute_advertised": True,
+            "backend_impls": {},
+            "backend_eis_supported": None,
+            "backend_eis_status": "unverified_backend",
+        }
+
+    monkeypatch.setattr(linux_dev_qualify.linux_portal_pointer, "probe_portal_remote_desktop", fake_probe)
+
+    # Ambient DBUS_SESSION_BUS_ADDRESS must be ignored when explicit env={} is passed.
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/ambient-bus")
+    host_empty = linux_dev_qualify.probe_linux_host(
+        platform_name="linux",
+        env={},
+        hypr_socket_fn=lambda _e: None,
+        wayland_socket_fn=lambda _e: None,
+        x11_status_fn=lambda _d: {"reachable": False, "status": "x11_display_not_configured"},
+        libei_available_fn=lambda: False,
+    )
+    assert host_empty["dbus_session_configured"] is False
+    assert host_empty["portal_remote_desktop_available"] is False
+    assert seen_envs == []
+
+    # Explicit env with DBUS_SESSION_BUS_ADDRESS is forwarded even when ambient env has none.
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    explicit = {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/explicit-qual-bus", "XDG_CURRENT_DESKTOP": "KDE"}
+    host_exp = linux_dev_qualify.probe_linux_host(
+        platform_name="linux",
+        env=explicit,
+        hypr_socket_fn=lambda _e: None,
+        wayland_socket_fn=lambda _e: Path("/run/user/1000/wayland-0"),
+        x11_status_fn=lambda _d: {"reachable": False, "status": "x11_display_not_configured"},
+        libei_available_fn=lambda: True,
+    )
+    assert host_exp["portal_remote_desktop_available"] is True
+    assert host_exp["portal_backend_eis_supported"] is None
+    assert host_exp["portal_backend_eis_status"] == "unverified_backend"
+    assert len(seen_envs) == 1
+    assert seen_envs[0]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/tmp/explicit-qual-bus"
+
+
+def test_linux_dev_qualify_portal_backend_eis_honesty_and_pointer_negative_control() -> None:
+    from jevdual.linux_portal_pointer import PortalBackendError
+
+    base_env = {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/bus", "WAYLAND_DISPLAY": "wayland-0"}
+
+    # 1) KDE 5.27: frontend v2 advertises ConnectToEIS, backend v1 lacks ConnectToEIS -> never overclaims EIS.
+    host_kde = linux_dev_qualify.probe_linux_host(
+        platform_name="linux",
+        env=base_env,
+        hypr_socket_fn=lambda _e: None,
+        wayland_socket_fn=lambda _e: Path("/tmp/wayland-0"),
+        x11_status_fn=lambda _d: {"reachable": False},
+        libei_available_fn=lambda: True,
+        portal_probe_fn=lambda _e: {
+            "available": True,
+            "dbus_session_configured": True,
+            "remote_desktop_present": True,
+            "frontend_version": 2,
+            "available_device_types_mask": 7,
+            "pointer_supported": True,
+            "keyboard_supported": True,
+            "frontend_connect_to_eis_advertised": True,
+            "frontend_notify_pointer_absolute_advertised": True,
+            "backend_impls": {
+                "org.freedesktop.impl.portal.desktop.kde": {
+                    "remote_desktop_present": True,
+                    "version": 1,
+                    "available_device_types_mask": 7,
+                    "pointer_supported": True,
+                    "connect_to_eis_method_present": False,
+                    "eis_supported": False,
+                }
+            },
+            "backend_eis_supported": False,
+            "backend_eis_status": "unsupported_backend",
+        },
+    )
+    rep_kde = linux_dev_qualify.run_linux_dev_qualification(
+        surfaces=("portal",), execute_live=False, host_probe_fn=lambda: host_kde
+    )
+    assert rep_kde["overall"] == "ready"
+    surf_kde = rep_kde["surfaces"][0]
+    assert surf_kde["status"] == "ready"
+    assert surf_kde["evidence"]["backend_eis_supported"] is False
+    assert surf_kde["evidence"]["backend_eis_status"] == "unsupported_backend"
+    assert "D-Bus NotifyPointer fallback expected" in surf_kde["detail"]
+
+    # 2) Pointer-less RemoteDesktop portal (AvailableDeviceTypes=1 keyboard-only) -> missing_host!
+    host_no_ptr = linux_dev_qualify.probe_linux_host(
+        platform_name="linux",
+        env=base_env,
+        hypr_socket_fn=lambda _e: None,
+        wayland_socket_fn=lambda _e: Path("/tmp/wayland-0"),
+        x11_status_fn=lambda _d: {"reachable": False},
+        libei_available_fn=lambda: True,
+        portal_probe_fn=lambda _e: {
+            "available": False,
+            "dbus_session_configured": True,
+            "remote_desktop_present": True,
+            "frontend_version": 2,
+            "available_device_types_mask": 1,
+            "pointer_supported": False,
+            "keyboard_supported": True,
+            "frontend_connect_to_eis_advertised": True,
+            "frontend_notify_pointer_absolute_advertised": True,
+            "backend_impls": {},
+            "backend_eis_supported": None,
+            "backend_eis_status": "unavailable",
+        },
+    )
+    rep_no_ptr = linux_dev_qualify.run_linux_dev_qualification(
+        surfaces=("portal",), execute_live=False, host_probe_fn=lambda: host_no_ptr
+    )
+    assert rep_no_ptr["overall"] == "missing_host"
+    assert rep_no_ptr["surfaces"][0]["missing"] == ["org.freedesktop.portal.RemoteDesktop:pointer"]
+
+    # 3) Live portal failure on PortalBackendError(response=2) reports portal_backend_error, not grant revocation.
+    class _BackendErrPoster:
+        def __init__(self) -> None:
+            raise PortalBackendError("Start failed in portal backend (response=2)", response_code=2)
+
+    rep_live_err = linux_dev_qualify.run_linux_dev_qualification(
+        surfaces=("portal",),
+        execute_live=True,
+        allow_portal_session=True,
+        host_probe_fn=lambda: host_kde,
+        live_hooks={"portal_poster_cls": _BackendErrPoster},
+    )
+    assert rep_live_err["overall"] == "failed"
+    assert rep_live_err["surfaces"][0]["evidence"] == {
+        "code": "portal_backend_error",
+        "error_type": "PortalBackendError",
+        "response_code": 2,
+    }
