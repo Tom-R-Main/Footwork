@@ -78,6 +78,22 @@ def plan_typing(text: str, profile: str) -> tuple[Burst, ...]:
     return tuple(bursts)
 
 
+def _editor_bursts(plan: tuple[Burst, ...]) -> tuple[Burst, ...]:
+    """Open a new populated block in one edit when the preceding line has text.
+
+    In a rich host an LF alone can expose an extra temporary <br> to autosave
+    listeners. Keep leading, blank, indented and terminal lines independent.
+    """
+    result: list[Burst] = []
+    for i, burst in enumerate(plan):
+        if (i >= 2 and plan[i - 1].text == "\n" and not plan[i - 2].text.isspace()
+                and not burst.text[0].isspace()):
+            line = result.pop()
+            burst = Burst("\n" + burst.text, line.pause_ms + burst.pause_ms, "line")
+        result.append(burst)
+    return tuple(result)
+
+
 @dataclass
 class TypingEffect(BrowserEffect):
     """The typing member is a text-free record for the session's exact-readback receipt."""
@@ -127,7 +143,11 @@ def _compare(previous: dict, current: dict, *, inserted: str, first: bool) -> No
         initial_split = (first and previous["kind"] in ("contenteditable", "plaintext-only")
                          and previous["block"] == previous["node"]
                          and current["previous"] not in (current["node"], current["block"]))
-        if inserted != "\n" or not (initial_split or current["previous"] == previous["block"]):
+        populated_split = (not first and previous["kind"] == "contenteditable"
+                           and inserted.startswith("\n") and len(inserted) > 1
+                           and not inserted[1].isspace() and "\n" not in inserted[1:])
+        if ((inserted != "\n" and not populated_split)
+                or not (initial_split or current["previous"] == previous["block"])):
             raise _Stopped("typing_block_changed")
     elif previous["previous"] != current["previous"]:
         raise _Stopped("typing_block_changed")
@@ -263,6 +283,8 @@ async def type_filmed(
         base = {"target_id": target, "tab_id": tab, "ref": ref, **bridge._filmed_point(at)}
         await inspect()  # Qualify the editing host and sensitivity before planning.
         plan = plan_typing(text, profile)
+        if identity["kind"] == "contenteditable":
+            plan = _editor_bursts(plan)
         record["planned"] = len(plan)
         if len(plan) > 1024:
             return result("typing_too_long")

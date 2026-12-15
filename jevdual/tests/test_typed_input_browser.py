@@ -263,11 +263,14 @@ async def test_same_offset_different_caret_boundary_cannot_resume(page, monkeypa
 async def test_pinned_semantic_preview_loses_the_real_block_separator(page, monkeypatch, changed):
     from jevdual.effectors.base import BrowserReply
     text = "Packing list\nBlue folder"
-    await page.setup('<div id="field" role="textbox" aria-label="Note" contenteditable></div>', "")
+    await page.setup('<div id="field" role="textbox" aria-label="Note" contenteditable></div>',
+                     "(window.intermediate ||= []).push(field.innerText)")
     async with owned_take():
         eff = await page.bridge.act(page.bridge.last, "type", 1, text)
         assert eff.effect == "confirmed" and eff.typing["exact"]
         assert await page.evaluate("field.innerText") == text
+        prefixes = await page.evaluate("window.intermediate")
+        assert all(text.startswith(value) for value in prefixes), prefixes
         tree = await page.send("Accessibility.getFullAXTree")
         node, = [item for item in tree["nodes"] if item.get("name", {}).get("value") == "Note"
                  and item.get("role", {}).get("value") == "textbox"]

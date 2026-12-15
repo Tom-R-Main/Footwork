@@ -48,7 +48,12 @@ filmed point. No selection, refocusing, synthetic mistakes, clipboard operation 
 
 `plan_typing(text, profile)` returns immutable bursts of extended Unicode graphemes. Pauses are
 minimums before a burst. Field checks, driver work and scheduling add elapsed time. Inter-word
-spaces travel with the following word. Each LF is its own insertion.
+spaces travel with the following word. The base plan gives each LF its own insertion.
+In a qualified rich editing host, a single interior LF between non-whitespace bursts
+travels with the next burst. This lets Chromium open a populated block without exposing
+a temporary extra blank line to input listeners. Both pauses are preserved before
+the combined burst. The new block must immediately follow the previously verified one.
+Leading, indented, consecutive and terminal line breaks stay separate.
 
 The reader resolves the pinned process incarnation, profile, port, unique page and exact URL.
 It verifies the browser PID over loopback, then compares a fixed predicate in the main frame's

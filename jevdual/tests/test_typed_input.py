@@ -55,3 +55,36 @@ def test_profiles_are_explicit_and_have_distinct_cadences():
     plans = {p: plan_typing("Demonstrate some deliberate pacing.", p) for p in PROFILES}
     assert len(set(plans.values())) == len(plans)
     assert len(plans["precise"]) > len(plans["natural"]) > len(plans["reduced-motion"])
+
+
+@pytest.mark.parametrize("profile", sorted(PROFILES))
+@pytest.mark.parametrize("source,join", [
+    ("A\nB", True), ("A\n👩🏾‍💻!\nHello", True), ("a\n", False), ("\nb", False),
+    ("a\n\nb", False), ("a\n b", False), ("\n", False), ("\n\n", False),
+])
+def test_plain_line_opening_preserves_cadence_and_exact_text(profile, source, join):
+    from jevdual.typed_input import _editor_bursts
+
+    plan = plan_typing(source, profile)
+    rich = _editor_bursts(plan)
+    assert "".join(b.text for b in rich) == source
+    assert sum(b.pause_ms for b in rich) == sum(b.pause_ms for b in plan)
+    assert all(b.text.count("\n") <= 1 for b in rich)
+    assert any(b.text.startswith("\n") and b.text != "\n" for b in rich) is join
+    assert (len(rich) < len(plan)) is join
+
+
+@pytest.mark.parametrize("break_text,first,prior,accepted", [
+    ("\nA", False, 6, True), ("\nA", False, 9, False), ("\nA", True, 6, False),
+    ("\n\n", False, 6, False), ("\n A", False, 6, False), ("B\nA", False, 6, False),
+])
+def test_populated_line_preserves_the_original_block_chain(break_text, first, prior, accepted):
+    from jevdual.typed_input import _compare, _Stopped
+
+    before = {"frame": "f", "loader": "l", "node": 1, "block": 6, "previous": 5, "kind": "contenteditable"}
+    after = dict(before, block=8, previous=prior)
+    if accepted:
+        _compare(before, after, inserted=break_text, first=first)
+    else:
+        with pytest.raises(_Stopped):
+            _compare(before, after, inserted=break_text, first=first)

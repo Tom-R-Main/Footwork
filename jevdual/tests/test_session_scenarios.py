@@ -7063,6 +7063,7 @@ def test_verified_multiline_edit_rechecks_the_projected_field(fw, monkeypatch, c
 
     class Projected:
         text = ""
+        input_values = []
         checks = 0
 
         async def snapshot(self, **kw):
@@ -7092,6 +7093,7 @@ def test_verified_multiline_edit_rechecks_the_projected_field(fw, monkeypatch, c
 
         async def type_text(self, *, text, **kw):
             self.text += text
+            self.input_values.append(self.text + ("\n" if text == "\n" else ""))
             return ack(text)
 
         async def shutdown(self):
@@ -7123,6 +7125,7 @@ def test_verified_multiline_edit_rechecks_the_projected_field(fw, monkeypatch, c
         rows = [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()]
         receipt, = [row for row in rows if row["kind"] == "receipt"]
         assert receipt["action"]["typing"]["exact"] is True
+        assert all(intended.startswith(prefix) for prefix in ops.input_values)
         assert code == (0 if change == "none" else 5), (out, err)
         assert receipt["effect"] == ("confirmed" if not code else "unverifiable")
         if change in ("none", "whitespace", "node", "unavailable"):
