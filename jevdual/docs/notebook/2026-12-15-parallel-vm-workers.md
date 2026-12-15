@@ -76,3 +76,17 @@ Observed: The registered ARM64 build repeated the 5f4b6b5f86fa1c06c842e7e0b8ff27
 Inferred: The same planner is usable on this Arch guest via the read-only application disk. Browser moves are coalesced so counts need not equal the number of XTest calls.
 Next: Check the registered two-guest recording and controls.
 Refs: a90e1631, FWVG6, results/cua-linux-arm64-build-20261214/verification.json, scripts/linux/arm_vm/worker_display.py
+
+## FWVGU6 · update · 2026-12-15 04:58
+Resolves: FWVG6 = failed
+Observed: All 66 synthetic VM and notebook checks passed. In the first paired boot at a87cfb2f Folio failed the combined app and empty-event check at setup, Harbor timed out waiting for a job, and the host refused with identity_timeout. Neither job ran. Both guests shut down.
+Inferred: The initial HTTP response can race kiosk resizing or visibility notifications. The combined reason cannot distinguish this from a wrong app, so the cause remains uncertain.
+Next: Defer serving the first response until the owned X11 window has its final client geometry. Split wrong layout from unexpected startup events and keep the existing zero-event condition.
+Refs: FWVG6, a87cfb2f, evals/film_battery/server.py, scripts/linux/arm_vm/worker_display.py
+
+## FWVG7 · prediction · 2026-12-15 04:58
+Hypothesis: A stable owned fullscreen client before serving the first fixture response permits simultaneous empty event streams on both layouts.
+Test: With fresh boot disks and job identities, gate serving by the exact active client. Check zero prior app events and the existing dual recording and collection conditions. Keep mismatched layout and setup drift as separate refusals.
+Predicts: Both clients are pinned and observed without startup events. The pair meets the existing overlap, capture, endpoint, readback, tamper, duplicate and clean-shutdown checks.
+Against: A shifted initial state, any failure to collect both valid videos or a missed negative control.
+Refs: FWVGU6, docs/experiments/parallel-vm-workers-v1.md
