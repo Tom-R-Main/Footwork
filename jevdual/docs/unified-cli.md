@@ -179,14 +179,14 @@ web `AXTextArea` or `AXTextField` qualifies. Secure, search, combo-box and non-w
 and so do ordinary `do click` and background posture. After the usual gates and exact-window activation,
 the route resolves the fresh exact field. It refuses before any input when its live frame differs, a
 system hit test at its centre does not return that same element, the bound window is not wholly on the
-main display, or that display's scale is not 1x or 2x. It then sends one SDK foreground pointer click
-at the field's centre, in window capture pixels. It never sends an element token or AXPress for this
-target, and never accepts a caller-supplied point. The receipt is `confirmed` only when the
-freshly rematched field is the same AX element, keeps its value, and is the AXFocusedUIElement of the
-bound key window. A click whose focus is not proven, a recycled field, or a lost reply is
-`unverifiable` and dispatched. An SDK zero-input refusal stays a refusal. Nothing is retried, and no
-text follows. Type afterwards as a separate step with `--web-text-delivery foreground`. The click
-moves the real pointer and leaves it on the field.
+main display, or that display's scale is not 1x or 2x. Footwork moves the pointer to the tested
+centre in absolute screen points. It checks the position, front app, key window, frames and hit
+again before one press and release. The route never accepts a caller-supplied point. The receipt is
+`confirmed` only when the pointer remains on target and the freshly rematched AX element keeps
+its value and has focus in the bound key window. A failure after the move can mean that the pointer
+moved without a press. Check `click_attempted` and `focus_confirmed` in the receipt. Stop on any
+unconfirmed outcome. Type afterwards as a separate step with `--web-text-delivery foreground`. The
+pointer stays on the field.
 
 To bind an observed untitled native panel, use `footwork start "Panel task" --app "Google Chrome"
 --pid PID --window-id CGWINDOWID`. Both IDs must be positive; the window ID must fit unsigned32 bits.

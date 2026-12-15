@@ -2980,12 +2980,10 @@ class NativeBridge:
     async def _focus_web_field_foreground(self, nm: NativeMenu, id: int, cand: Candidate) -> NativeEffect:
         """One explicit real pointer click that moves AX focus to a qualified web text field.
 
-        AXFocused and the SDK's element click (AXPress after fronting) can both acknowledge while a
-        nested frame keeps an outer control focused. The pinned SDK posts a HID click only for a
-        window-addressed coordinate under foreground delivery, so the point is derived here from the
-        freshly resolved exact field, never from the caller, and hit-tested to that field before
-        input. Success is the fresh exact field as AXFocusedUIElement of the bound key window. No
-        typing, retry, AXPress or element-token fallback follows."""
+        AXFocused and AXPress can leave the outer composer focused. Use only the
+        tested screen point. SDK screenshot coordinates depend on a separate resize ratio.
+        Never type or retry a click here.
+        """
         role, frame = nm.ax_roles.get(id), nm.frames.get(id)
         if (role not in _WEB_FIELD_FOCUS_ROLES or cand.role != "textbox" or "type" not in cand.operations
                 or cand.offscreen or frame is None or frame[2] <= 0 or frame[3] <= 0
@@ -3001,7 +2999,6 @@ class NativeBridge:
                                   "web field focus is not part of a filmed take; prepare it before filming", "foreground")
         self._require_unambiguous(nm, id)
         attempted = False
-        sdk_refused = False
         readback: dict[str, Any] = {
             "schema_version": 1, "producer": "footwork.ax.web_field_focus",
             "predicate": "focused_element_equals", "decision_snapshot_id": nm.snapshot_id,
@@ -3024,7 +3021,7 @@ class NativeBridge:
             return float(width), float(height), scale
 
         async def dispatch() -> NativeEffect:
-            nonlocal attempted, sdk_refused
+            nonlocal attempted
             await self._front_and_key()
             current, target_id = await self._live(nm, id, "click")
             target, _ = self._require_fresh(current, target_id)
@@ -3048,33 +3045,79 @@ class NativeBridge:
                     "the bound window must lie wholly on the main display with the field centre inside it")
             if not self.ax.same_element(self.ax.element_at(x, y), element):
                 raise NativeBridgeError("target_covered", "a hit test at the field centre does not find the exact field")
-            px, py = (x - window.x) * scale, (y - window.y) * scale
-            readback.update(target_id=target_id, frame=[live.x, live.y, live.w, live.h],
-                            screen_point=[x, y], capture_pixels=[px, py], scale=scale)
-            checkpoint()
-            if (self.policy._activity().frontmost_pid() != self.pid
-                    or self.ax.focused_window_id(self.pid) != self.window_id):
-                raise NativeBridgeError("not_key", "the bound window lost front/key before the click")
-            from jevdual.effectors.cua import click_input, coordinates_position, foreground_delivery
+            from jevdual import drag
+            from jevdual.coordination import CoordinationError, abandon_current
 
-            request = click_input(target=self._target(), position=coordinates_position(x=px, y=py),
-                                  delivery_mode=foreground_delivery(), session=self.session, button=None, count=None)
-            self.last = None
-            self.dispatches += 1
-            attempted = True
-            readback["click_attempted"] = True
-            try:
-                outcome: Any = await self.driver.click(request)
-            except Exception as exc:  # noqa: BLE001 - the click may have landed; never retry
-                outcome = exc
-            sent = self._effect("click", target_id, target.label, outcome, "foreground")
-            if not sent.dispatched and not isinstance(outcome, BaseException):
-                sdk_refused = True  # the SDK's own zero-input answer, kept as such; never retried
-                return sent
-            if not sent.dispatched or sent.error_code or getattr(outcome, "is_error", False):
-                return dataclasses.replace(sent, effect="unverifiable", dispatched=True, delivery_basis="unknown",
-                                           delivered_count=None)
-            readback["click_acknowledged"] = True
+            readback.update(target_id=target_id, frame=[live.x, live.y, live.w, live.h],
+                            screen_point=[x, y], scale=scale, pointer_confirmed=False)
+
+            def post() -> None:
+                import time
+
+                nonlocal attempted
+                poster = drag.QuartzPoster()
+
+                def clear() -> None:
+                    checkpoint()
+                    if (self.policy._activity().frontmost_pid() != self.pid
+                            or self.ax.focused_window_id(self.pid) != self.window_id):
+                        raise NativeBridgeError("not_key", "the bound window lost front/key before the click")
+                    if (self.ax.frame_of(element) != live
+                            or self.ax.frame_of(self.ax.window_element(self.pid, self.window_id)) != window):
+                        raise NativeBridgeError("target_changed", "the field or window moved before the click")
+                    if not self.ax.same_element(self.ax.element_at(x, y), element):
+                        raise NativeBridgeError("target_covered", "the exact field is no longer under the point")
+                    if poster.foreign_input() or poster.left_button_down():
+                        raise NativeBridgeError("foreign_input", "another input or a held button blocks the click")
+
+                def on_point() -> bool:
+                    at = poster.location()
+                    return (math.dist(at, (x, y)) <= 1.0
+                            and self.ax.same_element(self.ax.element_at(*at), element))
+
+                clear()
+                self.last = None
+                self.dispatches += 1
+                attempted = True
+                readback["move_attempted"] = True
+                poster.move(x, y)
+                deadline = time.monotonic() + 0.15
+                while not on_point():
+                    if time.monotonic() >= deadline:
+                        raise NativeBridgeError("pointer_unconfirmed", "pointer missed the exact field")
+                    time.sleep(0.005)
+                clear()
+                if not on_point():
+                    raise NativeBridgeError("pointer_unconfirmed", "pointer left the exact field")
+                readback["click_attempted"] = True
+                release = True
+                try:
+                    try:
+                        poster.down(x, y)
+                    except CoordinationError:
+                        release = False
+                        readback["click_attempted"] = False
+                        raise
+                    time.sleep(0.03)
+                finally:
+                    if release:
+                        try:
+                            poster.up(x, y)
+                        except BaseException as exc:
+                            abandon_current()
+                            raise drag.ButtonMayBeDown("the web field click release is uncertain") from exc
+                readback["click_acknowledged"] = True
+                deadline = time.monotonic() + 0.15
+                while poster.left_button_down():
+                    if time.monotonic() >= deadline:
+                        abandon_current()
+                        raise drag.ButtonMayBeDown("the web field click release is unconfirmed")
+                    time.sleep(0.005)
+                readback["pointer_confirmed"] = on_point() and not poster.foreign_input()
+
+            await owned_thread(post)
+            sent = NativeEffect("click", target_id, target.label, "unverifiable", route="global_input",
+                                delivery="foreground", dispatched=True, delivered_count=1)
             deadline = asyncio.get_running_loop().time() + 0.5
             while not self.ax.focused_element_matches(self.pid, self.window_id, element):
                 if asyncio.get_running_loop().time() >= deadline:
@@ -3098,7 +3141,8 @@ class NativeBridge:
                 readback["error"] = str(exc)[:160]
             finally:
                 self.last = None
-            confirmed = readback["focus_confirmed"] and readback["value_retained"]
+            confirmed = (readback["focus_confirmed"] and readback["value_retained"]
+                         and readback["pointer_confirmed"])
             return dataclasses.replace(
                 sent, effect="confirmed" if confirmed else "unverifiable",
                 delivery_basis="ax_focused_element_readback" if confirmed else "unknown",
@@ -3115,12 +3159,13 @@ class NativeBridge:
                     return self._not_sent("click", id, cand.label, getattr(exc, "reason", "web_field_focus_refused"),
                                           str(exc)[:160], "foreground")
                 return NativeEffect("click", id, cand.label, "unverifiable", dispatched=True, delivery="foreground",
-                                    delivery_basis="unknown", delivered_count=None, error_code="focus_outcome_unknown",
-                                    summary="web field click attempted; outcome unknown, do not retry")
+                                    delivery_basis="unknown", delivered_count=None,
+                                    error_code=getattr(exc, "reason", "focus_outcome_unknown"),
+                                    summary="web field pointer input attempted, outcome unknown, do not retry")
 
         effect = await self._foreground("click", id, cand.label, call,
                                         why=f"explicit foreground pointer focus {cand.label!r}")
-        if attempted and not sdk_refused and not effect.dispatched:
+        if attempted and not effect.dispatched:
             effect = dataclasses.replace(effect, effect="unverifiable", dispatched=True, delivery_basis="unknown",
                                          delivered_count=None)
         return dataclasses.replace(effect, native_readback=readback)
