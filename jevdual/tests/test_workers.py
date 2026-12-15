@@ -314,7 +314,7 @@ async def test_vm_guest_cannot_use_a_private_registry(fixtures):
         GuestAgent(manifest, registry=Coordinator(fixtures["root"] / "r.sqlite"))
 
 
-async def test_step_failure_timeout_and_stop_are_sealed_distinctly(fixtures):
+async def test_step_failure_and_timeout_are_sealed_distinctly(fixtures):
     agent = agent_for(fixtures, "g-steps")
     agent.open()
     try:
@@ -325,17 +325,32 @@ async def test_step_failure_timeout_and_stop_are_sealed_distinctly(fixtures):
         assert [s["outcome"] for s in result_of(agent, "job-failstep")["steps"]] == ["exited", "not_run"]
         assert (timed["status"], timed["reason"]) == ("failed", "step_timeout")
         assert result_of(agent, "job-timeout1")["steps"][0]["effect"] == "uncertain"
+    finally:
+        agent.close()
 
+
+@pytest.mark.parametrize("startup_delay", [0, 0.8])
+async def test_stop_during_recorded_wait_seals_partial_output(fixtures, startup_delay):
+    _script(fixtures["recorder"], RECORDER.replace("stop = False", f"time.sleep({startup_delay})\nstop = False"))
+    agent = agent_for(fixtures, "g-steps")
+    agent.open()
+    try:
         put_inbox(agent, job("job-stopped1", [{"wait_ms": 20_000}, {"tool": "note", "params": {"text": "late"}}],
                              record=True))
 
         async def request_stop():
-            await asyncio.sleep(0.5)
+            root = agent.jobs / "job-stopped1"
+            recording = root / "artifacts" / "recording.txt"
+            journal = Journal(root / "journal.jsonl", "")
+            while not (recording.is_file() and b"frame\n" in recording.read_bytes() and any(
+                event["stage"] == "step_started" and event["kind"] == "wait" for event in journal.read()
+            )):
+                await asyncio.sleep(0.02)
             (agent.control / "job-stopped1.stop").write_text("stop\n")
 
-        stopper = asyncio.create_task(request_stop())
-        [stopped] = await asyncio.wait_for(agent.run_once(), 10)
-        await stopper
+        async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+            tasks.create_task(request_stop())
+            [stopped] = await agent.run_once()
         result = result_of(agent, "job-stopped1")
         assert (stopped["status"], stopped["reason"]) == ("stopped", "stop_requested")
         assert result["recorder"]["forced"] is False and result["recorder"]["output_bytes"] > 0
