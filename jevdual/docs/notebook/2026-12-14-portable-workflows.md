@@ -1090,3 +1090,10 @@ Test: After negative and positive synthetic controls, run the registered two new
 Predicts: Two complete exports with 63 in-gap foreground checks each, no incomplete controller census and seven decoded arrivals per take.
 Against: A second or unknown client accepted, a guard refusal or missing check, any interrupted session, a failed project or a replay.
 Refs: FWPW75, docs/experiments/film-holder-readers-v1.md, results/film-command-guards-v1-20261215
+
+## FWPWU84 · update · 2026-12-15 03:35
+Resolves: FWPW75 = held
+Observed: Before the fix both discovery and shutdown triggered client_scan_unavailable in the simulated field inspector. With one vanished inode the procfs reader returned the holder alone. The simultaneous middle read correctly admitted a scan. After the fix all four controls and 363 browser and recorder checks passed, including genuine second clients, damaged inputs, busy guards and interruption cleanup.
+Inferred: Discovery and final close must be serialized with a detached recording census, while the field read stays inspectable. Any established socket left unattributed invalidates this scan. The synthetic fault is a plausible mechanism, without proof of the cause of the two previous refusals.
+Next: Reopen and independently inspect both new operator attempts.
+Refs: FWPW75, tests/test_session_scenarios.py, tests/test_portable_linux_capture.py, python/jevdual/effectors/typed_input.py

@@ -9,7 +9,7 @@ import re
 
 from .base import BrowserReply
 from .cdp.transport import CdpConnection
-from .typed_input import _browser_url, refused
+from .typed_input import _browser_url, close_reader, refused
 
 MAX_FIELDS = 6
 _FIELDS = r"""function(url, fields) {
@@ -115,7 +115,7 @@ async def inspect_fields(operations, *, target_id, tab_id, fields, pin, url):
             try:
                 payload = await _nodes(cdp, pin, url, checks)
             finally:
-                await cdp.close()
+                await close_reader(cdp)
             if payload:
                 return BrowserReply("ok", "", False, payload, dispatched=False)
     except CoordinationError:

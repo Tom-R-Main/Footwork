@@ -256,19 +256,27 @@ def _linux_proc_devtools_clients(
         return None
     sources: list[tuple[list[str], frozenset[str]]] = [(tcp_lines, _LINUX_LOOPBACK_IPV4)]
     tcp6_path = proc_root / "net" / "tcp6"
-    with contextlib.suppress(OSError):
+    try:
         sources.append((tcp6_path.read_text(errors="replace").splitlines(), _LINUX_LOOPBACK_IPV6))
+    except FileNotFoundError:  # Some kernels have no IPv6 support.
+        pass
+    except OSError:
+        return None
 
     for lines, loopback_ips in sources:
+        if not lines:
+            return None
         for line in lines[1:]:
             parts = line.split()
             if len(parts) < 10:
-                continue
+                return None
             rem_addr, state, inode = parts[2], parts[3], parts[9]
-            if state != "01" or inode == "0":
+            if state != "01":
                 continue
             rem_ip, sep, rem_port = rem_addr.partition(":")
             if sep and rem_port.upper() == port_hex and rem_ip.upper() in loopback_ips:
+                if not inode.isdecimal() or int(inode) == 0:
+                    return None
                 target_inodes.add(inode)
 
     if not target_inodes:
@@ -276,7 +284,6 @@ def _linux_proc_devtools_clients(
 
     clients: dict[int, dict[str, Any]] = {}
     matched_inodes: set[str] = set()
-    permission_denied = False
     try:
         entries = list(proc_root.iterdir())
     except OSError:
@@ -288,9 +295,6 @@ def _linux_proc_devtools_clients(
         fd_dir = entry / "fd"
         try:
             fds = list(fd_dir.iterdir())
-        except PermissionError:
-            permission_denied = True
-            continue
         except OSError:
             continue
         seen_for_pid: set[str] = set()
@@ -312,7 +316,9 @@ def _linux_proc_devtools_clients(
                         clients[pid] = {"pid": pid, "command": comm, "connections": 0}
                     clients[pid]["connections"] += 1
 
-    if (target_inodes - matched_inodes) and permission_denied:
+    # A short-lived socket can vanish after the TCP snapshot without a
+    # permission error. A matching holder alone never accounts for that peer.
+    if target_inodes != matched_inodes:
         return None
     return list(clients.values())
 
@@ -325,7 +331,7 @@ def devtools_clients(port: int) -> list[dict[str, Any]] | None:
 
     if sys.platform.startswith("linux"):
         proc_clients = _linux_proc_devtools_clients(port)
-        if proc_clients is not None:
+        if proc_clients is not None or os.environ.get("FOOTWORK_X11_CATALOG_GUARD"):
             return proc_clients
 
     cmd = ["lsof", "-nP"]

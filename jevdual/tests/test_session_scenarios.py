@@ -6767,3 +6767,120 @@ def test_filmed_focus_only_click_proves_same_field_transition(tmp_path, monkeypa
     for idx in (4, 6):
         assert receipts[idx]["effect"] == ("confirmed" if verified else "suspected_noop")
         assert (receipts[idx].get("code") == "field_focus_changed") is verified
+
+
+@pytest.mark.parametrize("during", ["discovery", "read", "shutdown"])
+def test_film_recorder_census_in_a_transient_field_reader(tmp_path, monkeypatch, during):
+    """The holder is alone, but one connection can vanish between the socket and owner reads."""
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from jevdual import browser_driver, browser_session_holder, browser_target
+    from jevdual.effectors import typed_input
+
+    from scripts.linux.portable_capture import _only_controller
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    pin = runtime.stat()
+    for k in ("XDG_RUNTIME_DIR", "TMPDIR"):
+        monkeypatch.setenv(k, str(runtime))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("FOOTWORK_X11_CATALOG_GUARD", f"{pin.st_dev}:{pin.st_ino}")
+    ready = threading.Event()
+    scanning = threading.Event()
+    started = threading.Event()
+    history = []
+
+    def pause(phase):
+        if phase != during:
+            return
+        history.append("entered")
+        ready.set()
+        assert started.wait(2)
+        scanning.wait(0.1)
+        history.append("left")
+
+    def clients(port):
+        assert port == 1234
+        history.append("scan")
+        scanning.set()
+        if during != "read" and "left" not in history:
+            return None
+        return [{"pid": 117}]
+
+    class Discovery:
+        status = 200
+
+        def request(self, verb, path):
+            assert (verb, path) == ("GET", "/json/version")
+
+        def getresponse(self):
+            return self
+
+        def read(self, limit):
+            pause("discovery")
+            return b'{"webSocketDebuggerUrl":"ws://127.0.0.1:1234/devtools/browser/abc"}'
+
+        def close(self):
+            history.append("http_closed")
+
+    class Reader:
+        @classmethod
+        async def open(cls, url, timeout):
+            return cls()
+
+        async def close(self):
+            pause("shutdown")
+            history.append("reader_closed")
+
+    async def locate(**kwargs):
+        payload = {"locate": {"focused": True, "page_focused": True}}
+        return SimpleNamespace(status="ok", refused=False, payload=payload)
+
+    async def resolve(*args, **kwargs):
+        pass
+
+    async def read(*args):
+        pause("read")
+        return "checked"
+
+    monkeypatch.setattr(typed_input, "HTTPConnection", lambda *a, **k: Discovery())
+    monkeypatch.setattr(typed_input, "CdpConnection", Reader)
+    monkeypatch.setattr(typed_input, "_read", read)
+    monkeypatch.setattr(browser_target, "resolve", resolve)
+    monkeypatch.setattr(browser_driver, "located_rect", lambda *_: ((2, 3, 50, 30), None))
+    monkeypatch.setattr(browser_session_holder, "devtools_clients", clients)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        task = pool.submit(asyncio.run, typed_input.inspect_typing(
+            SimpleNamespace(locate=locate), target_id="test", tab_id="only", ref="1",
+            pin={"pid": 99, "port": 1234}, url="http://127.0.0.1/", filmed_point=[25, 15],
+            expected="", units=1, multiline=False, preserve=False,
+        ))
+        assert ready.wait(2)
+        started.set()
+        _only_controller(1234, 117)
+        assert task.result(timeout=2) == "checked"
+    assert history.count("http_closed") == history.count("reader_closed") == history.count("scan") == 1
+    if during == "read":
+        assert history.index("entered") < history.index("scan") < history.index("left")
+    else:
+        assert history.index("http_closed" if during == "discovery" else "reader_closed") < history.index("scan")
+
+
+def test_film_census_does_not_treat_an_unattributed_socket_as_holder_only(tmp_path):
+    from jevdual import browser_session_holder as holder
+
+    net = tmp_path / "net"
+    net.mkdir()
+    (net / "tcp").write_text("header\n" + "".join(
+        f"{n}: 0100007F:C001 0100007F:04D2 01 00000000:00000000 00:00000000 00000000 1000 0 {n} 1\n"
+        for n in (10, 11)
+    ))
+    directory = tmp_path / "117" / "fd"
+    directory.mkdir(parents=True)
+    (directory / "8").symlink_to("socket:[10]")
+    # No EACCES is necessary. A connection can simply close before the FD listing.
+    assert holder._linux_proc_devtools_clients(1234, proc_root=tmp_path) is None

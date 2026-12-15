@@ -30,7 +30,7 @@ def _is_web_page_target(row: dict[str, object]) -> bool:
 
 @contextlib.contextmanager
 def catalog_guard(*, required=False):
-    """Serialize a detached X11 rehearsal's short /json/list read and socket census only."""
+    """Serialize short catalog reads and reader teardown with a detached X11 socket census."""
     key = os.environ.get("FOOTWORK_X11_CATALOG_GUARD")
     if key is None and not required:
         yield

@@ -11,7 +11,7 @@ from typing import Any
 
 from .effectors.base import BrowserRefusal, BrowserReply
 from .effectors.cdp.transport import CdpConnection
-from .effectors.typed_input import _browser_url
+from .effectors.typed_input import _browser_url, close_reader
 from .filmed import FilmedRefusal
 
 
@@ -142,7 +142,7 @@ async def inspect_caption(operations, *, target_id, tab_id, ref, pin, url, rect)
             stage = "caption_probe"
             choice = await _read(conn, pin, url, rect)
         finally:
-            await conn.close()
+            await close_reader(conn)
         if type(choice) is int and choice in _PROBE_FAILURES:
             return refused(_PROBE_FAILURES[choice])
         if type(choice) is not int or choice not in range(-1, len(points(rect))):

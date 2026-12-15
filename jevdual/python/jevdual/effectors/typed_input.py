@@ -124,6 +124,13 @@ def refused(code: str) -> BrowserReply:
 
 def _browser_url(port: int) -> str:
     """Discover the owned browser socket without proxy, redirect or server-selected authority."""
+    from jevdual.browser_target import catalog_guard
+
+    with catalog_guard():
+        return _discover(port)
+
+
+def _discover(port: int) -> str:
     conn = HTTPConnection("127.0.0.1", port, timeout=2)
     try:
         conn.request("GET", "/json/version")
@@ -137,6 +144,25 @@ def _browser_url(port: int) -> str:
         return url
     finally:
         conn.close()
+
+
+async def close_reader(conn: CdpConnection) -> None:
+    """Keep a normal holder socket open until a concurrent X11 ownership scan finishes.
+
+    The recorder must be able to inspect the connection throughout an observation
+    or a wheel gesture. Only discovery and final teardown use the directory lock.
+    """
+    from jevdual.browser_target import catalog_guard
+
+    closing = False
+    try:
+        with catalog_guard():
+            closing = True
+            await conn.close()
+    finally:
+        # A lost or busy guard still requires release. Propagate the guard error.
+        if not closing:
+            await conn.close()
 
 
 async def _read(cdp: CdpConnection, pin: dict, params: list) -> BrowserReply:
@@ -216,6 +242,6 @@ async def inspect_typing(
         try:
             return await _read(conn, pin, [filmed_point, url, expected, units, multiline, preserve, rect])
         finally:
-            await conn.close()
+            await close_reader(conn)
     except Exception:  # noqa: BLE001 - no exception strings or page data cross this predicate's boundary
         return refused("typing_unavailable")

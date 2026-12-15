@@ -20,6 +20,7 @@ from .coordination import CoordinationError
 from .effectors.base import BrowserRefusal, BrowserReply
 from .effectors.cdp.transport import CdpClosed, CdpConnection
 from .effectors.typed_input import _browser_url as _endpoint
+from .effectors.typed_input import close_reader
 from .filmed import Filmed, FilmedRefusal, browser_scene_change
 from .pointer_trace import CLOCK, uptime_raw_ns
 
@@ -317,7 +318,7 @@ async def wheel_request(identity: dict, args: dict, check_owner: Callable[[], bo
         return _refusal("browser_delivery_unknown" if events else "wheel_unavailable", timeline)
     finally:
         if conn is not None:
-            await conn.close()
+            await close_reader(conn)
 
 
 async def preflight_scroll(bridge: Any, nm: Any, target: int | None = -1, text: str | None = None):

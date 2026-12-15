@@ -204,3 +204,49 @@ def test_guard_is_bounded_across_processes_and_rejects_changed_directory(catalog
     with pytest.raises(RecordingRefused, match="catalog_guard_unavailable"):
         capture._only_controller(1234, 41)
     assert scans == [1234]
+
+
+def test_unavailable_proc_cannot_be_replaced_by_a_later_controller_list(catalog_runtime, monkeypatch):
+    import subprocess
+
+    holder = capture.browser_session_holder
+    monkeypatch.setattr(holder, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(holder, "_linux_proc_devtools_clients", lambda _: None)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("unattributed client must stop this take"))
+    with pytest.raises(RecordingRefused, match="client_scan_unavailable"):
+        capture._only_controller(19090, 123)
+
+
+@pytest.mark.parametrize("bad", ["", "header\nshort", "header\n0: remote 0100007F:04D2 01 a b c d e 0"])
+def test_incomplete_tcp_information_stops_a_scan(tmp_path, bad):
+    net = tmp_path / "net"
+    net.mkdir()
+    (net / "tcp").write_text(bad)
+    assert capture.browser_session_holder._linux_proc_devtools_clients(1234, proc_root=tmp_path) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["busy", "changed", "closed", "interrupted"])
+async def test_census_coordination_always_releases_the_reader_once(catalog_runtime, fault):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from jevdual import browser_target
+    from jevdual.coordination import CoordinationError
+    from jevdual.effectors.typed_input import close_reader
+
+    reader = SimpleNamespace(close=AsyncMock())
+    if fault == "changed":
+        catalog_runtime.rename(catalog_runtime.with_name("old"))
+        catalog_runtime.mkdir(mode=0o700)
+    if fault == "interrupted":
+        reader.close.side_effect = asyncio.CancelledError()
+    if fault == "closed":
+        reader.close.side_effect = OSError("already closed")
+    error = {"interrupted": asyncio.CancelledError, "closed": OSError}.get(fault, CoordinationError)
+    with browser_target.catalog_guard() if fault == "busy" else contextlib.nullcontext(), pytest.raises(error):
+        await close_reader(reader)
+    reader.close.assert_awaited_once()
+    if fault != "changed":
+        with browser_target.catalog_guard(required=True):
+            pass
