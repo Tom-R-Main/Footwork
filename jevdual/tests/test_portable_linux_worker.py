@@ -50,4 +50,3 @@ def test_move_only_worker_requires_agreement_between_cursor_and_all_trace_source
             probe.trace_evidence(record | {key: value}, probe.TARGET, start)
     with pytest.raises(Blocked):
         probe.trace_evidence(record, start, start)
-

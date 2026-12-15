@@ -461,4 +461,3 @@ async def test_cancel_locally_fences_while_the_revocation_worker_is_queued(tmp_p
                 await task
             assert draining and seen == [True]
         assert not claim.abandoned
-

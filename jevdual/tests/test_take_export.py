@@ -386,4 +386,3 @@ def test_empty_timeline_refuses_export_without_touching_session(fw, world, filme
     assert status == 4 and "no pointer records" in stderr
     assert (fw.session / "session.jsonl").read_bytes() == before
     assert not (tmp_path / "export").exists()
-

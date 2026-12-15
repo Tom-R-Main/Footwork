@@ -90,4 +90,3 @@ def guarded_receipt(r: Any, pending: dict, nm: Any, prev: Any) -> Any:
             and (not clipped or not expected.startswith(current.removesuffix("…")))):
         return uncertain("The fresh field conflicts with the exact insertion readback.")
     return replace(r, effect="confirmed", evidence="The full field and caret were verified at the end of typing.")
-

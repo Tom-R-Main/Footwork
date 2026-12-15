@@ -118,4 +118,3 @@ def test_optional_capabilities_and_release_never_fabricate_an_arrival(tmp_path, 
     assert sum(r["what"] == "pointer_arrived" for r in ledger) == int(fault == "clean")
     if fault in ("repeated_release", "unreleased"):
         assert next(r for r in ledger if r["what"] == "release")["status"] == "uncertain"
-

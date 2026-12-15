@@ -119,4 +119,3 @@ def test_cancellation_latches_take_and_preserves_progress(fw, profiled):
     assert state.filmed["take_ended"] == "input_interrupted"
     assert state.pending["typing"] == record("unknown") and state.pending["dispatched"] is None
     assert profiled.sends == 1
-

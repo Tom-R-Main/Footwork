@@ -99,4 +99,3 @@ def test_setup_refusal_never_sends_twice_or_continues_an_uncertain_mark(monkeypa
     if posted:
         with pytest.raises(Exception, match="fresh filmed"):
             begin(SessionState.load(guard.session))
-

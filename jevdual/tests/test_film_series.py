@@ -104,4 +104,3 @@ def test_real_spawn_expired_deadline_reaches_no_desktop_and_exits_cleanly(tmp_pa
     result = json.loads((opts.output / "report.json").read_text())
     assert result["error"] == "series_expired"
     assert not (opts.output / "runtime.json").exists()
-

@@ -99,4 +99,3 @@ def test_recorded_take_bytes_are_the_editor_contract(tmp_path, monkeypatch):
     assert "RAW_SENTINEL" not in json.dumps(emitted)
     assert json.loads(emitted["pointer-gestures.jsonl"])["planning"]["timing"] == "FITTS"
     assert emitted == json.loads(FIXTURE.read_bytes())
-

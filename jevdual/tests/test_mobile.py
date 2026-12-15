@@ -1054,4 +1054,3 @@ def test_unverified_keyboard_status_cannot_authorize_input(call, device, monkeyp
     call(*device.start)
     receipt = call(*tap(call("look")["generation"]), rc=4)["receipt"]
     assert receipt["reason"] == "keyboard_uncertain" and not device.sent
-

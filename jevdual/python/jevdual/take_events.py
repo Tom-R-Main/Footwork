@@ -312,4 +312,3 @@ async def cmd_take(args) -> int:
     _record_cli_data(result)
     print(json.dumps(result))
     return 0
-
