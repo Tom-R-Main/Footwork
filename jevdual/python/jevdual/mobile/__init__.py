@@ -112,6 +112,11 @@ async def _observe(journal, driver, row, req, before, details):
                 and before.keyboard.get("kind") == "visible"):
             details["pre_read_settle_ms"] = 500
             await asyncio.sleep(0.5)
+        elif wait_ms >= 2000 and before.platform == "ios" and req.action == "swipe":
+            # The simulator may acknowledge contact before the inertial glide ends.
+            # Keep the first read authoritative, including missing / incomplete trees.
+            details["pre_read_settle_ms"] = 1000
+            await asyncio.sleep(1)
         while True:
             after = await _screen(driver, row)
             timing["observed"] = time.monotonic_ns()

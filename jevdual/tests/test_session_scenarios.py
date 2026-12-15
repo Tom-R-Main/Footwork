@@ -5107,3 +5107,49 @@ def test_mobile_ios_scroll_bounds_roundoff(tmp_path, monkeypatch, capsys, case):
         assert code == 0 and result["receipt"]["details"]["measurement"]["dy"] == -120, result
     else:
         assert code == 5 and result["receipt"]["outcome"] == "unknown", result
+
+
+@pytest.mark.parametrize("case", ["inertia", "truncated", "short_budget", "panel_changed"])
+def test_mobile_swipe_waits_before_first_inertial_read(tmp_path, monkeypatch, capsys, case):
+    import time
+
+    from jevdual.mobile import driver
+
+    from tests.test_mobile import FakeDevice
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake = FakeDevice("ios", tmp_path)
+    fake.panel["depth"] = 3
+    visible = [{"type": "StaticText", "depth": 4, "label": f"Parcel {i}", "ref": f"e{i+10}",
+                "rect": {"x": 50, "y": y, "width": 132, "height": 48}} for i, y in enumerate((420, 560))]
+    fake.tree["nodes"][3:3] = visible
+    motion_start = None
+
+    async def swiping(command, words, stdin):
+        nonlocal motion_start
+        if words[0] == "snapshot" and motion_start is not None:
+            fake.tree["truncated"] = case == "truncated" or time.monotonic() - motion_start < 0.55
+        result = await fake.invoke(command, words, stdin)
+        if words[0] == "swipe":
+            motion_start = time.monotonic()
+            for child in visible:
+                child["rect"]["y"] -= 90
+            if case == "panel_changed":
+                fake.panel["rect"]["y"] += 1
+        return result
+
+    monkeypatch.setattr(driver, "_invoke", swiping)
+    monkeypatch.setattr(driver, "boot_identity", lambda: "test-boot")
+    assert _mobile_case(capsys, *fake.start)[0] == 0
+    gen = _mobile_case(capsys, "look")[1]["generation"]
+    code, result = _mobile_case(capsys, "do", "swipe", "scroll_panel", "--generation", gen,
+                                "--direction", "up", "--operation-id", "swipeonce", "--expect-id", "scroll_panel",
+                                "--expect-state", "moved", "--wait-ms", "200" if case == "short_budget" else "2500")
+    assert len(fake.sent) == 1
+    receipt = result["receipt"]
+    if case == "inertia":
+        assert code == 0 and receipt["details"]["measurement"]["dy"] == -90, receipt
+    else:
+        assert code == 5 and receipt["outcome"] == "unknown", result
+        assert receipt["reason"] == ("panel_changed" if case == "panel_changed" else "incomplete_snapshot")
+
