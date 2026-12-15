@@ -13,12 +13,19 @@ from evals.film_recorder import operator
 from evals.film_take import Refused, require, warm_commands
 from evals.film_take.filter_summary import _count, _object, _sha
 from evals.film_take.journey_summary import PROOF, _reopened, _time_spans
-from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES, ONCE_MODES, WARM_MODES
+from scripts.linux.portable_supervisor import (
+    DWELL_MODES,
+    FILTER_MODES,
+    ONCE_MODES,
+    PACED_MODES,
+    RATED_MODES,
+    WARM_MODES,
+)
 
 
 def _guest(receipt):
     layout = receipt["record_mode"]
-    match = re.fullmatch(r"capture_(warm_|once_|filter_|dwell_)?(harbor|folio)", layout)
+    match = re.fullmatch(r"capture_(warm_|once_|filter_|dwell_|paced_)?(harbor|folio)", layout)
     panel = layout in FILTER_MODES
     require(match and receipt["scenario"] == ("panel_filter" if panel else "journey_" + match[2]) and
             re.fullmatch("[a-f0-9]{40}", receipt["commit"]), "wrong_arm")
@@ -60,7 +67,13 @@ def _guest(receipt):
             and _count(journey["steps"]) == _count(journey["phase"]) == 9 and _count(journey["arrived"]) == 7
             and _count(journey["confirmed"]) == 7 + focus and _count(journey["focus_observed"]) == 2,
             "application_unconfirmed")
+    if layout in PACED_MODES:
+        rate = evidence.get("recording", {}).get("fps")
+        require(focus == 2 and "observer" in evidence and evidence.get("guard_schedule") == "outer_and_command"
+                and rate == operator.FPS and all(type(v) is int for v in rate.values()),
+                "paced_recording_incomplete")
     return {"app": match[2], "commands": "warm" if match[1] else "cold", "commit": receipt["commit"],
+            **({"profile": "efficient", "capture_fps": 30} if layout in PACED_MODES else {}),
             "guest_checks": True, "single_save_verified_by_guest": True,
             **({"focus_transitions": focus} if focus else {})}
 
@@ -167,19 +180,36 @@ def _dwell_matches(dwell, framed):
             and end - start >= 100_000_000 and 0.1 <= actual <= (end - start + 1) / 1e9)
 
 
+def _efficient_leg(gesture, framed):
+    plan = gesture.get("planning")
+    require(isinstance(plan, dict) and plan["timing"] == "FITTS" and plan["profile"] == "efficient"
+            and plan["planner_target_known"] is True and plan["target_rect"] == gesture["target_rect"]
+            and plan["effective_width_pt"] == max(4, min(plan["target_rect"][2:]))
+            and _dwell_matches(gesture.get("dwell"), framed) and gesture["posted_samples"]
+            and gesture["kind"] == "approach" and gesture["outcome"] == "arrived"
+            and gesture["completeness"] == "complete", "wrong_motion_profile")
+
+
+def _journey_profile(gestures, framed):
+    for i, gesture in enumerate(gestures):
+        if not framed:
+            require("capture_fps" not in gesture.get("dwell", {}), "bad_capture_rate")
+        elif i in (5, 7):
+            require(gesture["kind"] == "approach" and gesture["outcome"] == "arrived"
+                    and gesture["completeness"] == "complete"
+                    and gesture["planned_samples"] == gesture["posted_samples"] == []
+                    and "dwell" not in gesture and "planning" not in gesture, "stationary_changed")
+        else:
+            _efficient_leg(gesture, True)
+
+
 def _filter_receipts(session, receipts, ids, events, gestures, *, framed=False):
     commands = [r for r in session if r["kind"] == "do"]
     require([r["action_id"] for r in commands] == ids
             and all(r["dispatched"] is True and r["take"] == gestures[0]["take"] for r in commands)
             and all(r["effect"] == "confirmed" and not r.get("code") for r in receipts), "receipt_mismatch")
     for i, gesture in enumerate(gestures):
-        plan = gesture["planning"]
-        require(plan["timing"] == "FITTS" and plan["profile"] == "efficient"
-                and plan["planner_target_known"] is True and plan["target_rect"] == gesture["target_rect"]
-                and plan["effective_width_pt"] == max(4, min(plan["target_rect"][2:]))
-                and _dwell_matches(gesture.get("dwell"), framed) and gesture["posted_samples"]
-                and gesture["kind"] == "approach" and gesture["outcome"] == "arrived"
-                and gesture["completeness"] == "complete", "wrong_motion_profile")
+        _efficient_leg(gesture, framed)
         rows = [r for r in events if r.get("action_id") == ids[i]]
         if i == 0:
             require(len(rows) == 7 and rows[2]["what"] == "scrolling" and _count(rows[2]["wheel_events"]) > 0
@@ -200,7 +230,6 @@ def _filter_receipts(session, receipts, ids, events, gestures, *, framed=False):
 
 
 def _actions(session, events, gestures, binding, focus, *, panel=False, framed=False):
-    require(panel or not framed, "bad_capture_rate")
     starts = [e for e in events if e["what"] == "action_start"]
     ids = [e["action_id"] for e in starts]
     receipts = [r for r in session if r["kind"] == "receipt"]
@@ -214,6 +243,7 @@ def _actions(session, events, gestures, binding, focus, *, panel=False, framed=F
     if panel:
         _filter_receipts(session, receipts, ids, events, gestures, framed=framed)
         return _time_spans(events, gestures, panel_filter=True)
+    _journey_profile(gestures, framed)
     _verify_receipts(receipts, events, focus)
     require([e["action_id"] for e in events if e["what"] == "pointer_arrived"] ==
             [ids[i] for i in [0, 1, 2, 3, 4, 6, 8]]
@@ -232,7 +262,8 @@ def _verify_recording(root, binding, evidence, events):
             and observed["take_sha256"] == meta["files"]["take"]["sha256"]
             and observed["recorder"] == meta["recorder"] and not observed["probe"]
             and binding["window"] == meta["window_pt"] and binding["content"] == meta["content_pt"]
-            and meta["clock"] == observed["clock"] == binding["clock"], "recorder_changed")
+            and meta["clock"] == observed["clock"] == binding["clock"]
+            and meta["fps"] == observed["fps"] == operator.FPS, "recorder_changed")
     cap, frames, take = (_object(paths[role]) for role in ("capture", "frames", "take"))
     target = tx._capture(cap, SimpleNamespace(window_id=binding["window_id"]), paths["video"])
     tx._frames(frames, {"start_ns": events[0]["host_ns"], "end_ns": events[-1]["host_ns"]},
@@ -332,7 +363,7 @@ def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path, *, gaps
     binding = tx._json(raw["take-binding"], "binding")
     focus = summary.get("focus_transitions", 0)
     panel = guest["record_mode"] in FILTER_MODES
-    timing = _actions(session, events, gestures, binding, focus, panel=panel, framed=guest["record_mode"] in DWELL_MODES)
+    timing = _actions(session, events, gestures, binding, focus, panel=panel, framed=guest["record_mode"] in RATED_MODES)
     if "observer" in evidence:
         summary["observer"] = _observer(evidence["observer"], timing["take_ns"])
     if stamps := _command_stamps(base, guest, events, gaps=gaps):

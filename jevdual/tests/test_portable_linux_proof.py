@@ -329,3 +329,53 @@ def test_recording_observer_receipt_owns_only_bounded_aggregates(change):
     assert proof._observer(info, 4_000_000_000) == info
     with pytest.raises(Refused, match="observer_invalid"):
         proof._observer({**info, **change}, 4_000_000_000)
+
+
+@pytest.mark.parametrize("change", [
+    lambda e: e.pop("observer"),
+    lambda e: e.update(guard_schedule="command"),
+    lambda e: e["recording"].update(fps=30),
+    lambda e: e["recording"].update(fps={"num": 30, "den": True}),
+    lambda e: e["recording"].update(fps={"num": 60, "den": 1}),
+    lambda e: e["journey"].update(focus_transitions=0, confirmed=7),
+])
+def test_paced_arm_requires_the_original_guard_schedule_and_the_recorder_rate(change):
+    report = arm()
+    report["record_mode"] = "capture_paced_harbor"
+    e = report["evidence"]
+    e.update(observer={"completed": 3, "max_gap_ns": 2, "elapsed_ns": 5}, guard_schedule="outer_and_command",
+             recording={"fps": {"num": 30, "den": 1}})
+    e["journey"].update(focus_transitions=2, confirmed=9)
+    assert proof._guest(report)["capture_fps"] == 30
+    change(e)
+    with pytest.raises(Refused):
+        proof._guest(report)
+
+
+@pytest.mark.parametrize("change", [
+    lambda g: g[0]["dwell"].update(capture_fps=20),
+    lambda g: g[1].pop("dwell"),
+    lambda g: g[2]["planning"].update(profile="natural"),
+    lambda g: g[3]["planning"].update(timing="STEADY"),
+    lambda g: g[4].update(posted_samples=[]),
+    lambda g: g[5].update(dwell=g[0]["dwell"]),
+    lambda g: g[6]["planning"].update(planner_target_known=False),
+    lambda g: g[7].update(planned_samples=[{}]),
+    lambda g: g[8]["planning"].update(effective_width_pt=50),
+])
+def test_paced_journey_requires_seven_evidenced_moves_and_two_stationary_typing_steps(change):
+    still = {"kind": "approach", "outcome": "arrived", "completeness": "complete",
+             "planned_samples": [], "posted_samples": []}
+    rect = [24, 15, 99, 32]
+    move = {**still, "posted_samples": [{"event": "move"}], "target_rect": rect,
+            "planning": {"timing": "FITTS", "profile": "efficient", "planner_target_known": True,
+                         "target_rect": rect, "effective_width_pt": 32},
+            "dwell": {"capture_fps": 30, "minimum_frames": 3, "base_dwell_s": 0.06, "planned_s": 0.1,
+                      "actual_s": 0.101, "start_ns": 1_000_000, "end_ns": 103_000_000}}
+    rows = [deepcopy(still if i in (5, 7) else move) for i in range(9)]
+    proof._journey_profile(rows, True)
+    with pytest.raises(Refused, match="bad_capture_rate"):
+        proof._journey_profile(rows, False)
+    change(rows)
+    with pytest.raises(Refused):
+        proof._journey_profile(rows, True)

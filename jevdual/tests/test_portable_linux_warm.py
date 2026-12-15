@@ -469,3 +469,16 @@ def test_no_direct_command_without_a_recorder():
     for name in ("look", "preflight", "do"):
         with pytest.raises(RecordingRefused, match="recording_missing"):
             browser.command(name)
+
+
+@pytest.mark.parametrize("app", ["harbor", "folio"])
+def test_registered_paced_journey_retains_the_full_schedule(run, app):
+    w = run("capture_paced_" + app, fault="stationary")
+    assert w.result["arm_passed"], (w.result["errors"], w.boundaries, w.result["calls"][-2:])
+    evidence = w.result["evidence"]
+    assert evidence["guard_schedule"] == "outer_and_command"
+    assert evidence["observer"]["completed"] > 0
+    assert w.sent[-1] == ("click", "Save") and len(w.sent) == 9
+    assert len(read(w.output / warm.STAMPS)["commands"]) == 37
+    profile = read(w.root / "session" / "session.json")["filmed"]
+    assert profile["profile"] == "efficient" and profile["capture_fps"] == 30 and profile["dwell_s"] == 0.1

@@ -31,7 +31,7 @@ from scripts.linux.portable_browser import (
     start_accessibility,
 )
 from scripts.linux.portable_desktop import Blocked, command, digest, owned_process, require, until
-from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES
+from scripts.linux.portable_supervisor import FILTER_MODES, RATED_MODES, capture_profile
 
 JOURNEYS = {"journey_harbor": "harbor", "journey_folio": "folio"}
 SCENARIOS = ("panel_filter", "multi_field", "panel_row", "caption_check", *JOURNEYS)
@@ -498,7 +498,7 @@ def measure(result, chrome, url, *, server=None):
 def _measure(result, chrome, url, server, *, warm=None):
     scenario = result["scenario"]
     standalone = result.get("record_mode") in FILTER_MODES
-    profile = "efficient" if standalone else "natural" if scenario in JOURNEYS else "precise"
+    profile = capture_profile(result.get("record_mode")) if standalone or scenario in JOURNEYS else "precise"
     evidence = result["evidence"]
     recording = result.get("record_mode")
     seal = None
@@ -517,7 +517,7 @@ def _measure(result, chrome, url, server, *, warm=None):
                 "filmed",
                 "--performance-profile",
                 profile,
-                *(("--capture-fps", "30") if recording in DWELL_MODES else ()),
+                *(("--capture-fps", "30") if recording in RATED_MODES else ()),
                 *(() if recording else ("--timeline",)),
             )
             == 0,

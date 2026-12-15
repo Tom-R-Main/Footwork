@@ -59,6 +59,13 @@ def approach(film):
     trace = pointer_trace.GestureTrace(film, "approach", SENTINEL, (130.0, 180.0), target)
     trace.started(0.0, SimpleNamespace(now=lambda: 0.0))
     trace.post("move", *target, lambda: None)
+    if film.capture_fps is not None:
+        capture = performance.CaptureDwell.from_record(vars(film))
+        start = pointer_trace.uptime_raw_ns()
+        time.sleep(capture.planned_s)
+        end = pointer_trace.uptime_raw_ns()
+        trace.record["dwell"] = {**capture.metadata(), "planned_s": capture.planned_s, "start_ns": start,
+                                 "end_ns": end, "actual_s": (end - start) / 1e9}
     trace.finish(SimpleNamespace(location=lambda: target), "arrived")
 
 
@@ -264,7 +271,7 @@ class World:
         if self.fault == "start":
             return SENTINEL
         settings = Filmed(WINDOW, CONTENT)
-        settings.configure_profile(args.performance_profile)
+        settings.configure_profile(args.performance_profile, capture_fps=getattr(args, "capture_fps", None))
         state.filmed = settings.to_record()
 
     def observation(self):

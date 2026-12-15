@@ -78,3 +78,28 @@ FOOTWORK_LIVE=0 JEVDUAL_PURE_PY=1 uv run --no-sync python -m pytest -q \
 
 The guest tests use a real Python worker and temporary registry with simulated
 X11, browser, holder, fixture and recorder peers. They require no live guest.
+
+## Frame-aware full journey
+
+The optional `capture_paced_harbor` and `capture_paced_folio` modes
+keep the full foreground schedule and select `--performance-profile
+efficient --capture-fps 30` on the guest. They use the same scratch
+apps, window scope, recording tools, isolated worker and independent
+reopen checks as the original warm runs. Use a new guest output name
+per revision and mode. The existing warm modes still use `natural`.
+
+Use the same isolated guest preparation and full commit ID as above.
+
+```sh
+sh /opt/footwork/scripts/linux/portable_browser.sh capture_paced_harbor "$FULL_SHA" "$CHROME" --measure-checks
+sh /opt/footwork/scripts/linux/portable_browser.sh capture_paced_folio "$FULL_SHA" "$CHROME" --measure-checks
+```
+
+In each completed journey the seven moving approaches require a
+target-aware plan and a three-frame nominal rest. The two in-place typing
+steps must have no posted samples or synthesized dwell. The guest
+separately reports the number of successful observations, the longest
+gap between completions and total monitoring time. These include
+background observations while foreground checks are queued. The
+independent decoder still decides whether the recording shows the
+expected arrival and rest.

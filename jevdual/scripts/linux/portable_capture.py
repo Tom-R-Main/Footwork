@@ -26,7 +26,16 @@ from evals.film_take import Refused, journey, workflow
 from scripts.linux import portable_journey as local
 from scripts.linux.portable_browser import active_window, isolated, scene_guard, stage
 from scripts.linux.portable_desktop import Blocked
-from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES, MODES, ONCE_MODES, WARM_MODES
+from scripts.linux.portable_supervisor import (
+    DWELL_MODES,
+    FILTER_MODES,
+    MODES,
+    ONCE_MODES,
+    PACED_MODES,
+    RATED_MODES,
+    WARM_MODES,
+    capture_profile,
+)
 
 BIN = Path("/opt/record")
 
@@ -53,7 +62,8 @@ def warm_scratch(state, mode):
     """Recheck the isolated attachment in the parent and on each child request."""
     home = Path.home()
     scratch = home / "runtime"
-    require(mode in WARM_MODES and state.filmed["profile"] == "natural"
+    require(mode in WARM_MODES and state.filmed["profile"] == capture_profile(mode)
+            and _rate_matches(state.filmed, mode)
             and state.path == home / "session" and os.environ.get("FOOTWORK_SESSION") == str(state.path)
             and state.browser_target["profile"] == str(home / "chrome") == os.environ.get("FOOTWORK_CHROME_PROFILE")
             and os.environ.get("TMPDIR") == os.environ.get("XDG_RUNTIME_DIR") == str(scratch)
@@ -72,7 +82,7 @@ def commands(result):
     require(mode in WARM_MODES, "unknown_capture")
     browser = _Browser(None, result)
     browser.env = {**os.environ, "FOOTWORK_X11_WARM_CAPTURE": mode}
-    options = SimpleNamespace(journey=True, profile="natural")
+    options = SimpleNamespace(journey=True, profile=capture_profile(mode))
     warm = WarmCommands(browser, options, result["evidence"])
     with stage(result, "warm_commands"):
         try:
@@ -109,7 +119,7 @@ def _only_controller(port, pid):
 
 
 def _rate_matches(film, mode):
-    if mode in DWELL_MODES:
+    if mode in RATED_MODES:
         return film.get("capture_fps") == 30 and film.get("dwell_s") == 0.1
     return "capture_fps" not in film
 
@@ -121,7 +131,7 @@ class _Window:
         self.browser = browser
         self.standalone = standalone
         self.mode = getattr(browser, "result", {}).get("record_mode")
-        self.profile = "efficient" if standalone else "natural"
+        self.profile = "efficient" if standalone else capture_profile(self.mode)
         self.app = app
         self.display = _display()
         self.url = browser.owner["last_url"]
@@ -206,12 +216,12 @@ class _Browser(local.Guest):
     def __init__(self, state, result):
         require(state is None or not state["take"], "take_already_started")
         super().__init__(state, result, before_take=True)
-        if result.get("record_mode") in FILTER_MODES:
-            self.profile = "efficient"
+        mode = result.get("record_mode")
+        self.profile = capture_profile(mode)
         self.channel = threading.Lock()
         self.recorder = None
         self.timing = None
-        if result.get("record_mode") in ONCE_MODES or os.environ.get("FOOTWORK_X11_MEASURE_CHECKS") == "1":
+        if mode in PACED_MODES or mode in ONCE_MODES or os.environ.get("FOOTWORK_X11_MEASURE_CHECKS") == "1":
             from scripts.linux.portable_check_timing import Checks
 
             require(result.get("record_mode") in WARM_MODES, "measurement_scope")
@@ -376,7 +386,7 @@ def rehearse(result, state, server, app, *, warm=None):
     require(app == MODES[mode], "layout_mismatch")
     standalone = mode in FILTER_MODES
     options = SimpleNamespace(journey=not standalone, app=app, scenario="panel_filter",
-                              profile="efficient" if standalone else "natural")
+                              profile=capture_profile(mode))
     require((mode in WARM_MODES) == (warm is not None), "warm_mode_mismatch")
     browser = warm.browser if warm else _Browser(state, result)
     with stage(result, "initial"):
