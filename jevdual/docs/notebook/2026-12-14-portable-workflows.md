@@ -392,3 +392,16 @@ Observed: The bounded checks named the document focus failure before input. A ne
 Inferred: The approach can expose the result in these specific padded controls. The operator observations are descriptive. They are not a viewer experiment or evidence about other controls.
 Next: Keep the final hit test and stop when the checked geometry changes.
 Refs: c2e88dc6, 5070aeac, tests/test_caption.py, results/film-filter-local-v1-20261214/report.md
+
+## FWPWU28 · update · 2026-12-15 00:35
+Observed: At de2756f6 the first real X11 Harbor journey completed all nine commands, exercised the two focused form controls with independently measured identities and recorded exactly one save. Folio had a single application event before any input. The scene check refused before the first action. Its ledger opened and closed without input. Both guests released the holder, claim and profile.
+Inferred: The startup browser was launched directly on the application URL. A surface exposed to window manager initialization may resize or change visibility while the fixture records its opening scene. The bounded report does not distinguish the event kind. The recorded mismatch cannot be waived.
+Next: FWPW32. Use the application only after browser startup, without deleting any observation from its history.
+Refs: de2756f6, scripts/linux/portable_browser.py chrome_process, evals/film_recorder/scope.py _fixture
+
+## FWPW32 · prediction · 2026-12-15 00:35
+Hypothesis: Launching the controlled guest browser on a blank page and having the held session perform its one ordinary navigation after the window is ready separates window initialization from the measured fixture.
+Test: Reproduce the guest launcher exposing the app too early in the simulated Mac suite first. Check one start navigation and one fixture load, without sending its URL in process arguments. Keep refusal on the original scene-change control. Run a fresh Folio attempt on the registered guest and preserve its failed predecessor.
+Predicts: The new browser and its blank tab are ready before any request for the fixture. The measured scene does not include a startup change and still rejects a later size or visibility change. The checks can reach form submission or identify a separate blocker.
+Against: A second visit, preflight or input before binding the held session, ignoring scene changes, publishing a test URL, or a startup that cannot establish the initial scene.
+Refs: FWPWU28, docs/experiments/film-journey-linux-v1.md, tests/test_session_scenarios.py
