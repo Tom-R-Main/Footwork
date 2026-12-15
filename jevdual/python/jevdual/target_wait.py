@@ -13,6 +13,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
+from jevdual.action_timing import span
 from jevdual.pointer_trace import uptime_raw_ns
 
 CONDITIONS = ("appeared", "unique", "visible", "enabled", "stable", "focused", "changed", "result")
@@ -183,10 +184,11 @@ async def wait_for(
                 # A look with no pre-action observation needs a live baseline. Charge
                 # it against the same deadline and use the same observation projection.
                 if baseline is None:
-                    if read is None:
-                        baseline = await bridge.observe(screenshot_path=None)
-                    else:
-                        baseline, outcome.receipt = await read()
+                    with span("wait.observe"):
+                        if read is None:
+                            baseline = await bridge.observe(screenshot_path=None)
+                        else:
+                            baseline, outcome.receipt = await read()
                     outcome.observation = baseline
                     outcome.attempts += 1
                 prior = _find(baseline, selector, action=False)
@@ -195,12 +197,13 @@ async def wait_for(
                     outcome.reason = "change_baseline_unavailable"
                     return outcome
             while True:
-                if read is None:
-                    nm = await bridge.observe(screenshot_path=None)
-                else:
-                    nm, receipt = await read()
-                    if receipt is not None:
-                        outcome.receipt = receipt
+                with span("wait.observe"):
+                    if read is None:
+                        nm = await bridge.observe(screenshot_path=None)
+                    else:
+                        nm, receipt = await read()
+                        if receipt is not None:
+                            outcome.receipt = receipt
                 outcome.observation = nm
                 outcome.attempts += 1
                 candidates = _find(nm, selector, action=action)
@@ -229,7 +232,8 @@ async def wait_for(
                         ready = value is not None and value != _value(baseline, prior[0])
                         outcome.reason = "value_unchanged" if value is not None else "value_unavailable"
                     else:
-                        rect, states = await measure(bridge, nm, c, condition)
+                        with span("wait.measure"):
+                            rect, states = await measure(bridge, nm, c, condition)
                         outcome.rect = rect
                         if c.offscreen or (not rect and condition in ("visible", "stable")):
                             stamp = None
@@ -252,7 +256,8 @@ async def wait_for(
                     outcome.observed_ns = uptime_raw_ns()
                     outcome.reason = "observed"
                     return outcome
-                await asyncio.sleep(POLL_S)
+                with span("wait.sleep"):
+                    await asyncio.sleep(POLL_S)
     except TimeoutError:
         if not deadline.expired():
             raise
