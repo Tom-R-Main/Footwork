@@ -862,6 +862,8 @@ class BrowserBridge:
         #: last dispatched type/append action on this bridge, used on the immediate next observe()
         #: to rematch fields whose placeholder accessible name shifted after typing (V3x fix)
         self._last_typed: tuple[WebMenu, int, str, str] | None = None
+        #: Aggregate, text-free progress if cancellation interrupted a profiled insertion.
+        self.interrupted_typing: dict[str, Any] | None = None
         #: filmed pointer mode (``jevdual.filmed``, B7): the real pointer travels onto each page target
         #: before the page action; set by the session from its filmed record
         self.filmed: Any = None
@@ -1134,6 +1136,7 @@ class BrowserBridge:
         route: str | None = None,
         expected_target: WebMenu | Candidate | dict[str, Any] | None = None,
         expected_snapshot_id: str | None = None,
+        secret: bool = False,
     ) -> BrowserEffect:
         c, ref, refused_target = self._validate_target(
             nm,
@@ -1149,6 +1152,18 @@ class BrowserBridge:
 
             label = c.label if c is not None else "viewport"
             return await filmed_scroll(self, nm.menu.url, id, ref, label, self._parse_scroll(text))
+        private_type = False
+        if operation in ("type", "append"):
+            self.interrupted_typing = None
+            profile = getattr(self.filmed, "profile", "legacy")
+            if isinstance(profile, str) and profile != "legacy":
+                from jevdual.typed_input import PROFILES, type_filmed
+
+                if profile in PROFILES:
+                    assert c is not None and ref is not None
+                    private_type = secret is not False or _is_password_candidate(c)
+                    if not private_type:
+                        return await type_filmed(self, nm, operation, c, ref, text or "", profile)
         await self._validate_pin(nm.menu.url)
         if operation == "scroll":
             parsed = self._parse_scroll(text)
@@ -1276,8 +1291,14 @@ class BrowserBridge:
                                                              replacing=needs_replace)
             if refused is not None:
                 return refused
-            out = await self.operations.type_text(**base, text=text or "", replace=needs_replace,
-                                                  **self._filmed_point(at))
+            if private_type:
+                from jevdual.typed_input import private_insert
+
+                out = await private_insert(self.operations, **base, text=text or "", replace=needs_replace,
+                                           **self._filmed_point(at))
+            else:
+                out = await self.operations.type_text(**base, text=text or "", replace=needs_replace,
+                                                      **self._filmed_point(at))
         else:
             self._last_typed = None
             self.last = None
@@ -1297,7 +1318,7 @@ class BrowserBridge:
         self.last = None
         eff = self._after_approach(self._effect(out, operation, id, c.label), moved)
         eff = await self._after_delivery(eff, at, nm.menu.url)
-        if operation in ("type", "append") and eff.effect != "refused":
+        if operation in ("type", "append") and not private_type and eff.effect != "refused":
             self._last_typed = (nm, id, text or "", operation)
         else:
             self._last_typed = None

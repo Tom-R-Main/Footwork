@@ -241,6 +241,20 @@ class CuaBrowserOperations:
             args["filmed_point"] = {"x": float(filmed_point[0]), "y": float(filmed_point[1])}
         return await self._call("browser_type", args)
 
+    async def inspect_typing(self, **args: Any) -> BrowserReply:
+        """Run the same bounded read when this process owns the CUA connection directly."""
+        from jevdual import browser_session_holder as holder
+        from jevdual.browser_driver import PORT
+        from jevdual.effectors.typed_input import inspect_typing, refused
+
+        claim = holder.current_claim()
+        if not claim or not claim["reservation"]:
+            return refused("typing_ownership_required")
+        denied = holder.second_client_refusal(await asyncio.to_thread(holder.devtools_clients, PORT))
+        if denied is None:
+            denied = await asyncio.to_thread(holder.ownership_refusal, claim)
+        return denied or await inspect_typing(self, **args)
+
     async def navigate(self, *, target_id: str, tab_id: str | None, url: str) -> BrowserReply:
         return await self._call("browser_navigate", {"target_id": target_id, "tab_id": tab_id, "url": url})
 
