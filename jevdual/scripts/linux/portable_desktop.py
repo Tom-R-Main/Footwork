@@ -372,7 +372,7 @@ def inspect_links(bus, pid, chain, title):
     return result
 
 
-def panel_identity(bus, pid, chain):
+def panel_identity(bus, pid, chain, targets):
     app, window, ref = chain
     siblings = [bus.unique(item, pid) for item in bus.children(window)]
     slot = {
@@ -397,6 +397,8 @@ def panel_identity(bus, pid, chain):
             slot["parent_matches_window"] = parent == window
             slot["parent_matches_app"] = parent == app
             if not slot["canonical_null_path"]:
+                targets.setdefault(parent, len(targets))
+                slot["control_index"] = targets[parent]
                 role = linux_ax._role(bus, parent)
                 slot["parent_role"] = (
                     role if role in {"frame", "application", "panel", "root pane"} else "other"
@@ -406,6 +408,55 @@ def panel_identity(bus, pid, chain):
     except AXError as exc:
         slot["parent_error"] = exc.reason
     return slot
+
+
+def panel_controls(bus, pid, targets, paths, root):
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    def enum_name(enum, value):
+        try:
+            return enum(value).value_nick
+        except ValueError:
+            return "unknown"
+
+    def role(ref):
+        return enum_name(Atspi.Role, bus.call(ref, linux_ax._ACCESSIBLE, "GetRole")[0])
+
+    reports = []
+    for ref, key in targets.items():
+        path = paths.get(ref, ())
+        state = linux_ax._state(bus, ref)
+        row = {
+            "index": key,
+            "role": role(ref),
+            "ancestry": [role(r) for r in path],
+            "within_root": root in path,
+            "same_owner": bool(path) and all(r[0] == ref[0] for r in path),
+            "states": [enum_name(Atspi.StateType, bit) for bit in range(64) if state & (1 << bit)],
+            "empty_name": bus.prop(ref, linux_ax._ACCESSIBLE, "Name") == "",
+            "children": len(bus.children(ref)),
+            "indexes": [],
+            "reverse_mismatches": [],
+            "non_unique_edges": [],
+        }
+        reports.append(row)
+        try:
+            relations = bus.call(ref, linux_ax._ACCESSIBLE, "GetRelationSet")[0]
+            row["relations"] = [enum_name(Atspi.RelationType, r[0]) for r in relations]
+        except AXError as exc:
+            row["relation_error"] = exc.reason
+        for i, (parent, child) in enumerate(itertools.pairwise(path)):
+            actual = bus.unique(bus.prop(child, linux_ax._ACCESSIBLE, "Parent"), pid)
+            if parent != actual:
+                row["reverse_mismatches"].append(i)
+            children = [bus.unique(r, pid) for r in bus.children(parent)]
+            if children.count(child) != 1:
+                row["non_unique_edges"].append(i)
+            row["indexes"].append(children.index(child) if child in children else None)
+    return reports
 
 
 def inspect_ancestry(pid, title, frame):
@@ -454,7 +505,7 @@ def inspect_ancestry(pid, title, frame):
             "modal_count": 0,
             "modal_nodes": [],
         }
-        roles = {}
+        roles, paths, targets = {}, {}, {}
         while stack:
             chain = stack.pop()
             ref = chain[-1]
@@ -462,6 +513,7 @@ def inspect_ancestry(pid, title, frame):
             seen.add(ref)
             role = linux_ax._role(bus, ref)
             roles[ref] = role if role in safe_roles else "other"
+            paths[ref] = chain
             state = linux_ax._state(bus, ref)
             if role in flags["documents"]:
                 flags["documents"][role] += 1
@@ -483,7 +535,9 @@ def inspect_ancestry(pid, title, frame):
                             "enabled": bool(state & (1 << 8)),
                             "children": len(bus.children(ref)),
                             **(
-                                panel_identity(bus, pid, chain) if role == "panel" and len(chain) == 3 else {}
+                                panel_identity(bus, pid, chain, targets)
+                                if role == "panel" and len(chain) == 3
+                                else {}
                             ),
                         }
                     )
@@ -495,6 +549,10 @@ def inspect_ancestry(pid, title, frame):
         pane = next(ref for ref in chain if roles[ref] == "root pane")
         flags["reverse_frame_seen"] = bus.unique(bus.prop(pane, linux_ax._ACCESSIBLE, "Parent"), pid) in seen
         links = inspect_links(bus, pid, chain, title)
+        try:
+            flags["controls"] = panel_controls(bus, pid, targets, paths, pane)
+        except AXError as exc:
+            flags["control_error"] = exc.reason
         links["guard_summary"] = flags
         return describe_chain(bus, pid, chain), links
 
