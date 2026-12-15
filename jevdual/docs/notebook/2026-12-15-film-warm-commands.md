@@ -49,3 +49,9 @@ Test: Substitute a timestamp file or change a recorded preflight at the simulate
 Predicts: The initial host can export a changed stamp or contradictory preflight. Rechecking the original digest and joins at export will refuse the changed inputs, leaving the original ledger and capture untouched. The unaffected routes should pass without extra CLI commands or changes to any hold.
 Against: The original host already refuses the replacement, the new host accepts it, an honest take is blocked, or another recorded action or read is required.
 Refs: f5f09539, evals/film_take/warm_commands.py, evals/film_take/__main__.py _run
+
+## FWWCU4 · update · 2026-12-15 01:42
+Observed: On 8fab3b3e the independent reader rejected all four late changes, but the host reported a completed export in every case. A first simulated operator control also stopped before opening capture. Its saved mark disagreed with the fixed pointer peer and the ordinary preflight reported pointer_moved_idle. Keeping that discrepancy as a separate negative control and using a consistent mark on the other routes allowed the unchanged operator and both mark checks to run.
+Inferred: The stamp reader already has the evidence for a late refusal. The host needs to compare the expected stamp bytes and original preflight data again after handback, immediately before calling the exporter. No change to preflight or the starting mark is indicated.
+Next: Apply the release-time check and rerun these cases before resolving FWWC4.
+Refs: tests/test_film_warm_commands.py test_late_evidence_change_before_export_blocks_host_success, test_existing_mark_checks_and_operator_files_are_preserved
