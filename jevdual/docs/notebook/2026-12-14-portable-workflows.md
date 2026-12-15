@@ -1188,3 +1188,17 @@ Test: Parse the guide's bounded pan on both ID conventions and verify operation 
 Predicts: Both guides agree with mobile capabilities and help. Default travel is unchanged and the new example requests the explicit lane and duration. The existing dismissal, scope and contradictory-response controls pass together.
 Against: A guide command fails to parse, the CLI implies a fresh budget after the initial read, or a timing request substitutes for physical contact evidence.
 Refs: FWMSS1, MPSL1, MPSL2, docs/mobile.md, tests/test_mobile_discovery.py
+
+## FWPWU91 · update · 2026-12-15 03:54
+Resolves: FWPW82 = held
+Observed: Both first attempts at 89a03d48 reopened. Each had nine verified effects, two focus transitions, one save, 37 command stamps, 63 foreground checks, clean release and three refused edits. All fourteen moving arrivals aligned with zero frames of lag. Stationary approaches and G7 remain unassessed.
+Inferred: The scoped X11 owner proof is compatible with these recordings. The 3.68 s longest Harbor foreground interval included 1.61 s before guard entry. Aggregate data cannot directly prove the spacing of background samples.
+Next: Keep the paired static speed result separate from recorded compatibility and examine the recorder deadline on delayed checks.
+Refs: FWPW82, results/film-viewport-journey-v1-20261215/report.md
+
+## FWPWU92 · update · 2026-12-15 03:54
+Resolves: FWPW83 = held
+Observed: The mobile discovery, action, pacing, safety, export and notebook tests passed together, including parsing the examples with each platform's identifier prefix and checking the actual help and capabilities. The documented requested pan and contact lane do not change the defaults.
+Inferred: The combined interface is consistent on the synthetic fixtures. The earlier live app data does not measure the explicit duration or new lane.
+Next: Keep this distinction in the platform matrix.
+Refs: FWPW83, tests/test_mobile_discovery.py, docs/mobile.md, docs/unified-cli.md, docs/mobile-interchange.md

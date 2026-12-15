@@ -42,3 +42,11 @@ an invented arrival, and all three altered copies refused. Report
 individual motion and capture gates separately. Record scene-check
 costs descriptively. This tests compatibility. It cannot establish a speedup for a whole take,
 a universal reliability rate or a human preference.
+
+## Result
+
+At `89a03d48` [both projects](../../results/film-viewport-journey-v1-20261215/report.md)
+reopened intact with complete programmed checks and release on their
+first attempts. All fourteen moving arrivals aligned on the same frame
+and every negative edit control was refused. The full takes retain
+unassessed gates and the naturalness question remains open.
