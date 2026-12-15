@@ -20,3 +20,17 @@ Test: Run an unrecorded integration guest first. Use an empty Xvfb with no TCP l
 Predicts: The agent's single authorized step produces a complete XTest glide with independent matching browser and display positions. No other client, profile, recorder or job remains active.
 Against: Window mismatch, full-screen recording fallback, credential or host access, wrong application, excess or missing dispatch, a detached stage, or no valid confirmation.
 Refs: FWVG1, scripts/linux/portable_worker.py, scripts/linux/portable_browser.py, docs/experiments/parallel-vm-workers-v1.md
+
+## FWVGU2 · update · 2026-12-15 04:44
+Resolves: FWVG2 = inconclusive
+Observed: At 735fe3bd the display process returned CalledProcessError at prerequisites, before a browser, agent or recording started. The builder's installed ffmpeg reports the window_id option. The helper called wmctrl -m immediately after spawning Openbox.
+Inferred: Waiting on the window manager reply before X publishes the supporting WM can race startup. The original guest code did not retain the failed subcommand name.
+Next: Check X's supporting WM property first and pin the failure site. Continue without any recording.
+Refs: 735fe3bd, scripts/linux/portable_browser.py
+
+## FWVG3 · prediction · 2026-12-15 04:44
+Hypothesis: Waiting on the independent X root property before wmctrl -m resolves the race, and the rest of the single-app rehearsal can be measured separately.
+Test: Re-run FWVG2 after the bounded startup barrier, checking the installed window-only demuxer, window list, app geometry, exact claim resources and independent readback. Retain only bounded stage names and codes.
+Predicts: Openbox reaches ready. The guest either completes the single glide or identifies the precise next blocked prerequisite.
+Against: Prerequisite failure without attribution, unintended write, relaxed custody or missing release evidence.
+Refs: FWVG2, scripts/linux/arm_vm/worker_display.py
