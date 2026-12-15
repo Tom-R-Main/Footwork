@@ -26,3 +26,30 @@ Test: Simulate both ID shapes, disappearing and substituted IDs, a changed numer
 Predicts: The report labels identity as unestablished for absent IDs. A change midway through either projection stops before typing, and the wrapper admits only the registered panel journey on a fresh profile and returns the operator notice exactly once.
 Against: A missing identifier receives a positive DOM identity claim, a transition or replacement permits typing, or any other fixture enters the combined route.
 Refs: evals/film_take/journey.py, evals/film_take/__main__.py, evals/film_take/host.py, tests/test_film_journey.py
+
+## FWJYU2 · update · 2026-12-14 23:56
+Resolves: FWJY1 = held
+Observed: Every supported non-legacy profile completed both synthetic layouts through the actual JSON router and direct exporter. The simulator preserved the catalog, one application attempt and the existing window recorder grant. A shifted panel, moved sticky heading, stale selector, duplicate filter, wrong reopened record, late save, missing readback and cancellation all stopped the attempt. No test repeated a command.
+Inferred: The application observer and matched open take are sufficient to reject these inconsistencies before advancing to another dependent action or publishing an export.
+Next: Keep live desktop and film quality qualification separate.
+Refs: f22bf9d1, 3051e2e2, tests/test_film_journey.py test_registered_journey, test_no_replay_or_export_on_missing_evidence
+
+## FWJYU3 · update · 2026-12-14 23:56
+Resolves: FWJY2 = held
+Observed: Initially unfocused fields received distinct dispatches. The real receipt code preserved suspected_noop when only focus changed. The CLI then required a matching focused observation, a second typing preflight, focused readiness and a verified field edit. Already focused inputs skipped the click. Removing an approach, changing dispatch status or a receipt, losing focus or withholding burst and hold evidence stopped the attempt. A stationary approach kept its own zero-post record and no measured arrival. No synthetic press was introduced for missing timing.
+Inferred: A positive postcondition can qualify a focus prerequisite without upgrading the prior click receipt. The existing target_unfocused blocker conflates absent focus evidence and an explicit negative. It never qualifies typing by itself.
+Next: Preserve these distinctions in the operator report and downstream review.
+Refs: f22bf9d1, 3051e2e2, tests/test_film_journey.py test_already_focused_preflight_does_not_click, test_stationary_typing_keeps_its_own_record_without_inventing_motion, test_separate_acknowledgement_from_contact
+
+## FWJYU4 · update · 2026-12-14 23:56
+Resolves: FWJY3 = held
+Observed: The wrapper completed Harbor and Folio visits without exposed backend IDs and kept the DOM identity claim unestablished. A missing previously present ID, a changed same-label ID and a changed numeric reference without IDs each stopped before typing. Denied options reached no notice. Successful and interrupted admitted visits returned control once without printing any private sentinel or loopback URL.
+Inferred: A stable semantic and numeric reference can support the existing bounded application workflow when paired with per-edit recipient checks. It cannot establish that the same DOM node survived between observations.
+Next: Hand the separately wired host option to the operator.
+Refs: 434b3555, 3051e2e2, tests/test_film_journey.py test_no_backend_ids_does_not_invent_dom_identity, test_opt_in_wrapper, test_invalid_wrapper_never_notifies
+
+## FWJYS1 · summary · 2026-12-14 23:56
+Established: The panel journey uses the existing catalog, isolated browser, one-window capture grant, separate effect observer and private export. The journey, ordinary take, recorder and notebook tests passed together. The predictions held under the declared offline design. The early typing failure exposed an inaccurate test double, and the later missing-ID case exposed an overly informative simulated browser projection. Both shapes now have explicit tests.
+Uncertain: All browser, host and capture endpoints were simulated. No live desktop, network, device, paid or heldout route was used. Real window admission, pointer visibility, presentation quality, real insert compatibility and a successful live export remain outside this result. Cross-step DOM identity remains unestablished when the browser omits backend IDs. A browser acknowledgement cannot date a physical press.
+Decision: Keep the command opt-in and engineering-only. Stop on uncertain outcomes or conflicting evidence and hand the approved live attempt to its owner. Continue using the original application and recorder grants.
+Refs: 3051e2e2, evals/film_take/JOURNEY.md, tests/test_film_journey.py, tests/test_film_take.py, tests/test_film_recorder.py, tests/test_notebook.py
