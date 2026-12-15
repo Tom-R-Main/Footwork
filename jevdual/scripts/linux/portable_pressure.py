@@ -33,16 +33,34 @@ class QuietHostTimeout(TimeoutError):
         )
 
 
+def _parse_loadavg_text(text: str) -> tuple[float, float, float]:
+    """Parse ``(load1, load5, load15)`` from ``/proc/loadavg`` or ``sysctl -n vm.loadavg``."""
+    cleaned = text.strip().lstrip("{").rstrip("}").strip()
+    parts = cleaned.split()
+    if len(parts) < 3:
+        raise ValueError(f"unparseable loadavg: {text!r}")
+    values = (float(parts[0]), float(parts[1]), float(parts[2]))
+    if not all(math.isfinite(v) and v >= 0.0 for v in values):
+        raise ValueError(f"non-finite or negative loadavg: {values!r}")
+    return values
+
+
 def read_loadavg(path: Path | None = None) -> tuple[float, float, float]:
-    """Return ``(load1, load5, load15)`` from ``/proc/loadavg`` or ``os.getloadavg()``."""
+    """Return ``(load1, load5, load15)`` from ``/proc/loadavg``, ``os.getloadavg()``, or ``sysctl``."""
     target = path if path is not None else Path("/proc/loadavg")
     if target.exists():
-        parts = target.read_text(encoding="utf-8").split()
-        return (float(parts[0]), float(parts[1]), float(parts[2]))
+        return _parse_loadavg_text(target.read_text(encoding="utf-8"))
     if path is not None:
         raise FileNotFoundError(path)
-    load1, load5, load15 = os.getloadavg()
-    return (float(load1), float(load5), float(load15))
+    try:
+        load1, load5, load15 = os.getloadavg()
+        values = (float(load1), float(load5), float(load15))
+        if all(math.isfinite(v) and v >= 0.0 for v in values):
+            return values
+    except (AttributeError, OSError):
+        pass
+    out = subprocess.check_output(["sysctl", "-n", "vm.loadavg"], text=True, timeout=5)
+    return _parse_loadavg_text(out)
 
 
 def measure_wake_lateness_ms(
@@ -182,11 +200,13 @@ def sample(previous, totals):
             int((GROUP / "memory.current").read_text()), int((GROUP / "memory.peak").read_text())]
 
 
-def _parse_quiet_flags(args: list[str]) -> tuple[dict[str, object] | None, list[str]]:
+def _parse_quiet_flags(args: list[str]) -> tuple[dict[str, object] | None, list[str], bool]:
     """Parse optional pre-run quiet-host wait flags without affecting default 4-arg calls."""
     enabled = False
+    quiet_only = False
     max_load1 = 12.0
     timeout_s = 120.0
+    poll_interval_s = 1.0
     max_wake_p95_ms: float | None = None
     require_load5_nonrising = False
     rest: list[str] = []
@@ -195,39 +215,62 @@ def _parse_quiet_flags(args: list[str]) -> tuple[dict[str, object] | None, list[
         arg = args[idx]
         if arg == "--wait-quiet":
             enabled = True
+        elif arg == "--wait-quiet-only":
+            enabled = True
+            quiet_only = True
         elif arg == "--wait-quiet-load5-nonrising":
             enabled = True
             require_load5_nonrising = True
-        elif arg == "--wait-quiet-max-load1" and idx + 1 < len(args):
+        elif arg in (
+            "--wait-quiet-max-load1",
+            "--wait-quiet-timeout-s",
+            "--wait-quiet-max-wake-p95-ms",
+            "--wait-quiet-poll-s",
+        ):
+            if idx + 1 >= len(args):
+                raise ValueError(f"missing value for {arg}")
             enabled = True
             idx += 1
-            max_load1 = float(args[idx])
-        elif arg == "--wait-quiet-timeout-s" and idx + 1 < len(args):
-            enabled = True
-            idx += 1
-            timeout_s = float(args[idx])
-        elif arg == "--wait-quiet-max-wake-p95-ms" and idx + 1 < len(args):
-            enabled = True
-            idx += 1
-            max_wake_p95_ms = float(args[idx])
+            val = float(args[idx])
+            if arg == "--wait-quiet-max-load1":
+                max_load1 = val
+            elif arg == "--wait-quiet-timeout-s":
+                timeout_s = val
+            elif arg == "--wait-quiet-max-wake-p95-ms":
+                max_wake_p95_ms = val
+            else:
+                poll_interval_s = val
         else:
             rest.append(arg)
         idx += 1
     if not enabled:
-        return None, rest
+        return None, rest, False
     return {
         "max_load1": max_load1,
         "require_load5_nonrising": require_load5_nonrising,
         "max_wake_late_p95_ms": max_wake_p95_ms,
         "timeout_s": timeout_s,
-    }, rest
+        "poll_interval_s": poll_interval_s,
+    }, rest, quiet_only
 
 
 def main(args):
     try:
-        quiet_cfg, positional = _parse_quiet_flags(list(args))
+        quiet_cfg, positional, quiet_only = _parse_quiet_flags(list(args))
     except ValueError:
         return 2
+    if quiet_only:
+        if positional or quiet_cfg is None:
+            return 2
+        try:
+            quiet_telemetry = wait_for_quiet_host(**quiet_cfg)
+        except ValueError:
+            return 2
+        except QuietHostTimeout as exc:
+            print(json.dumps(exc.telemetry, sort_keys=True), file=sys.stderr)
+            return 3
+        print(json.dumps(quiet_telemetry, sort_keys=True))
+        return 0
     if os.getuid() == 0 or not Path("/.dockerenv").exists() or len(positional) != 4:
         return 2
     os.umask(0o077)
@@ -235,6 +278,8 @@ def main(args):
     if quiet_cfg is not None:
         try:
             quiet_telemetry = wait_for_quiet_host(**quiet_cfg)
+        except ValueError:
+            return 2
         except QuietHostTimeout:
             return 3
     output, mode, revision, chrome = positional

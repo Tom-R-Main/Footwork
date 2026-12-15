@@ -17,6 +17,7 @@ Verifies:
 from __future__ import annotations
 
 import ctypes
+import json
 import multiprocessing
 import os
 import sqlite3
@@ -921,3 +922,67 @@ def test_portable_pressure_opt_in_cli_gate_runs_only_before_launch(
     ])
     assert rc == 3
     assert not out_file.exists()
+
+
+def test_read_loadavg_supports_proc_os_getloadavg_and_macos_sysctl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc_file = tmp_path / "loadavg"
+    proc_file.write_text("4.25 3.50 2.75 2/210 999\n", encoding="utf-8")
+    assert pressure.read_loadavg(proc_file) == (4.25, 3.50, 2.75)
+
+    # Without /proc/loadavg, os.getloadavg() is used first (macOS host happy path).
+    monkeypatch.setattr(pressure.Path, "exists", lambda self: False)
+    monkeypatch.setattr(pressure.os, "getloadavg", lambda: (3.73, 4.32, 6.73))
+    assert pressure.read_loadavg() == (3.73, 4.32, 6.73)
+
+    # If os.getloadavg() fails, fallback parses macOS `sysctl -n vm.loadavg` brace format.
+    def fail_getloadavg():
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(pressure.os, "getloadavg", fail_getloadavg)
+    monkeypatch.setattr(pressure.subprocess, "check_output", lambda cmd, **kw: "{ 10.05 7.20 7.15 }\n")
+    assert pressure.read_loadavg() == (10.05, 7.20, 7.15)
+
+    with pytest.raises(ValueError):
+        pressure._parse_loadavg_text("{ -1.0 2.0 3.0 }")
+
+
+def test_wait_quiet_only_works_on_macos_host_outside_docker(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Explicitly outside Docker (/.dockerenv absent); never invokes Popen.
+    monkeypatch.setattr(pressure.Path, "exists", lambda self: False)
+    monkeypatch.setattr(
+        pressure.subprocess, "Popen", lambda *a, **kw: pytest.fail("quiet-only must never Popen")
+    )
+    monkeypatch.setattr(pressure.os, "getloadavg", lambda: (3.5, 4.0, 5.0))
+    rc = pressure.main([
+        "--wait-quiet-only",
+        "--wait-quiet-max-load1", "12.0",
+        "--wait-quiet-load5-nonrising",
+        "--wait-quiet-timeout-s", "5.0",
+    ])
+    assert rc == 0
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    assert payload["ready"] is True
+    assert payload["timed_out"] is False
+    assert payload["last_load1"] == pytest.approx(3.5)
+
+    # Timeout exits 3 with telemetry on stderr and zero Popen calls.
+    monkeypatch.setattr(pressure.os, "getloadavg", lambda: (25.0, 20.0, 15.0))
+    rc_timeout = pressure.main([
+        "--wait-quiet-only",
+        "--wait-quiet-max-load1", "12.0",
+        "--wait-quiet-timeout-s", "0.0",
+    ])
+    assert rc_timeout == 3
+    err_payload = json.loads(capsys.readouterr().err)
+    assert err_payload["ready"] is False
+    assert err_payload["timed_out"] is True
+    assert err_payload["last_load1"] == pytest.approx(25.0)
+
+    # Extra positional args or missing flag value exit 2 cleanly.
+    assert pressure.main(["--wait-quiet-only", "unexpected_arg"]) == 2
+    assert pressure.main(["--wait-quiet-only", "--wait-quiet-max-load1"]) == 2
