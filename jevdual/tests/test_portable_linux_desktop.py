@@ -109,3 +109,28 @@ def test_refusal_diagnostic_keeps_static_source_site_only():
     assert len(sites) == 1
     assert sites[0] == {"function": "_state", "line": sites[0]["line"]}
     assert isinstance(sites[0]["line"], int) and sites[0]["line"] > 0
+
+
+def test_diagnostic_projection_reports_asymmetry_without_private_references():
+    class Tree:
+        def unique(self, ref, _pid):
+            return ref
+
+        def prop(self, _ref, _iface, name):
+            assert name == "Parent"
+            return "secret-owner"
+
+        def call(self, ref, _iface, method):
+            assert method == "GetRoleName"
+            return ({"secret-owner": "application", "other": "private text", "child": "paragraph"}[ref],)
+
+        def children(self, ref):
+            return {"secret-owner": ["other"], "other": ["child"], "child": []}[ref]
+
+    result = probe.describe_chain(Tree(), 12, ("secret-owner", "other", "child"))
+    assert [edge["matches"] for edge in result] == [True, False]
+    assert result[1]["parent_property_chain_index"] == 0
+    assert result[1]["listed_once"] and not result[1]["property_parent_lists_once"]
+    assert "secret-owner" not in str(result) and "private text" not in str(result)
+    assert probe.title_format("Scratch.odt — LibreOffice Writer", "Scratch.odt") == "em_dash"
+    assert probe.title_format("User document", "Scratch.odt") == "other"

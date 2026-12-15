@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import platform
@@ -235,6 +236,78 @@ def observe(pid, role):
     return result
 
 
+def title_format(title, filename):
+    for name, dash in (("hyphen", "-"), ("en_dash", "–"), ("em_dash", "—")):
+        if title == f"{filename} {dash} LibreOffice Writer":
+            return name
+    return "other"
+
+
+def describe_chain(bus, pid, chain):
+    allowed = {
+        "application",
+        "frame",
+        "root pane",
+        "panel",
+        "layered pane",
+        "scroll pane",
+        "filler",
+        "document text",
+        "document frame",
+        "paragraph",
+        "viewport",
+        "split pane",
+    }
+
+    def role(ref):
+        actual = linux_ax._role(bus, ref)
+        return actual if actual in allowed else "other"
+
+    def lists_once(parent, child):
+        return [bus.unique(c, pid) for c in bus.children(parent)].count(child) == 1
+
+    edges = []
+    for parent, child in itertools.pairwise(chain):
+        actual = bus.unique(bus.prop(child, linux_ax._ACCESSIBLE, "Parent"), pid)
+        edges.append(
+            {
+                "listed_parent": role(parent),
+                "child": role(child),
+                "parent_property": role(actual),
+                "matches": actual == parent,
+                "parent_property_chain_index": chain.index(actual) if actual in chain else None,
+                "listed_once": lists_once(parent, child),
+                "property_parent_lists_once": lists_once(actual, child),
+            }
+        )
+    return edges
+
+
+def inspect_ancestry(pid):
+    """Explain a refused read without selecting an alternative element or attempting an edit."""
+    with linux_ax._Bus() as bus:
+        apps = []
+        for app in bus.children(bus.unique(linux_ax._ROOT)):
+            ref = bus.unique(app)
+            owner = bus.call(
+                linux_ax._DBUS, "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", (ref[0],)
+            )
+            if owner == (pid,):
+                apps.append(ref)
+        require(len(apps) == 1, "diagnostic_owner")
+        seen, stack, hits = set(), [(apps[0],)], []
+        while stack:
+            chain = stack.pop()
+            ref = chain[-1]
+            require(len(chain) <= 64 and ref not in seen and len(seen) < 2048, "diagnostic_bound")
+            seen.add(ref)
+            if linux_ax._role(bus, ref) == "paragraph":
+                hits.append(chain)
+            stack.extend((*chain, bus.unique(child, pid)) for child in bus.children(ref))
+        require(len(hits) == 1, "diagnostic_ambiguous")
+        return describe_chain(bus, pid, hits[0])
+
+
 def expect_refusal(func, expected):
     try:
         func()
@@ -280,9 +353,12 @@ def probe(app, group, filename, result):
     client, outer = frames(xid)
     evidence.update(x11_client=client, x11_decorated=outer)
     if writer:
-        evidence["title_matches_writer_suffix"] = any(
-            line.endswith(filename + linux_wayland_writer._WRITER_TITLE_SUFFIX)
-            for line in command("wmctrl", "-lp").splitlines()
+        title = next(
+            line.split(None, 4)[-1] for line in command("wmctrl", "-lp").splitlines() if filename in line
+        )
+        evidence["title_convention"] = title_format(title, filename)
+        evidence["title_matches_writer_suffix"] = (
+            title == filename + linux_wayland_writer._WRITER_TITLE_SUFFIX
         )
 
     def geometry():
@@ -335,6 +411,11 @@ def probe(app, group, filename, result):
         return element
 
     element = check("initial", initial)
+    if writer and result["errors"].get("initial") == "lost_identity":
+        try:
+            evidence["read_only_chain"] = inspect_ancestry(pid)
+        except (AXError, Blocked) as exc:
+            evidence["diagnostic_error"] = code_for(exc)
 
     def precondition():
         expect_refusal(
