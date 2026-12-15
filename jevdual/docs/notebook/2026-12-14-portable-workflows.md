@@ -82,3 +82,31 @@ Resolves: FWPW8 = held
 Observed: The inertial read scenario reproduced an incomplete first tree in two cases before the change. With the pause taken out of the original time budget, the final simulator swipe moved five anchors by 385 points. Persistent truncation, changed bounds and insufficient time stayed unknown in tests.
 Next: Keep contact intent distinct from measured displacement and independently decoded video.
 Refs: tests/test_session_scenarios.py, results/mobile-scratch-20261214/summary.json, 83548827
+
+## FWPWU4 · update · 2026-12-14 22:41
+Resolves: FWPW1 = held
+Observed: Tests in tests/test_preflight.py and tests/test_preflight_cdp.py exercised both the structured command and a disposable pinned browser. The holder retained its original reference and session bytes. A changed surface stayed blocked and dispatch kept its own guards.
+Next: Include the preflight output alongside the two recorded workflow attempts.
+Refs: 3d4ab6e1, docs/shot-preflight.md
+
+## FWPWU5 · update · 2026-12-14 22:41
+Resolves: FWPW2 = held
+Observed: tests/test_portable_waits.py covered a delayed result, multiple matches, stable geometry, inline readback, timeout and an unresponsive baseline. The action scenario showed one send with a later observation and hold. Preexisting results and readiness timeouts sent nothing.
+Next: Export observation and hold times on the action clock.
+
+## FWPWU6 · update · 2026-12-14 22:41
+Resolves: FWPW4 = held
+Observed: Disposable Chromium and simulated ownership covered stale tabs, withdrawal, document replacement and scope loss. The integrated session checks the holder and private binding after ownership before an explicit pointer action. No live credentials or external recorder were involved.
+Next: Preserve the one-workspace boundary and the requirement for an operator to stop recording.
+Refs: 8c139918, 4d37ab8e, docs/private-browser.md
+
+## FWPWU7 · update · 2026-12-14 22:41
+Resolves: FWPW7 = held
+Observed: The combined CLI and session matrix passed 1269 cases with disposable Chromium enabled, including the restored argument diagnostics and all seven added commands in schema discovery. The first browser test double lacked a persistent page pin and was correctly rejected by coordination. The corrected fixture supplies a test identity.
+Next: Include timeline discovery and resource synchronization in the final sweep.
+
+## FWPWU8 · update · 2026-12-14 22:41
+Resolves: FWPW9 = held
+Observed: The same run covered the exact field verifier, delivery loss, interruption and identity mismatch, and the public command retained its takeover latch on cancellation. A matching preview without a matching producer stayed unverifiable and private placeholders were refused. The native bridge has separate fixture coverage.
+Next: Confirm time and geometry handling with the cross-repository consumer.
+Refs: tests/test_paced_receipts.py, tests/test_typed_input_browser.py, docs/filmed-typing.md
