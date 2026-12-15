@@ -174,3 +174,10 @@ Test: Before any next input, require the same settled attempt, unchanged precedi
 Predicts: Only these exact app-proven changes can proceed after a silent menu, neither projected as CLI confirmed. Any mismatch stops before the next input.
 Against: Any unmeasured or replayed action advances, or these two independent app changes cannot be verified.
 Refs: ac2e2510, FWDBU7, evals/film_battery/oracle.py
+
+## FWDBU11 · update · 2026-12-15 05:34
+Resolves: FWDB14 = held
+Observed: Both new guest routes completed on the same source. The note had five increasing prefix events and one exact reopened record. The map advanced east, zoomed and selected the pier. Both private H.264 files decoded completely.
+Inferred: These two flows are feasible at the existing input limits. The observation does not attribute the earlier failure to CPU scheduling.
+Next: Bind every exchanged file digest to the guest terminal record and check on the host.
+Refs: 793ae700, tests/test_desktop_battery.py, scripts/linux/arm_vm/battery.py

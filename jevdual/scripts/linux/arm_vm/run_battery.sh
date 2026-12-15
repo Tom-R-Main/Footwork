@@ -60,4 +60,5 @@ git -C "$repo" archive --format=tar --add-file="$wheel" "$rev:jevdual" \
         ' -- "$pin" "$rev" "$mode" | zstd -d --sparse -q -o "$run/source.raw"
 chmod 600 "$run/Image" "$run/guest.raw" "$run/source.raw"
 (cd "$run" && exec ../launch-battery --battery >boot.log 2>&1)
-echo "$run"
+(cd "$repo/jevdual" && uv run --no-sync python -m scripts.linux.arm_vm.battery_evidence \
+    --seal --revision "$rev" "$root/$run")

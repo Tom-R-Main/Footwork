@@ -68,6 +68,23 @@ SESSION = Path("session")
 FILES = ("take-events.jsonl", "pointer-gestures.jsonl", "session.jsonl")
 
 
+def members(scenario):
+    names = {"before.json", "after.json", "pointer-gestures.jsonl", "take.mp4"}
+    if scenario == "drag_card":
+        return names | {"drag.json"}
+    if scenario == "recover_recording":
+        names.add("playback-start.json")
+    return names | set(FILES) | {f"step-{i}.json" for i in range(len(ROUTES[scenario]))}
+
+
+def member_digest(data):
+    return {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+
+
+def member_limit(name):
+    return (32 if name == "take.mp4" else 4) * 1024**2
+
+
 def scene(proc, xid):
     require(proc.poll() is None and browser_driver.chrome_pid() == proc.pid, "browser_changed")
     require(active_window(proc.pid) == xid and len(command("wmctrl", "-lp").splitlines()) == 1, "owner")
@@ -514,6 +531,11 @@ def operate(report, layout, scenario):
                 else:
                     capture(report, chrome, xid, url, layout, scenario)
             until(lambda: not command("wmctrl", "-lp").strip())
+    files = members(scenario)
+    require({path.name for path in EXCHANGE.iterdir()} == files, "exchange_contents")
+    report["files"] = {
+        name: member_digest(read_regular(EXCHANGE / name, limit=member_limit(name))) for name in sorted(files)
+    }
     report.update(stage="released", passed=True)
 
 
