@@ -44,3 +44,17 @@ Test: Reconstruct the old fixture in a temporary directory, compare its digest t
 Predicts: The earlier hash matches the XML. Both app workflows meet all required checks in a fresh run.
 Against: A different digest, disagreement on initial text, a blocked write, failed control or mismatched after-state.
 Refs: docs/experiments/portable-linux-v1.md, scripts/linux/portable_desktop.py
+
+## FWLQU3 · update · 2026-12-14 22:44
+Resolves: FWLQ4 = failed
+Observed: The earlier Writer digest matched the original XML bytes. The ODT paragraph then matched the intended 20 characters independently, but the production initial Writer access failed with lost_identity. No append was attempted there. The Mousepad workflow passed completely.
+Inferred: The Writer refusal now occurs after correct import. The public code alone does not distinguish an unrelated stale descendant from actual process, window or ancestry drift.
+Next: Locate the exact rejecting production branch on the same workload using a bounded code-location summary.
+Refs: 97581d01, results/portable-linux-v1-20261214/x11-writer-97581d01.json, results/portable-linux-v1-20261214/x11-mousepad-97581d01.json
+
+## FWLQ5 · prediction · 2026-12-14 22:44
+Hypothesis: The Writer frame contains a stale or defunct descendant. The production full-window walk rejects it before it can bind even a visible paragraph.
+Test: Repeat the same registered probes and retain only static linux_ax function names and line numbers for AX failures. Check the independent GTK tree for defunct or stale states, their presence on the single paragraph and the actual X11 Writer title convention. No text, object path, PID or bus name may leave the desktop.
+Predicts: Writer again refuses in linux_ax._state during resolve and the independently visible paragraph is present. Mousepad passes and access is never forced after a refusal.
+Against: A different rejecting branch, failure to reproduce, or mismatched independent initial observation.
+Refs: python/jevdual/linux_ax.py, scripts/linux/portable_desktop.py
