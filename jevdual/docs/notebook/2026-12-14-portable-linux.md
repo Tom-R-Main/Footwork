@@ -242,3 +242,17 @@ Test: Add private-data-free panel owner, focused and state flags, geometry, reve
 Predicts: At least one otherwise inactive slot has an absent or different Parent, while remaining a unique same-owner frame child.
 Against: All slot links are symmetric, a live visible blocker exists, a slot belongs to another owner or a duplicate slot is present.
 Refs: 942d30bf, scripts/linux/portable_desktop.py
+
+## FWLQU17 · update · 2026-12-14 23:02
+Resolves: FWLQ18 = held
+Observed: The nine inactive panel leaves were each listed once in positions 1 through 9. Each had state bits 8,16,24, an empty name, no children, sentinel offscreen geometry, and index -1. The repeated non-null Parent belongs to the same owner but is neither window nor app and lists the slot zero times.
+Inferred: A direct Parent check cannot establish the actual GTK slot relationship. The exact identity of each referenced control is needed.
+Next: Classify reverse targets using the installed numerical AT-SPI role enum and forward-path indices, with no text retained.
+Refs: 6107c1c7, results/portable-linux-v1-20261214/x11-writer-6107c1c7.json
+
+## FWLQ19 · prediction · 2026-12-14 23:02
+Hypothesis: Inactive GTK panel slots refer to the associated in-tree toolbar controls even though the main frame lists these slots separately.
+Test: On a new refused Writer probe, classify each slot's stable reverse parent by numeric AT-SPI role mapped by the installed enum. Check unique forward membership, same owner, active flags, title-free ancestry and control indices.
+Predicts: Stable same-owner button-like controls under the original frame can be distinguished from foreign objects. No Writer mutation occurs.
+Against: A parent outside the bound frame tree, unexplained aliasing, mismatched roles, drift or an attempted write.
+Refs: results/portable-linux-v1-20261214/x11-writer-6107c1c7.json
