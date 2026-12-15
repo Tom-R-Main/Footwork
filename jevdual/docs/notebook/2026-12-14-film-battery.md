@@ -96,3 +96,16 @@ Test: Drive a launched CLI process from disposable Chromium, export a setup and 
 Predicts: Matching starts have identical setup hashes and distinct evidence IDs. The gesture record reflects delivered page events, remains bounded and never supplies a missing effect. Old URLs and reloads cannot continue an attempt. Normal shutdown retires the scratch files.
 Against: A reset or pointer motion changes the setup hash, evidence can be reused after a reload, malformed requests or page events can create a verified outcome without the required changes, or a normal exit leaks the owned scratch directory.
 Refs: evals/film_battery/__main__.py, evals/film_battery/server.py, tests/test_film_battery_browser.py
+
+## FWBTU7 · update · 2026-12-14 22:19
+Observed: The CLI exported identical setup bytes after reset, rejected reloads and retired its scratch folder on SIGTERM. The panel pointer samples and action guards passed. A direct Enter key while entering the document character by character exposed two trailing line breaks transiently, followed by one line separator and the next letter. The saved note was exact but prefix validation rejected that intermediate observation.
+Inferred: Chromium's temporary empty paragraph is contributing one placeholder break to the editable element's innerText.
+Next: FWBT8. Restrict any adjustment to the intermediate paragraph notification. Never trim the saved content.
+Refs: tests/test_film_battery_browser.py::test_document_typed_with_enter_and_per_key_changes, test_standalone_cli_setup_reset_and_shutdown
+
+## FWBT8 · prediction · 2026-12-14 22:19
+Hypothesis: Recognizing Chromium's empty paragraph placeholder only during an Enter event will admit the single progressive edit without hiding an intentional extra blank line.
+Test: Inspect the paragraph DOM immediately after Enter and run character-by-character, whole-note, two-insertion and extra-blank-line cases. Verify the exact stored and rendered strings in each.
+Predicts: The paragraph ends with a sole placeholder break. All three intended entry methods produce a passing two-line artifact. An extra blank line or second save remains disqualifying.
+Against: The intermediate paragraph lacks that structure, an intended entry still fails, or the saved note is normalized and the wrong line count passes.
+Refs: tests/test_film_battery_browser.py, evals/film_battery/app.js
