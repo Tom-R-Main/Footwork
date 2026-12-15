@@ -29,6 +29,7 @@ from jevdual import (
     coordination,
     effectors,
     filmed_scroll,
+    performance,
     platform_identity,
     pointer_trace,
     preflight,
@@ -43,13 +44,22 @@ from evals.film_recorder import protocol, scope
 from evals.film_take import Refused, host, workflow
 from evals.film_take import __main__ as main
 from tests.test_film_recorder import CONTENT, TARGET, WINDOW, Pipe
-from tests.test_take_export import SENTINEL, _gesture, display
+from tests.test_take_export import SENTINEL, display
 
 PORT = 49281
 
 
 def read(path):
     return json.loads(path.read_bytes())
+
+
+def approach(film):
+    # Browser input approaches with the desktop pointer. The page operation is separate.
+    target = (150.0, 185.0)
+    trace = pointer_trace.GestureTrace(film, "approach", SENTINEL, (130.0, 180.0), target)
+    trace.started(0.0, SimpleNamespace(now=lambda: 0.0))
+    trace.post("move", *target, lambda: None)
+    trace.finish(SimpleNamespace(location=lambda: target), "arrived")
 
 
 class Page:
@@ -177,6 +187,13 @@ class World:
             (profile / "foreign").touch()
         if self.fault == "uncertain" and command == "do":
             reply["data"]["receipt"]["dispatched"] = None
+        if self.fault == "other-receipt" and command == "do":
+            reply["data"]["receipt"]["action_id"] = "9d8dcfda-c1e7-48f0-958c-872d0f416a49"
+        if self.fault == "missing-readback" and command == "look" and self.page.selected != "All":
+            reply["data"]["page_text"]["shown"] = ""
+        if self.fault == "late-effect" and command == "look" and self.page.selected != "All":
+            self.page.send("filter", self.page.selected)
+            self.page.send("sample")
         if self.fault == "stale" and command == "look" and self.page.panel:
             reply["data"]["snapshot_id"] = read(self.root / "shot-1.json")["snapshot_id"]
         if self.fault == "replaced" and command == "look":
@@ -370,7 +387,8 @@ def world(tmp_path, monkeypatch):
         assert refused is None
         label = candidate.label
         effect = driver.BrowserEffect(op, cid, label, "confirmed")
-        _gesture(None, bridge.filmed, (150.0, 185.0))
+        if w.fault != f"missing-{op}-approach":
+            approach(bridge.filmed)
         if op == "scroll":
             assert (label, text) == ("All orders", "down 400")
             w.page.panel = 400
@@ -378,8 +396,9 @@ def world(tmp_path, monkeypatch):
             w.page.send("panel", 400)
             now = pointer_trace.uptime_raw_ns()
             effect.wheel_timeline = {
-                "outcome": "complete", "moved_px": 400, "clock": pointer_trace.CLOCK,
-                "events": [{"t_ns": now, "measured_ns": now}],
+                "outcome": "complete", "moved_px": 380 if w.fault == "wrong-distance" else 400,
+                "clock": pointer_trace.CLOCK,
+                "events": [] if w.fault == "no-wheel" else [{"t_ns": now, "measured_ns": now}],
             }
         else:
             assert op == "click" and label == ("Closed" if w.page.panel else "Open")
@@ -411,15 +430,20 @@ def world(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("app", ["harbor", "folio"])
-@pytest.mark.parametrize("scenario", ["visible_filter", "panel_filter"])
-def test_rehearsal_real_cli_and_sidecars(world, capsys, app, scenario):
+@pytest.mark.parametrize(("scenario", "profile"), [
+    (scenario, profile)
+    for scenario in ("visible_filter", "panel_filter")
+    for profile in performance.PROFILE_NAMES if profile != "legacy" or scenario == "visible_filter"
+])
+def test_rehearsal_real_cli_and_sidecars(world, capsys, app, scenario, profile):
     w = world
-    code = main.main(w.args(scenario, app))
+    code = main.main(w.args(scenario, app, profile))
     result = capsys.readouterr()
     report = json.loads(result.out)
     assert code == 0, (report, w.events, w.replies[-1:] if w.replies else [])
     assert not result.err and SENTINEL not in result.out and "127.0.0.1" not in result.out
     assert report == read(w.root / "report.json")
+    assert report["profile"] == read(w.root / "session" / "session.json")["filmed"]["profile"] == profile
     assert report["fixture_verified"] and report["recording_finalized"] and report["exported"]
     assert report["returned"] and all(report["cleanup"].values())
     assert w.live is None and w.pid is None and not w.scratch.exists()
@@ -445,6 +469,11 @@ def test_rehearsal_real_cli_and_sidecars(world, capsys, app, scenario):
     assert (w.root / "capture" / "take.frames.json").read_bytes() == w.pipe.frame_bytes
     binding = read(w.root / "export" / "take-binding.json")
     assert binding["frames_sha256"] == hashlib.sha256(w.pipe.frame_bytes).hexdigest()
+    moves = [json.loads(line) for line in (w.root / "export" / "pointer-gestures.jsonl").read_bytes().splitlines()]
+    assert [g["kind"] for g in moves] == ["approach"] * len(w.inputs)
+    assert [g["action_id"] for g in moves] == [
+        response["data"]["receipt"]["action_id"] for response in w.replies if response["data"].get("receipt")
+    ]
     assert set(os.listdir(w.root / "export")) == set(take_export.FILES)
     for path in (w.root / "export").iterdir():
         assert SENTINEL not in path.read_text() and w.page.current.token not in path.read_text()
@@ -636,3 +665,17 @@ def test_interruption_closes_only_the_pinned_take(world, monkeypatch, capsys, fa
     ledger = world.root / "session" / "take-events.jsonl"
     assert (json.loads(ledger.read_bytes().splitlines()[-1])["what"] == "take_end") == (fault != "other-take")
     assert world.live is None and world.pid is None and not world.scratch.exists()
+
+
+@pytest.mark.parametrize("fault", [
+    "other-receipt", "missing-scroll-approach", "no-wheel", "wrong-distance",
+    "missing-click-approach", "missing-readback", "late-effect",
+])
+def test_partial_action_evidence_cannot_qualify(world, fault):
+    world.fault = fault
+    assert main.main(world.args("panel_filter", "folio", "presenter")) == 1
+    early = fault in {"other-receipt", "missing-scroll-approach", "no-wheel", "wrong-distance"}
+    assert [args[0] for args in world.inputs] == (["scroll"] if early else ["scroll", "click"])
+    assert not (world.root / "export").exists()
+    assert world.events.count("take end") == 1
+    assert world.events[-1] == "notice-done" and not world.scratch.exists()

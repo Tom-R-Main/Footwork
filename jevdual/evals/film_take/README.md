@@ -30,10 +30,14 @@ window can fail preflight. There is no setup gesture, foreground recovery or sec
 - A loopback battery and a fresh holder-backed Chrome session run under an exclusive desktop
   reservation. The commands use Footwork's JSON stdin router. Only these isolated synthetic
   actions and offline closure use the authorized `--no-judge` mode.
-- The current semantic ID and snapshot are preflighted together before capture. For a panel,
-  the wheel targets the nonsticky All orders row, moves down 400 CSS pixels and waits for
-  Closed. A settled, fully exposed row, fresh look and second preflight are required before
-  the click. A driver receipt alone cannot pass the application check.
+- The current semantic ID and snapshot are preflighted together before capture. The visible
+  filter clicks Open and verifies four open orders. For a panel, the wheel targets the
+  nonsticky All orders row and requests 400 CSS pixels down. A settled, fully exposed Closed
+  row, fresh look and second preflight are required before the click. The result must show
+  eight closed orders.
+- Each receipt must match its own action and recorded pointer approach. The measured wheel
+  movement must agree with the panel offset. The application must hold the expected change
+  through a fresh CLI readback and the end of recording.
 - The helper must report a written frame before `take begin`. The action ledger ends inside
   the recording. On success the adapter confirms stop and readback, Footwork closes offline,
   the owned components are retired and the host gets the done notice before local export.
