@@ -15,6 +15,7 @@ from pathlib import Path
 from jevdual import browser_driver, coordination
 from jevdual.artifacts import read_regular
 
+from evals.film_battery.__main__ import _read
 from evals.film_battery.catalog import SCENARIOS
 from evals.film_battery.server import serving
 from scripts.linux.arm_vm.worker import EXCHANGE, ROOT
@@ -150,6 +151,38 @@ def check_end(before, after):
         not pointer_log["dropped"] and any(p[1] == "pointermove" for p in pointer_log["samples"]),
         "missing_movement",
     )
+
+
+def await_playback(url, before, after):
+    """A quiet page may still be decoding the saved canvas. Do not send Stop again."""
+    deadline = time.monotonic() + 15
+    while True:
+        require(time.monotonic() < deadline, "playback_timeout")
+        require(
+            before["attempt"] == after["attempt"]
+            and before["setup_sha256"] == after["setup_sha256"]
+            and after["after"]["active"]
+            and after["after"]["visible"]
+            and after["events"]
+            and after["events"][-1]["kind"] == "finalize"
+            and after["events"][-1]["value"] == "take-1.webm"
+            and after["checks"].get("ordered_once") is True
+            and after["checks"].get("fresh") is True,
+            "playback_changed",
+        )
+        if after["verified"] is True:
+            return after
+        data = after["after"]["data"]
+        require(
+            data["stage"] in ("finalizing", "saved")
+            and data["count"] == 1
+            and data["active"] is False
+            and (data["stage"] != "saved" or not after["checks"]["settled"]),
+            "playback_incomplete",
+        )
+        time.sleep(0.12)
+        require(time.monotonic() < deadline, "playback_timeout")
+        after = _read(url, reset=False)
 
 
 def ready(report, step, index):
@@ -321,6 +354,9 @@ def capture(report, chrome, xid, url, layout, scenario):
             report["stage"] = "readback"
             time.sleep(0.8)
             after = fixture(url, action=True)
+            if scenario == "recover_recording":
+                save("playback-start.json", after)
+                after = await_playback(url, before, after)
             save("after.json", after)
             check_end(before, after)
             require(active_holder(holder), "holder_changed")

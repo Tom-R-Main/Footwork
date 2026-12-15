@@ -99,3 +99,49 @@ def test_card_must_have_two_separate_visible_endpoints(fault):
         left["x"] = -1
     with pytest.raises(Blocked):
         battery.contact(view)
+
+
+@pytest.mark.parametrize(
+    "change", ["complete", "stale", "changed", "order", "invisible", "timeout", "wrong_clip"]
+)
+def test_playback_completion_is_read_only_and_bounded(monkeypatch, change):
+    first = base()
+    first["events"] = [{"kind": "finalize", "value": "take-1.webm"}]
+    first["after"]["data"] = {"stage": "finalizing", "active": False, "count": 1, "played": True}
+    first["checks"] = {"fresh": True, "settled": True, "ordered_once": True, "playable": False}
+    first["verified"] = False
+    reads = []
+    now = [123.0]
+
+    def read(url, *, reset):
+        assert reset is False and url == "fixture"
+        reads.append(len(reads))
+        row = copy.deepcopy(first)
+        if change == "complete" and len(reads) == 3:
+            row["after"]["data"]["stage"] = "saved"
+            row.update(verified=True, checks={k: True for k in row["checks"]})
+        if change == "stale":
+            row["attempt"] = "b"
+        if change == "changed":
+            row["setup_sha256"] = "y"
+        if change == "order":
+            row["checks"]["ordered_once"] = False
+        if change == "invisible":
+            row["after"]["visible"] = False
+        if change == "wrong_clip":
+            row["events"][-1]["value"] = "take-2.webm"
+        return row
+
+    monkeypatch.setattr(battery, "_read", read)
+    monkeypatch.setattr(battery.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(battery.time, "sleep", lambda secs: now.__setitem__(0, now[0] + secs))
+    if change == "complete":
+        assert battery.await_playback("fixture", base(), first)["verified"] is True
+        assert len(reads) == 3
+    else:
+        with pytest.raises(Blocked):
+            battery.await_playback("fixture", base(), first)
+        if change == "timeout":
+            assert 138 <= now[0] < 139
+        else:
+            assert len(reads) == 1
