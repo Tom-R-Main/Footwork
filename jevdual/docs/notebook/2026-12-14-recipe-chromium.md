@@ -47,3 +47,23 @@ Test: With the actual CDP refusal and CUA adapter translation, compare holder wi
 Predicts: The current serialization raises TypeError before encoding. Projecting fields through the existing plain-JSON mapping conversion preserves code, details and dispatched=false. The fresh unsupported text action makes no page input and records the typed refusal.
 Against: An original successful round trip, evidence of a sent action, rewritten refusal, loss classified as a definite refusal, or a different holder failure site.
 Refs: python/jevdual/browser_session_holder.py reply_to_wire, python/jevdual/effectors/cdp/operations.py _refused, python/jevdual/effectors/cua.py browser_reply
+
+## FWRCHU4 · update · 2026-12-14 23:55
+Resolves: FWRCH4 = held
+Observed: Both simulated adapter responses came back as browser_holder_response_unknown before the fix. Direct serialization raised TypeError when asdict tried to copy the immutable mapping. Both round trips, the neighboring lost-response cases and the fresh direct text trial passed after changing the projection. The editor trial reported browser_mutation_unqualified with dispatched false and zero page input, even though the plain command exited 0.
+Inferred: The refusal had reached the holder correctly. Losing it while encoding the reply created an avoidable unknown outcome. A plain command exit code alone cannot establish delivery.
+Next: Use the receipt and independent page state to assess delivery. Retain unknown classification on actual transport loss.
+Refs: ed842354, tests/test_session_scenarios.py test_browser_holder_preserves_frozen_typed_refusals, tests/test_browser_session_holder.py, results/recipe-chromium-v1-20261214/summary.json
+
+## FWRCHU5 · update · 2026-12-14 23:55
+Resolves: FWRCH2 = held
+Observed: On 6392d6cc both zoom layouts completed through the guarded command, receipt, later observation and verify. The inert button received one click and produced a mismatch. Stale, ambiguous, misleading and duplicate-readout cases made no input. The recycled row lost its old inspection path. The pan and visible-readout recipes could not select the required candidates, and direct typing refused. Both independent focused editor comparisons matched exactly, and the deliberate blank-line removal failed the guarded and independent comparisons. All saved editor values were unreadable for exact verification. Fourteen Chromium cases and 875 neighboring offline tests passed. The redactor changed no receipt files.
+Inferred: The two completed workflows qualify the URL zoom only within these synthetic layouts. The other three positive probes establish limitations. Structural visibility confers neither a selector nor input authority. Exact isolated typing evidence and a normalized saved field are distinct.
+Next: Preserve the negative cases. Treat a lossless, bounded saved-value proof and any broader adapter qualification as separate work.
+Refs: 6392d6cc, 3193baa7, docs/experiments/recipe-chromium-v1.md, results/recipe-chromium-v1-20261214/summary.json
+
+## FWRCHS1 · summary · 2026-12-14 23:55
+Established: The local matrix now exercises real session receipts, browser actions and inspection. Recipe argv carries the snapshot ID, stable page scope survives transient handle changes and the holder preserves typed refusal details. The full browser URL is rechecked during observation.
+Uncertain: The headless experiment substituted window metadata, client census and root discovery. The editor diagnostic also simulated CUA binding, scene and pointer. No direct browser text route, general map pan, static readout action, desktop application or production workflow was qualified. All predictions held after fixing two unexpected transport defects during development.
+Decision: Keep the bundled recipes at candidate status. Publish the bounded run and supported subset. Do not use plain text-mode exit status as an action receipt.
+Refs: FWRCHU1, FWRCHU3, FWRCHU4, FWRCHU5, docs/recipes.md, docs/inspect-surface.md
