@@ -5153,3 +5153,22 @@ def test_mobile_swipe_waits_before_first_inertial_read(tmp_path, monkeypatch, ca
         assert code == 5 and receipt["outcome"] == "unknown", result
         assert receipt["reason"] == ("panel_changed" if case == "panel_changed" else "incomplete_snapshot")
 
+
+def test_linux_writer_gtk_embedded_frame_qualifies_exact_focused_paragraph(world, fw, monkeypatch):
+    """The driver offers only a preview. The real Linux adapter has to verify its independent value."""
+    from jevdual import native
+
+    from tests.test_linux_ax_writer import PARAGRAPH, TITLE, install_writer
+
+    bus = install_writer(monkeypatch)
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="linux"))
+    world.apps = [("LibreOffice Writer", 77, True)]
+    world.base.update(app_name="LibreOffice Writer", window_title=TITLE, pid=77, tree_markdown="",
+                      elements=[{"element_index": 1, "role": "paragraph", "label": "Draft",
+                                 "value": "preview", "actions": [], "enabled": True,
+                                 "frame": dict(zip(("x", "y", "w", "h"), PARAGRAPH, strict=True))}])
+    code, out, err = fw("start", "Inspect a draft", "--app", "LibreOffice Writer", "--pid", "77")
+    assert code == 0 and bus.text in out, (out, err)
+    assert not bus.writes and not world.tool_calls
+    for entry in _state(fw)["last_candidates"]:
+        assert not {"type", "enter", "append"}.intersection(entry["operations"])

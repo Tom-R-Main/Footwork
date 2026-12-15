@@ -8,13 +8,14 @@ is derived from a window title. Wayland window qualification is not provided.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Self
 
@@ -43,6 +44,7 @@ _DEADLINE = 12.0
 class WindowGeometry:
     client: Frame
     decorated: Frame | None = None
+    writer_title_digest: str | None = None
 
 
 def _process_start(pid: int) -> str:
@@ -54,14 +56,15 @@ def _process_start(pid: int) -> str:
         raise AXError("lost_identity", "the original process is unavailable") from exc
 
 
-def _x11_window(pid: int, window_id: int) -> WindowGeometry:
+def _x11_window(pid: int, window_id: int, *, writer: bool = False) -> WindowGeometry:
     """Isolate Xlib's global handlers and blocking socket I/O from the host driver."""
     if type(pid) is not int or type(window_id) is not int or not 0 < window_id < 2**32 or pid <= 0:
         raise AXError("window_missing", "invalid process or X11 window identity")
     environment = {name: os.environ[name] for name in ("DISPLAY", "HOME", "XAUTHORITY") if name in os.environ}
     try:
         result = subprocess.run(
-            [sys.executable, "-I", str(Path(__file__).with_name("linux_x11.py")), str(pid), str(window_id)],
+            [sys.executable, "-I", str(Path(__file__).with_name("linux_x11.py")), str(pid), str(window_id),
+             *(["--writer"] if writer else [])],
             env=environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3, check=False,
         )
     except subprocess.TimeoutExpired as exc:
@@ -80,7 +83,10 @@ def _x11_window(pid: int, window_id: int) -> WindowGeometry:
             if code in {"window_missing", "lost_identity", "x11_unavailable", "geometry_unavailable"}:
                 raise AXError(code, "the isolated X11 query refused the original window")
             raise ValueError("failed helper")
-        if set(report) != {"schema_version", "client", "frame_extents"}:
+        fields = {"schema_version", "client", "frame_extents"}
+        if writer:
+            fields.add("writer_title_digest")
+        if set(report) != fields:
             raise ValueError("invalid reply fields")
         client = report["client"]
         if (not isinstance(client, list) or len(client) != 4 or any(type(n) is not int for n in client)
@@ -90,7 +96,13 @@ def _x11_window(pid: int, window_id: int) -> WindowGeometry:
         extents = report["frame_extents"]
         if extents is not None and not isinstance(extents, list):
             raise ValueError("invalid extents")
-        return _window_geometry(Frame(*client), tuple(extents) if extents is not None else None)
+        geometry = _window_geometry(Frame(*client), tuple(extents) if extents is not None else None)
+        if writer:
+            digest = report["writer_title_digest"]
+            if not isinstance(digest, str) or len(digest) != 64 or set(digest) - set("0123456789abcdef"):
+                raise ValueError("invalid Writer title digest")
+            return replace(geometry, writer_title_digest=digest)
+        return geometry
     except (ValueError, TypeError) as exc:
         raise AXError("geometry_unavailable", "the isolated X11 reply is invalid or incomplete") from exc
 
@@ -219,6 +231,22 @@ def _state(bus: _Bus, ref: tuple[str, str]) -> int:
     return state
 
 
+_WRITER_ROLES = ("application", "frame", "panel", "panel", "root pane",
+                 "panel", "panel", "document text", "paragraph")
+_WRITER_PANE = 4
+_MODAL_ROLES = ("dialog", "alert", "file chooser")
+
+
+@dataclass(frozen=True)
+class _WriterRead:
+    """GTK exports an additional, unlisted Writer frame. Pin both edges for reads only."""
+
+    parent: tuple[str, str]
+    frames: tuple[Frame, ...]
+    document_digest: str
+    children: tuple[tuple[tuple[str, str], ...], ...]
+
+
 @dataclass(frozen=True)
 class Element:
     pid: int
@@ -230,16 +258,96 @@ class Element:
     frame: Frame
     window_frame: Frame
     window_geometry: WindowGeometry
+    writer_read: _WriterRead | None = None
 
     @property
     def ref(self) -> tuple[str, str]:
         return self.chain[-1]
 
 
+def _writer_executable(pid: int) -> bool:
+    import psutil
+
+    try:
+        return Path(psutil.Process(pid).exe()).name == "soffice.bin"
+    except (psutil.Error, OSError):
+        return False
+
+
+def _writer_read(bus: _Bus, element: Element, parent: tuple[str, str]) -> _WriterRead:
+    """Verify the GTK and VCL edges of one Writer pane. Never grant edit authority.
+
+    The GTK panel and the unlisted VCL frame each list the *same* root once.
+    Only the latter is returned by root.Parent. Its own Parent is AT-SPI null.
+    Every other edge must pass the ordinary symmetric ancestry checks.
+    """
+    checkpoint()
+    chain, pid = element.chain, element.pid
+
+    def require(condition: bool) -> None:
+        if not condition:
+            raise AXError("writer_identity_unqualified", "the split Writer frame could not be independently verified")
+
+    def digest(ref):
+        name = bus.prop(ref, _ACCESSIBLE, "Name")
+        require(isinstance(name, str) and 0 < len(name) <= 4096 and "\0" not in name)
+        return hashlib.sha256(name.encode("utf-8")).hexdigest()
+
+    require(element.role == "paragraph" and len(chain) == len(_WRITER_ROLES))
+    app, win, _, inner, root, _, _, doc, paragraph = chain
+    require(_writer_executable(pid) and _toolkit_name(bus, app) == "gtk")
+    require(_application(bus, pid) == app)
+    require(parent not in chain and all(ref[0] == app[0] for ref in (*chain, parent)))
+    require(tuple(_role(bus, ref) for ref in chain) == _WRITER_ROLES and _role(bus, parent) == "frame")
+    children = {ref: tuple(bus.unique(child, pid) for child in bus.children(ref)) for ref in (*chain, parent)}
+    require(children[app] == (win,) and children[inner] == children[parent] == (root,)
+            and children[doc] == (paragraph,) and not children[paragraph])
+    for siblings in children.values():
+        for sibling in siblings:
+            if sibling not in chain:
+                require(not _state(bus, sibling) & (1 << 16) and _role(bus, sibling) not in _MODAL_ROLES)
+    require(bus.unique(bus.prop(parent, _ACCESSIBLE, "Parent"), pid) == (app[0], "/org/a11y/atspi/null"))
+    require(bus.call(parent, _ACCESSIBLE, "GetIndexInParent") == (-1,)
+            and bus.call(root, _ACCESSIBLE, "GetIndexInParent") == (0,))
+    require(digest(win) == digest(parent) == digest(root) == element.window_geometry.writer_title_digest)
+    interfaces = bus.call(paragraph, _ACCESSIBLE, "GetInterfaces")[0]
+    require(isinstance(interfaces, (tuple, list)) and _TEXT in interfaces)
+
+    # AT-SPI StateType: ACTIVE=1, ENABLED=8, FOCUSABLE=11, FOCUSED=12,
+    # MODAL=16, SENSITIVE=24, SHOWING=25, VISIBLE=30. FOCUSABLE alone is insufficient.
+    for ref in (*chain[1:], parent):
+        state = _state(bus, ref)
+        required = (1 << 8) | (1 << 25) | (1 << 30)
+        if ref not in (doc, paragraph):
+            required |= 1 << 24
+        if ref in (win, parent):
+            required |= 1 << 1
+        if ref == paragraph:
+            required |= (1 << 11) | (1 << 12)
+        require(not state & (1 << 16) and state & required == required)
+
+    frames = tuple(_frame(bus, ref) for ref in (*chain[1:], parent))
+    primary, client, panel, pane, _, _, document, field, internal = frames
+    require(primary == element.window_geometry.decorated and client == element.window_geometry.client)
+    require(internal == Frame(primary.x, primary.y, primary.w, client.h))
+    require(pane == Frame(client.x, client.y, client.w, panel.h)
+            and panel == Frame(client.x, client.y + client.h - panel.h, client.w, pane.h)
+            and panel.h <= client.h)
+    for container, child in ((client, document), (document, field)):
+        require(container.x <= child.x and container.y <= child.y
+                and child.x + child.w <= container.x + container.w
+                and child.y + child.h <= container.y + container.h)
+    checkpoint()
+    return _WriterRead(parent, frames, digest(doc), tuple(children.values()))
+
+
 def _validate(bus: _Bus, element: Element) -> None:
     if bus.identity != element.bus_identity or _process_start(element.pid) != element.process_start:
         raise AXError("lost_identity", "the original process or accessibility bus changed")
-    if _x11_window(element.pid, element.window_id) != element.window_geometry:
+    writer = element.writer_read
+    current = (_x11_window(element.pid, element.window_id, writer=True) if writer else
+               _x11_window(element.pid, element.window_id))
+    if current != element.window_geometry:
         raise AXError("lost_identity", "the original X11 window geometry changed")
     for index, ref in enumerate(element.chain):
         if bus.unique(ref, element.pid) != ref:
@@ -247,9 +355,11 @@ def _validate(bus: _Bus, element: Element) -> None:
         _state(bus, ref)
         if index:
             parent = bus.unique(bus.prop(ref, _ACCESSIBLE, "Parent"), element.pid)
-            if parent != element.chain[index - 1]:
+            listed = element.chain[index - 1]
+            expected = writer.parent if writer and index == _WRITER_PANE else listed
+            if parent != expected:
                 raise AXError("lost_identity", "the original accessible ancestry changed")
-            children = [bus.unique(child, element.pid) for child in bus.children(parent)]
+            children = [bus.unique(child, element.pid) for child in bus.children(listed)]
             if children.count(ref) != 1:
                 raise AXError("lost_identity", "the original object is no longer a unique child of its parent")
     if _window_ref(bus, element.chain[0], element.pid, element.window_geometry) != element.chain[1]:
@@ -258,6 +368,8 @@ def _validate(bus: _Bus, element: Element) -> None:
         raise AXError("lost_identity", "the bound accessible top-level geometry changed")
     if _role(bus, element.ref) != element.role or _frame(bus, element.ref) != element.frame:
         raise AXError("lost_identity", "the original accessible role or frame changed")
+    if writer and _writer_read(bus, element, writer.parent) != writer:
+        raise AXError("lost_identity", "the original Writer pane or document changed")
 
 
 @contextmanager
@@ -279,33 +391,43 @@ def _window_ref(bus: _Bus, app: tuple[str, str], pid: int, geometry: WindowGeome
     return windows[0]
 
 
+def _application(bus: _Bus, pid: int) -> tuple[str, str]:
+    apps = []
+    registry = bus.unique(_ROOT)
+    for item in bus.children(registry):
+        ref = bus.unique(item)
+        actual = bus.call(_DBUS, "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", (ref[0],))[0]
+        if actual == pid:
+            apps.append(ref)
+    if len(apps) != 1:
+        raise AXError("element_ambiguous", "one accessibility application for the original process is required")
+    return apps[0]
+
+
 def resolve(pid: int, window_id: int, role: str, frame: Frame | None) -> Element:
     if not isinstance(role, str) or not role or len(role) > 128:
         raise AXError("element_missing", "an exact accessibility role is required")
     start = _process_start(pid)
     geometry = _x11_window(pid, window_id)
     with _Bus() as bus:
-        apps = []
-        registry = bus.unique(_ROOT)
-        for item in bus.children(registry):
-            ref = bus.unique(item)
-            actual = bus.call(_DBUS, "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", (ref[0],))[0]
-            if actual == pid:
-                apps.append(ref)
-        if len(apps) != 1:
-            raise AXError("element_ambiguous", "one accessibility application for the original process is required")
-        app = apps[0]
+        app = _application(bus, pid)
         window = _window_ref(bus, app, pid, geometry)
         window_frame = _frame(bus, window)
         stack = [(window, (app, window))]
         seen, hits = set(), []
+        documents = paragraphs = 0
+        modal = False
         while stack:
             ref, chain = stack.pop()
             if ref in seen or len(chain) > _MAX_DEPTH or len(seen) >= _MAX_NODES:
                 raise AXError("observation_incomplete", "the accessibility tree is cyclic or exceeds the bound")
             seen.add(ref)
-            _state(bus, ref)
-            if _role(bus, ref) == role.casefold():
+            state = _state(bus, ref)
+            actual_role = _role(bus, ref)
+            documents += actual_role in ("document text", "document frame")
+            paragraphs += actual_role == "paragraph"
+            modal |= bool(state & (1 << 16)) or actual_role in _MODAL_ROLES
+            if actual_role == role.casefold():
                 actual_frame = _frame(bus, ref)
                 if frame is None or actual_frame.near(frame):
                     hits.append(Element(pid, window_id, start, bus.identity, chain, role.casefold(),
@@ -316,8 +438,21 @@ def resolve(pid: int, window_id: int, role: str, frame: Frame | None) -> Element
         if len(hits) != 1:
             raise AXError("element_ambiguous" if hits else "element_missing",
                           "one exact role/frame match in the bound window is required")
-        _validate(bus, hits[0])
-        return hits[0]
+        hit = hits[0]
+        if (hit.role == "paragraph" and len(hit.chain) == len(_WRITER_ROLES)
+                and _role(bus, hit.chain[_WRITER_PANE]) == "root pane"):
+            pane = hit.chain[_WRITER_PANE]
+            parent = bus.unique(bus.prop(pane, _ACCESSIBLE, "Parent"), pid)
+            if parent != hit.chain[_WRITER_PANE - 1]:
+                if (documents != 1 or paragraphs != 1 or frame != hit.frame or modal or parent in seen):
+                    raise AXError("writer_identity_unqualified", "the Writer pane is ambiguous or blocked")
+                current = _x11_window(pid, window_id, writer=True)
+                if replace(current, writer_title_digest=None) != geometry:
+                    raise AXError("lost_identity", "the original X11 window geometry changed")
+                hit = replace(hit, window_geometry=current)
+                hit = replace(hit, writer_read=_writer_read(bus, hit, parent))
+        _validate(bus, hit)
+        return hit
 
 
 def frame_of(element: Element) -> Frame:
@@ -339,7 +474,10 @@ def _value(bus: _Bus, element: Element) -> str:
 
 def value(element: Element) -> str:
     with _bound(element) as bus:
-        return _value(bus, element)
+        text = _value(bus, element)
+        if element.writer_read and _value(bus, element) != text:
+            raise AXError("value_incomplete", "the Writer paragraph changed between complete reads")
+        return text
 
 
 def _capabilities(bus: _Bus, element: Element) -> dict[str, bool | None]:
@@ -351,7 +489,8 @@ def _capabilities(bus: _Bus, element: Element) -> dict[str, bool | None]:
     multiline, single_line = bool(state & (1 << 17)), bool(state & (1 << 26))
     return {
         "readable": _TEXT in interfaces,
-        "writable": _TEXT in interfaces and _EDITABLE in interfaces and state & required == required,
+        "writable": (element.writer_read is None and _TEXT in interfaces and _EDITABLE in interfaces
+                     and state & required == required),
         "multiline": multiline if multiline != single_line else None,
     }
 
