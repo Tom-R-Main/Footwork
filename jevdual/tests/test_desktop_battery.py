@@ -71,3 +71,31 @@ def test_unknown_mode_never_launches(monkeypatch):
     monkeypatch.setattr(battery, "owned_process", lambda *unused: pytest.fail("launched"))
     with pytest.raises(Blocked):
         battery.operate({}, "harbor", "unsupported")
+
+
+def test_one_route_for_each_frozen_scenario():
+    assert set(battery.ROUTES) == set(battery.SCENARIOS)
+    for scenario, route in battery.ROUTES.items():
+        assert route
+        for step in route:
+            assert step[0] in {"click", "drag", "scroll", "type"}
+            assert step[1] in battery.SCENARIOS[scenario].targets or step[1] == "All orders"
+    assert battery.ROUTES["multiline_document"][1][2] == "Packing list\nBlue folder"
+
+
+@pytest.mark.parametrize("fault", ["overlap", "hidden", "clipped", "outside"])
+def test_card_must_have_two_separate_visible_endpoints(fault):
+    left = {"x": 200, "y": 240, "width": 100, "height": 80, "visible": True}
+    right = dict(left, x=520)
+    view = {"targets": {"Atlas": left, "Doing": right}}
+    assert battery.contact(view) == [250, 280, 570, 280]
+    if fault == "overlap":
+        right["x"] = 200
+    if fault == "hidden":
+        left["visible"] = False
+    if fault == "clipped":
+        right["height"] = 1440
+    if fault == "outside":
+        left["x"] = -1
+    with pytest.raises(Blocked):
+        battery.contact(view)

@@ -15,6 +15,7 @@ from pathlib import Path
 from jevdual import browser_driver, coordination
 from jevdual.artifacts import read_regular
 
+from evals.film_battery.catalog import SCENARIOS
 from evals.film_battery.server import serving
 from scripts.linux.arm_vm.worker import EXCHANGE, ROOT
 from scripts.linux.arm_vm.worker_display import APP, LAYOUTS, capture_spec, entry_page, pointer
@@ -23,7 +24,44 @@ from scripts.linux.portable_browser import active_window, fixture, screen_bounds
 from scripts.linux.portable_desktop import Blocked, command, owned_process, require, until
 from scripts.linux.portable_input import _one_shot, active_holder, cli, do, journal
 
-ROUTES = {"visible_filter": [("click", "Open")]}
+
+def clicks(*labels):
+    return [("click", name) for name in labels]
+
+
+def field(name, value):
+    return [
+        ("click", name, "--until", name, "--condition", "focused", "--timeout", "5"),
+        ("type", name, value, "--ready", "focused"),
+    ]
+
+
+ROUTES = {
+    "visible_filter": clicks("Open"),
+    "panel_filter": [
+        (
+            "scroll",
+            "All orders",
+            "down",
+            "400",
+            "--until",
+            "Closed",
+            "--condition",
+            "visible",
+            "--timeout",
+            "5",
+        ),
+        *clicks("Closed"),
+    ],
+    "multi_field": [*field("Name", "Atlas"), *field("City", "Lima"), *clicks("Save")],
+    "multiline_document": [*field("Note", "Packing list\nBlue folder"), *clicks("Save")],
+    "drag_card": [("drag", "Atlas", "Doing")],
+    "nested_menu": clicks("View", "Theme", "Dark"),
+    "map_exploration": clicks("Pan east", "Zoom in", "Pier"),
+    "export_file": clicks("Export", "CSV", "Save orders.csv"),
+    "switch_apps": [*clicks("Switch apps"), *field("Reference note", "LIME-24")],
+    "recover_recording": clicks("Start", "Dismiss", "Retry", "Stop"),
+}
 SESSION = Path("session")
 FILES = ("take-events.jsonl", "pointer-gestures.jsonl", "session.jsonl")
 
@@ -125,7 +163,7 @@ def ready(report, step, index):
         and not view.get("secrets_withheld"),
         "observation",
     )
-    matches = [e for e in view["elements"] if e.get("label") == label and op in e.get("operations", [])]
+    matches = [e for e in view["elements"] if e.get("label") == label]
     require(len(matches) == 1, "target_count")
     target = matches[0]["id"]
     snapshot = view["snapshot_id"]
@@ -133,6 +171,8 @@ def ready(report, step, index):
     shot = {"op": op, "target": target}
     if op == "scroll":
         shot["direction"] = "down"
+    if op == "type":
+        shot["verify"] = "field"
     plan = Path(f"plan-{index}.json")
     with plan.open("x") as stream:
         json.dump({"schema": "shot/1", "film": True, "snapshot_id": snapshot, "steps": [shot]}, stream)
@@ -142,15 +182,98 @@ def ready(report, step, index):
 
 
 def perform(report, chrome, xid, url, holder, recorder, route):
+    seen = set()
+    initial = fixture(url)
+    if route == ROUTES["switch_apps"]:
+        require(initial["after"]["data"]["reference"] == "LIME-24", "wrong_reference")
     for index, step in enumerate(route):
         report["stage"] = f"preflight_{index}"
         target, snapshot = ready(report, step, index)
+        require(snapshot not in seen, "snapshot_reused")
+        seen.add(snapshot)
+        current = fixture(url)
+        require(current["attempt"] == initial["attempt"], "fixture_reset")
+        if step[1] in ("Closed", "Retry", "Stop"):
+            require(current["after"]["targets"][step[1]]["visible"], "target_not_exposed")
         scene(chrome, xid)
         require(active_holder(holder) and recorder.poll() is None, "owner_lost")
         report["stage"] = f"action_{index}"
         do(report, step[0], target, *step[2:], "--snapshot-id", snapshot)
         scene(chrome, xid)
-        fixture(url, action=True)
+        fixture(url, action=step[0] != "click" or len(step) == 2)
+
+
+def contact(screen):
+    points = []
+    for label in SCENARIOS["drag_card"].targets:
+        box = screen["targets"][label]
+        require(
+            box["visible"] is True
+            and 0 <= box["x"] < box["x"] + box["width"] <= 1440
+            and 0 <= box["y"] < box["y"] + box["height"] <= 960,
+            "card_hidden",
+        )
+        points.extend((round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] / 2)))
+    require(points[2] > points[0], "wrong_lane")
+    return points
+
+
+def card(report, chrome, xid, url, before):
+    # One guarded pointer command owns its own claim, approach and held drag.
+    # There is no second browser controller and no concurrent session.
+    report["stage"] = "card"
+    coords = contact(before["after"])
+    save("before.json", before)
+    with record(report, chrome, xid) as recorder:
+        current = fixture(url)
+        require(
+            current["attempt"] == before["attempt"]
+            and current["after"] == before["after"]
+            and not current["events"]
+            and coords == contact(current["after"]),
+            "card_changed",
+        )
+        scene(chrome, xid)
+        pointer()
+        require(recorder.poll() is None, "recorder_exited")
+        report["dispatch_start"] = time.monotonic_ns()
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "jevdual.cli",
+                "drag-points",
+                *map(str, coords),
+                "--mode",
+                "exclusive_desktop",
+                "--app",
+                APP,
+                "--timing",
+                "DELIBERATE",
+                "--record",
+                str(EXCHANGE / "pointer-gestures.jsonl"),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=35,
+            check=False,
+        )
+        report["dispatch_end"] = time.monotonic_ns()
+        report["drag_exit"] = proc.returncode
+        require(proc.returncode == 0, "drag_refused")
+        action = json.loads(proc.stdout)
+        require(action["pressed"] is True and action["releases_posted"] == 1, "missing_release")
+        save("drag.json", action)
+        require(all(abs(a - b) <= 1 for a, b in zip(coords[-2:], pointer(), strict=True)), "pointer_end")
+        time.sleep(0.8)
+        after = fixture(url, action=True)
+        save("after.json", after)
+        check_end(before, after)
+        events = [x[1] for x in after["page_pointer"]["samples"] if x[1] != "pointermove"]
+        require(events == ["pointerdown", "pointerup"], "card_contacts")
+    state = coordination.Coordinator().status()
+    require(not state["requests"] and not state["reservations"], "remaining_custody")
+    report.update(released=True, application=True)
 
 
 def capture(report, chrome, xid, url, layout, scenario):
@@ -279,7 +402,10 @@ def operate(report, layout, scenario):
                 xid = active_window(chrome.pid)
                 scene(chrome, xid)
                 check_start(sample, layout, scenario)
-                capture(report, chrome, xid, url, layout, scenario)
+                if scenario == "drag_card":
+                    card(report, chrome, xid, url, sample)
+                else:
+                    capture(report, chrome, xid, url, layout, scenario)
             until(lambda: not command("wmctrl", "-lp").strip())
     report.update(stage="released", passed=True)
 
