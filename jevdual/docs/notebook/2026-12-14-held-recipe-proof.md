@@ -68,3 +68,37 @@ Test: Reproduce the ordinary-session cleanup failure in the session scenario sui
 Predicts: The original protocol attempts to yield an empty token. The corrected test checks the actual private registry without mutating it or requesting a yield. The guest release and all original action criteria pass.
 Against: Any unexpected token, retained registry entry, changed delivery or verification, inability to prove the registry belongs to this run or cleanup failure.
 Refs: FWHRPU4, tests/test_session_scenarios.py
+
+## FWHRPU5 · update · 2026-12-15 00:22
+Resolves: FWHRP1 = held
+Observed: At fee51627, both focused simulated CUA editor shapes retained the complete multiline sample and matched independent DOM reads. Blank loss was a mismatch. Input, target, scope and journal substitutions, missing dispatch, private fields and replay provided no confirmation. Direct CDP text refused before input.
+Inferred: The holder can establish the field-specific comparison while preserving producer semantics. A complete editor comparison requires a real write path.
+Next: Keep direct CDP text and ordinary saved browser previews unqualified.
+Refs: results/held-recipe-proof-v1-20261215/summary.json, tests/test_held_recipe_proof.py, 74913a8d
+
+## FWHRPU6 · update · 2026-12-15 00:22
+Resolves: FWHRP2 = held
+Observed: Visible status zoom and the distinct eastward button agreed with the independent recipients and drawing state. Westward and zoom-only changes had confirmed producer effects but failed their recipe check. The scroll region had no addressable ref and received no input.
+Inferred: A successful button action cannot establish direction. The independent readout is necessary for that claim.
+Next: Keep scroll and button plans separate. Require an explicit recipe choice.
+Refs: results/held-recipe-proof-v1-20261215/summary.json, docs/experiments/held-recipe-proof-v1.md
+
+## FWHRPU7 · update · 2026-12-15 00:22
+Resolves: FWHRP4 = held
+Observed: The sealed journal rejected edited actions and effects. The bounded evidence tests rejected unknown fields, invalid counts and incomplete cases. The initial exporter refused even an unlisted legitimate secret-session code. After admitting that one enum the complete named matrix passed, with no text or coordinates retained. The local guest guard stopped an unsafe launch.
+Inferred: Refusing unknown data at export kept the failed attempt from producing a misleading partial report.
+Next: Preserve the seal and the closed set of output fields.
+Refs: dfd9dc7e, fee51627, tests/test_held_recipe_proof.py, tests/test_recipe_holder_guest.py
+
+## FWHRPU8 · update · 2026-12-15 00:22
+Resolves: FWHRP6 = held
+Observed: The simulated session reproduced the empty-token cleanup refusal. The corrected launcher stopped on a changed registry, token, request, grant or reservation. At 82cda1af the parent-run real guest verified the same exact text after one ordinary submission, preserved the partial session effect, stopped the holder and reported an empty registry.
+Inferred: The earlier cleanup failure belonged to the launcher protocol. A filmed reservation is unnecessary for an ordinary session.
+Next: Keep both guest receipts, including the first unqualified attempt.
+Refs: tests/test_session_scenarios.py test_ordinary_recipe_guest_cleanup_without_filmed_reservation, results/portable-linux-recipe-v1-20261215, 82cda1af
+
+## FWHRPS1 · summary · 2026-12-15 00:22
+Established: The five-case headless matrix completed four workflows and all controls avoided false confirmation. The separate Linux guest established the focused textarea route with a real driver. The final focused suite passed 860 offline checks, 16 original or guest headless checks and the 28 registered headless cases. The notebook, static checks, shell syntax and result redaction passed.
+Uncertain: Real CUA paragraph-editor behavior, wheel panning without an addressable scroll reference, general third-party apps, remote persistence and private sessions remain outside the evidence.
+Decision: Keep held verification opt-in, retain all existing action and grant boundaries, and display the original session effect beside the independent comparison. The parent publishes both guest receipts.
+Refs: docs/experiments/held-recipe-proof-v1.md, docs/recipes.md, results/held-recipe-proof-v1-20261215, results/portable-linux-recipe-v1-20261215, 74913a8d
