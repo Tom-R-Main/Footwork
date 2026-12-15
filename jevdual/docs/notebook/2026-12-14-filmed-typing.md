@@ -40,3 +40,15 @@ Observed: The active-element assertion held before test-only emulation, the fixt
 Inferred: No production focus exception is warranted. The page-world sibling assertion cannot independently establish the sibling's content when the fixture deliberately overrides all input getters.
 Next: Read the sibling in the fixture's isolated world and rerun the negative controls. Keep emulation confined to the disposable fixture.
 Refs: tests/test_typed_input_browser.py Page.setup and test_changed_recipient_caret_or_structure_stops_real_chromium_input.
+
+## FWTP-U4 · update · 2026-12-14 22:11
+Observed: With the independent sibling read, the headless controls passed including the forged getter, actual multiline and long-value readbacks, lost focus, caret movement, changed markup and blocked fields. The offline suite also rejects unsafe or unacknowledged bursts and withholds driver diagnostics on the private route.
+Next: Challenge two remaining rich-editor boundaries before closing the package, a leading empty line and a caret moved to a different DOM boundary that has the same textual offset.
+Refs: tests/test_typed_input_browser.py, tests/test_filmed_typing.py.
+
+## FWTP4 · prediction · 2026-12-14 22:11
+Hypothesis: A leading newline can create two new block nodes in an empty rich host. Physical block continuity alone would reject that first insertion, while testing only the caret's logical end can miss a selection moved from a text node to its parent between bursts.
+Test: Exercise leading consecutive empty lines in a real headless plain rich host, an exact append to an existing terminal block, and a same-text caret boundary change between verified reads. Check that the host, document, block and exact full prefix still bind each continuation.
+Predicts: A leading newline can change the penultimate node from the host to a fresh empty block. The earlier guard misses an equivalent-offset relocation in the same block. A collapsed caret at an unmodified exact end permits append without a replacement.
+Against: The host stays the penultimate node, an equivalent-offset relocation is already rejected, or the stable end cannot support direct append.
+Refs: python/jevdual/typed_input.py _compare, python/jevdual/effectors/typed_input.py _CHECK_FIELD, tests/test_typed_input_browser.py.
