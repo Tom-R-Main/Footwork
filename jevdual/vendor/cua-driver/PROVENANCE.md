@@ -5,7 +5,7 @@ Reference commit: `5486b6246e4c807c0d793216e52df283671d9362` (release `cua-drive
 Source directory: `libs/cua-driver/python/src/cua_driver`.
 Python/native version: `0.46.0`. License: upstream MIT (`LICENSE.md`, copied as `LICENSE`).
 
-Footwork distribution version: `0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1`. The published 0.46.0 wheel does not contain the required shutdown cleanup, foreground text focus, passive HelpTag, connected-node click and ref locate patches and cannot satisfy this exact dependency. The upstream Python `__version__` remains `0.46.0`.
+Footwork distribution version: `0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus2`. The published 0.46.0 wheel lacks Footwork's patches and cannot satisfy this exact dependency. The upstream Python `__version__` remains `0.46.0`.
 
 Three Python files remain byte-for-byte from the exact release source. The contract UniFFI module carries the row2 ABI; the SDK UniFFI module preserves exact landed fdbf48f callback ownership/drop hardening after regeneration. __init__.py additionally exports ExpectedRow and RowReceipt. The published macOS wheel has the same files except that its packaging removes the `x-release-please-version` comment from `__init__.py`. Generated records and native library must always be upgraded together.
 
@@ -20,7 +20,19 @@ Three Python files remain byte-for-byte from the exact release source. The contr
 
 ## Source archive
 
-`native-source.tar.gz` SHA256: `19ca3b1ccd7df267b73557719c92bee88147c2d8cf088887b11df816211cfb4d` (6,452,360 bytes). It is the end of a six-step patch chain on the selected release source: cleanup2, focus1, helptag1, connected4, locate10, row4. Each step's manifest under `patches/` binds its base archive, patch, patched archive and changed files by SHA256. The focus1 archive (`804aeb8b2ba5b2b49772250a0435032bd9510835a56a33122d1cab531810cfb2`, 6,403,795 bytes) remains in Git history; `python3 scripts/cua_source_chain.py --base <focus1 archive> --output <file>` rebuilds this archive from it and checks every hash.
+`native-source.tar.gz` SHA256: `ca478eb646a414bcee66f9c80e3bc29dcfb978af25567414754286ac2b1f3c05` (6,455,797 bytes).
+The seven patches apply in this order — cleanup2, focus1, helptag1, connected4,
+locate10, row4 through edge1, and focus2. Each manifest under `patches/` binds the base archive,
+patch, patched archive and changed files by SHA256. The focus1 archive
+(`804aeb8b2ba5b2b49772250a0435032bd9510835a56a33122d1cab531810cfb2`, 6,403,795 bytes)
+remains in Git history. From `jevdual/`, run the following with an empty temporary directory in
+`$work` to reproduce the pinned bytes and verify the intermediate archives.
+
+```sh
+git show 6e8bb5e:jevdual/vendor/cua-driver/native-source.tar.gz > "$work/focus1.tar.gz"
+python3 scripts/cua_source_chain.py --base "$work/focus1.tar.gz" --output "$work/focus2.tar.gz"
+cmp "$work/focus2.tar.gz" vendor/cua-driver/native-source.tar.gz
+```
 
 The complete upstream release archive has SHA256 `032ce99f2e33154082cf854a1a04213e8a7b9eeae0e524564c7c6adb0ae93112`. The selected, unpatched native archive has SHA256 `257a36f5a793ad66d9c3e276709a7c81b667ed960ca5a3544e2d0ea43678fad1`.
 
@@ -37,16 +49,15 @@ The exact release still spawns untracked browser/grant session-end work and retu
 The cleanup-only archive SHA256 is `233149903c53bb1ccdcf84c3693cabc3bcbf8bba4ebc25f3b5a7c60e63540ea4`.
 `patches/foreground-text-focus.patch` applies on top of it. Its JSON manifest binds both archive
 hashes, the patch hash and the before/after hashes of two private macOS Rust files. The six upstream
-Python binding files and Rust dependencies remain unchanged; the four cleanup file hashes still
-match the final archive.
+Python binding files and Rust dependencies remained unchanged at that step. Later edits to the
+same files are bound by the row-recipient and addressed-text-focus manifests.
 
 The foreground text synthesizer previously ignored failed or lost field focus. The patch waits
 for activation settling, then uses the existing bounded confirmed-key-focus helper with the
 application's focused element identity immediately before synthesis. Failure returns
 `target_focus_unconfirmed`, `effect:refused`, `dispatched:false` and `delivered_chars:0`.
-An explicit foreground boolean controls the gate, including zero settling time. Existing
-background focus behavior is retained. The guard proves OS field focus, not DOM acceptance or
-server persistence. The SDK retains its existing no-retry behavior for uncertain web text.
+An explicit foreground boolean controls the gate, including zero settling time. This step
+retained the earlier background behavior. The focus2 patch below supersedes that behavior.
 
 ## Build and qualification
 
@@ -341,3 +352,32 @@ The edge1 diagnostic retains bounded numeric hop operands and direct equality re
 The hop index starts at one. `first_parent` and `proof_parent` are two existing reads of the outer object's parent. `current` and `parent` describe the failed hop, which can be higher in the chain. Sample order is raw array order; each pair contains the canonical ID before deduplication and an independent equality result against the held current object. Equality probes run only after refusal. A complete absence describes the sampled AX relationship. It cannot distinguish a persistent topology from an application change between reads. The collector retains at most 64 entries and labels an incomplete array unknown. Missing snapshot identity withholds the entire hop.
 
 The diagnostic label `changed_parent` records differing canonical IDs in the two outer AXParent reads. At higher hops this difference does not establish the cause of the failed edge.
+
+## Addressed macOS text and selection (focus2)
+
+`patches/addressed-text-focus.patch` applies to the edge1 archive
+(`19ca3b1ccd7df267b73557719c92bee88147c2d8cf088887b11df816211cfb4d`, 6,452,360 bytes, Git `9aba0b50`).
+The matching JSON manifest binds four macOS source files. Linux, the generated Python bindings,
+the UniFFI contract and the Cargo lockfile are unchanged.
+
+For an element token, `type_text` and both `press_key` Command-A routes require the application's
+`AXFocusedUIElement` to equal the retained element via `CFEqual`. An already focused field keeps
+its selection. A focus request must succeed and pass independent readback. Foreground settling
+precedes the check. A semantic-only lease cannot move focus or post keys. Existing refusals
+for unsafe Electron web targets still apply.
+
+An addressed background insert chooses its route before writing. A writable `AXSelectedText`
+on a non-document target permits one checked AX write. Otherwise only an already authorized
+keyboard route may run. This avoids the extra space and backspace used to mark documents
+edited after an AX write. Document targets now use the synthesis budget. Addressed synthesis
+rechecks focus before every paced character or batch and keeps each key-down and release
+together. It never retypes a tail based on AX readback.
+
+A focus stop before the first text or key dispatch returns `target_focus_unconfirmed`,
+`effect=refused`, `dispatched=false`, the requested mode and `delivered_chars=0` or
+`delivered_keys=0`. These fields describe one driver call. They do not exclude focus preparation
+or an earlier selection call. A failed or ambiguous addressed AX attempt or a failure after a
+posted pair returns `type_text_delivery_uncertain` with no delivery count or automatic retry.
+An observed partial insertion keeps its partial result. AX checks and event posting are separate
+operations. Focus can still change between them, and AX identity alone cannot establish DOM
+acceptance or persistence.

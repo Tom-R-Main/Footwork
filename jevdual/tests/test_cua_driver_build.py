@@ -140,56 +140,42 @@ def test_untracked_build_script_in_source_cache_is_refused(tmp_path):
 def test_local_native_patch_has_inspectable_hash_bound_provenance():
     import json
 
-    vendor = ROOT / 'vendor/cua-driver'
-    manifest = json.loads((vendor / 'patches/session-cleanup-join.json').read_text())
-    foreground = json.loads((vendor / 'patches/foreground-text-focus.json').read_text())
-    assert manifest['upstream_commit'] == BUILD.SOURCE_COMMIT
-    assert manifest['patched_archive_sha256'] == foreground['base_archive_sha256']
-    helptag = json.loads((vendor / 'patches/ordinary-helptag.json').read_text())
-    connected = json.loads((vendor / 'patches/connected-click.json').read_text())
-    locate = json.loads((vendor / 'patches/ref-locate.json').read_text())
-    row = json.loads((vendor / 'patches/row-recipient.json').read_text())
-    # the pinned archive is the end of one hash-bound chain: cleanup2, focus1, helptag1, connected4, locate10
-    assert foreground['patched_archive_sha256'] == helptag['base_archive_sha256']
-    assert helptag['patched_archive_sha256'] == connected['base_archive_sha256']
-    assert connected['patched_archive_sha256'] == locate['base_archive_sha256']
-    assert locate['patched_archive_sha256'] == row['base_archive_sha256']
-    assert row['patched_archive_sha256'] == BUILD.SOURCE_SHA256
-    assert foreground['version'] == helptag['base_version']
-    assert helptag['version'] == connected['base_version']
-    assert connected['version'] == locate['base_version']
-    assert locate['version'] == row['base_version']
-    assert row['version'] == BUILD.VERSION
-    # the prose record names the same build and archive as the code that verifies them
-    provenance = (vendor / 'PROVENANCE.md').read_text()
-    assert f'Footwork distribution version: `{BUILD.VERSION}`' in provenance
-    assert f'`native-source.tar.gz` SHA256: `{BUILD.SOURCE_SHA256}`' in provenance
-    patch = (vendor / 'patches/session-cleanup-join.patch').read_bytes()
-    assert hashlib.sha256(patch).hexdigest() == manifest['patch_sha256']
-    assert len(manifest['files']) == 4
-    with tarfile.open(vendor / 'native-source.tar.gz') as source:
-        for name, hashes in manifest['files'].items():
-            if name in row['files']:
-                assert row['files'][name]['before'] == hashes['after']
-            else:
-                assert hashlib.sha256(source.extractfile(name).read()).hexdigest() == hashes['after']
-            assert hashes['before'] != hashes['after']
-        focus_patch = (vendor / 'patches/foreground-text-focus.patch').read_bytes()
-        assert hashlib.sha256(focus_patch).hexdigest() == foreground['patch_sha256']
-        assert len(foreground['files']) == 2
-        for name, hashes in foreground['files'].items():
-            assert hashlib.sha256(source.extractfile(name).read()).hexdigest() == hashes['after']
-            assert hashes['before'] != hashes['after']
-        steps = (('ordinary-helptag', helptag, 2), ('connected-click', connected, 2), ('ref-locate', locate, 3), ('row-recipient', row, 19))
-        for index, (step, record, count) in enumerate(steps):
-            step_patch = (vendor / f'patches/{step}.patch').read_bytes()
-            assert hashlib.sha256(step_patch).hexdigest() == record['patch_sha256']
-            assert len(record['files']) == count
-            for name, hashes in record['files'].items():
-                assert hashes['before'] != hashes['after']
-                # a file a later step changes again is that step's input; otherwise it is in the archive
-                later = [r['files'][name] for _, r, _ in steps[index + 1:] if name in r['files']]
-                if later:
-                    assert later[0]['before'] == hashes['after']
-                else:
-                    assert hashlib.sha256(source.extractfile(name).read()).hexdigest() == hashes['after']
+    vendor = ROOT / "vendor/cua-driver"
+    steps = (
+        ("session-cleanup-join", 4),
+        ("foreground-text-focus", 2),
+        ("ordinary-helptag", 2),
+        ("connected-click", 2),
+        ("ref-locate", 3),
+        ("row-recipient", 19),
+        ("addressed-text-focus", 4),
+    )
+    previous = None
+    last_hash = {}
+    for step, count in steps:
+        record = json.loads((vendor / f"patches/{step}.json").read_text())
+        patch = (vendor / f"patches/{step}.patch").read_bytes()
+        assert record["upstream_commit"] == BUILD.SOURCE_COMMIT
+        assert hashlib.sha256(patch).hexdigest() == record["patch_sha256"]
+        if previous is not None:
+            assert record["base_archive_sha256"] == previous["patched_archive_sha256"]
+            if step != "foreground-text-focus":  # cleanup2 predates versioned manifests
+                assert record["base_version"] == previous["version"]
+        assert len(record["files"]) == count
+        for name, hashes in record["files"].items():
+            assert hashes["before"] != hashes["after"]
+            # A later patch on the same file must start from the last recorded bytes.
+            if name in last_hash:
+                assert hashes["before"] == last_hash[name]
+            last_hash[name] = hashes["after"]
+        previous = record
+
+    assert previous["patched_archive_sha256"] == BUILD.SOURCE_SHA256
+    assert previous["version"] == BUILD.VERSION
+    with tarfile.open(vendor / "native-source.tar.gz") as source:
+        for name, expected in last_hash.items():
+            assert hashlib.sha256(source.extractfile(name).read()).hexdigest() == expected
+
+    provenance = (vendor / "PROVENANCE.md").read_text()
+    assert f"Footwork distribution version: `{BUILD.VERSION}`" in provenance
+    assert f"`native-source.tar.gz` SHA256: `{BUILD.SOURCE_SHA256}`" in provenance
