@@ -31,7 +31,8 @@ from scripts.linux.portable_browser import (
 )
 from scripts.linux.portable_desktop import Blocked, command, digest, owned_process, require, until
 
-SCENARIOS = ("panel_filter", "multi_field", "panel_row", "caption_check")
+JOURNEYS = {"journey_harbor": "harbor", "journey_folio": "folio"}
+SCENARIOS = ("panel_filter", "multi_field", "panel_row", "caption_check", *JOURNEYS)
 FIELD = "Atlas"
 ROOT = Path("session")
 COMMON = ("accessibility", "start", "holder", "geometry", "initial", "result", "done", "released", "cleanup")
@@ -40,6 +41,7 @@ SPECIAL = {"panel_filter": ("wheel", "settled", "selection"), "multi_field": ("f
 
 SPECIAL["panel_row"] = SPECIAL["panel_filter"]
 SPECIAL["caption_check"] = ("caption",)
+SPECIAL.update({name: ("journey",) for name in JOURNEYS})
 
 
 def qualifies(scenario, checks):
@@ -383,8 +385,9 @@ def check_caption(result, url, sample):
         require(code == 0 and result["calls"][-1]["ready"], "preflight_refused")
 
 
-def measure(result, chrome, url):
+def measure(result, chrome, url, *, server=None):
     scenario = result["scenario"]
+    profile = "natural" if scenario in JOURNEYS else "precise"
     evidence = result["evidence"]
     with stage(result, "start"):
         require(
@@ -398,7 +401,7 @@ def measure(result, chrome, url):
                 "--pointer-motion",
                 "filmed",
                 "--performance-profile",
-                "precise",
+                profile,
                 "--timeline",
             )
             == 0,
@@ -427,7 +430,7 @@ def measure(result, chrome, url):
             require(active_holder(record), "holder_unavailable")
         with stage(result, "geometry"):
             film = Filmed.from_record(state["filmed"])
-            require(film.profile == "precise" and state["take"]["clock"] == "CLOCK_MONOTONIC", "profile")
+            require(film.profile == profile and state["take"]["clock"] == "CLOCK_MONOTONIC", "profile")
             live = linux_filmed.resolve_linux_filmed_geometry(chrome.pid, xid, mode="browser")
             sample = fixture(url)
             width, height, scale = sample["after"]["viewport"]
@@ -442,6 +445,10 @@ def measure(result, chrome, url):
             )
             scene_guard(chrome.pid, xid, film, url, None)
             evidence.update(viewport=[width, height, scale], content=film.content, window=film.window)
+        if scenario in JOURNEYS:
+            from scripts.linux.portable_journey import rehearse
+
+            return rehearse(result, state, server, JOURNEYS[scenario])
         if scenario == "caption_check":
             return check_caption(result, url, sample)
         with stage(result, "initial"):
@@ -473,6 +480,14 @@ def measure(result, chrome, url):
                 require(cli(result, "done") == 0, "done_failed")
                 require(not active_holder(record), "holder_still_active")
                 summarize_session(result, url)
+                if scenario in JOURNEYS and result["checks"].get("result"):
+                    ledger = evidence["ledger"]
+                    require(evidence["verified"] and ledger["take_start"] == ledger["take_end"] == 1
+                            and ledger["action_start"] == ledger["action_end"] == 9
+                            and ledger["typed"] == ledger["typing"] == 2
+                            and ledger["scrolled"] == ledger["scrolling"] == 1
+                            and ledger["pointer_arrived"] + ledger["gesture_unassessed"] == 9,
+                            "incomplete_ledger")
         finally:
             with stage(result, "released"):
                 # Only the token read from this new private session.
@@ -512,11 +527,12 @@ def run(scenario, commit):
             with stage(result, "accessibility"):
                 start_accessibility(result["evidence"])
             fixture_name = {"multi_field": "multi_field", "caption_check": "visible_filter"}
-            with serving(fixture_name.get(scenario, "panel_filter")) as server:
+            with serving(fixture_name.get(scenario, "panel_filter"), app=JOURNEYS.get(scenario, "harbor"),
+                         journey=scenario in JOURNEYS) as server:
                 url = server.info()["url"]
                 try:
                     with chrome_process(url) as chrome:
-                        measure(result, chrome, url)
+                        measure(result, chrome, url, server=server)
                 finally:
                     with stage(result, "cleanup"):
                         require(browser_driver.chrome_pid() is None, "browser_remaining")

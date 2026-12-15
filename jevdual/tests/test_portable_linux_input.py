@@ -101,3 +101,24 @@ def test_read_only_caption_check_demands_an_independent_unchanged_result(tmp_pat
         probe.check_caption(result, "fixture", sample)
         assert result["checks"]["result"]
     assert len(result["calls"]) == 1
+
+
+def test_guest_journey_requires_exact_steps_and_matched_form():
+    from scripts.linux.portable_desktop import Blocked
+    from scripts.linux.portable_journey import ORDER, complete, summarize
+
+    steps = [{"stage": phase, "arrival": "pointer_arrived", "application_effect": "confirmed",
+              "focus_observed": phase.startswith("focus_"), "raw": "do not export"}
+             for phase in ORDER]
+    report = {"journey_steps": steps, "form_backend_identity": "matched", "stage": "save"}
+    result = summarize(report)
+    assert "do not export" not in str(result)
+    assert result["steps"] == 9 and result["capture"] == "unassessed"
+    complete(result)
+    for update in ({"steps": 8}, {"arrived": 6}, {"matched_form": False}, {"confirmed": 5}, {"focus_observed": 1}):
+        with pytest.raises(Blocked, match="journey_incomplete"):
+            complete(result | update)
+    with pytest.raises(Blocked, match="step_order"):
+        summarize(report | {"journey_steps": [*steps, steps[-1]]})
+    with pytest.raises(Blocked, match="step_order"):
+        summarize(report | {"journey_steps": steps[1:]})
