@@ -185,7 +185,8 @@ grant is refused as belonging to another desktop.
 Each job keeps an append-only, fsynced journal of its stages. Every stage records the guest's
 monotonic and wall-clock time, its kernel boot identity and the agent's pid. The stages are
 `claimed`, `validated` or `refused`, `custody_acquired`, `recorder_started`, `recorder_ready`,
-`step_started`, `step_finished`, `recorder_stopped`, `custody_released` and `sealed`.
+`step_started`, `step_finished`, `recorder_stopped`, `custody_released` or `custody_abandoned`,
+and `sealed`.
 
 The result's `clock` names the domain `guest_monotonic`, the boots seen and `boot_changed`.
 Monotonic values compare only within one boot of one guest. Host and guest clocks are never
@@ -199,7 +200,7 @@ mixed.
 | `failed` | A step failed or ran out of time, the job missed its deadline, or a requested recording failed to finish or was omitted. Timed-out tools have an `uncertain` effect. |
 | `refused` | The job never took custody: it was invalid, not allowlisted, or the guest was busy. |
 | `stopped` | A stop request or revoked custody ended the job at a safe point. |
-| `interrupted` | The agent died during the job. The job was sealed on the next start. |
+| `interrupted` | If the worker task is cancelled, it stops the stage and recorder, returns the grant, and attempts to seal the job with reason `worker_cancelled`. If the agent dies, it seals the job on its next start. |
 
 The guest recorder’s `stop_exit_codes` defaults to `[0]`. Supply an explicit list of up to
 eight distinct integer exit codes from 0 to 255 only when the recorder's contract requires it.
@@ -224,15 +225,26 @@ A recorder that this guest started and that is still running is identified by it
 kernel start time. It is sent its stop signal, and SIGKILL if needed. The result records
 `possibly_running` and `stopped_on_recovery`.
 
-Because the dead job held `desktop`, the registry marks its claim orphaned. Every later job is
-refused until the operator checks the guest:
+On restart, `claim_evidence` describes the claimed file used to recover an interrupted job.
+The recorded job digest takes precedence. When a crash precedes the first journal write,
+the guest rebuilds the digest only from a valid regular job file matching this guest and job.
+A swapped file cannot replace an existing digest or supply its label. Conflicting journal
+digests leave the result unbound, so the host refuses the bundle.
+
+A normal `stop` waits for the running tool. Task cancellation can interrupt a running stage
+and terminate its process group. A descendant that starts a new session can survive.
+During cancellation the recorder shutdown can block the event loop for its configured stop
+timeout. If a stage was interrupted or left a claim behind, the worker abandons custody.
+A dead worker can also leave an orphaned claim. Check the guest before recovering it.
 
 ```sh
 footwork worker guest status  --manifest ~/footwork-guest.json
 footwork worker guest recover --manifest ~/footwork-guest.json --job JOB_ID --input-cleaned --recorder-stopped
 ```
 
-Only an interrupted job's orphaned claim can be recovered, and both confirmations are required.
+Recovery requires both confirmations and orphaned claims. `custody_owner_mismatch` means the
+journal points to another owner. On success `parent_recovered` tells you whether the worker's
+own claim was released. `stage_requests` counts only released stage claims.
 
 ## Trust model
 
