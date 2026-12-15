@@ -821,3 +821,10 @@ Observed: test_preexisting_broad_readable_capture_directory_refuses failed under
 Inferred: The mask silently turned the test directory into an allowed one. The product guard was correct.
 Next: Keep the explicit fixture permission in the full run.
 Refs: tests/test_visual_native.py, tests/test_film_recorder.py
+
+## FWPWU61 · update · 2026-12-15 02:19
+Resolves: FWPW57 = held
+Observed: Before the change 46 of the 54 new CLI cases failed, including corroborated warnings and keyboard uncertainty. Two additional cases accepted contradictory no-dispatch replies with nested XCTest warnings. After correction 387 mobile and related tests passed, including ordinary silent replies, direct-scratch focus, warning privacy and the review fence.
+Inferred: Neither a screen change after a failed tap nor an accessibility value equal to the iOS placeholder proves a specific successful action. Contacts without a measured keyboard state must check it first. The pinned driver can omit rotation or scale.
+Next: Keep the prior device recordings scoped to their own revision. This correction used no live device.
+Refs: FWPW57, tests/test_mobile.py, docs/mobile.md, docs/mobile-reference-patterns.md
