@@ -98,3 +98,60 @@ display, exit zero from the launcher or a focus acknowledgement alone is
 insufficient. Do not publish the console logs. After verifying the
 projection, stop and remove the disposable builder and discard scratch
 images. The base and each writable copy are single-purpose test material.
+
+## Record two application windows concurrently
+
+Use this second recipe on an Apple Silicon host to test the normal
+`worker` dispatcher and guest agent. Read the
+[protocol](../../../docs/experiments/parallel-vm-workers-v1.md)
+and the [worker trust model](../../../docs/recording-workers.md#trust-model).
+Each VM gets a different writable root, its own kernel and desktop, and
+one empty private exchange. The guests have no network adapters.
+Only the launcher starts VMs. The production worker protocol uses files.
+
+Use the package list and private builder above, **adding Chromium** before
+disconnection. Use a fresh private directory for the worker pair. Build
+the exact Linux ARM64 CUA wheel in its own disposable builder with
+[`build_cua_arm64.sh`](../build_cua_arm64.sh). The script checks the
+wheel against the committed digest. The host needs `ffmpeg`, `ffprobe`,
+the project environment, sufficient space for two independent clones,
+and 8 GiB for guests. Each guest receives two CPUs and 4 GiB.
+
+```bash
+set -euo pipefail
+umask 077
+# repo is the absolute path of the checkout. box is the full ID of
+# the staged offline builder with private IPC and no attached devices.
+here="$repo/jevdual/scripts/linux/arm_vm"
+"$repo/jevdual/scripts/linux/build_cua_arm64.sh" "$PWD/pinned-cua"
+docker exec -i "$box" bash -se -- --worker < "$here/stage.sh"
+docker exec "$box" zstd -T2 -q -2 -c /tmp/fw-worker.raw | zstd -d --sparse -q -o worker.raw
+docker cp "$box:/boot/Image" Image
+chmod 600 Image worker.raw
+swiftc -warnings-as-errors -parse-as-library "$here/Boot.swift" -o launch-worker
+codesign --sign - --entitlements "$here/entitlements.plist" --force launch-worker
+bash "$here/run_pair.sh" --execute-pair "$box" "$PWD"/pinned-cua/*.whl
+```
+
+The script expects committed sources. It stages both sets of disks
+before launch and refuses reused run names. Each virtual desktop runs a
+single kiosk window on a new local server. A blank startup page waits
+for focused, stable fullscreen frames before the untouched test app
+loads. The observer must see zero setup events. Each recorder is
+restricted to that X11 client with audio disabled. A guest checks the
+same FFmpeg process and window on both sides of a host barrier.
+No comparison of raw monotonic times across guests is valid.
+
+The host requires two distinct boot identities, matched job and
+manifest digests, the normal claim handoff, an independently observed
+move, decoded transient changes in order at two interior path positions,
+and clean shutdown. An altered copy must fail verification. A repeat
+send must fail before publication. This is a movement check, without
+a DemoGeek capture decision or a viewer rating.
+
+Expect a bounded `REV-report.json`, private `REV-pool` evidence and
+one `REV-worker-APP` boot directory per layout. The report must say
+`passed: true` and both launchers must exit successfully. Retain failed
+attempts. Inspect the private report before discarding any intermediate
+disks. Never copy an exchange, state directory or a used guest image
+into a new attempt. Stop and remove the isolated builder afterwards.
