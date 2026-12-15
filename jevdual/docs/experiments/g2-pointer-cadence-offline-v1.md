@@ -69,3 +69,24 @@ check or single-attempt rule changes. The G2 computation is the unchanged
 recorder, judge or agent. Offline results describe this host's registry and
 scheduler only. They cannot establish the live cause of a miss or a physical
 press time.
+
+## Amendment 2026-12-15: interleaved arms
+
+The baseline (b52a98ee) and candidate (a3beb8a8) runs were sequential. The
+control cells without ownership checks run no changed code. Their median post
+lateness still rose from 0.30 to 1.23 ms between the runs, so host load
+drifted and the two runs cannot be compared (notebook GPCU1). The decision now
+rests on one further run with interleaved arms. The two sequential runs stay
+as recorded.
+
+Design: run only the `claim` and `grant` cells (16 cells). For each cell,
+split seeds 1 to 15 into blocks 1 to 8 and 9 to 15. Run the stage in ABBA
+order: baseline on block one, candidate on block one, candidate on block
+two, baseline on block two. Each arm's stage imports `git archive <rev>
+python` from a temporary directory and records its own import path and whether
+`Coordinator.read` exists. The orchestrator, parent claim, grant and waiter
+use the working tree, whose write paths the candidate does not change.
+
+The primary metric and decision rule are unchanged, now computed within this
+one run. The baseline's contended-minus-idle rise comes from its own arm in
+the same run.
