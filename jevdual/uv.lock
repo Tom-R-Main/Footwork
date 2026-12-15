@@ -1272,6 +1272,7 @@ dependencies = [
     { name = "packaging" },
     { name = "psutil" },
     { name = "typesafe-sdk" },
+    { name = "wcwidth" },
     { name = "websockets" },
 ]
 
@@ -1317,6 +1318,7 @@ requires-dist = [
     { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin' and extra == 'desktop'", specifier = ">=12" },
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin' and extra == 'desktop'", specifier = ">=12" },
     { name = "typesafe-sdk", specifier = ">=0.7,<1" },
+    { name = "wcwidth", specifier = "==0.8.4" },
     { name = "websockets", specifier = "==15.0.1" },
 ]
 provides-extras = ["desktop", "agent", "tools"]
