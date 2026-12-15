@@ -29,3 +29,18 @@ Test: Repeat the registered X11 development probe at a new harness revision with
 Predicts: The oracle provides initial exact hashes, each authorized append result matches a fresh independent read, and all applicable positive and negative controls pass.
 Against: The oracle still fails, a production operation refuses, or any fresh read or control disagrees.
 Refs: docs/experiments/portable-linux-v1.md, scripts/linux/portable_desktop.py
+
+## FWLQU2 · update · 2026-12-14 22:43
+Resolves: FWLQ3 = failed
+Observed: Mousepad passed all checks including fresh exact readback and stale-element refusal. Writer again passed geometry and backend controls but the independent paragraph read returned 329 characters instead of the fixed 20. The harness withheld both mutation calls.
+Inferred: The explicit text interface works. Writer may have interpreted the entire flat XML file as plain text.
+Next: Compare the independent initial digest to the supplied fixture bytes and use a packaged OpenDocument fixture with the same paragraph.
+Refs: 094c3a46, results/portable-linux-v1-20261214/x11-writer-094c3a46.json, results/portable-linux-v1-20261214/x11-mousepad-094c3a46.json
+
+## FWLQ4 · prediction · 2026-12-14 22:43
+Revises: FWLQ3
+Hypothesis: The first Writer fixture lacks an unambiguous import format marker. Its original XML digest will match the independent read. A valid ODT container with an uncompressed mimetype, manifest and content will restore the intended exact paragraph.
+Test: Reconstruct the old fixture in a temporary directory, compare its digest to the receipt, then exercise a fresh named source archive with just the Writer fixture encoding changed. Check both documents against the same pre-registered initial and final values.
+Predicts: The earlier hash matches the XML. Both app workflows meet all required checks in a fresh run.
+Against: A different digest, disagreement on initial text, a blocked write, failed control or mismatched after-state.
+Refs: docs/experiments/portable-linux-v1.md, scripts/linux/portable_desktop.py
