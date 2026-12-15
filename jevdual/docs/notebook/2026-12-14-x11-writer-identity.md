@@ -71,3 +71,17 @@ Test: Add the observed nine leaves to a simulated CLI scenario before changes. T
 Predicts: The scenario initially fails with no exact value. Retaining the exact sibling IDs and rechecking both topology and inactive state permits the stable read alone. Every conflict stops exposure. Writer refuses append as not_writable and Mousepad still completes its isolated workflow.
 Against: A successful read with a possibly active overlay, a state change or contradictory owner, a mutation, an unexplained refusal or a regression on the symmetric control.
 Refs: results/portable-linux-v1-20261214/x11-writer-fafba4c0.json, tests/test_session_scenarios.py, tests/test_linux_ax_writer.py.
+
+## FWXIU6 · update · 2026-12-14 23:01
+Resolves: FWXI5 = failed
+Observed: The added simulated CLI first omitted the value, then admitted the hidden leaves and withheld the value after a panel started showing. All 667 focused checks passed. The isolated 942d30bf Writer run cleared the initial gate but failed in the sibling panel verifier. Mousepad passed. The Writer attempt never reached mutation.
+Inferred: At least one state, owner, parent or membership assumption about the hidden panel leaves differs from the simulated GTK layout. The full-window observation alone cannot prove their links.
+Next: Inspect bounded role and equality evidence for the sibling panels before deciding whether a verified read exists.
+Refs: 90b7ff32, 942d30bf, results/portable-linux-v1-20261214/x11-writer-942d30bf.json, results/portable-linux-v1-20261214/x11-mousepad-942d30bf.json.
+
+## FWXI6 · prediction · 2026-12-14 23:01
+Hypothesis: The hidden GTK sibling panels also use an asymmetric Parent relation. A single stable same-owner alternative shared by these inert leaves may provide a provable connection to the retained window. Any active, foreign, changing or unlinked alternative must retain the refusal.
+Test: Compare the evaluator's bounded panel-state and reverse-link report with the recorded rejection. If independently verifiable, reproduce the actual topology in a CLI scenario before any change and repeat isolated checks on a new named archive. Otherwise retain the refusal and document the blocking mismatch.
+Predicts: The observed disagreement is a consistent reverse parent, with no active panels and no unrelated owner. Any resolved route stays strictly read-only and requires both stable membership and the exact original focused paragraph.
+Against: A conflicting or foreign owner, uncertainty about activity, a different failure site, a changed object accepted or any input delivered to Writer.
+Refs: 942d30bf, python/jevdual/linux_ax.py _writer_read, docs/notebook/2026-12-14-portable-linux.md FWLQ16.
