@@ -200,22 +200,36 @@ def _perform(browser, op, prepared, expected, actions):
 
 
 @contextlib.contextmanager
-def recorder(options, browser, evidence):
+def recorder(options, browser, evidence, report, check_cancelled):
     """Choose once, before starting. A failed operator take has no alternate recorder."""
     args = {"session": browser.session, "url": evidence.url, "output": browser.root / "capture",
             "helper": options.helper}
     mcp = getattr(options, "capture_mcp", None)
     if mcp is None:
-        with record_scratch(**args) as recording:
-            yield recording
-        return
-    from evals.film_recorder.operator import record_operator
+        manager = record_scratch(**args)
+    else:
+        from evals.film_recorder.operator import record_operator
 
-    options.operator_seal = None
-    with record_operator(mcp=mcp, **args) as recording:
-        yield recording
-    require(recording.seal is not None, "operator_not_finalized")
-    options.operator_seal = recording.seal
+        options.operator_seal = None
+        manager = record_operator(mcp=mcp, **args)
+    marked = getattr(options, "starting_mark", False)
+    if marked:
+        from evals.film_recorder.mark import verify_mark
+
+        mark = report.get("starting_mark_pt")
+        verify_mark(browser.session, mark)
+    with manager as recording:
+        def check():
+            check_cancelled()
+            recording.check()
+
+        check()
+        if marked:
+            verify_mark(browser.session, mark)
+        yield check
+    if mcp is not None:
+        require(recording.seal is not None, "operator_not_finalized")
+        options.operator_seal = recording.seal
 
 
 def _record(options, browser, evidence, report, check_cancelled):
@@ -243,12 +257,7 @@ def _record(options, browser, evidence, report, check_cancelled):
         report["preflight_only"] = True
         return
     report["stage"] = "record"
-    with recorder(options, browser, evidence) as recording:
-        def check():
-            check_cancelled()
-            recording.check()
-
-        check()
+    with recorder(options, browser, evidence, report, check_cancelled) as check:
         report["stage"] = "begin"
         with browser.ledger():
             check()

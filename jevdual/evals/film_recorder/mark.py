@@ -131,3 +131,30 @@ def starting_mark(session: Path, url: str, check_cancelled):
     except Exception:  # noqa: BLE001 - withhold the private URL and session process details
         raise RecordingRefused("starting_mark_refused") from None
 
+
+
+def verify_mark(session: Path, expected):
+    """Check the original mark without posting input or changing session state."""
+    from jevdual import drag
+    from jevdual.surface_inspect import load_session
+
+    def point(value):
+        return (isinstance(value, (tuple, list)) and len(value) == 2
+                and all(type(x) in (int, float) and math.isfinite(x) for x in value))
+
+    try:
+        require(point(expected), "setup_not_fresh")
+        state = load_session(session)
+        require(state.status == "open" and state.mode == "browser" and state.filmed
+                and not state.take and not state.pending and not state.filmed.get("gestures")
+                and not state.filmed.get("take_ended"), "setup_not_fresh")
+        saved = state.filmed.get("last_pointer")
+        require(point(saved) and tuple(saved) == tuple(expected), "setup_not_fresh")
+        location = drag.default_poster().location()
+        require(point(location), "setup_unreadable")
+        require(_free_pointer(), "setup_contended")
+        require(tuple(location) == tuple(expected), "setup_displaced")
+    except RecordingRefused:
+        raise
+    except Exception:  # noqa: BLE001 - no recorder, path, device or app diagnostics
+        raise RecordingRefused("setup_unreadable") from None

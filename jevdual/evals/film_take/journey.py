@@ -450,12 +450,7 @@ def perform(options, browser, server, report, check_cancelled):
         first = workflow._prepare(browser, 1, "click", "Orders")
         check_cancelled()
         report["stage"] = "record"
-        with workflow.recorder(options, browser, evidence) as recording:
-            def check():
-                check_cancelled()
-                recording.check()
-
-            check()
+        with workflow.recorder(options, browser, evidence, report, check_cancelled) as check:
             report["stage"] = "begin"
             with browser.ledger():
                 check()

@@ -6089,3 +6089,65 @@ def test_linux_rehearsal_cannot_credit_a_typing_motion_for_an_unmeasured_save():
     assert report["arrived"] == 7
     with pytest.raises(Blocked, match="journey_incomplete"):
         complete(report)
+
+@pytest.mark.parametrize(("when", "fault", "reason"), [
+    ("preflight", "moved", "setup_displaced"),
+    ("helper-start", "moved", "setup_displaced"),
+    ("preflight", "button", "setup_contended"),
+    ("helper-start", "unreadable", "setup_unreadable"),
+    ("preflight", "changed", "setup_not_fresh"),
+])
+def test_rehearsal_preserves_original_mark_across_recorder_start(
+    tmp_path, monkeypatch, capsys, when, fault, reason
+):
+    from jevdual import drag, filmed, preflight
+
+    from evals.film_recorder import mark
+    from evals.film_take import __main__ as rehearsal
+    from evals.film_take import host
+    from tests.test_film_take import SENTINEL, rehearsal_world
+    from tests.test_pointer_delivery import Clock, DelayedPoster
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+    clock = Clock()
+    poster = DelayedPoster(clock, delay=0.03)
+    poster.pointer = (500.0, 400.0)
+    location = poster.location
+
+    def position():
+        if when in w.events and fault == "unreadable":
+            raise OSError(SENTINEL)
+        if when in w.events and fault == "moved":
+            return 481., 391.
+        return location()
+
+    def invoke(env, command, args):
+        reply = w.invoke(env, command, args)
+        if command == when and fault == "changed":
+            path = w.root / "session" / "session.json"
+            state = json.loads(path.read_bytes())
+            state["filmed"]["last_pointer"] = [481., 391.]
+            path.write_text(json.dumps(state))
+        return reply
+
+    def scene(*_args, **kw):
+        if kw.get("delivered"):
+            w.page.send("sample")
+
+    monkeypatch.setattr(host, "_invoke", invoke)
+    monkeypatch.setattr(drag, "MonotonicClock", lambda: clock)
+    monkeypatch.setattr(drag, "default_poster", lambda: poster)
+    monkeypatch.setattr(filmed, "browser_scene_change", scene)
+    monkeypatch.setattr(mark, "_free_pointer", lambda: not (fault == "button" and when in w.events))
+    monkeypatch.setattr(preflight, "_read_pointer", location)
+    monkeypatch.setattr(poster, "location", position)
+    code = rehearsal.main([*w.args(profile="legacy"), "--starting-mark"])
+    output = capsys.readouterr()
+    assert SENTINEL not in output.out + output.err
+    report = json.loads(output.out)
+    assert code != 0 and report.get("error") == reason, (report, w.events)
+    assert ("helper-start" in w.events) == (when == "helper-start")
+    assert "take begin" not in w.events and not w.inputs
+    assert poster.moves() == 1 and all(report["cleanup"].values())
+    assert not (w.root / "capture" / "geometry.json").exists()
+    assert not (w.root / "export").exists()

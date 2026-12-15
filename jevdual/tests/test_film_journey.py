@@ -229,12 +229,13 @@ def rehearsal_visit(tmp_path, monkeypatch):
     monkeypatch.setattr(driver.BrowserBridge, "_locate", locate)
     monkeypatch.setattr(driver.BrowserBridge, "act", act)
 
-    def run(app="harbor", *, fault=None, profile="natural"):
+    def run(app="harbor", *, fault=None, profile="natural", starting_mark=False):
         w.root.mkdir(mode=0o700)
         w.fault = fault
         w.page = Visit(w.tmp_path, app, w)
         w.observation = w.page.observation
         options = SimpleNamespace(scenario="panel_filter", app=app, journey=True, profile=profile, helper=w.helper)
+        options.starting_mark = starting_mark
         if fault == "descriptor":
             w.page.current.descriptor["actions"][1]["dy"] = 440
 
@@ -408,3 +409,44 @@ def test_stationary_typing_keeps_its_own_record_without_inventing_motion(visit):
     edits = [s for s in w.report["journey_steps"] if s["stage"] in ("Name", "City")]
     assert [s["arrival"] for s in edits] == ["gesture_unassessed", "gesture_unassessed"]
     assert w.report["fixture_verified"] and (w.root / "export").is_dir()
+
+
+@pytest.mark.parametrize("fail_at", [None, 1, 2])
+def test_journey_starting_mark_is_checked_on_both_sides_of_capture(visit, monkeypatch, fail_at):
+    from evals.film_recorder import mark
+
+    w = visit
+    checks = []
+    expected = (800.0, 600.0)
+
+    def placed(*args):
+        w.page.send("sample")
+        return expected
+
+    def verify(session, point):
+        assert session == w.root / "session" and point == expected
+        assert "take begin" not in w.events and "preflight" in w.events
+        checks.append("helper-start" in w.events)
+        if len(checks) == fail_at:
+            raise RecordingRefused("setup_displaced")
+
+    monkeypatch.setattr(mark, "starting_mark", placed)
+    monkeypatch.setattr(mark, "verify_mark", verify)
+    if fail_at:
+        with pytest.raises(RecordingRefused, match="setup_displaced"):
+            w.run("folio", starting_mark=True)
+        assert not w.inputs and not (w.root / "export").exists()
+        assert not (w.root / "capture" / "geometry.json").exists()
+    else:
+        w.run("folio", starting_mark=True)
+        assert w.report["fixture_verified"]
+    assert checks == ([False] if fail_at == 1 else [False, True])
+    assert all(w.report["cleanup"].values())
+
+
+@pytest.mark.parametrize("expected", [None, [1], [True, 2], [2, float("nan")], {"x": 1, "y": 2}])
+def test_required_mark_missing_or_malformed(expected, tmp_path):
+    from evals.film_recorder.mark import verify_mark
+
+    with pytest.raises(RecordingRefused, match="setup_not_fresh"):
+        verify_mark(tmp_path, expected)
