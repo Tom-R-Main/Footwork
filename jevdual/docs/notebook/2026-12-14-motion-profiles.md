@@ -32,3 +32,31 @@ Test: new tests read `gesture_id` (UUID4, unique per gesture, same in the sessio
 Predicts: every existing test passes; the motion_telemetry key set is identical with and without a profile; actual dwell equals the fake clock's advance during the dwell.
 Against: any existing test needs changing, the telemetry key set differs, or two gestures share an id.
 Refs: jevdual/python/jevdual/pointer_trace.py GestureTrace; tests/test_pointer_records.py; tests/test_round2_crosshost_cinema.py.
+
+## FWMPU1 · update · 2026-12-14 22:11
+Resolves: FWMP1 = held
+Observed: on 115091d5, tests/test_motion_profiles.py against the installed pinned cua_driver: a legacy take's admitted samples equal `plan_path` with no target (also when a target is passed); for efficient, natural, presenter and precise the target-aware samples differ from the untargeted plan, the last sample is exactly the centre, and provenance records the rect with `planner_target_known: true`. A frame not holding the centre is refused (`target_rect_mismatch`). Surprise: on the reduced-motion path the planner takes the target (`target_known: true`) but returns identical samples (test_the_pinned_planner_ignores_the_bounds_on_its_reduced_motion_path).
+Inferred: the bounds shape full-motion approaches only; the exact-hit guarantee comes from `plan_path` appending the end, not from the planner.
+Next: none for this package; reduced-motion target handling is a planner question, not Footwork's.
+
+## FWMPU2 · update · 2026-12-14 22:11
+Resolves: FWMP2 = held
+Observed: on 115091d5, a 0.01 pt wall between the two samples of the widest step is admitted by the legacy keep-out and refused as `path_crosses_protected` (region 1) when protected; a region 6 pt under a straight path is admitted without a footprint and refused with a 12x18 footprint; legacy keep-out decisions match a copy of the pre-change admission over 20 start/end pairs; the segment predicate passes 8 edge cases both directions.
+Next: FWMP3.
+
+## FWMPU3 · update · 2026-12-14 22:11
+Resolves: FWMP3 = held
+Observed: on 115091d5, a presenter take chose the clear candidate after refusing one with `covers_result` and one with `covers_protected`; its posted moves never re-entered the grown result after leaving it. On a thin result band the nearest candidate was refused `path_reenters_result` and the next taken. `hover_dependent=True` and a legacy (disabled) take made zero posts and zero pointer reads; `result_clear`, `no_rest_candidates`, `no_admissible_rest`, `no_result_rect` posted nothing; a moved pointer still ended the take. All decisions serialized with json.dumps.
+Inferred: re-entry is checked only on the arc admission picks first; a mirrored arc that would not re-enter is not tried (recorded as a limitation in docs/motion-profiles.md).
+Next: FWMP4.
+
+## FWMPU4 · update · 2026-12-14 22:11
+Resolves: FWMP4 = held
+Observed: on 115091d5, two approaches got distinct UUID4 ids matching their JSONL rows; `planning` and `dwell` appear in both; with a fake clock oversleeping 4 ms, `dwell.actual_s` = 0.184 against 0.18 planned; motion_telemetry and gates_v1 key sets are identical with and without a profile; glide legs carry ids matching the record file. Existing tests: 917 focused pointer, filmed, drag, glide and cinema tests passed unchanged. Full offline suite: 5382 passed, 394 skipped, 1 failed (test_scaffold.py::test_backend_matches_env, the git-ignored native `_core.abi3.so` absent from this worktree; it passes after copying it in).
+Next: summary.
+
+## FWMPS1 · summary · 2026-12-14 22:11
+Established: profiles (legacy default) with configure_profile and a resolver API; target bounds reach the pinned planner on opt-in profiles with the exact hit point kept; multiple protected regions with footprint and segment checks; result-aware voluntary parking that never moves under a hover dependency; gesture_id, planning provenance and measured dwell in pointer_gesture/1 records, all additive.
+Uncertain: no live pointer run; the timing values of each profile are recorded starting points, not measured for viewers; the reduced-motion path ignores target bounds in the pinned planner.
+Decision: hand off to the session owner for wiring (start flag, profile command, when to call voluntary_park, timeline correlation by gesture_id). No push or PR.
+Refs: 115091d5; docs/motion-profiles.md; tests/test_motion_profiles.py.
