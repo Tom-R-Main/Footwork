@@ -89,6 +89,12 @@ def console(launcher, log, revision, layout, scenario):
         and not any(msg in log.lower() for msg in ERRORS),
         "guest_shutdown",
     )
+    return terminal_record(log, revision, layout, scenario)
+
+
+def terminal_record(log, revision, layout, scenario):
+    """Validate the completed app record alone. Only console() can also vouch for shutdown."""
+    require(log.count(PREFIX) == 1, "terminal_record")
     header = load(log.split(PREFIX, 1)[1].splitlines()[0])
     boot_ids = set(re.findall(rb";bootid=([0-9a-f]{32});", log))
     require(len(boot_ids) == 1, "boot_identity")
