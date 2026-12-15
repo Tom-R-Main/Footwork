@@ -17,7 +17,9 @@ import os
 import socket
 import sqlite3
 import sys
+import threading
 import time
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Any
@@ -46,6 +48,11 @@ GRANT_MAX_TTL_S = 3600.0
 #: seconds, with its button possibly down, before a stop can be seen.
 LIVE_CHECK_WAIT_S = 0.05
 _LIVE_INPUT: contextvars.ContextVar[bool] = contextvars.ContextVar("footwork_live_input", default=False)
+_READONLY_GLIDE_DB: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "footwork_readonly_glide_db", default=None
+)
+_SCHEMA_INIT_LOCK = threading.Lock()
+_INITIALIZED_SCHEMAS: set[tuple[str, int, int]] = set()
 
 
 def _mono() -> float:
@@ -122,6 +129,16 @@ class Coordinator:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.locks = self.path.parent / (self.path.name + ".locks")
         self.locks.mkdir(mode=0o700, exist_ok=True)
+        resolved = str(self.path.resolve())
+        try:
+            st = os.stat(self.path)
+            schema_key: tuple[str, int, int] | None = (resolved, st.st_dev, st.st_ino) if st.st_size > 0 else None
+        except FileNotFoundError:
+            schema_key = None
+        if schema_key is not None:
+            with _SCHEMA_INIT_LOCK:
+                if schema_key in _INITIALIZED_SCHEMAS:
+                    return
         with self.db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS requests (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT UNIQUE NOT NULL,
@@ -140,6 +157,13 @@ class Coordinator:
                 token TEXT PRIMARY KEY, parent TEXT NOT NULL, desktop TEXT NOT NULL,
                 resources TEXT NOT NULL, state TEXT NOT NULL, pgid INTEGER,
                 expires REAL NOT NULL, label TEXT NOT NULL)""")
+        try:
+            st = os.stat(self.path)
+            if st.st_size > 0:
+                with _SCHEMA_INIT_LOCK:
+                    _INITIALIZED_SCHEMAS.add((resolved, st.st_dev, st.st_ino))
+        except FileNotFoundError:
+            pass
 
     @contextlib.contextmanager
     def db(self, *, wait: float = 5):
@@ -221,6 +245,10 @@ class Coordinator:
             item["creator_alive"] = alive
             item["owner_alive"] = alive
             return item
+
+    def reservation_record_readonly(self, token: str) -> dict[str, Any] | None:
+        """Read one reservation row without DDL/PRAGMA init, ``_prune()``, or a write lock."""
+        return read_reservation(token, path=self.path)
 
     def recover(self, token: str) -> None:
         with self.db() as db:
@@ -323,6 +351,43 @@ class Coordinator:
                 db.execute("DELETE FROM requests WHERE token=?", (token,))
             db.execute("DELETE FROM grants WHERE parent=?", (parent_token,))
             return tokens
+
+
+_ORIG_COORDINATOR_CLS = Coordinator
+_ORIG_COORDINATOR_INIT = Coordinator.__init__
+
+
+def read_reservation(token: str, path: Path | None = None) -> dict[str, Any] | None:
+    """Read one reservation row without DDL/PRAGMA init, ``_prune()``, or a write lock."""
+    db_path = path or (Path.home() / ".local/state/footwork/coordination.sqlite")
+    if not db_path.exists():
+        return None
+    uri = "file:" + urllib.parse.quote(str(db_path), safe="/") + "?mode=ro"
+    try:
+        db = sqlite3.connect(uri, uri=True, timeout=5, isolation_level=None)
+    except sqlite3.OperationalError:
+        return None
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("BEGIN DEFERRED")
+        row = db.execute("SELECT * FROM reservations WHERE token=?", (token,)).fetchone()
+        if db.in_transaction:
+            db.execute("COMMIT")
+    except sqlite3.OperationalError:
+        with contextlib.suppress(sqlite3.Error):
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+        return None
+    finally:
+        db.close()
+    if row is None:
+        return None
+    item = dict(row) | {"resources": json.loads(row["resources"])}
+    owner_pid = item.get("owner_pid")
+    alive = None if owner_pid is None else pid_alive(owner_pid)
+    item["creator_alive"] = alive
+    item["owner_alive"] = alive
+    return item
 
 
 def _lock_held(path: Path) -> bool:
@@ -453,9 +518,54 @@ class Claim:
             raise CoordinationError(self.unconfirmed)
         _check_ownership(db, self.token, self.owner, self.reservation, self.desktop, self.registry.locks)
 
+    def _check_readonly(self, cache: dict[str, Any]) -> None:
+        path = self.registry.path
+        wait = LIVE_CHECK_WAIT_S if _LIVE_INPUT.get() else 5
+        try:
+            st = os.stat(path)
+        except FileNotFoundError:
+            _close_glide_cache(cache)
+            with self.registry.db(wait=wait) as db:
+                self._check(db)
+            return
+        key = (str(path), st.st_dev, st.st_ino)
+        db = cache.get("db")
+        if db is None or cache.get("key") != key:
+            _close_glide_cache(cache)
+            uri = "file:" + urllib.parse.quote(str(path), safe="/") + "?mode=ro"
+            db = sqlite3.connect(uri, uri=True, timeout=wait, isolation_level=None)
+            db.row_factory = sqlite3.Row
+            cache["db"] = db
+            cache["key"] = key
+        try:
+            db.execute("BEGIN DEFERRED")
+            self._check(db)
+            if db.in_transaction:
+                db.execute("COMMIT")
+        except sqlite3.OperationalError as exc:
+            with contextlib.suppress(sqlite3.Error):
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+            if _LIVE_INPUT.get() and _lock_wait_expired(exc):
+                self.unconfirmed = (
+                    f"ownership not confirmed: the registry stayed locked for "
+                    f"{LIVE_CHECK_WAIT_S * 1000:.0f} ms; no further input is admitted"
+                )
+                raise CoordinationError(self.unconfirmed) from exc
+            raise
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+            raise
+
     def check(self):
         if self.unconfirmed:
             raise CoordinationError(self.unconfirmed)
+        glide_cache = _READONLY_GLIDE_DB.get()
+        if glide_cache is not None:
+            self._check_readonly(glide_cache)
+            return
         if not _LIVE_INPUT.get():
             with self.registry.db() as db:
                 self._check(db)
@@ -628,6 +738,29 @@ def activated(claim):
         yield
     finally:
         _CURRENT.reset(token)
+
+
+def _close_glide_cache(cache: dict[str, Any]) -> None:
+    db = cache.pop("db", None)
+    cache.pop("key", None)
+    if db is not None:
+        with contextlib.suppress(sqlite3.Error):
+            db.close()
+
+
+@contextlib.contextmanager
+def readonly_glide_checks():
+    """Reuse one inode-checked read-only SQLite handle across ``play_move`` samples."""
+    if _READONLY_GLIDE_DB.get() is not None:
+        yield
+        return
+    cache: dict[str, Any] = {}
+    token = _READONLY_GLIDE_DB.set(cache)
+    try:
+        yield
+    finally:
+        _READONLY_GLIDE_DB.reset(token)
+        _close_glide_cache(cache)
 
 
 def checkpoint() -> None:

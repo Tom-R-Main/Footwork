@@ -5,6 +5,7 @@ process identities, command lines or browser data are persisted.
 """
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -19,6 +20,137 @@ GROUPS = {"chrome": "browser", "capture-helper": "recorder", "capture-mcp": "rec
           "ffmpeg": "recorder", "python": "python", "python3": "python",
           "Xvfb": "desktop", "openbox": "desktop", "dbus-daemon": "desktop",
           "at-spi-bus-laun": "desktop", "at-spi2-registr": "desktop"}
+
+
+class QuietHostTimeout(TimeoutError):
+    """Raised before a block/run starts when host/guest load does not settle in time."""
+
+    def __init__(self, telemetry: dict[str, object]) -> None:
+        self.telemetry = telemetry
+        super().__init__(
+            f"quiet_host_timeout: waited {telemetry['waited_s']:.2f}s "
+            f"(last_load1={telemetry['last_load1']}, max_load1={telemetry['max_load1']})"
+        )
+
+
+def read_loadavg(path: Path | None = None) -> tuple[float, float, float]:
+    """Return ``(load1, load5, load15)`` from ``/proc/loadavg`` or ``os.getloadavg()``."""
+    target = path if path is not None else Path("/proc/loadavg")
+    if target.exists():
+        parts = target.read_text(encoding="utf-8").split()
+        return (float(parts[0]), float(parts[1]), float(parts[2]))
+    if path is not None:
+        raise FileNotFoundError(path)
+    load1, load5, load15 = os.getloadavg()
+    return (float(load1), float(load5), float(load15))
+
+
+def measure_wake_lateness_ms(
+    *,
+    samples: int = 12,
+    interval_s: float = 0.008,
+    sleep_fn=time.sleep,
+    clock_ns=time.monotonic_ns,
+) -> dict[str, float]:
+    """Short pre-block idle timer probe returning nearest-rank ``p95_ms`` and ``max_ms``."""
+    if samples < 1 or not math.isfinite(interval_s) or interval_s <= 0:
+        raise ValueError("samples must be >= 1 and interval_s must be finite and positive")
+    interval_ns = round(interval_s * 1e9)
+    lateness_ms: list[float] = []
+    for _ in range(samples):
+        before = clock_ns()
+        sleep_fn(interval_s)
+        after = clock_ns()
+        lateness_ms.append(max(0.0, (after - before - interval_ns) / 1e6))
+    ordered = sorted(lateness_ms)
+    idx = min(len(ordered) - 1, max(0, math.ceil(0.95 * len(ordered)) - 1))
+    return {"p95_ms": ordered[idx], "max_ms": ordered[-1]}
+
+
+def wait_for_quiet_host(
+    *,
+    max_load1: float = 12.0,
+    require_load5_nonrising: bool = False,
+    max_wake_late_p95_ms: float | None = None,
+    timeout_s: float = 120.0,
+    poll_interval_s: float = 1.0,
+    read_load=None,
+    probe_wake_p95_ms=None,
+    clock=time.monotonic,
+    sleep=time.sleep,
+) -> dict[str, object]:
+    """Opt-in pre-block wait gate: wait for quiet host/guest load BEFORE starting a block/run.
+
+    Never drops or replaces started attempts: callers invoke this only before launching a block or
+    run, and retain every attempt once started. Raises ``QuietHostTimeout`` with observed telemetry
+    if conditions are not met before ``timeout_s``.
+    """
+    if not math.isfinite(max_load1) or max_load1 <= 0:
+        raise ValueError("max_load1 must be finite and positive")
+    if not math.isfinite(timeout_s) or timeout_s < 0:
+        raise ValueError("timeout_s must be finite and non-negative")
+    if not math.isfinite(poll_interval_s) or poll_interval_s <= 0:
+        raise ValueError("poll_interval_s must be finite and positive")
+    if max_wake_late_p95_ms is not None and (not math.isfinite(max_wake_late_p95_ms) or max_wake_late_p95_ms <= 0):
+        raise ValueError("max_wake_late_p95_ms must be finite and positive")
+
+    load_reader = read_load or read_loadavg
+    wake_probe = probe_wake_p95_ms or (lambda: measure_wake_lateness_ms()["p95_ms"])
+
+    started = clock()
+    deadline = started + timeout_s
+    polls = 0
+    initial_load1: float | None = None
+    initial_load5: float | None = None
+    prev_load5: float | None = None
+    min_load1 = math.inf
+    max_observed_load1 = -math.inf
+    last_wake_p95_ms: float | None = None
+
+    while True:
+        load1, load5, load15 = load_reader()
+        polls += 1
+        if initial_load1 is None:
+            initial_load1 = load1
+            initial_load5 = load5
+        min_load1 = min(min_load1, load1)
+        max_observed_load1 = max(max_observed_load1, load1)
+
+        load_ok = load1 <= max_load1
+        if load_ok and require_load5_nonrising:
+            load_ok = (load1 <= load5) if prev_load5 is None else (load5 <= prev_load5 + 1e-9)
+        prev_load5 = load5
+
+        wake_ok = True
+        if load_ok and max_wake_late_p95_ms is not None:
+            last_wake_p95_ms = float(wake_probe())
+            wake_ok = last_wake_p95_ms <= max_wake_late_p95_ms
+
+        now = clock()
+        telemetry: dict[str, object] = {
+            "ready": bool(load_ok and wake_ok),
+            "timed_out": False,
+            "waited_s": max(0.0, now - started),
+            "polls": polls,
+            "max_load1": max_load1,
+            "require_load5_nonrising": require_load5_nonrising,
+            "max_wake_late_p95_ms": max_wake_late_p95_ms,
+            "timeout_s": timeout_s,
+            "initial_load1": initial_load1,
+            "initial_load5": initial_load5,
+            "last_load1": load1,
+            "last_load5": load5,
+            "last_load15": load15,
+            "min_load1": min_load1,
+            "max_observed_load1": max_observed_load1,
+            "last_wake_late_p95_ms": last_wake_p95_ms,
+        }
+        if load_ok and wake_ok:
+            return telemetry
+        if now >= deadline:
+            telemetry["timed_out"] = True
+            raise QuietHostTimeout(telemetry)
+        sleep(min(poll_interval_s, max(0.0, deadline - now)))
 
 
 def sample(previous, totals):
@@ -50,11 +182,62 @@ def sample(previous, totals):
             int((GROUP / "memory.current").read_text()), int((GROUP / "memory.peak").read_text())]
 
 
+def _parse_quiet_flags(args: list[str]) -> tuple[dict[str, object] | None, list[str]]:
+    """Parse optional pre-run quiet-host wait flags without affecting default 4-arg calls."""
+    enabled = False
+    max_load1 = 12.0
+    timeout_s = 120.0
+    max_wake_p95_ms: float | None = None
+    require_load5_nonrising = False
+    rest: list[str] = []
+    idx = 0
+    while idx < len(args):
+        arg = args[idx]
+        if arg == "--wait-quiet":
+            enabled = True
+        elif arg == "--wait-quiet-load5-nonrising":
+            enabled = True
+            require_load5_nonrising = True
+        elif arg == "--wait-quiet-max-load1" and idx + 1 < len(args):
+            enabled = True
+            idx += 1
+            max_load1 = float(args[idx])
+        elif arg == "--wait-quiet-timeout-s" and idx + 1 < len(args):
+            enabled = True
+            idx += 1
+            timeout_s = float(args[idx])
+        elif arg == "--wait-quiet-max-wake-p95-ms" and idx + 1 < len(args):
+            enabled = True
+            idx += 1
+            max_wake_p95_ms = float(args[idx])
+        else:
+            rest.append(arg)
+        idx += 1
+    if not enabled:
+        return None, rest
+    return {
+        "max_load1": max_load1,
+        "require_load5_nonrising": require_load5_nonrising,
+        "max_wake_late_p95_ms": max_wake_p95_ms,
+        "timeout_s": timeout_s,
+    }, rest
+
+
 def main(args):
-    if os.getuid() == 0 or not Path("/.dockerenv").exists() or len(args) != 4:
+    try:
+        quiet_cfg, positional = _parse_quiet_flags(list(args))
+    except ValueError:
+        return 2
+    if os.getuid() == 0 or not Path("/.dockerenv").exists() or len(positional) != 4:
         return 2
     os.umask(0o077)
-    output, mode, revision, chrome = args
+    quiet_telemetry = None
+    if quiet_cfg is not None:
+        try:
+            quiet_telemetry = wait_for_quiet_host(**quiet_cfg)
+        except QuietHostTimeout:
+            return 3
+    output, mode, revision, chrome = positional
     prev, totals = {}, {k: [0, 0] for k in sorted(set(GROUPS.values()))}
     before = sample(prev, totals)
     readings = [before]
@@ -68,9 +251,12 @@ def main(args):
                 deadline += PERIOD_NS
                 if deadline <= readings[-1][0]:
                     deadline = readings[-1][0] + PERIOD_NS
-        json.dump({"hz": os.sysconf("SC_CLK_TCK"), "period_ns": PERIOD_NS, "samples": readings,
+        payload = {"hz": os.sysconf("SC_CLK_TCK"), "period_ns": PERIOD_NS, "samples": readings,
                    "cpu_max": (GROUP / "cpu.max").read_text().strip(),
-                   "cpus": sorted(os.sched_getaffinity(0))}, stream)
+                   "cpus": sorted(os.sched_getaffinity(0))}
+        if quiet_telemetry is not None:
+            payload["quiet_host_gate"] = quiet_telemetry
+        json.dump(payload, stream)
     return proc.returncode
 
 

@@ -86,9 +86,22 @@ def _fixture(report, token, revision, opening):
 
 
 def _reservation(state):
-    from jevdual.coordination import Coordinator, app_resource, desktop_id
+    from jevdual import coordination
+    from jevdual.coordination import app_resource, desktop_id
 
-    grant = Coordinator().reservation_record(state.coordination_token)
+    ctor = coordination.Coordinator
+    if (
+        ctor is coordination._ORIG_COORDINATOR_CLS
+        and getattr(ctor, "__init__", None) is coordination._ORIG_COORDINATOR_INIT
+    ):
+        grant = coordination.read_reservation(state.coordination_token)
+    else:
+        registry = ctor()
+        readonly = getattr(registry, "reservation_record_readonly", None)
+        if callable(readonly):
+            grant = readonly(state.coordination_token)
+        else:
+            grant = registry.reservation_record(state.coordination_token)
     require(
         grant
         and grant["state"] == "active"

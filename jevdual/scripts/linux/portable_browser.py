@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import itertools
 import json
 import math
@@ -20,7 +21,7 @@ from types import SimpleNamespace
 from urllib.request import ProxyHandler, build_opener
 
 from jevdual import browser_driver as browser
-from jevdual import browser_target, linux_ax, linux_filmed, session
+from jevdual import browser_target, linux_ax, linux_filmed, linux_x11, session
 from jevdual.effectors.cdp.launch import OwnedChrome
 from jevdual.effectors.cdp.operations import CdpBrowserOperations
 from jevdual.filmed import Filmed, FilmedRefusal, browser_scene_change
@@ -38,6 +39,14 @@ from scripts.linux.portable_desktop import (
     until,
     x11_frames,
 )
+
+_DEFAULT_COMMAND = command
+_X11_LIB = None
+_MAX_CLIENT_LIST = 4096
+
+
+class _ClientListMissing(Blocked):
+    """_NET_CLIENT_LIST is not yet published on root (tolerated only at launch)."""
 
 ARMS = ("cdp-filmed", "cdp-control", "motion", "cua-filmed")
 COMMON = (
@@ -137,7 +146,146 @@ def screen_bounds(xid):
     )
 
 
+def _load_x11_lib():
+    global _X11_LIB
+    if _X11_LIB is not None:
+        return _X11_LIB
+    try:
+        lib = ctypes.CDLL("libX11.so.6")
+    except OSError as exc:
+        raise Blocked("wmctrl_unavailable") from exc
+    pointer, ulong, integer = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int
+    lib.XOpenDisplay.argtypes, lib.XOpenDisplay.restype = [ctypes.c_char_p], pointer
+    lib.XCloseDisplay.argtypes = [pointer]
+    lib.XDefaultRootWindow.argtypes, lib.XDefaultRootWindow.restype = [pointer], ulong
+    lib.XInternAtom.argtypes, lib.XInternAtom.restype = [pointer, ctypes.c_char_p, integer], ulong
+    lib.XGetWindowProperty.argtypes = [
+        pointer, ulong, ulong, ctypes.c_long, ctypes.c_long,
+        integer, ulong, ctypes.POINTER(ulong), ctypes.POINTER(integer),
+        ctypes.POINTER(ulong), ctypes.POINTER(ulong), ctypes.POINTER(pointer),
+    ]
+    lib.XFree.argtypes = [pointer]
+    lib.XSync.argtypes = [pointer, integer]
+    lib.XSetErrorHandler.argtypes, lib.XSetErrorHandler.restype = [pointer], pointer
+    _X11_LIB = lib
+    return lib
+
+
+def _active_window_x11(pid, *, lib=None):
+    """In-process EWMH equivalent of ``wmctrl -lp`` + ``xprop -root _NET_ACTIVE_WINDOW``."""
+    if not linux_x11._DISPLAY_RE.fullmatch(os.environ.get("DISPLAY", "")):
+        raise Blocked("wmctrl_unavailable")
+    if type(pid) is not int or pid <= 0:
+        raise Blocked("wmctrl_unavailable")
+    xlib = lib if lib is not None else _load_x11_lib()
+    ulong, integer, pointer = ctypes.c_ulong, ctypes.c_int, ctypes.c_void_p
+    errors: list[bool] = []
+    callback_type = ctypes.CFUNCTYPE(integer, pointer, pointer)
+    callback = callback_type(lambda _display, _event: errors.append(True) or 0)
+    with linux_x11._X_LOCK:
+        display = xlib.XOpenDisplay(None)
+        if not display:
+            raise Blocked("wmctrl_unavailable")
+        previous = xlib.XSetErrorHandler(ctypes.cast(callback, pointer))
+        try:
+            root = int(xlib.XDefaultRootWindow(display))
+            client_atom = xlib.XInternAtom(display, b"_NET_CLIENT_LIST", 1)
+            xlib.XSync(display, 0)
+            if errors:
+                raise Blocked("wmctrl_unavailable")
+            if not client_atom:
+                raise _ClientListMissing("wmctrl_unavailable")
+            actual, kind, count, remaining, data = ulong(), integer(), ulong(), ulong(), pointer()
+            status = xlib.XGetWindowProperty(
+                display, root, client_atom, 0, _MAX_CLIENT_LIST, 0, linux_x11._XA_WINDOW,
+                ctypes.byref(actual), ctypes.byref(kind), ctypes.byref(count),
+                ctypes.byref(remaining), ctypes.byref(data),
+            )
+            try:
+                xlib.XSync(display, 0)
+                if status or errors:
+                    raise Blocked("wmctrl_unavailable")
+                if actual.value == 0 and count.value == 0:
+                    raise _ClientListMissing("wmctrl_unavailable")
+                if (
+                    actual.value != linux_x11._XA_WINDOW
+                    or kind.value != 32
+                    or remaining.value
+                    or (count.value > 0 and not data)
+                ):
+                    raise Blocked("wmctrl_unavailable")
+                if count.value:
+                    values = ctypes.cast(data, ctypes.POINTER(ulong))
+                    windows = [int(values[i]) for i in range(count.value)]
+                else:
+                    windows = []
+            finally:
+                if data:
+                    xlib.XFree(data)
+
+            matches = []
+            for win in windows:
+                owner = linux_x11._read_x11_prop(xlib, display, win, b"_NET_WM_PID", linux_x11._XA_CARDINAL, 1)
+                if owner == (pid,):
+                    matches.append(win)
+            require(len(matches) <= 1, "ambiguous_owner")
+            if not matches:
+                return None
+            xid = matches[0]
+
+            xlib.XSync(display, 0)
+            errors.clear()
+            active_atom = xlib.XInternAtom(display, b"_NET_ACTIVE_WINDOW", 1)
+            xlib.XSync(display, 0)
+            if errors or not active_atom:
+                raise Blocked("xprop_unavailable")
+            actual, kind, count, remaining, data = ulong(), integer(), ulong(), ulong(), pointer()
+            status = xlib.XGetWindowProperty(
+                display, root, active_atom, 0, 1, 0, linux_x11._XA_WINDOW,
+                ctypes.byref(actual), ctypes.byref(kind), ctypes.byref(count),
+                ctypes.byref(remaining), ctypes.byref(data),
+            )
+            try:
+                xlib.XSync(display, 0)
+                if status or errors:
+                    raise Blocked("xprop_unavailable")
+                if actual.value == 0 and count.value == 0:
+                    return None
+                if (
+                    actual.value != linux_x11._XA_WINDOW
+                    or kind.value != 32
+                    or remaining.value
+                    or count.value != 1
+                    or not data
+                ):
+                    raise Blocked("xprop_unavailable")
+                active_xid = int(ctypes.cast(data, ctypes.POINTER(ulong))[0])
+                return xid if active_xid == xid else None
+            finally:
+                if data:
+                    xlib.XFree(data)
+        finally:
+            xlib.XSync(display, 0)
+            xlib.XSetErrorHandler(previous)
+            xlib.XCloseDisplay(display)
+
+
+def _launch_window(pid):
+    try:
+        return active_window(pid)
+    except _ClientListMissing:
+        # Openbox can advertise itself before the initial client list exists.
+        return None
+    except subprocess.CalledProcessError as exc:
+        # Openbox can advertise itself before the initial client list exists.
+        if exc.cmd == ("wmctrl", "-lp") and exc.returncode == 1:
+            return None
+        raise
+
+
 def active_window(pid):
+    if command is _DEFAULT_COMMAND:
+        return _active_window_x11(pid)
     matches = [row.split()[0] for row in command("wmctrl", "-lp").splitlines() if row.split()[2] == str(pid)]
     require(len(matches) <= 1, "ambiguous_owner")
     if not matches:
@@ -199,7 +347,7 @@ def chrome_process(url, *, defer_navigation=False):
         until(lambda: proc.poll() is not None or browser.chrome_pid() == proc.pid)
         require(proc.poll() is None, "chrome_exited")
         if defer_navigation:
-            until(lambda: active_window(proc.pid))
+            until(lambda: _launch_window(proc.pid))
         else:
             fixture(url)
         opener = build_opener(ProxyHandler({}))
@@ -249,6 +397,13 @@ def stage(result, name):
 
 
 def failure_code(exc):
+    if (
+        isinstance(exc, subprocess.CalledProcessError)
+        and isinstance(exc.cmd, (list, tuple))
+        and exc.cmd
+        and exc.cmd[0] in ("wmctrl", "xprop")
+    ):
+        return exc.cmd[0] + "_unavailable"
     if isinstance(exc, FilmedRefusal):
         return exc.code
     if isinstance(exc, RuntimeError) and (
