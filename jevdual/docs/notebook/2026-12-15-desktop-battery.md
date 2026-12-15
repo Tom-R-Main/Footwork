@@ -238,3 +238,18 @@ Test: Independently verify the recorded before/after app state with the existing
 Predicts: The public aggregate reconciles the original outcomes, reports only independently checked results, contains no private app state or raw guest data and never counts a rejected attempt as verified.
 Against: A missing, edited, repeated or refused case enters the verified count, or a private value escapes.
 Refs: 12cf43b9, scripts/linux/arm_vm/battery_evidence.py, tests/test_desktop_battery_evidence.py
+
+## FWDBU17 · update · 2026-12-15 05:52
+Resolves: FWDB17 = failed
+Observed: The 7.0.14-linuxkit image reached the unprivileged account and stopped with network_device on the Harbor probe. The launcher provided no network device. No browser, recording or action started. Its kernel image contains the built-in fb_tunnels option and tunnel drivers.
+Inferred: A default kernel-created tunnel is a candidate explanation. It is unsafe to accept an extra interface based on its apparent type.
+Next: Test a boot option to avoid creating fallback tunnel interfaces. Keep the exact loopback-only admission predicate, empty VM network configuration and remaining controls.
+Refs: 7e4bac1f, scripts/linux/arm_vm/probe.py check_isolation
+
+## FWDB19 · prediction · 2026-12-15 05:52
+Revises: FWDB17
+Hypothesis: Suppressing the kernel's default fallback tunnels on the dedicated battery boot will produce a loopback-only guest.
+Test: Use fb_tunnels=none for battery only with no emulated NIC, recompile and sign the launcher. Repeat the planned two cases in fresh guests on the next commit if the first can start. Retain a refusal on any non-loopback interface, dirty exit or missing evidence.
+Predicts: Both guests satisfy the existing isolation checks and produce verified panel and multiline recordings at 24/1.
+Against: An additional interface remains, a guest cannot run the app, or either host fails to seal the original evidence.
+Refs: FWDBU17, scripts/linux/arm_vm/Boot.swift, scripts/linux/arm_vm/probe.py
