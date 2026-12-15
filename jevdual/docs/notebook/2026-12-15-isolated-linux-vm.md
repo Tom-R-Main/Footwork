@@ -160,3 +160,17 @@ Test: In another isolated 1.25 boot, repeat the workspace controls, then wait fo
 Predicts: The command either edits exactly once with a separate exact digest and no ownership leak or stops before mutation on an unproven focus. An observed window and paragraph allow the edit.
 Against: No supported positive, repeated input, admitted inactive workspace, mismatch, or an unqualified control credited as success.
 Refs: FWVM10, FWVM11, tests/test_portable_arm_vm.py
+
+## FWVMU12 · update · 2026-12-15 04:33
+Resolves: FWVM12 = held
+Observed: At 98ee0851 the guest confirmed 1280 by 800 logical bounds at 1.25. Inactive scene and edit checks refused and the content was unchanged after switching back. A freshly focused paragraph required no setup input. The stale expectation failed, the command exited zero, the registry had no requests or reservations and the independent text digest matched. No guest shutdown error. All 19 probe controls passed.
+Inferred: Fractional geometry, loss of workspace, CLI custody and one measured edit have real coverage on this version. No successful focus restoration was measured. Acknowledgement alone remains insufficient.
+Next: Seal bounded results and a reproducible guest procedure with all development attempts, including the guest-kernel issue.
+Refs: 98ee0851, scripts/linux/arm_vm/writer.py, tests/test_portable_arm_vm.py
+
+## FWVM13 · prediction · 2026-12-15 04:33
+Hypothesis: A strict receipt projection can preserve the reproducible evidence of all attempts without disclosing raw serial, IPC endpoints, document names, local addresses or guest boot identifiers.
+Test: Convert the existing serial data and launcher completions into bounded receipts. Require unique boot digests, known revisions, independent hashes, expected no-send outcomes, ownership and verified release. Test changed hashes, repeated boots, ambiguous signals, failure and cleanup controls. Run notebook, redaction and offline checks.
+Predicts: Only f270c4ce and 98ee0851 meet their respective complete checks. A guest kernel error or any missing required value prevents confirmation. The first attempt remains in the recorded denominator.
+Against: A malformed or unclean boot qualifies, invalid fields escape into results, or an earlier failure is dropped.
+Refs: FWVM9, FWVM12, docs/experiments/portable-linux-vm-v1.md
