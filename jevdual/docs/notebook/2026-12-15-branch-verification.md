@@ -28,3 +28,17 @@ Test: Force recorder startup past the old 350 ms stop time. Run both configured 
 Predicts: Before the change at least one case reports the raw signal. Afterward both report exit 255, only the manifest allowing 255 succeeds, and partial-output and bundle tests remain strict.
 Against: The delayed case never fails, an unauthorized status succeeds, a missing artifact is accepted or any duplicate action occurs.
 Refs: 3c7702d4, tests/test_workers.py
+
+## FWVU3 · update · 2026-12-15 10:23
+Resolves: FWV3 = held
+Observed: Both tests failed with a 600 ms delay, including a raw SIGINT exit on the refusal case. With a first-frame fixture step the worker cases passed, including both manifest policies. The wider run exposed a separate custody timing assumption. The stand-in logged grant expired before the first claim in the expiry-while-held test.
+Inferred: Recorded steps now exercise stop status after an actual frame. On a busy machine interpreter startup can consume the entire short grant before that test reaches its intended state.
+Next: Start the expiry timer after fixture imports to exercise the intended transition.
+Refs: 9d6219fc, tests/test_workers.py, tests/test_worker_custody_handoff.py
+
+## FWV4 · prediction · 2026-12-15 10:23
+Hypothesis: The one-second grant is racing with process startup. A readiness handshake before issuing that test grant can keep the original one-second interval while reliably exercising expiry during a claim.
+Test: Add a bounded test-only startup delay longer than the grant and reproduce the premature expiry. Issue and bind the real grant after child import readiness. Exercise the held and pre-claim expiry cases, revocation, sibling scope and orphan cleanup.
+Predicts: With a delayed start the original loses its grant before the claim. Once synchronized the same production grant fences a live stage, an expired grant still refuses before acquiring, and the remaining custody tests pass.
+Against: No premature expiry before the fix, admission with an expired grant, a missing fence or retained custody after cleanup.
+Refs: tests/test_worker_custody_handoff.py, python/jevdual/coordination.py

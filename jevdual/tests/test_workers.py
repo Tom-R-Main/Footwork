@@ -44,6 +44,14 @@ with open(log, "a") as fh:
 if kind == "note":
     with open(os.path.join(sys.argv[3], "note.txt"), "a") as fh:
         fh.write(sys.argv[4] + "\\n")
+elif kind == "first-frame":
+    from pathlib import Path
+    recording = Path(sys.argv[3]) / "recording.txt"
+    deadline = time.monotonic() + 4
+    while not (recording.is_file() and b"frame\\n" in recording.read_bytes()):
+        if time.monotonic() >= deadline:
+            sys.exit(4)
+        time.sleep(0.02)
 elif kind == "sleep":
     time.sleep(float(sys.argv[3]))
 elif kind == "fail":
@@ -104,6 +112,7 @@ def manifest_dict(fx, guest_id, *, kind="stand_in", **over):
             "note": {"argv": [tool, log, "note", "{artifact_dir}", "{text}"], "params": {"text": "[a-z ]{1,40}"}},
             "sleep": {"argv": [tool, log, "sleep", "{seconds}"], "params": {"seconds": r"[0-9](\.[0-9])?"}},
             "fail": {"argv": [tool, log, "fail"]},
+            "first-frame": {"argv": [tool, log, "first-frame", "{artifact_dir}"]},
             "slow": {"argv": [tool, log, "sleep", "5"], "timeout_s": 1},
             "symlink": {"argv": [tool, log, "symlink", "{artifact_dir}"]},
             "open-app": {"argv": [tool, log, "note", "{artifact_dir}", "{app}"], "params": {"app": "@apps"}},
@@ -407,7 +416,9 @@ async def test_tampered_truncated_and_unlisted_bundles_fail_verification(fixture
     agent = agent_for(fixtures, "g-tamper")
     agent.open()
     try:
-        put_inbox(agent, job("job-tamper01", [{"tool": "note", "params": {"text": "evidence"}}], record=True))
+        put_inbox(agent, job("job-tamper01", [
+            {"tool": "first-frame"}, {"tool": "note", "params": {"text": "evidence"}},
+        ], record=True))
         await agent.run_once()
     finally:
         agent.close()
@@ -677,18 +688,20 @@ def test_recorder_exit_contract_is_explicit_and_bounded(fixtures, codes):
 
 @pytest.mark.parametrize(("codes", "accepted"), [([0], False), ([0, 255], True)])
 async def test_recorder_only_accepts_declared_stop_status(fixtures, codes, accepted):
-    _script(fixtures["recorder"], RECORDER + "\nsys.exit(255)\n")
+    slow_start = RECORDER.replace("stop = False", "time.sleep(0.6)\nstop = False")
+    _script(fixtures["recorder"], slow_start + "\nsys.exit(255)\n")
     manifest = manifest_dict(fixtures, "g-signal")
     manifest["recorder"].update(stop_exit_codes=codes, settle_ms=250)
     agent = agent_for(fixtures, "g-signal", recorder=manifest["recorder"])
     agent.open()
     try:
         key = "job-sigint"
-        put_inbox(agent, job(key, [{"wait_ms": 100}], record=True))
+        put_inbox(agent, job(key, [{"tool": "first-frame"}], record=True))
         [sealed] = await agent.run_once()
         result = result_of(agent, key)
         assert sealed["status"] == result["status"] == ("completed" if accepted else "failed")
         assert result["recorder"]["stop_requested"] is True
+        assert result["steps"][0]["exit_code"] == 0
         assert result["recorder"]["expected_exit"] is accepted
         assert result["recorder"]["exit_code"] == 255
         assert "recording.txt" in result["files"]
