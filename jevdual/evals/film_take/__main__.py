@@ -1,0 +1,118 @@
+"""Operator entry point for one local, private macOS film rehearsal."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+
+from evals.film_battery.catalog import APPS
+from evals.film_battery.server import serving
+from evals.film_recorder import RecordingRefused
+
+from . import Refused, require, save
+from .host import notice, owned_browser, trusted
+from .workflow import export, perform
+
+
+def parse(argv):
+    from jevdual.performance import PROFILE_NAMES
+
+    parser = argparse.ArgumentParser(prog="python -m evals.film_take", description=__doc__, allow_abbrev=False)
+    parser.add_argument("--scenario", choices=("visible_filter", "panel_filter"), required=True)
+    parser.add_argument("--app", choices=APPS, required=True)
+    parser.add_argument("--profile", choices=PROFILE_NAMES, required=True)
+    parser.add_argument("--helper", type=Path, required=True, help="trusted native capture-helper")
+    parser.add_argument("--takeover", type=Path, required=True, help="host tools/takeover.sh")
+    parser.add_argument("--output", type=Path, required=True, help="new directory in an existing private parent")
+    parser.add_argument("--execute-live", action="store_true", required=True,
+                        help="allow one live isolated local take with a real pointer and window recording")
+    options = parser.parse_args(argv)
+    if options.profile == "legacy" and options.scenario == "panel_filter":
+        parser.error("filmed scrolling requires a non-legacy profile")
+    return options
+
+
+@contextlib.contextmanager
+def _interrupts():
+    # Defer a host interrupt through an in-flight guarded command. Never start another action.
+    interrupted = False
+
+    def stop(*_):
+        nonlocal interrupted
+        interrupted = True
+
+    def check():
+        require(not interrupted, "interrupted")
+
+    handlers = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    try:
+        yield check
+    finally:
+        for sig, previous in handlers.items():
+            signal.signal(sig, previous)
+
+
+def _run(options, root, report, check):
+    require(sys.platform == "darwin", "macos_required")
+    options.helper = trusted(options.helper, "capture-helper")
+    script = trusted(options.takeover, "takeover.sh")
+    require(script.parent.name == "tools", "untrusted_tool")
+    report["stage"] = "takeover"
+    check()
+    notice(script, "start")
+    try:
+        check()
+        report["stage"] = "fixture"
+        with (
+            serving(options.scenario, app=options.app) as server,
+            owned_browser(root, report["cleanup"]) as browser,
+        ):
+            perform(options, browser, server, report, check)
+    finally:
+        notice(script, "done")
+        report["returned"] = True
+    check()
+    report["stage"] = "export"
+    export(root)
+    report.update(stage="complete", exported=True)
+
+
+def main(argv=None):
+    options = parse(argv)
+    report = {
+        "schema": "film-take/1", "scenario": options.scenario, "app": options.app,
+        "profile": options.profile, "stage": "output", "fixture_verified": False,
+        "recording_finalized": False, "exported": False, "returned": False, "cleanup": {},
+        "cinema": "unassessed",
+    }
+    previous = os.umask(0o077)
+    try:
+        require(options.execute_live and options.output.name not in ("", ".", ".."), "output_required")
+        root = options.output.parent.resolve(strict=True) / options.output.name
+        root.mkdir(mode=0o700)
+        try:
+            with _interrupts() as check:
+                _run(options, root, report, check)
+        except Refused as exc:
+            report["error"] = str(exc)
+        except RecordingRefused as exc:
+            # The adapter only emits closed reason codes, never helper stderr or fixture data.
+            report["error"] = str(exc)
+        except (Exception, KeyboardInterrupt):  # noqa: BLE001 - never expose process or session details
+            report["error"] = "operation_failed"
+        save(root / "report.json", report)
+    except (OSError, Refused):
+        report["error"] = "output_unavailable"
+    finally:
+        os.umask(previous)
+    print(json.dumps(report, sort_keys=True))
+    return int("error" in report)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
