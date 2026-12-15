@@ -1181,3 +1181,10 @@ Test: Use the committed warm Harbor and Folio arms once each with the original g
 Predicts: Two independently reopened projects on first attempts. Each retains all nine effects including both focus transitions, one save, guard and cleanup evidence, seven aligned moving arrivals, two stationary observations and three refused edits.
 Against: One or more missing projects or unmet conditions. No speedup claim follows from a complete take.
 Refs: FWPWU90, docs/experiments/film-viewport-journey-v1.md
+
+## FWPW83 · prediction · 2026-12-15 03:50
+Hypothesis: The new mobile lane and pacing options can be shown in the main CLI and scratch guide without widening the supported surfaces or implying measured contact timing.
+Test: Parse the guide's bounded pan on both ID conventions and verify operation grants, default behavior, explicit request bounds and total wait semantics against the real CLI and offline receipts.
+Predicts: Both guides agree with mobile capabilities and help. Default travel is unchanged and the new example requests the explicit lane and duration. The existing dismissal, scope and contradictory-response controls pass together.
+Against: A guide command fails to parse, the CLI implies a fresh budget after the initial read, or a timing request substitutes for physical contact evidence.
+Refs: FWMSS1, MPSL1, MPSL2, docs/mobile.md, tests/test_mobile_discovery.py
