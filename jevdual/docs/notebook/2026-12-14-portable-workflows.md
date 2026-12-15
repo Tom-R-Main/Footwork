@@ -289,3 +289,17 @@ Observed: The simulated address-bar case failed before the change. Seven documen
 Inferred: Frontmost Chrome alone was insufficient. Off-camera focus on the exact registered page resolved the independent content-focus refusal. Public shot preflight remains read-only. This does not yet establish delivery, naturalness or video alignment.
 Next: Resume the four registered natural filter rehearsals on this source revision, keeping the first failure in the denominator.
 Refs: 5070aeac, c2e88dc6, tests/test_session_scenarios.py, tests/test_film_recorder.py
+
+## FWPWU19 · update · 2026-12-15 00:08
+Resolves: FWPW20 = held
+Observed: At 5070aeac one parent notice preceded four independent scratch sessions. Both visible cases and the Harbor panel passed application, export and cleanup checks. In the Folio panel the six measured wheel increments reached the correct offset, then the click was refused after the pointer arrived because a second Python client was connected to DevTools. No filter effect occurred. The sequence stopped, gave the desktop back and left no matching process, reservation or scratch profile.
+Inferred: Sequencing, fresh profiles and cleanup held. The public static checks did not establish that the live recorder is transparent to the single-client guard. The first three exports yielded four decoded arrivals with zero measured frame lag.
+Next: Reproduce the conflict between the capture observer and the holder without relaxing the secondary-client rule.
+Refs: 6bfd8526, 5070aeac, docs/experiments/film-filter-local-v1.md, tests/test_film_series.py
+
+## FWPW26 · prediction · 2026-12-15 00:08
+Hypothesis: The recorder watchdog's short /json/list connection from outside the holder can overlap a guarded send. It then looks exactly like a second DevTools client. The logged process type and timing support this mechanism but do not establish the past process identity.
+Test: Force the same overlap with simulated Mac rehearsal and an independent holder scan. Give the sole live holder a fixed read-only exclusive-page check on its own configured catalog. Check an exact target and URL match without exposing either in the RPC. Verify fresh checks while its operation lock is held, extra pages, stale browser or holder, malformed payload, timeouts, private bindings, and refusal of unrelated clients. Recheck the interrupted Folio case only in a fresh profile after correction.
+Predicts: The recorder makes no direct DevTools connections while a holder exists. The control has no navigation, target selection, input or mutation capability, never resets the holder timeout and still stops a mismatched recording. The new Folio case can reach a guarded selection or surface a separate refusal.
+Against: Exempting any other PID, holding the observer behind the action it watches, admitting a missing or reordered response, or silently repeating any prior dispatch.
+Refs: evals/film_recorder/scope.py, python/jevdual/browser_session_holder.py, tests/test_session_scenarios.py, tests/test_browser_session_holder.py
