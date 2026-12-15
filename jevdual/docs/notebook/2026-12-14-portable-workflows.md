@@ -226,3 +226,24 @@ Test: Simulate cancellation, interruption, a failed starting mark, orphaned clea
 Predicts: Exactly one notice before any input and one handback afterwards. No subsequent window after any refusal or unknown cleanup. The individual case reports remain separate.
 Against: A switch allows a public caller to suppress the notice, an unclean child is followed by another take, or unrequested input/recording occurs.
 Refs: evals/film_take/__main__.py, docs/experiments/film-filter-local-v1.md
+
+## FWPWU15 · update · 2026-12-14 23:53
+Resolves: FWPW19 = failed
+Observed: The padded-button scenario and isolated Chromium checks passed. The first natural Harbor attempt stopped at preflight with target_unlocated before recording or clicking. The sequence stopped after this case, removed the fresh browser and holder and returned the desktop. No natural caption is yet qualified.
+Inferred: The single refusal can be emitted by the original locator, the new probe, or the exact landing test. The simulated geometry adapter does not establish the live CUA response shape.
+Next: Separate these failure boundaries, exercise the real holder read and recheck the registered cases only after a demonstrated correction.
+Refs: fde4ba6d, 6bfd8526, tests/test_caption.py, docs/experiments/film-filter-local-v1.md
+
+## FWPW21 · prediction · 2026-12-14 23:53
+Hypothesis: The live held browser returns a different locator or scene binding than the synthetic caption peer. A stage-specific, closed refusal code and a real held page will localize the discrepancy without returning any raw payload.
+Test: Reproduce the lost reason with a simulated Mac command, examine the real CUA and CDP contracts, and run the holder against the approved local fixtures in an isolated desktop where available. Check identity changes, document drift, zoom, obscuring elements and exact point refusal. After correction rerun the remaining natural cases with fresh owned profiles and assess only their recorded window.
+Predicts: A failed preflight names the boundary, delivers no input and leaks no page data. A passing one reacquires that button at the same interior point before sending. Real footage can independently test the caption clearance.
+Against: A mismatch triggers a fallback after movement, raw URLs, text or exceptions appear in reports, or the landing is outside the verified button.
+Refs: python/jevdual/caption.py, python/jevdual/browser_session_holder.py, python/jevdual/preflight.py, tests/test_session_scenarios.py
+
+## FWPW22 · prediction · 2026-12-14 23:53
+Hypothesis: Only the existing combined panel fixture can opt into a bounded multi-step take. An explicit journey flag can reuse the single-window lifecycle, observer, typed-input checks and export without extending which pages a recorder may see.
+Test: Exercise the public harness against synthetic peers on both layouts, including incompatible options and interruption. If those hold, run the separately registered engineering checks on scratch-only inputs with the same preflight and local checks, and inspect the produced exports.
+Predicts: Each registered action runs at most once, with independent field and result checks. Legacy, wrong scenario or a scope mismatch is refused. Only fully observed outcomes proceed to export.
+Against: Broadening recorder scope, inferring a press from a focus change, repeating input or dropping any incomplete dispatch to obtain a complete result.
+Refs: evals/film_take/__main__.py, evals/film_take/host.py, evals/film_recorder/scope.py, evals/film_battery/catalog.py
