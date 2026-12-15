@@ -1251,3 +1251,17 @@ Test: Run the single audit test with umask 077 and 022 before changing the fixtu
 Predicts: Only the private-umask case fails before correction. Both pass afterwards without a production permission change. All available checks pass and new harness changes do not regress default behavior.
 Against: The audit writes to genuinely public storage, either mode continues to fail, the integrated build breaks, or the opt-in checks expose a regression.
 Refs: FWPW86, tests/test_capability_install_isolation.py, python/jevdual/capability/runtime.py
+
+## FWPWU96 · update · 2026-12-15 04:50
+Resolves: FWPW87 = failed
+Observed: Both audit modes passed with explicit fixture permissions. At 0ac2f83e the opt-in Chromium marker passed 211 tests with six skips. The f6627a36 integrated suite had 8418 passes, 510 skips and one failure in the simulated unmeasured focus transition. The request was marked confirmed.
+Inferred: The simulated fault is conditional on the last item in an event log that the independent recorder also appends to. A status reply between the command and the measurement could suppress the intended fault.
+Next: Interleave a real helper-status notification in the fake runner and check that missing evidence still forces an unconfirmed result. Keep production verification and recorder frequency fixed.
+Refs: 0ac2f83e, f6627a36, tests/test_session_scenarios.py, tests/test_film_take.py
+
+## FWPW88 · prediction · 2026-12-15 04:50
+Hypothesis: Interleaved helper status can skip a test-only fault because the synthetic driver uses a shared event log for command identity.
+Test: Force a simulated status notification between a click and the follow-up location check in the unmeasured and moved cases. Run the affected scenarios before replacing command identification with a synchronous command marker. Exercise all related fixture controls and rerun the full suite, package checks and lint.
+Predicts: The old fixtures incorrectly confirm both cases when interrupted. The corrected fixtures always exercise the measurement failures, both stay suspected and positive checks still confirm. The integrated suite passes without weakening a production rule.
+Against: The missing measurement is actually being fed to verification and still confirming, the fault is independent of status notifications or any integrated regression remains.
+Refs: FWPWU96, tests/test_film_journey.py, python/jevdual/target_wait.py
