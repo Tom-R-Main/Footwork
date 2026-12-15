@@ -55,3 +55,13 @@ host prerequisite is unassessed. A changed document with an incorrect
 result is a failure even if the action call returned successfully.
 Do not extrapolate to a physical seat, arbitrary files, user sessions,
 other compositors, portal authorization or production deployment.
+
+### 2026-12-15 amendment following d1a23332
+
+A foreground Writer client sometimes opens without keyboard focus on its paragraph.
+For new boots only, if this happens, permit one explicit AT-SPI focus request to the
+single already bound paragraph of the synthetic document in this private guest.
+Its reply, process, exact text, parent and observed focus must agree before the
+stale-value control and the single edit are eligible. Report whether focus was
+requested. This does not add automatic focus to Footwork. A guest kernel error
+during shutdown disqualifies that boot even after the application closes.
