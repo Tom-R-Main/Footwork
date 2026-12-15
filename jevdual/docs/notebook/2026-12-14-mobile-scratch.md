@@ -107,3 +107,16 @@ Test: Reproduce a single save press followed by an ambiguous scene with the real
 Predicts: The default path and persistent ambiguity stay unknown, one acknowledged press with sufficient budget sees a verified marker after settling and no branch reads again after a scene refusal.
 Against: A second input is dispatched, an ambiguous scene becomes accepted, a post-scope refusal is polled again or the wait budget is exceeded without withholding verification.
 Refs: tests/test_session_scenarios.py
+
+## FWMBU9 · update · 2026-12-14 22:25
+Resolves: FWMB9 = held
+Observed: test_mobile_ios_keyboard_dismissal_first_read[settled] initially failed with scene_uncertain. With an operator-supplied budget the first read followed dismissal and confirmed the marker. Immediate and persistently ambiguous cases retained unknown after one read.
+Inferred: Delaying the first observation is distinct from admitting a weak snapshot or retrying a possibly sent action.
+Next: Keep immediate readback by default. Check identity across measured subpixel iOS bounds.
+
+## FWMB10 · prediction · 2026-12-14 22:25
+Hypothesis: iOS point dimensions can differ by floating-point representation between otherwise matching captures. An absolute millionth of a point allowance for the panel and anchor dimensions can preserve geometry checks without masking real movement.
+Test: Reproduce panel_changed in tests/test_session_scenarios.py with the same iOS panel and two displaced descendants. Vary a dimension beyond the allowance, remove a shared descendant and inject the same perturbation in Android integer coordinates.
+Predicts: Only a stable iOS panel and two or more matching descendants support verification. Changed panel dimensions, a single anchor and Android drift remain unverified.
+Against: The representation-only change still refuses or any negative control qualifies.
+Refs: tests/test_session_scenarios.py; tests/test_mobile.py
