@@ -1202,3 +1202,10 @@ Observed: The mobile discovery, action, pacing, safety, export and notebook test
 Inferred: The combined interface is consistent on the synthetic fixtures. The earlier live app data does not measure the explicit duration or new lane.
 Next: Keep this distinction in the platform matrix.
 Refs: FWPW83, tests/test_mobile_discovery.py, docs/mobile.md, docs/unified-cli.md, docs/mobile-interchange.md
+
+## FWPW84 · prediction · 2026-12-15 03:55
+Hypothesis: A polling watchdog alone can miss an expired observation if the polling thread is delayed until after an in-flight check resets the last success time. A timeout concurrent with a status reply may also be hidden from the caller of that check.
+Test: Drive Recording and OperatorRecording with controlled monotonic time and stalled fake observers, including delayed entry, a stalled guard, a late status, the exact three- and 600-second boundaries, orderly shutdown and a concurrent revoke. Run before and after a synchronous completion fence. Verify a count and maximum gap only after clean monitoring.
+Predicts: Before correction, a delayed observer can renew an expired interval or return from a revoked check. Afterward those checks refuse, abort once and never release a successful health report, while successful overlapping checks count only the gaps between completed observations.
+Against: No initial reproduction, any late success, a hung cancellation, double abort, unredacted health data or a change to the actual limits.
+Refs: FWPWU91, evals/film_recorder/__init__.py, scripts/linux/portable_capture.py
