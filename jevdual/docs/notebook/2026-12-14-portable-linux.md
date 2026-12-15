@@ -120,3 +120,24 @@ Test: Launch the same archived probe in nested mode with a 1440 by 960 Weston he
 Predicts: The parent starts and Hyprland remains unassessed if it cannot initialize a renderer or output.
 Against: Hyprland advertises a usable monitor, or the parent itself fails.
 Refs: scripts/linux/portable_hyprland.py, docs/experiments/portable-linux-v1.md
+
+## FWLQU9 · update · 2026-12-14 22:54
+Resolves: FWLQ9 = held
+Observed: Weston started its headless pixman output and exposed the parent socket. Hyprland exited during CBackend creation with no monitor evidence.
+Inferred: A parent socket alone was insufficient. A software OpenGL parent may expose different graphics capabilities.
+Next: Before closing native Wayland, try an OpenGL parent and retain a bounded backend diagnostic.
+Refs: a813c3e8, results/portable-linux-v1-20261214/hyprland-nested-a813c3e8.json
+
+## FWLQ10 · prediction · 2026-12-14 22:54
+Hypothesis: The qualified read-only split-parent route in 401f99c0 should bind and read the exact Writer paragraph while still withholding edit permission. Mousepad should remain writable.
+Test: Run the unchanged archived probe against 401f99c0 on the same disconnected Ubuntu desktop with fresh documents. Keep every registered control and the full workflow rule.
+Predicts: Writer initial and stale-precondition checks pass, append refuses not_writable, fresh independent text remains unchanged and the retained handle refuses after movement. Mousepad passes completely.
+Against: A failed initial bind, missed refusal, any Writer change, or broken Mousepad control.
+Refs: 401f99c0, docs/experiments/portable-linux-v1.md
+
+## FWLQ11 · prediction · 2026-12-14 22:54
+Hypothesis: A software OpenGL Weston parent can expose a real Wayland display but may still lack the device or buffer capabilities required by Aquamarine.
+Test: Try a fresh nested-gl mode with software GL, bounded Hyprland diagnostics, and the existing monitor IPC requirement. Never grant hardware access or synthesize a monitor result.
+Predicts: Weston starts, Hyprland reports an initialization failure and no monitor is observed.
+Against: A real monitor is available, or the parent fails first.
+Refs: results/portable-linux-v1-20261214/hyprland-nested-a813c3e8.json
