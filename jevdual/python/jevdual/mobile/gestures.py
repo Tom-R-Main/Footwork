@@ -279,9 +279,20 @@ class Screen:
                                       re.IGNORECASE)), "actionable_contact")
 
 
+def _text_input(n: dict) -> bool:
+    editable = n.get("editable")
+    if isinstance(editable, bool):
+        return editable
+    kind = " ".join(v for k in ("type", "role", "kind") if isinstance(v := n.get(k), str) and v)
+    return bool(re.search(r"edittext|text.?field|search.?field|text.?area|xcuielementtypetextview", kind,
+                          re.IGNORECASE))
+
+
 def _description(n: dict) -> str:
-    return " ".join(str(n.get(k, "")) for k in
-                    ("type", "role", "kind", "identifier", "label", "placeholder", "contentDescription"))
+    fields = ("type", "role", "kind", "identifier", "label", "placeholder", "contentDescription")
+    if not _text_input(n):
+        fields += ("text",)
+    return " ".join(v for k in fields if isinstance(v := n.get(k), str) and v)
 
 
 def _editable(n: dict) -> bool:
@@ -298,7 +309,7 @@ def _anchors(screen: Screen, container: dict) -> dict:
     for n in screen.nodes[screen.nodes.index(container) + 1:]:
         if type(n.get("depth")) is not int or n["depth"] <= depth:
             break
-        if (n.get("password") or n.get("editable") or n.get("keyboardOwned") or n.get("systemBar")
+        if (n.get("password") or _text_input(n) or n.get("keyboardOwned") or n.get("systemBar")
                 or n.get("bundleId", screen.app) != screen.app or n.get("coveredBy") or n.get("interactionBlocked")
                 or n.get("visibleToUser", True) is not True or _SENSITIVE.search(_description(n))):
             continue

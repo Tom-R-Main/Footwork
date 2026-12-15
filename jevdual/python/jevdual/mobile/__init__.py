@@ -130,7 +130,8 @@ async def _observe(journal, driver, row, req, before, details):
         # The first observed scene is authoritative. If the operator budgeted a wait,
         # allow an already-visible iOS keyboard time to dismiss before observing a tap.
         if (wait_ms >= 1000 and before.platform == "ios" and req.action == "tap"
-                and before.keyboard.get("kind") == "visible"):
+                and before.keyboard.get("kind") in ("visible", "derived")
+                and before.keyboard.get("visible", True) is True):
             details["pre_read_settle_ms"] = 500
             await asyncio.sleep(0.5)
         elif wait_ms >= 2000 and before.platform == "ios" and req.action == "swipe":

@@ -61,12 +61,49 @@ def _recovery(block, *, error=False) -> DriverRecovery | None:
     return None
 
 
-def _check_tap_reply(block: dict) -> None:
+_TAP_UNCONFIRMED = re.compile(
+    r"XCTest reported the tap as failed|treating the tap as landed",
+    re.IGNORECASE,
+)
+_NOT_DISPATCHED_CONTRADICTION = re.compile(
+    r"\bxctest\b.*\b(?:fail(?:ed|ure)?|succeed(?:ed|s)?|success|landed|recorded|synthesis"
+    r"|tap(?:ped)?|press(?:ed)?|fill(?:ed)?|dispatch(?:ed)?)\b"
+    r"|\b(?:fail(?:ed|ure)?|succeed(?:ed|s)?|success|landed|tap(?:ped)?|press(?:ed)?|fill(?:ed)?|dispatch(?:ed)?)\b.*\bxctest\b"
+    r"|treating the tap as landed"
+    r"|the tap likely escaped the app"
+    r"|tapped via non-hittable coordinate fallback"
+    r"|\b(?:tap|press|fill)\s+(?:succeeded|landed|dispatched)\b"
+    r"|\b(?:tapped\s+@e\d+|filled\s+\d+\s+chars?)\b"
+    r"|^\s*(?:tapped|filled)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _check_tap_reply(block, *, error: bool = False) -> None:
     # A same-scope tree change can make 0.22.0 report success after XCTest failed.
     # Neither this evidence nor a later predicate match identifies the tapped control.
+    if not isinstance(block, dict):
+        if error:
+            raise Refusal("driver_unconfirmed")
+        return
+    warning = block.get("warning")
+    if warning is not None and not isinstance(warning, str):
+        raise Refusal("driver_unconfirmed")
     warnings = block.get("warnings")
-    for message in (block.get("warning"), *(warnings if isinstance(warnings, list) else ())):
-        if isinstance(message, str) and "XCTest reported the tap as failed" in message:
+    if warnings is not None and (not isinstance(warnings, list) or not all(isinstance(w, str) for w in warnings)):
+        raise Refusal("driver_unconfirmed")
+    messages = [warning] if isinstance(warning, str) else []
+    if warnings:
+        messages.extend(warnings)
+    if error:
+        message = block.get("message")
+        if message is not None and not isinstance(message, str):
+            raise Refusal("driver_unconfirmed")
+        if isinstance(message, str):
+            messages.append(message)
+    pattern = _NOT_DISPATCHED_CONTRADICTION if error else _TAP_UNCONFIRMED
+    for text in messages:
+        if pattern.search(text):
             raise Refusal("driver_unconfirmed")
 
 
@@ -81,6 +118,11 @@ def _driver_error(err, action: str) -> Refusal:
             and err.get("dispatched", "no") == "no" and "dispatchedSteps" not in details
             and details.get("reason") in ("ref_not_found", "target_bounds_invalid",
                                           "tap_keyboard_occludes_target", "target_still_moving")):
+        try:
+            _check_tap_reply(err, error=True)
+            _check_tap_reply(details, error=True)
+        except Refusal as exc:
+            return exc
         return NotDispatched(details["reason"])
     if isinstance(code, str) and code in _DRIVER_ERRORS:
         return Refusal(code.lower())
@@ -265,8 +307,7 @@ async def _invoke(command: str, args: tuple[str, ...], stdin: bytes) -> dict:
         error = _driver_error(err, args[0])
         if isinstance(error, NotDispatched):
             # A conflicting tap disclosure overrides even an explicit no-dispatch code.
-            _check_tap_reply(err)
-            _check_tap_reply(err["details"])
+            _check_tap_reply(reply, error=True)
         # Only a coherent failure may certify no dispatch. Recovery evidence still
         # invalidates an otherwise contradictory response.
         if isinstance(error, DriverRecovery) or (reply.get("success") is False and code != 0 and "data" not in reply):
