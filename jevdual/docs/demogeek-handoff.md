@@ -28,9 +28,10 @@ uv run --no-sync python -m evals.film_take \
 The operator controls the handoff. Cancel if any other workspace or
 information may enter the recording. The harness also accepts `folio`
 and `panel_filter`. The latter exercises a real wheel and a new
-observation of the newly exposed control. On Linux the published
-[recorded journeys](../results/film-journey-frame-dwell-v1-20261215/report.md)
-use the [isolated paced X11 modes](linux-warm-capture.md). The separate
+observation of the newly exposed control. For the two Linux fixtures use the
+[isolated X11 flow modes](linux-warm-capture.md#shorter-pauses-between-actions).
+The [pacing comparison](../results/film-journey-pacing-v1-20261215/report.md)
+includes all four first attempts with the original action boundaries. The separate
 [desktop battery](experiments/film-desktop-battery-v1.md) uses a plain
 window recorder and supplies no DemoGeek frame clock.
 

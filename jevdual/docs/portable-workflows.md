@@ -36,8 +36,10 @@ footwork --json mobile capabilities
    with recording stopped. Keep credentials out of plans, command arguments,
    traces and recordings.
 2. Choose a [profile](motion-profiles.md). `natural` suits an ordinary walkthrough.
-   `presenter` allows more room to read. `efficient` was used in the two
-   [timed journeys](../results/film-journey-frame-dwell-v1-20261215/report.md).
+   `presenter` allows more room to read. `efficient` was used for the
+   [inter-action comparison](../results/film-journey-pacing-v1-20261215/report.md).
+   For these X11 fixtures, [flow mode](linux-warm-capture.md#shorter-pauses-between-actions)
+   shortens the gaps while preserving the reading holds.
    Leave the option unset for the legacy path. Supply `--capture-fps` only for a
    known recording rate. The declaration changes planned rest time, never a grade.
 3. Use `look`, then [preflight the current shot](shot-preflight.md). Check the

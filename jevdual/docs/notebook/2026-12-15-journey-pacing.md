@@ -35,3 +35,16 @@ Observed: On the disconnected Linux guest, the original interface name failed in
 Inferred: The missing coverage was a fixture issue. The offline test does not establish live bus performance.
 Next: Exercise the opt-in path on real isolated Chromium.
 Refs: tests/test_linux_atspi_pipeline.py, fdc4e302
+
+## JPU3 · update · 2026-12-15 10:11
+Resolves: JP2 = held
+Observed: The measured gap ratio was 0.4222 with shorter full takes on both layouts. All four first attempts passed the applicable gates. Seven moving approaches aligned per take with two stationary steps. Each project reopened and refused all three edited members. Each reconciliation rejected all six further edits. The reconciled consumer based on DemoGeek 288c688d produced the same aggregate checks as the initial verifier build.
+Inferred: The combination reduces critical-path work in the measured guest. Separate savings from batching, helper reuse and command scheduling were not isolated. The data do not decide human preference or new-application support.
+Next: Publish the narrow opt-in and retain the original routes for comparison.
+Refs: b1618d5b, b67dd8dd, a4ae20dd, results/film-journey-pacing-v1-20261215, tests/test_portable_linux_warm.py, tests/test_portable_linux_proof.py
+
+## JPS1 · summary · 2026-12-15 10:12
+Established: The two new isolated X11 modes reduce measured idle time between real operations while preserving the observed application results, the measured motion and the separate proof status. Reconciliation checks the old and new schedules independently.
+Uncertain: The timings come from two fixtures on one display. The individual optimization effects, other platforms, external adjudication, stationary cursor grading and human preference are open.
+Decision: Recommend the flow variants for these fixtures. Keep the original modes available for comparison and the ordinary X11 route opt-in.
+Refs: docs/linux-warm-capture.md, docs/experiments/film-journey-pacing-v1.md, results/film-journey-pacing-v1-20261215

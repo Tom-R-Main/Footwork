@@ -78,3 +78,11 @@ The guest uses Ubuntu 24.04.5 ARM64, Python 3.12.3, Jeepney 0.9.0, AT-SPI
 | capture-helper | `75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83` |
 | capture-mcp | `119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f` |
 
+## Result
+
+The [first attempts](../../results/film-journey-pacing-v1-20261215/report.md)
+at `b1618d5b` and `a4ae20dd` met the rule. The pooled ratio was 0.4222.
+Both inter-action time and elapsed take time decreased on both layouts.
+All four projects reopened with the required negative controls. Adopt
+the new schedule for these two rated X11 development recordings.
+Stationary typing remains unassessed on film and viewer preference is open.

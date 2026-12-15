@@ -1,6 +1,6 @@
 # Private CLI reuse for an isolated X11 capture
 
-The detached Linux scratch launcher has two opt-in capture modes. Each invocation
+The detached Linux scratch launcher supports two layouts and several recording modes. Each invocation
 needs a fresh ordinary-user guest with no external network or inherited display,
 an installed runtime at `/opt/runtime/bin/python`, the corresponding source tree at
 `/opt/footwork`, the existing recorder binaries and the guest's Chrome executable.
@@ -21,9 +21,9 @@ sh /opt/footwork/scripts/linux/portable_browser.sh capture_warm_harbor "$FULL_SH
 The launcher supplies the private home, Xvfb, D-Bus, Python path and pure-Python
 setting. It accepts no warm probe. The guest launches Chrome once, then the CLI
 attaches its usual holder. The [private worker](film-warm-commands.md) pins that
-attachment, the Xvfb identity, the natural profile and the guest's private
-session, runtime and Chrome directories. This attachment is restricted to the
-two Linux modes. The Mac host still requires a newly launched browser.
+attachment, the Xvfb identity, its declared profile and the guest's private
+session, runtime and Chrome directories. This attachment is restricted to
+these Linux fixtures. The Mac host still requires a newly launched browser.
 
 The original journey decides every step, including document focus, fresh
 observations, both focus probes, reading holds and the final independent save
@@ -78,6 +78,40 @@ FOOTWORK_LIVE=0 JEVDUAL_PURE_PY=1 uv run --no-sync python -m pytest -q \
 
 The guest tests use a real Python worker and temporary registry with simulated
 X11, browser, holder, fixture and recorder peers. They require no live guest.
+
+## Shorter pauses between actions
+
+For an efficient nine-step recording of Harbor or Folio use the flow
+variant. Its [four first attempts](../results/film-journey-pacing-v1-20261215/report.md)
+cover both layouts on the two routes in the same isolated Linux environment.
+
+```sh
+sh /opt/footwork/scripts/linux/portable_browser.sh capture_flow_harbor "$FULL_SHA" "$CHROME"
+sh /opt/footwork/scripts/linux/portable_browser.sh capture_flow_folio "$FULL_SHA" "$CHROME"
+```
+
+The flow modes retain the capture rate, focus checks and reading holds
+described below. A dedicated helper in each long-lived process opens a
+fresh X11 display for each geometry request. Each accessibility observation
+uses its own connection and joins a bounded group of outstanding requests
+by serial number. A missing, malformed or unsolicited reply stops the walk.
+No window or target geometry survives into the next observation.
+
+The command checks the recorder before execution. An outer check still
+verifies ownership as preparation starts. The action and its settled result
+are checked separately, alongside the independent recorder observer. Keep
+both `command-stamps.json` and `guard-stamps.json`. Reconciliation with
+`--gaps` requires the correct full schedule for the recorded mode, including
+both focus probes. Use the original `capture_paced_*` modes for a comparison
+with the earlier schedule.
+
+For another isolated X11 browser session, `FOOTWORK_ATSPI_TRANSPORT=pipelined`
+selects the batched reader alone. Unset it or use `serial` for the original
+walk. It has no effect on Wayland. A long-running Python host can use
+`jevdual.linux_ax.x11_window_context()` around an owned X11 session.
+The helper belongs to that process until the context closes. It does not
+carry a desktop grant. The timing comparison covers the whole flow route,
+so it does not predict a saving for either optimization in isolation.
 
 ## Frame-aware full journey
 
