@@ -14,3 +14,17 @@ Test: In offline scenarios inspect every command boundary, including interruptio
 Predicts: The candidate reduces actual time between verified actions under the preregistered rule. Missing ownership, recorder, target, observation or exact readback still stops the workflow. No effect is replayed and no hold or travel time is shortened.
 Against: A failed first attempt, a missed guard, a changed reading hold, hidden work in action timestamps, an unassessed guardrail or a missed time target.
 Refs: docs/experiments/film-journey-pacing-v1.md, scripts/linux/portable_capture.py, evals/film_take/journey.py
+
+## JPU1 · update · 2026-12-15 09:54
+Resolves: JP1 = held
+Observed: The archived pair reconciled to 24.99 seconds of foreground checks in 39.69 seconds between actions. The first disposable probe lacked a recorder library. Installing the three missing PipeWire packages from a separate throwaway guest, without reconnecting the runner, restored capture. A fresh diagnostic at e6225957 verified nine actions and an eight-member reopened project. It also showed a long recorder queue after field focus and missed G2 and G3. It is excluded from the registered comparison by design.
+Inferred: Both the cost of each real scene read and the number of back-to-back reads matter. Queuing behind the independent reader can magnify a slow read. This host is also subject to scheduling stalls. Browser observations already avoid PNG work.
+Next: Exercise the command-only foreground schedule with the efficient profile at 30 fps and bounded batches on a fresh bus. Preserve the earlier schedules as controls. Retain the failed setup probe and diagnostic in the results.
+Refs: b1618d5b, e6225957, results/film-journey-frame-dwell-v1-20261215, tests/test_linux_atspi_pipeline.py
+
+## JP3 · prediction · 2026-12-15 09:55
+Hypothesis: The Jeepney surface test on the Linux runtime fails because its synthetic interface has no dot. A legal interface name suffices for the real encoder and leaves production admission unchanged.
+Test: Repeat the isolated pipeline suite with Jeepney 0.9.0 after correcting only the fixture. Check the real transport on the recorded development journey separately.
+Predicts: The surface test and the other 74 tests pass on this installed binding.
+Against: A binding method or message format still fails on the unchanged transport.
+Refs: 6d11aa1b, tests/test_linux_atspi_pipeline.py, python/jevdual/linux_atspi_pipeline.py
