@@ -139,3 +139,24 @@ Test: Drive the top-level parser with simulated Writer peers and a conflicting r
 Predicts: At baseline at least one conflicting case gets through. A correctly coordinated path refuses conflicts and holds the owner until the worker returns, with no change to read-only commands.
 Against: A write admitted while another owner holds the same resources, a stranded thread or release before return, or an inaccurate delivery verdict.
 Refs: python/jevdual/linux_wayland_writer_cli.py, python/jevdual/coordination.py, tests/test_session_scenarios.py
+
+## FWVMU10 · update · 2026-12-15 04:32
+Resolves: FWVM10 = inconclusive
+Observed: At 0a76a845 the 1.25 scale and logical 1280 by 800 window scene matched. Moving away produced both a filmed scene refusal and window_not_on_active_workspace with no dispatch. The original content and scene were intact upon return. GrabFocus returned an affirmative reply, but a separate process could not confirm focus. No append was attempted. Shutdown was clean.
+Inferred: Geometry, inactive workspace and the refusal path were verified. A positive edit in this arm is still unproven. The first affirmative reply was insufficient evidence.
+Next: Test the fractional control logic and allow a bounded observation period for focus, without another request.
+Refs: 0a76a845, FWVM9, scripts/linux/arm_vm/writer.py
+
+## FWVMU11 · update · 2026-12-15 04:32
+Resolves: FWVM11 = held
+Observed: Both real command routers dispatched into the simulated Writer while a competing owner held the desktop. After dc8daaad both refused, as did an app-only conflict. Cancelling during a blocked edit retained the resource until return. Mid-operation revocation before input refused and after input yielded unknown. Read-only calls remained available. The 63 focused tests passed.
+Inferred: Explicit command custody and owned-thread cancellation are necessary for operations outside the session router.
+Next: Include an actual CLI invocation in the new guest qualification and keep the direct fixture API distinct.
+Refs: dc8daaad, tests/test_linux_wayland_writer.py, tests/test_session_scenarios.py
+
+## FWVM12 · prediction · 2026-12-15 04:32
+Hypothesis: A fresh real CLI invocation inside the guest can claim, bind, dispatch and verify one edit at 1.25 scale. A positive focus reply may need an extra bounded independent read, but never another focus request.
+Test: In another isolated 1.25 boot, repeat the workspace controls, then wait for fresh identity, exact text and focused paragraph evidence under a fixed deadline. Attempt at most one sanctioned setup focus. Use the real wayland-writer append command with the private scratch path and exact precondition. Check the effect independently and verify clean release. Run simulated negative, delayed and inconsistent arms.
+Predicts: The command either edits exactly once with a separate exact digest and no ownership leak or stops before mutation on an unproven focus. An observed window and paragraph allow the edit.
+Against: No supported positive, repeated input, admitted inactive workspace, mismatch, or an unqualified control credited as success.
+Refs: FWVM10, FWVM11, tests/test_portable_arm_vm.py
