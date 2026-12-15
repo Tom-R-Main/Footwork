@@ -690,3 +690,44 @@ def test_partial_action_evidence_cannot_qualify(world, fault):
     assert not (world.root / "export").exists()
     assert world.events.count("take end") == 1
     assert world.events[-1] == "notice-done" and not world.scratch.exists()
+
+
+@pytest.mark.parametrize("fault", [None, "preflight", "declined"])
+def test_first_target_probe_never_opens_a_recorder_or_dispatches(world, monkeypatch, capsys, fault):
+    w = world
+    w.fault = fault
+    notices = []
+
+    def notice(script, mode, **kwargs):
+        notices.append((mode, kwargs))
+        w.notice(script, mode)
+
+    monkeypatch.setattr(main, "notice", notice)
+    args = w.args()
+    i = args.index("--helper")
+    args[i:i + 2] = ["--preflight-only"]
+    w.helper.unlink()
+    assert main.main(args) == int(bool(fault))
+    report = json.loads(capsys.readouterr().out)
+    assert notices[0] == ("start", {"probe": True, "mark": False})
+    if fault == "declined":
+        assert w.events == ["notice-start"]
+    else:
+        assert report["returned"] and all(report["cleanup"].values()) and notices[-1] == ("done", {})
+        assert w.events.count("preflight") == 1
+        if fault is None:
+            assert report["preflight_only"] and report["stage"] == "checked"
+            assert "done" in w.events
+    assert not w.inputs and "take begin" not in w.events and not report["exported"]
+    assert not report["recording_finalized"] and not report["fixture_verified"]
+    assert not any((w.root / name).exists() for name in ("export", "capture"))
+
+
+def test_probe_is_mutually_exclusive_with_recording_and_journey(world):
+    with pytest.raises(SystemExit):
+        main.parse(world.args() + ["--preflight-only"])
+    args = world.args("panel_filter")
+    i = args.index("--helper")
+    args[i:i + 2] = ["--preflight-only", "--journey"]
+    with pytest.raises(SystemExit):
+        main.parse(args)

@@ -82,3 +82,15 @@ input is 110 seconds. Cleanup may take longer.
 `notice: series` and leaves its own handback flag false. After a registered correction, use
 `--first` with a named case and an entirely new output directory to run the remaining suffix.
 The command never schedules an automatic retry. Decode and assess each export independently.
+
+## Check the first target without a recording
+
+For a standalone scenario, replace `--helper PATH` with `--preflight-only`. The
+operator notice still applies. The command opens the same disposable window, takes
+one observation, checks the proposed first action and confirms an unchanged fixture.
+It skips recording and ledger creation, and refuses action commands. Omit
+`--starting-mark` to avoid repositioning the pointer. A successful check reports
+`stage: checked` and cannot count as an application result.
+
+For the combined navigation, filtering and form workflow, see the
+[engineering journey](JOURNEY.md).

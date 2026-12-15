@@ -130,3 +130,30 @@ async def test_caption_keeps_fragment_and_checks_it_after_measurement(last, expe
 
     assert await caption._read(Connection(), {"pid": 123, "target": "tab"}, "about:blank#orders", RECT) == expected
 
+
+
+@pytest.mark.parametrize("value,reason", [
+    (-3, "caption_focus"), (-4, "caption_scale"), (-5, "caption_bounds"), (-6, "caption_process"),
+    (-7, "caption_script"), (-8, "caption_probe"), (None, "caption_probe"), (True, "caption_probe"),
+])
+async def test_isolated_reader_exposes_only_classified_failures(monkeypatch, value, reason):
+    from types import SimpleNamespace
+
+    from jevdual import browser_target
+
+    async def idle(*args, **kwargs):
+        pass
+
+    async def opened(*args, **kwargs):
+        return SimpleNamespace(close=idle)
+
+    async def measure(*args):
+        return value
+
+    monkeypatch.setattr(browser_target, "resolve", idle)
+    monkeypatch.setattr(caption, "CdpConnection", SimpleNamespace(open=opened))
+    monkeypatch.setattr(caption, "_browser_url", lambda port: "fixture")
+    monkeypatch.setattr(caption, "_read", measure)
+    reply = await caption.inspect_caption(Operations([]), target_id="b", tab_id="tab", ref="snap:1",
+                                           pin={"pid": 1, "port": 1234}, url="about:blank", rect=list(RECT))
+    assert reply.refused and reply.refusal.code == reason and reply.dispatched is False and not reply.payload

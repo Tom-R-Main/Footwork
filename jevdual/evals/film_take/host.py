@@ -41,12 +41,16 @@ def _environment() -> dict[str, str]:
     return env
 
 
-def notice(script: Path, mode: str, *, series=False) -> None:
+def notice(script: Path, mode: str, *, series=False, probe=False, mark=False) -> None:
     starting = mode == "start"
     message = (
         "Footwork will drive and record one disposable Chrome window with synthetic orders."
         if starting else "The Footwork rehearsal has stopped."
     )
+    if starting and probe:
+        message = ("Footwork will check one local test window. "
+                   + ("The pointer will move once to the starting mark. " if mark else "")
+                   + "No clicks, typing or recording.")
     if starting and series:
         message = ("Footwork will run up to four local rehearsals, one disposable Chrome window at a time. "
                    "Only the synthetic app window will be recorded, without audio.")
@@ -118,6 +122,7 @@ class Browser:
         self.binding = self.take_id = None
         self.started = False
         self.journey = False
+        self.preflight_only = False
 
     def _intact(self):
         try:
@@ -136,6 +141,8 @@ class Browser:
 
     def command(self, name: str, *args) -> dict:
         require(self._intact(), "path_replaced")
+        if self.preflight_only:
+            require(name in ("start", "look", "preflight", "done"), "probe_command_refused")
         if name == "start":
             require(not self.started and not self.session.exists() and not self.session.is_symlink(),
                     "session_not_new")
@@ -143,7 +150,8 @@ class Browser:
         else:
             state = self._state()
             require(
-                state.take.get("id") == self.take_id and bool(state.take.get("end_ns")) == (name == "done"),
+                (not state.take and self.take_id is None) if self.preflight_only else
+                (state.take.get("id") == self.take_id and bool(state.take.get("end_ns")) == (name == "done")),
                 "take_changed",
             )
             # An offline boundary can still close a failed attempt after loss of the live holder.

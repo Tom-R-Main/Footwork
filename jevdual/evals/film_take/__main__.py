@@ -37,12 +37,17 @@ def parse(argv):
                         help="place the real pointer once off camera at a fixed viewport fraction before preflight")
     parser.add_argument("--profile", choices=PROFILE_NAMES, required=True,
                         help="motion profile (legacy supports visible_filter only)")
-    parser.add_argument("--helper", type=Path, required=True, help="trusted native capture-helper")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--helper", type=Path, help="trusted native capture-helper")
+    mode.add_argument("--preflight-only", action="store_true",
+                      help="check the first target and stop before capture, input or export")
     parser.add_argument("--takeover", type=Path, required=True, help="host tools/takeover.sh")
     parser.add_argument("--output", type=Path, required=True, help="new directory in an existing private parent")
     parser.add_argument("--execute-live", action="store_true", required=True,
                         help="allow one live isolated local take with a real pointer and window recording")
     options = parser.parse_args(argv)
+    if options.preflight_only and options.journey:
+        parser.error("the geometry probe is limited to standalone scenarios")
     if options.journey and options.scenario != "panel_filter":
         parser.error("the engineering journey requires panel_filter")
     if options.profile == "legacy" and options.scenario == "panel_filter":
@@ -78,6 +83,7 @@ def _rehearse(options, root, report, check):
         serving(options.scenario, app=options.app, **({"journey": True} if journey else {})) as server,
         owned_browser(root, report["cleanup"]) as browser,
     ):
+        browser.preflight_only = getattr(options, "preflight_only", False)
         if journey:
             from .journey import perform as perform_journey
 
@@ -89,18 +95,26 @@ def _rehearse(options, root, report, check):
 
 def _run(options, root, report, check):
     require(sys.platform == "darwin", "macos_required")
-    options.helper = trusted(options.helper, "capture-helper")
+    if not options.preflight_only:
+        options.helper = trusted(options.helper, "capture-helper")
     script = trusted(options.takeover, "takeover.sh")
     require(script.parent.name == "tools", "untrusted_tool")
     report["stage"] = "takeover"
     check()
-    notice(script, "start")
+    if options.preflight_only:
+        notice(script, "start", probe=True, mark=options.starting_mark)
+    else:
+        notice(script, "start")
     try:
         _rehearse(options, root, report, check)
     finally:
         notice(script, "done")
         report["returned"] = True
     check()
+    if options.preflight_only:
+        require(report.get("preflight_only") is True, "probe_unconfirmed")
+        report["stage"] = "checked"
+        return
     report["stage"] = "export"
     export(root)
     report.update(stage="complete", exported=True)

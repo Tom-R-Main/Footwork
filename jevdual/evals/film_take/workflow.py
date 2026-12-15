@@ -219,6 +219,10 @@ def _record(options, browser, evidence, report, check_cancelled):
     op, label = ("scroll", ANCHOR) if panel else ("click", "Open")
     prepared = _prepare(browser, 1, op, label)
     check_cancelled()
+    if getattr(options, "preflight_only", False):
+        evidence.settled("before", newer_than=before["last_received_ns"])
+        report["preflight_only"] = True
+        return
     report["stage"] = "record"
     with record_scratch(
         session=browser.session, url=evidence.url, output=root / "capture", helper=options.helper,

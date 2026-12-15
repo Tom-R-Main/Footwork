@@ -31,13 +31,14 @@ def points(rect):
 # Unsupported markup has no alternative. A stale document or control is a refusal.
 _MEASURE = r"""function(url, rect, options) {
     const [x,y,w,h] = rect;
-    if (document.URL !== url || !document.hasFocus() || document.visibilityState !== 'visible'
-        || document.pointerLockElement || window.visualViewport?.scale !== 1) return -2;
+    if (document.URL !== url || document.visibilityState !== 'visible' || document.pointerLockElement) return -2;
+    if (!document.hasFocus()) return -3;
+    if (window.visualViewport?.scale !== 1) return -4;
     const hit = (a,b) => document.elementFromPoint(a,b);
     const button = hit(x+w/2, y+h/2)?.closest('button');
     if (!button || button.getRootNode() !== document || button.disabled) return -1;
     const r = button.getBoundingClientRect();
-    if (![r.x,r.y,r.width,r.height].every((v,i)=>Math.abs(v-rect[i])<=0.25)) return -2;
+    if (![r.x,r.y,r.width,r.height].every((v,i)=>Math.abs(v-rect[i])<=0.25)) return -5;
     const boxes = [], todo = [button];
     let budget = 32;
     while (todo.length) {
@@ -75,7 +76,7 @@ _MEASURE = r"""function(url, rect, options) {
 async def _read(cdp, pin, url, rect):
     processes = (await cdp.send("SystemInfo.getProcessInfo", timeout=2))["processInfo"]
     if [p["id"] for p in processes if p["type"] == "browser"] != [pin["pid"]]:
-        return -2
+        return -6
     attach = await cdp.send("Target.attachToTarget", {"targetId": pin["target"], "flatten": True}, timeout=2)
 
     async def send(name, args=None):
@@ -90,7 +91,9 @@ async def _read(cdp, pin, url, rect):
         "arguments": [{"value": value} for value in (url, rect, points(rect))], "returnByValue": True,
     })
     last = (await send("Page.getFrameTree"))["frameTree"]["frame"]
-    if "exceptionDetails" in reply or any(
+    if "exceptionDetails" in reply:
+        return -7
+    if any(
         frame.get(k) != last.get(k) for k in ("id", "url", "urlFragment", "loaderId")
     ):
         return -2
@@ -99,9 +102,14 @@ async def _read(cdp, pin, url, rect):
 
 # Only these local classifications cross the public preflight boundary. Never echo a
 # driver message, the discovery URL, the failed geometry or an arbitrary refusal code.
+_PROBE_FAILURES = {
+    -2: "caption_document", -3: "caption_focus", -4: "caption_scale",
+    -5: "caption_bounds", -6: "caption_process", -7: "caption_script",
+}
 _REASONS = frozenset({
+    *_PROBE_FAILURES.values(),
     "caption_unavailable", "caption_binding", "caption_geometry", "caption_endpoint",
-    "caption_document", "caption_probe", "browser_client_check_unavailable",
+    "caption_probe", "browser_client_check_unavailable",
     "browser_holder_unavailable", "browser_second_client", "ownership_revoked",
 })
 
@@ -135,8 +143,8 @@ async def inspect_caption(operations, *, target_id, tab_id, ref, pin, url, rect)
             choice = await _read(conn, pin, url, rect)
         finally:
             await conn.close()
-        if type(choice) is int and choice == -2:
-            return refused("caption_document")
+        if type(choice) is int and choice in _PROBE_FAILURES:
+            return refused(_PROBE_FAILURES[choice])
         if type(choice) is not int or choice not in range(-1, len(points(rect))):
             return refused(stage)
         return BrowserReply("ok", "", False, {"choice": choice if choice >= 0 else None}, dispatched=False)
