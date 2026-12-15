@@ -49,3 +49,11 @@ decoded moving arrivals, complete release and unchanged project on both
 layouts. Preserve the two stationary approaches and unjudged verdict.
 This diagnostic authorizes no weakening of the checks, no timing
 threshold change and no inference about a viewer's experience.
+
+## Result
+
+Both first attempts at `29e677b3` met the quality controls for this
+diagnostic. Foreground recorder checks occupied 99.35% of the pooled host
+time inside the action gaps. The scene check was the largest part.
+The [breakdown](../../results/film-guard-timing-v1-20261215/report.md)
+separates these intervals from command and reading time.

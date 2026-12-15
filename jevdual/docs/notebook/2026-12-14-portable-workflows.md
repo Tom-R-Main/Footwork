@@ -1022,3 +1022,10 @@ Test: Register two new guest modes with an explicit rate. Verify the declaration
 Predicts: Both new guest modes demand 30 fps and 0.10 s, with a 0.06 s base and three-frame planning floor. Existing modes stay at their base. Each measured interval on the new recordings has at least two distinct in-range display instants, meets G5 and passes the other registered requirements.
 Against: An altered default, an accepted missing or inconsistent field, a failed guard, an unverified application, a single-instant dwell or any missed gate.
 Refs: docs/experiments/film-filter-frame-dwell-v1.md, scripts/linux/portable_proof.py, results/film-filter-linux-efficient-v1-20261215/report.md
+
+## FWPWU78 · update · 2026-12-15 03:17
+Resolves: FWPW70 = held
+Observed: All 166 focused cases passed, then 146 with an explicit 022 umask after the private write change. Both first attempts at 29e677b3 confirmed the nine effects. All 11 private hashes per layout matched. DemoGeek reopened eight members per project, rejected the three edits and aligned all 14 moving arrivals. The 126 whole calls in 58 intervals added up exactly and the independent frame grouping found eight review windows per take.
+Inferred: Foreground checking accounted for 99.35% of the time outside the command brackets within the action gaps. The scene check dominated. Time preceding the guard includes lock wait and other work. No single bus operation has yet been timed.
+Next: Assess back-to-back checks separately with fresh command, custody and release checks preserved.
+Refs: FWPW70, 29e677b3, results/film-guard-timing-v1-20261215/report.md, scripts/linux/portable_check_timing.py
