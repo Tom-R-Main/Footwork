@@ -94,6 +94,20 @@ def _client_window(pid, xid, film):
     return hit["app_class"]
 
 
+def _only_controller(port, pid):
+    from jevdual.browser_target import catalog_guard
+    from jevdual.coordination import CoordinationError
+
+    try:
+        with catalog_guard(required=True):
+            clients = browser_session_holder.devtools_clients(port)
+    except (CoordinationError, OSError) as exc:
+        raise RecordingRefused("catalog_guard_unavailable") from exc
+    require(clients is not None, "client_scan_unavailable")
+    require(clients, "client_scan_empty")
+    require(all(c["pid"] == pid for c in clients), "other_client")
+
+
 class _Window:
     """Watch the XID, AT-SPI document, holder and exact fixture during recorder activity."""
 
@@ -144,8 +158,7 @@ class _Window:
             finally:
                 browser.channel.release()
         else:
-            clients = browser_session_holder.devtools_clients(pin["port"])
-            require(clients and all(c["pid"] == record["pid"] for c in clients), "other_client")
+            _only_controller(pin["port"], record["pid"])
         data = scope._get(self.port, f"/{self.token}/evidence")
         setup, viewport, seen = scope._fixture(data, self.token, self.assets, opening)
         require(data["setup"]["app"] == self.app and data["setup"]["journey"] is True and seen >= self.seen,

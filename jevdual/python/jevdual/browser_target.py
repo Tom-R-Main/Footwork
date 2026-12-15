@@ -7,7 +7,11 @@ URL is used only to correlate the initial unique page, never to replace a lost I
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
+import time
+from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
 from .coordination import CoordinationError
@@ -24,6 +28,45 @@ def _is_web_page_target(row: dict[str, object]) -> bool:
     return not url.startswith(_NON_WEB_URL_PREFIXES)
 
 
+@contextlib.contextmanager
+def catalog_guard(*, required=False):
+    """Serialize a detached X11 rehearsal's short /json/list read and socket census only."""
+    key = os.environ.get("FOOTWORK_X11_CATALOG_GUARD")
+    if key is None and not required:
+        yield
+        return
+    import fcntl
+
+    directory = Path.home() / "runtime"
+    if not key or os.environ.get("TMPDIR") != str(directory) or os.environ.get("XDG_RUNTIME_DIR") != str(directory):
+        raise CoordinationError("catalog guard unavailable")
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise CoordinationError("catalog guard unavailable") from exc
+    try:
+        identity = os.fstat(fd)
+        if (identity.st_uid != os.getuid() or identity.st_mode & 0o077 or
+                key != f"{identity.st_dev}:{identity.st_ino}"):
+            raise CoordinationError("catalog guard changed")
+        deadline = time.monotonic() + 0.25
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise CoordinationError("catalog guard busy") from None
+                time.sleep(0.002)
+        if time.monotonic() > deadline or not os.path.samestat(identity, directory.lstat()):
+            raise CoordinationError("catalog guard expired or changed")
+        yield
+        if not os.path.samestat(identity, directory.lstat()):
+            raise CoordinationError("catalog guard changed")
+    finally:
+        os.close(fd)
+
+
 def _catalog(pid):
     from . import browser_driver as browser
 
@@ -32,7 +75,7 @@ def _catalog(pid):
     incarnation = browser._incarnation(pid)
     # Bypass HTTP_PROXY/ALL_PROXY for loopback DevTools polling (browser-use #5048).
     opener = build_opener(ProxyHandler({}))
-    with opener.open(f"http://127.0.0.1:{browser.PORT}/json/list", timeout=2) as response:
+    with catalog_guard(), opener.open(f"http://127.0.0.1:{browser.PORT}/json/list", timeout=2) as response:
         raw = response.read(1_048_577)
     if len(raw) > 1_048_576:
         raise CoordinationError("owned browser target catalogue exceeds its bound")

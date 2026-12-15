@@ -143,3 +143,64 @@ def test_reaper_only_collects_exited_children_and_never_signals(monkeypatch):
     exits.append((0, 0))
     monkeypatch.setattr(supervisor.time, "monotonic", lambda: next(ticks))
     assert not supervisor.drain()
+
+
+@pytest.fixture
+def catalog_runtime(tmp_path, monkeypatch):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    meta = runtime.lstat()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(runtime))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    monkeypatch.setenv("FOOTWORK_X11_CATALOG_GUARD", f"{meta.st_dev}:{meta.st_ino}")
+    return runtime
+
+
+@pytest.mark.parametrize(("clients", "reason"), [
+    (None, "client_scan_unavailable"), ([], "client_scan_empty"),
+    ([{"pid": 7}, {"pid": 8}], "other_client"), ([{"pid": 8}], "other_client"),
+])
+def test_catalog_serialization_never_grants_a_second_controller(
+    catalog_runtime, monkeypatch, clients, reason
+):
+    monkeypatch.setattr(capture.browser_session_holder, "devtools_clients", lambda port: clients)
+    with pytest.raises(RecordingRefused, match=reason):
+        capture._only_controller(18181, 7)
+
+
+def test_guard_is_bounded_across_processes_and_rejects_changed_directory(catalog_runtime, monkeypatch):
+    import subprocess
+    import sys
+    import time
+
+    runtime = catalog_runtime
+    scans = []
+
+    def clients(port):
+        scans.append(port)
+        return [{"pid": 41}]
+
+    monkeypatch.setattr(capture.browser_session_holder, "devtools_clients", clients)
+    child = subprocess.Popen(
+        [sys.executable, "-c",
+         ("import fcntl, os, sys; fd=os.open(sys.argv[1],os.O_RDONLY); "
+         "fcntl.flock(fd,fcntl.LOCK_EX); print('held',flush=True); sys.stdin.read()"), str(runtime)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+    try:
+        assert child.stdout.readline() == b"held\n"
+        start = time.monotonic()
+        with pytest.raises(RecordingRefused, match="catalog_guard_unavailable"):
+            capture._only_controller(1234, 41)
+        assert time.monotonic() - start < 2
+        assert not scans
+    finally:
+        child.communicate(timeout=4)
+    assert child.returncode == 0
+    capture._only_controller(1234, 41)
+    runtime.rename(runtime.with_name("old"))
+    runtime.mkdir(mode=0o700)
+    with pytest.raises(RecordingRefused, match="catalog_guard_unavailable"):
+        capture._only_controller(1234, 41)
+    assert scans == [1234]

@@ -81,7 +81,9 @@ def main(args):
         return 2
     adopt()
     before = denied()
-    outcome = subprocess.run(args, check=False)
+    runtime = (Path.home() / "runtime").lstat()
+    environment = dict(os.environ, FOOTWORK_X11_CATALOG_GUARD=f"{runtime.st_dev}:{runtime.st_ino}")
+    outcome = subprocess.run(args, check=False, env=environment)
     drained = drain()
     if outcome.returncode or path.is_symlink() or not path.is_file():
         return 3

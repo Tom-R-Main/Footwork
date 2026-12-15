@@ -6528,3 +6528,87 @@ def test_guest_recorder_success_waits_for_capacity_and_process_cleanup(tmp_path,
         assert blocked["arm_passed"] is False
         assert blocked["qualified"] is False
     assert pending["arm_passed"] is False
+
+
+def test_target_catalog_does_not_appear_as_another_recording_controller(monkeypatch, tmp_path):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+
+    from jevdual import browser_driver, browser_session_holder, browser_target
+
+    from scripts.linux import portable_capture as capture
+
+    class CompletedCensus(Exception):
+        pass
+
+    (tmp_path / "runtime").mkdir(mode=0o700)
+    runtime = tmp_path / "runtime"
+    st = runtime.stat()
+    executable = tmp_path / "browser"
+    executable.touch()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(runtime))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    monkeypatch.setenv("FOOTWORK_X11_CATALOG_GUARD", f"{st.st_dev}:{st.st_ino}")
+    monkeypatch.setenv("FOOTWORK_CHROME_EXECUTABLE", str(executable))
+    profile = str(tmp_path / "chrome")
+    holder = {"pid": 111, "start": 22, "boot": "boot", "runtime": str(runtime)}
+    pin = {"pid": 222, "port": 3128, "profile": profile, "incarnation": 33, "target": "T"}
+    owner = {"browser_holder": holder, "browser_target": pin, "pid": 222, "window_id": 17, "last_url": "fixture",
+                 "coordination_token": "local"}
+    state = SimpleNamespace(**owner, mode="browser", status="open", dir=str(tmp_path / "session"),
+                            posture="exclusive_desktop", filmed={"profile": "natural"}, pending={}, secret_names=[])
+    live = dict(holder, chrome_pid=222, window_id=17, chrome_incarnation="33")
+    observer = object.__new__(capture._Window)
+    observer.browser = SimpleNamespace(owner=owner, channel=threading.Lock(), session=Path(state.dir))
+    observer.display, observer.port, observer.token = (), 3129, "test"
+    monkeypatch.setattr(capture, "_display", lambda: ())
+    monkeypatch.setattr(capture, "load_session", lambda _: state)
+    monkeypatch.setattr(capture, "psutil", SimpleNamespace(Process=lambda _: SimpleNamespace(exe=lambda: executable)))
+    monkeypatch.setattr(capture.scope, "_reservation", lambda _: None)
+    monkeypatch.setattr(browser_session_holder, "holder_live", lambda _: live)
+    monkeypatch.setattr(browser_driver, "chrome_pid", lambda: pin["pid"])
+    monkeypatch.setattr(browser_driver, "_incarnation", lambda _: pin["incarnation"])
+    monkeypatch.setattr(browser_driver, "PROFILE_DIR", tmp_path / "chrome")
+    monkeypatch.setattr(browser_driver, "PORT", pin["port"])
+    reading, ready, observed = threading.Event(), threading.Event(), threading.Event()
+    history = []
+
+    def clients(_):
+        observed.set()
+        history.append("scan")
+        return [holder, {"pid": 333}] if reading.is_set() else [holder]
+
+    class Catalog:
+        def open(self, url, timeout):
+            assert url == "http://127.0.0.1:3128/json/list"
+            return self
+
+        def __enter__(self):
+            return self
+
+        def read(self, _):
+            reading.set()
+            assert ready.wait(2)
+            observed.wait(0.05)
+            return b'[{"type":"page","id":"T","url":"fixture"}]'
+
+        def __exit__(self, *_):
+            history.append("closed")
+            reading.clear()
+
+    def complete(*_args):
+        raise CompletedCensus
+
+    monkeypatch.setattr(browser_target, "build_opener", lambda *_: Catalog())
+    monkeypatch.setattr(browser_session_holder, "devtools_clients", clients)
+    monkeypatch.setattr(capture.scope, "_get", complete)
+    with observer.browser.channel, ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(browser_target._resolve, 222, "fixture", pin)
+        assert reading.wait(2)
+        ready.set()
+        with pytest.raises(CompletedCensus):
+            observer._snapshot(False)
+        assert request.result(timeout=2) == (pin, "fixture")
+    assert history == ["closed", "scan"]
