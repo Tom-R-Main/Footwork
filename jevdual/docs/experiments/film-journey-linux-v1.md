@@ -61,3 +61,17 @@ arrivals on all non-typing steps. The only step allowed to be stationary is
 a type into the already focused control. Publish both diagnostic outcomes,
 regardless of qualification. There is no change to the motion or clock
 limits. Do not initiate the next run if authority or cleanup is in doubt.
+
+## Result
+
+**One of the original two first attempts qualified.** Harbor completed the
+journey. Folio refused a changed initial scene. Later Folio recovery
+completed all nine actions. The separate same-revision series stopped with
+one unqualified and five missing runs. Its first Harbor save succeeded but
+one required arrival lacked evidence. The evidence did not identify why.
+
+In the later diagnostic pair, both layouts completed all nine stages with
+a verified save, seven measured arrivals and two stationary typing actions
+each. These results do not reverse either earlier decision. The
+[ten receipts and report](../../results/film-journey-linux-v1-20261215/report.md)
+include every attempted run. No capture or viewer comparison was performed.

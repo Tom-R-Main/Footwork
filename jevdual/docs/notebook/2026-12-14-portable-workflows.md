@@ -552,3 +552,10 @@ Test: Inspect the original local journey at the measured field and button arriva
 Predicts: A measured hotspot at the expected time may recover a supported shape. Otherwise the positions remain unassessed. No endpoint prediction alone becomes evidence. A credible competing location or unsupported scale yields no evidence.
 Against: Tuning a detector threshold to a take, relabeling a negative control as an arrival, substituting a timestamp for pixel evidence, treating a wide call as an observed press, or allowing a test to change the original recording.
 Refs: FWPW15, FWPW18, DemoGeek app/src/proof_bundle/recording/shapes.rs, capture/crates/verify-media/src/cursor.rs
+
+## FWPWU40 · update · 2026-12-15 01:02
+Resolves: FWPW40 = held
+Observed: The prior aggregate accepted the simulated unmeasured save when a typing movement supplied a seventh arrival. The new per-step checks reject it. Both independent diagnostic runs on 8e3452cb matched seven required movements and two stationary types. The widest measured final poster call was 377,958 ns. Every registration, recovery, stopped repetition and diagnostic receipt is retained.
+Inferred: The path can complete on both layouts on a common revision and diagnose later missing evidence. The original two-layout and six-run acceptance decisions are unchanged. The missing movement on the older run remains unexplained.
+Next: Preserve the independent scope of the desktop and operator evidence.
+Refs: 99db226f, 8e3452cb, results/film-journey-linux-v1-20261215/report.md, docs/experiments/film-journey-linux-v1.md
