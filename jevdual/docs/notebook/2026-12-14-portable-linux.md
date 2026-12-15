@@ -93,3 +93,10 @@ Observed: The separate frame shares the process, bus owner and exact title with 
 Inferred: A stable GTK wrapper exists outside the ordinary ancestor chain. Its identity and independent editability policy each need explicit handling before this document can qualify.
 Next: Hand the unchanged evidence to the production owners. Use a named revision and fresh prediction for any subsequent verification.
 Refs: 98dda13b, results/portable-linux-v1-20261214/x11-writer-98dda13b.json, results/portable-linux-v1-20261214/atspi-modal.json
+
+## FWLQ8 · prediction · 2026-12-14 22:50
+Hypothesis: The alternate frame has the standard AT-SPI null sentinel. Openbox still reports the original XID active. Both raw bus state and independent libatspi will agree that the target is editable but lacks SENSITIVE.
+Test: Repeat the unchanged Writer qualification. On the previously observed refusal record only the exact null-convention booleans, active-XID equality, toolkit enum, relevant interfaces and the independent flags.
+Predicts: Null path and empty bus name, active original XID, a GTK toolkit, and no SENSITIVE on the exact paragraph through either API.
+Against: A real reverse parent, no X11 activation, inconsistent state or mutation after refusal.
+Refs: results/portable-linux-v1-20261214/x11-writer-98dda13b.json, scripts/linux/portable_desktop.py
