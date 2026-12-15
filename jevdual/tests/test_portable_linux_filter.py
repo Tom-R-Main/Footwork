@@ -10,7 +10,7 @@ from evals.film_recorder import RecordingRefused
 from evals.film_take import Refused
 from scripts.linux import portable_capture as capture
 from scripts.linux import portable_proof as proof
-from scripts.linux.portable_supervisor import FILTER_MODES, WARM_MODES
+from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES, WARM_MODES
 from tests.test_portable_linux_proof import arm, verdict
 
 
@@ -57,6 +57,17 @@ def panel():
 def test_distinct_cold_filter_modes(tmp_path, monkeypatch, mode):
     report = panel() | {"record_mode": mode}
     assert mode not in WARM_MODES
+    if mode in DWELL_MODES:
+        with pytest.raises(Refused, match="bad_capture_rate"):
+            proof._guest(report)
+        report["evidence"]["filter"]["capture_fps"] = 30
+        assert proof._guest(report)["capture_fps"] == 30
+    else:
+        assert "capture_fps" not in proof._guest(report)
+        report["evidence"]["filter"]["capture_fps"] = 30
+        with pytest.raises(Refused, match="bad_capture_rate"):
+            proof._guest(report)
+        del report["evidence"]["filter"]["capture_fps"]
     assert proof._guest(report)["app"] == FILTER_MODES[mode]
     capture.verify_filter_ledger(report["evidence"])
     browser = capture._Browser({"take": {}}, report)
@@ -346,3 +357,48 @@ def test_every_filter_action_joins_its_movement_receipt_and_hold(fault):
     }[fault]()
     with pytest.raises(Refused):
         proof._actions(session, events, gestures, pin, 0, panel=True)
+
+
+@pytest.mark.parametrize("change", [
+    {"capture_fps": None}, {"minimum_frames": 3.0}, {"minimum_frames": 2},
+    {"base_dwell_s": 0.1}, {"planned_s": 0.06}, {"actual_s": 0.05}, {"actual_s": 0.12},
+    {"start_ns": 5_000_001}, {"end_ns": 80_000_000}, {"actual_s": True}, {"end_ns": None},
+])
+def test_frame_dwell_requires_recorded_plan_and_measured_interval(change):
+    dwell = {"capture_fps": 30, "minimum_frames": 3, "base_dwell_s": 0.06, "planned_s": 0.1, "actual_s": 0.101,
+                 "start_ns": 1_000_000, "end_ns": 103_000_000}
+    assert proof._dwell_matches(dwell, framed=True)
+    assert not proof._dwell_matches(dwell | change, framed=True)
+    assert not proof._dwell_matches(dwell | {"planned_s": 0.06}, framed=False)
+    assert not proof._dwell_matches({"planned_s": 0.1}, framed=True)
+
+
+def test_window_must_recheck_the_rate_on_each_inspection():
+    recorded = {"profile": "efficient", "capture_fps": 30, "dwell_s": 0.1}
+    for mode in FILTER_MODES:
+        assert capture._rate_matches(recorded, mode) == (mode in DWELL_MODES)
+        assert capture._rate_matches({"dwell_s": 0.06}, mode) == (mode not in DWELL_MODES)
+        assert not capture._rate_matches(recorded | {"dwell_s": 0.06}, mode)
+        assert not capture._rate_matches(recorded | {"capture_fps": 20}, mode)
+
+
+
+@pytest.mark.parametrize("mode", FILTER_MODES)
+def test_dwell_declaration_goes_only_to_registered_starts(monkeypatch, mode):
+    from scripts.linux import portable_input
+
+    class EndOfProbe(Exception):
+        pass
+
+    def stop(result, *words):
+        assert words[0] == "start"
+        assert words[words.index("--performance-profile") + 1] == "efficient"
+        if mode in DWELL_MODES:
+            assert words.count("--capture-fps") == 1 and words[-2:] == ("--capture-fps", "30")
+        else:
+            assert "--capture-fps" not in words
+        raise EndOfProbe
+
+    monkeypatch.setattr(portable_input, "cli", stop)
+    with pytest.raises(EndOfProbe):
+        portable_input.measure(panel() | {"record_mode": mode}, None, "http://127.0.0.1:1234/")

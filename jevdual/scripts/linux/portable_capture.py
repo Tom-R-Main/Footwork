@@ -26,7 +26,7 @@ from evals.film_take import Refused, journey, workflow
 from scripts.linux import portable_journey as local
 from scripts.linux.portable_browser import active_window, isolated, scene_guard, stage
 from scripts.linux.portable_desktop import Blocked
-from scripts.linux.portable_supervisor import FILTER_MODES, MODES, WARM_MODES
+from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES, MODES, WARM_MODES
 
 BIN = Path("/opt/record")
 
@@ -108,12 +108,19 @@ def _only_controller(port, pid):
     require(all(c["pid"] == pid for c in clients), "other_client")
 
 
+def _rate_matches(film, mode):
+    if mode in DWELL_MODES:
+        return film.get("capture_fps") == 30 and film.get("dwell_s") == 0.1
+    return "capture_fps" not in film
+
+
 class _Window:
     """Watch the XID, AT-SPI document, holder and exact fixture during recorder activity."""
 
     def __init__(self, browser, app, *, standalone=False):
         self.browser = browser
         self.standalone = standalone
+        self.mode = getattr(browser, "result", {}).get("record_mode")
         self.profile = "efficient" if standalone else "natural"
         self.app = app
         self.display = _display()
@@ -143,6 +150,7 @@ class _Window:
         state = load_session(browser.session)
         require(state.dir == str(browser.session) and state.mode == "browser" and state.status == "open"
                 and state.posture == "exclusive_desktop" and state.filmed["profile"] == self.profile
+                and _rate_matches(state.filmed, self.mode)
                 and not (state.pending or {}).get("secret") and not state.secret_names
                 and not state.filmed.get("take_ended") and not state.browser_target.get("private_grant")
                 and all(getattr(state, k) == browser.owner[k] for k in (
@@ -309,6 +317,7 @@ def _filter_result(result, observer, sent, held):
         result["evidence"]["filter"] = {
             "profile": "efficient", "displacement_px": workflow.WHEEL_PX, "selection_count": 1,
             "panel_events": len(events) - 1, "post_capture_readback": True,
+            **({"capture_fps": 30} if result["record_mode"] in DWELL_MODES else {}),
         }
 
 
@@ -368,7 +377,8 @@ def rehearse(result, state, server, app, *, warm=None):
             root.mkdir(mode=0o700)
             browser.bind(state, warm, root)
         if standalone:
-            require(result["scenario"] == "panel_filter" and state["filmed"]["profile"] == "efficient",
+            require(result["scenario"] == "panel_filter" and state["filmed"]["profile"] == "efficient"
+                    and _rate_matches(state["filmed"], mode),
                     "filter_scope")
             observer = workflow.Evidence(server, options)
         else:

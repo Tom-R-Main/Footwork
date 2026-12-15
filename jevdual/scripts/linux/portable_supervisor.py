@@ -11,7 +11,8 @@ from pathlib import Path
 
 PR_SET_CHILD_SUBREAPER = 36
 WARM_MODES = {"capture_warm_harbor": "harbor", "capture_warm_folio": "folio"}
-FILTER_MODES = {"capture_filter_harbor": "harbor", "capture_filter_folio": "folio"}
+DWELL_MODES = {"capture_dwell_harbor": "harbor", "capture_dwell_folio": "folio"}
+FILTER_MODES = {"capture_filter_harbor": "harbor", "capture_filter_folio": "folio", **DWELL_MODES}
 MODES = {"capture_probe": "harbor", "capture_harbor": "harbor", "capture_folio": "folio",
          **WARM_MODES, **FILTER_MODES}
 

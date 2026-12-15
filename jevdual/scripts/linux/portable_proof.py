@@ -13,12 +13,12 @@ from evals.film_recorder import operator
 from evals.film_take import Refused, require, warm_commands
 from evals.film_take.filter_summary import _count, _object, _sha
 from evals.film_take.journey_summary import PROOF, _reopened, _time_spans
-from scripts.linux.portable_supervisor import FILTER_MODES
+from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES
 
 
 def _guest(receipt):
     layout = receipt["record_mode"]
-    match = re.fullmatch(r"capture_(warm_|filter_)?(harbor|folio)", layout)
+    match = re.fullmatch(r"capture_(warm_|filter_|dwell_)?(harbor|folio)", layout)
     panel = layout in FILTER_MODES
     require(match and receipt["scenario"] == ("panel_filter" if panel else "journey_" + match[2]) and
             re.fullmatch("[a-f0-9]{40}", receipt["commit"]), "wrong_arm")
@@ -41,6 +41,8 @@ def _guest(receipt):
         require(not worker_checks.intersection(checks) and "warm_commands" not in evidence, "unexpected_worker")
     if panel:
         details = evidence["filter"]
+        framed = layout in DWELL_MODES
+        require(details.get("capture_fps") == 30 if framed else "capture_fps" not in details, "bad_capture_rate")
         require(evidence["verified"] is evidence["final_page_unchanged"] is True
                 and evidence["all_approaches_complete"] is True and _count(evidence["approaches"]) == 2
                 and [r["status"] for r in evidence["motion"]] == ["arrived", "arrived"]
@@ -50,7 +52,7 @@ def _guest(receipt):
                 and "journey" not in evidence and "journey" not in checks, "application_unconfirmed")
         return {"app": FILTER_MODES[layout], "commands": "cold", "commit": receipt["commit"],
                 "guest_checks": True, "scenario": "panel_filter", "profile": "efficient",
-                "single_selection_verified_by_guest": True}
+                "single_selection_verified_by_guest": True, **({"capture_fps": 30} if framed else {})}
     journey = evidence["journey"]
     focus = _count(journey.get("focus_transitions", 0), 2)
     require(focus in (0, 2) and evidence["verified"] is True and journey["matched_form"] is True
@@ -145,7 +147,21 @@ def _verify_receipts(receipts, events, focus):
                     "focus_proof_mismatch")
 
 
-def _filter_receipts(session, receipts, ids, events, gestures):
+def _dwell_matches(dwell, framed):
+    if not isinstance(dwell, dict):
+        return False
+    if not framed:
+        return (dwell.get("planned_s") == 0.06
+                and not {"capture_fps", "base_dwell_s", "minimum_frames"}.intersection(dwell))
+    start, end, actual = (dwell.get(k) for k in ("start_ns", "end_ns", "actual_s"))
+    return (dwell.get("capture_fps") == 30 and dwell.get("base_dwell_s") == 0.06
+            and type(dwell.get("minimum_frames")) is int and dwell["minimum_frames"] == 3
+            and dwell.get("planned_s") == 0.1 and type(actual) in (int, float)
+            and type(start) is int and type(end) is int and 0 < start < end <= 2**63 - 1
+            and end - start >= 100_000_000 and 0.1 <= actual <= (end - start + 1) / 1e9)
+
+
+def _filter_receipts(session, receipts, ids, events, gestures, *, framed=False):
     commands = [r for r in session if r["kind"] == "do"]
     require([r["action_id"] for r in commands] == ids
             and all(r["dispatched"] is True and r["take"] == gestures[0]["take"] for r in commands)
@@ -155,7 +171,7 @@ def _filter_receipts(session, receipts, ids, events, gestures):
         require(plan["timing"] == "FITTS" and plan["profile"] == "efficient"
                 and plan["planner_target_known"] is True and plan["target_rect"] == gesture["target_rect"]
                 and plan["effective_width_pt"] == max(4, min(plan["target_rect"][2:]))
-                and gesture["dwell"]["planned_s"] == 0.06 and gesture["posted_samples"]
+                and _dwell_matches(gesture.get("dwell"), framed) and gesture["posted_samples"]
                 and gesture["kind"] == "approach" and gesture["outcome"] == "arrived"
                 and gesture["completeness"] == "complete", "wrong_motion_profile")
         rows = [r for r in events if r.get("action_id") == ids[i]]
@@ -177,7 +193,8 @@ def _filter_receipts(session, receipts, ids, events, gestures):
                 and rows[-1]["status"] == "returned" and _count(rows[-1]["exit_code"]) == 0, "ledger_mismatch")
 
 
-def _actions(session, events, gestures, binding, focus, *, panel=False):
+def _actions(session, events, gestures, binding, focus, *, panel=False, framed=False):
+    require(panel or not framed, "bad_capture_rate")
     starts = [e for e in events if e["what"] == "action_start"]
     ids = [e["action_id"] for e in starts]
     receipts = [r for r in session if r["kind"] == "receipt"]
@@ -189,7 +206,7 @@ def _actions(session, events, gestures, binding, focus, *, panel=False):
             and all(r["dispatched"] is True for r in receipts)
             and [r.get("band") for r in session if r["kind"] == "done"] == ["not_judged"], "receipt_mismatch")
     if panel:
-        _filter_receipts(session, receipts, ids, events, gestures)
+        _filter_receipts(session, receipts, ids, events, gestures, framed=framed)
         return _time_spans(events, gestures, panel_filter=True)
     _verify_receipts(receipts, events, focus)
     require([e["action_id"] for e in events if e["what"] == "pointer_arrived"] ==
@@ -300,7 +317,7 @@ def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path, *, gaps
     binding = tx._json(raw["take-binding"], "binding")
     focus = summary.get("focus_transitions", 0)
     panel = guest["record_mode"] in FILTER_MODES
-    timing = _actions(session, events, gestures, binding, focus, panel=panel)
+    timing = _actions(session, events, gestures, binding, focus, panel=panel, framed=guest["record_mode"] in DWELL_MODES)
     if stamps := _command_stamps(base, guest, events, gaps=gaps):
         if gaps:
             require([r["total_ns"] for r in stamps["accounting"]["gaps"]] == timing["between_actions_ns"],

@@ -31,7 +31,7 @@ from scripts.linux.portable_browser import (
     start_accessibility,
 )
 from scripts.linux.portable_desktop import Blocked, command, digest, owned_process, require, until
-from scripts.linux.portable_supervisor import FILTER_MODES
+from scripts.linux.portable_supervisor import DWELL_MODES, FILTER_MODES
 
 JOURNEYS = {"journey_harbor": "harbor", "journey_folio": "folio"}
 SCENARIOS = ("panel_filter", "multi_field", "panel_row", "caption_check", *JOURNEYS)
@@ -506,6 +506,7 @@ def _measure(result, chrome, url, server, *, warm=None):
                 "filmed",
                 "--performance-profile",
                 profile,
+                *(("--capture-fps", "30") if recording in DWELL_MODES else ()),
                 *(() if recording else ("--timeline",)),
             )
             == 0,
