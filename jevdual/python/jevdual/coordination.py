@@ -16,6 +16,7 @@ import socket
 import sqlite3
 import sys
 import time
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Any
@@ -136,6 +137,30 @@ class Coordinator:
         db.row_factory = sqlite3.Row
         try:
             db.execute("BEGIN IMMEDIATE")
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @contextlib.contextmanager
+    def read(self):
+        """A read-only transaction over the existing registry, for ownership checks on the input path.
+
+        ``BEGIN IMMEDIATE`` (``db``) takes the reserved write lock even to read, so a check could wait behind
+        any other process's registry transaction in SQLite's busy backoff (1, 2, 5 ms ...), between a
+        pointer sample's due time and its post (GPC1). A deferred transaction takes only a shared lock; it
+        still reads one committed snapshot, so a revocation committed before the check began is observed.
+        ``query_only`` refuses any write. ``mode=rw`` never creates a missing registry: a removed one
+        refuses instead of reading an empty file."""
+        uri = "file:" + urllib.parse.quote(str(self.path)) + "?mode=rw"
+        db = sqlite3.connect(uri, uri=True, timeout=5, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN DEFERRED")
             yield db
             db.commit()
         except BaseException:
@@ -382,7 +407,7 @@ def check_ownership(*, token, owner, reservation, desktop, registry=None):
     """A claim's check from another process: the session browser holder re-checks the command's
     claim immediately before dispatching on its behalf."""
     registry = registry or Coordinator()
-    with registry.db() as db:
+    with registry.read() as db:
         _check_ownership(db, token, owner, reservation, desktop, registry.locks)
 
 
@@ -429,7 +454,7 @@ class Claim:
         _check_ownership(db, self.token, self.owner, self.reservation, self.desktop, self.registry.locks)
 
     def check(self):
-        with self.registry.db() as db:
+        with self.registry.read() as db:
             self._check(db)
 
     async def expand(self, extra_resources: list[str]) -> list[str]:
