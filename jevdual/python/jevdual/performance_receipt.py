@@ -88,5 +88,11 @@ def guarded_receipt(r: Any, pending: dict, nm: Any, prev: Any) -> Any:
         return uncertain("The verified field subsequently appeared empty.")
     if (isinstance(current, str) and expected is not None and current != expected
             and (not clipped or not expected.startswith(current.removesuffix("…")))):
+        if (not native and not clipped and getattr(nm, "checked_projection", None) == (field.id, expected)
+                and current == field.value == " ".join(expected.split())):
+            return replace(r, effect="confirmed", evidence=(
+                "The semantic preview collapsed whitespace. A fresh isolated read of the same field "
+                "verified the exact text and caret."
+            ))
         return uncertain("The fresh field conflicts with the exact insertion readback.")
     return replace(r, effect="confirmed", evidence="The full field and caret were verified at the end of typing.")

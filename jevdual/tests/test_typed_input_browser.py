@@ -86,7 +86,7 @@ class Page:
         args = json.loads(arguments)
         assert (args["target_id"], args["tab_id"]) == ("cuatarget", "tab")
         if name == "get_browser_state":
-            assert args["locate_ref"] == "snap:1"
+            assert args["locate_ref"] in ("snap:1", getattr(self, "post_edit_ref", "snap:1"))
             check = await self.send("Runtime.callFunctionOn", objectId=self.object_id, returnByValue=True,
                                     functionDeclaration="function(){return this === document.activeElement}")
             point = POINT if "locate_point" in args else None
@@ -257,3 +257,43 @@ async def test_same_offset_different_caret_boundary_cannot_resume(page, monkeypa
         eff = await page.bridge.act(page.bridge.last, "type", 1, "zebra orchard")
     assert eff.effect == "partial" and eff.error_code == "typing_caret_changed", eff.error_code
     assert page.attempts == ["zebra"]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_pinned_semantic_preview_loses_the_real_block_separator(page, monkeypatch, changed):
+    from jevdual.effectors.base import BrowserReply
+    text = "Packing list\nBlue folder"
+    await page.setup('<div id="field" role="textbox" aria-label="Note" contenteditable></div>', "")
+    async with owned_take():
+        eff = await page.bridge.act(page.bridge.last, "type", 1, text)
+        assert eff.effect == "confirmed" and eff.typing["exact"]
+        assert await page.evaluate("field.innerText") == text
+        tree = await page.send("Accessibility.getFullAXTree")
+        node, = [item for item in tree["nodes"] if item.get("name", {}).get("value") == "Note"
+                 and item.get("role", {}).get("value") == "textbox"]
+        # Verify the adapter revision still uses its lossy transformer on values.
+        archive = Path(__file__).parents[1] / "vendor/cua-driver/native-source.tar.gz"
+        with tarfile.open(archive) as source:
+            rust = source.extractfile("libs/cua-driver/rust/crates/cua-driver-core/src/browser/semantic.rs").read()
+        assert b'ax_value_string(ax.get("value")).and_then(clean_semantic_text)' in rust
+        assert b".split_whitespace()" in rust
+        preview = " ".join(node["value"]["value"].split())
+        assert preview == "Packing list Blue folder"
+        page.post_edit_ref = "fresh:1"
+
+        async def snapshot(**kw):
+            if changed:
+                await page.evaluate("field.textContent = 'Packing list Blue folder'; "
+                                    "getSelection().collapse(field.firstChild, field.textContent.length)")
+            return BrowserReply("ok", "", False, {
+                "snapshot": {"id": "fresh", "complete": True}, "page": {"url": "about:blank"},
+                "refs": [{"ref": page.post_edit_ref, "role": "textbox", "name": "Note", "value": preview,
+                          "frame": "main", "backend_node_id": node["backendDOMNodeId"], "actions": ["type"]}],
+            }, dispatched=False)
+
+        monkeypatch.setattr(page.bridge.operations, "snapshot", snapshot)
+        fresh = await page.bridge.observe()
+        assert fresh.values[1] == preview
+        assert fresh.checked_projection == (None if changed else (1, text))
+        assert "".join(page.attempts) == text
+        assert (await page.bridge.observe()).checked_projection is None

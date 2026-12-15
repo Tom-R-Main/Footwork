@@ -174,6 +174,7 @@ async def type_filmed(
         "operation": operation, "target_id": cid, "planned": 0, "events": [],
     }
     bridge._last_typed = None
+    bridge._projection_check = None
 
     def result(code: str | None = None) -> BrowserEffect:
         dispatched = sending or acknowledged > 0
@@ -305,6 +306,53 @@ async def type_filmed(
         if prefix != final:
             return result("typing_prefix_changed")
         bridge._last_typed = (nm, cid, text, operation)
+        # The pinned CUA semantic reader collapses whitespace, including line
+        # breaks. A matching projection only authorizes an extra read, never a
+        # confirmation. Preserve the generic menu used for future authorization.
+        preview = " ".join(final.split())
+        if preview and preview != final and len(final) < 200 and not pin.get("private_grant"):
+            async def recheck(fresh: WebMenu) -> None:
+                if (not fresh.snapshot_id or fresh.snapshot_id == nm.snapshot_id
+                        or not fresh.elements_complete or fresh.truncated or fresh.degraded
+                        or fresh.menu.url != url or bridge.filmed is not filmed
+                        or (bridge.target_id, bridge.tab_id, bridge.target_pin) != (target, tab, pin)
+                        or coordination._CURRENT.get() is not owner):
+                    return
+                fields = [c for c in fresh.menu.candidates if
+                          (c.role, c.label, c.section, c.placeholder, c.input_type) ==
+                          (candidate.role, label, candidate.section, candidate.placeholder, candidate.input_type)]
+                if len(fields) != 1:
+                    return
+                item = fields[0]
+                new_ref = fresh.refs.get(item.id)
+                node = fresh.fingerprints.get(item.id, {}).get("backend_node_id")
+                if (not new_ref or new_ref == ref or item.operations != ("type",) or item.offscreen
+                        or item.input_type == "password" or item.value_truncated or item.id in fresh.value_truncated
+                        or item.value != preview or fresh.values.get(item.id) != preview
+                        or (node is not None and node != identity["node"])):
+                    return
+                try:
+                    coordination.checkpoint()
+                    await filmed.held(at)
+                    await bridge._scene(url, at)
+                    answer = await bridge.operations.inspect_typing(
+                        **{**base, "ref": new_ref}, pin=pin, url=url, expected=final, units=units,
+                        multiline="\n" in final, preserve=preserve,
+                    )
+                    current = answer.payload.get("identity")
+                    if (answer.status != "ok" or answer.refused or answer.refusal is not None
+                            or answer.dispatched is not False or not valid_identity(current) or current != identity):
+                        return
+                    await bridge._scene(url, at)
+                    await filmed.held(at)
+                    coordination.checkpoint()
+                except coordination.CoordinationError:
+                    raise
+                except Exception:  # noqa: BLE001 - the unconfirmed projection still conflicts with the field
+                    return
+                fresh.checked_projection = (item.id, final)
+
+            bridge._projection_check = recheck
         return result()
     except asyncio.CancelledError:
         result("typing_interrupted")

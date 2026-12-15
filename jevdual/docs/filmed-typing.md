@@ -97,6 +97,13 @@ Only `exact` with a confirmed effect and matching counts supports the immediate 
 claim. A missing or conflicting later observation cannot strengthen it. Never promote
 `partial` or `unknown` using a preview, generic page diff or driver acknowledgement.
 
+The pinned browser menu collapses whitespace in field previews. For a short public field
+(under 200 characters) where this changes the text, the first fresh snapshot can trigger
+one additional isolated read of the same focused field. It must verify every character,
+the caret, the DOM node, the editing blocks and the document at the original pointer
+position. The normalized preview alone cannot verify an insertion. The new evidence is
+used only for the current receipt. It does not replace the menu used by later commands.
+
 Cancellation propagates. `bridge.interrupted_typing` holds the text-free progress record when
 available. A possibly dispatched cancellation ends the in-memory take. Save that latch and
 progress before re-raising at the session boundary. Process death requires separate session

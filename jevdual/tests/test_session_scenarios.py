@@ -7045,3 +7045,87 @@ time.sleep(0.5 if mode == "dies" else 12)
         assert result["steps"][0]["outcome"] == "timeout"
     assert cli.main(args) == 0
     assert [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()] == ["ready"]
+
+
+@pytest.mark.parametrize("change", ["none", "whitespace", "node", "stale", "unavailable", "other_value"])
+def test_verified_multiline_edit_rechecks_the_projected_field(fw, monkeypatch, change):
+    """Harbor note used to stop before Save because a semantic preview flattened its line break."""
+    import asyncio
+
+    from jevdual import browser_target, session
+    from jevdual.coordination import Coordinator, app_resource
+    from jevdual.effectors.base import BrowserReply
+    from jevdual.effectors.typed_input import refused
+
+    from tests.fixtures.typed_input import PIN, URL, ack, located, make_bridge
+
+    intended = "Packing list\nBlue folder"
+
+    class Projected:
+        text = ""
+        checks = 0
+
+        async def snapshot(self, **kw):
+            sid = "fresh" if self.text and change != "stale" else "snap"
+            preview = " ".join(self.text.split())
+            if self.text and change == "other_value":
+                preview += "!"
+            if self.text and change == "whitespace":
+                self.text = preview
+            return BrowserReply("ok", "", False, {
+                "snapshot": {"id": sid, "complete": True}, "page": {"url": URL},
+                "refs": [{"ref": sid + ":1", "role": "textbox", "name": "Note", "frame": "main",
+                          "value": preview, "actions": ["type"]}],
+            }, dispatched=False)
+
+        async def locate(self, *, point=None, **kw):
+            return located(point)
+
+        async def inspect_typing(self, *, ref, expected, **kw):
+            fresh = ref == "fresh:1"
+            self.checks += int(fresh)
+            if expected != self.text or (fresh and change == "unavailable"):
+                return refused("typing_prefix_changed")
+            identity = {"frame": "f", "loader": "l", "node": 4 if fresh and change == "node" else 3,
+                        "block": 5, "previous": 3, "caret": "0", "kind": "contenteditable"}
+            return BrowserReply("ok", "", False, {"identity": identity}, dispatched=False)
+
+        async def type_text(self, *, text, **kw):
+            self.text += text
+            return ack(text)
+
+        async def shutdown(self):
+            pass
+
+    monkeypatch.setattr(browser_target, "_catalog", lambda pid: (
+        {k: v for k, v in PIN.items() if k != "target"}, [{"id": PIN["target"], "url": URL}]))
+    ops = Projected()
+    bridge = make_bridge(ops, profile="efficient")
+    store = Coordinator()
+    fw.session.mkdir()
+    state = session.SessionState(str(fw.session), "Chrome", bridge.pid, 7, "Draft a note", mode="browser",
+                                 posture="exclusive_desktop", filmed=bridge.filmed.to_record(), browser_target=PIN)
+
+    async def reserve():
+        async with store.claim(str(fw.session.resolve()), [app_resource("Chrome", window="42/7"), "desktop"]) as claim:
+            return store.reserve(claim, claim.resources)
+
+    async def bind(s):
+        return ops, bridge
+
+    state.remember(bridge.last)
+    state.coordination_token = asyncio.run(reserve())
+    state.save()
+    monkeypatch.setattr(session, "bind", bind)
+    try:
+        code, out, err = fw("do", "type", "Note", intended, "--no-judge")
+        assert ops.text == (intended.replace("\n", " ") if change == "whitespace" else intended), (out, err)
+        rows = [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()]
+        receipt, = [row for row in rows if row["kind"] == "receipt"]
+        assert receipt["action"]["typing"]["exact"] is True
+        assert code == (0 if change == "none" else 5), (out, err)
+        assert receipt["effect"] == ("confirmed" if not code else "unverifiable")
+        if change in ("none", "whitespace", "node", "unavailable"):
+            assert ops.checks == 1
+    finally:
+        store.revoke(state.coordination_token)

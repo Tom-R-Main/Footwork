@@ -28,6 +28,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -346,6 +347,8 @@ class WebMenu:
     frames: dict[int, tuple[float, float, float, float]] = field(default_factory=dict)
     #: current value per text control, read by the authorization boundary's replacement rule
     values: dict[int, str] = field(default_factory=dict)
+    #: One-shot readback of a lossy preview. Never feeds the grant or the menu.
+    checked_projection: tuple[int, str] | None = field(default=None, repr=False)
     #: Coverage of the normalized semantic projection, not original webpage bytes.
     text_original_length: int | None = None
     text_truncated: bool = False
@@ -869,6 +872,7 @@ class BrowserBridge:
         #: last dispatched type/append action on this bridge, used on the immediate next observe()
         #: to rematch fields whose placeholder accessible name shifted after typing (V3x fix)
         self._last_typed: tuple[WebMenu, int, str, str] | None = None
+        self._projection_check: Callable[[WebMenu], Awaitable[None]] | None = None
         #: Aggregate, text-free progress if cancellation interrupted a profiled insertion.
         self.interrupted_typing: dict[str, Any] | None = None
         #: filmed pointer mode (``jevdual.filmed``, B7): the real pointer travels onto each page target
@@ -978,6 +982,8 @@ class BrowserBridge:
         return dataclasses.replace(fresh, menu=new_menu, fingerprints=new_fps)
 
     async def observe(self, *, screenshot_path: str | None = None, **_: Any) -> WebMenu:
+        # Consume before I/O. A failed snapshot must not qualify a later observation.
+        recheck, self._projection_check = self._projection_check, None
         if self.target_id is None:
             await self.attach()
         await self._validate_pin()
@@ -986,6 +992,8 @@ class BrowserBridge:
             raise RuntimeError(f"snapshot refused: {_refusal_message(reply)[:200]}")
         fresh = menu_from_semantic(dict(reply.payload))
         if self._last_typed is not None:
+            if recheck is not None:
+                await recheck(fresh)
             fresh = self._apply_placeholder_rematch(fresh, self._last_typed)
             self._last_typed = None
         if getattr(self.filmed, "profile", "legacy") != "legacy":
