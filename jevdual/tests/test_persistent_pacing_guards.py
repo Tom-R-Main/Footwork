@@ -12,6 +12,7 @@ from jevdual import (
     action_timing,
     browser_target,
     drag,
+    pointer_trace,
     preflight,
     session,
     take_events,
@@ -30,7 +31,29 @@ from tests import test_film_journey
 from tests.fixtures.typed_input import PIN, POINT, URL, make_bridge, owned_take
 from tests.test_action_timing import _check
 from tests.test_filmed_typing import IDENTITY, Operations
-from tests.test_portable_linux_warm import FocusVisit
+
+
+class FocusVisit(test_film_journey.Visit):
+    """Supply the live adapter's focus evidence in the simulated rehearsal."""
+
+    def observation(self):
+        nm = super().observation()
+        for fp in nm.fingerprints.values():
+            if fp["role"] == "textbox":
+                fp.update(backend_document="c" * 64, isolated_plain_field=True)
+        return nm
+
+    async def locate(self, *args):
+        rect, reason, block = await super().locate(*args)
+        return rect, reason, {**block, "page_focused": True}
+
+    async def act(self, *args, **kwargs):
+        effect = await super().act(*args, **kwargs)
+        if effect.label in ("Name", "City") and effect.operation == "click":
+            effect.unfocused_field = (60, 70, 100, 45)
+            take_events.active().add("pressed", pointer_trace.uptime_raw_ns(), basis="browser_press_ack",
+                                     uncertainty_ns=1000)
+        return effect
 
 
 class Field(Operations):
