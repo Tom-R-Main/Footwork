@@ -48,3 +48,10 @@ Established: The two new isolated X11 modes reduce measured idle time between re
 Uncertain: The timings come from two fixtures on one display. The individual optimization effects, other platforms, external adjudication, stationary cursor grading and human preference are open.
 Decision: Recommend the flow variants for these fixtures. Keep the original modes available for comparison and the ordinary X11 route opt-in.
 Refs: docs/linux-warm-capture.md, docs/experiments/film-journey-pacing-v1.md, results/film-journey-pacing-v1-20261215
+
+## JP4 · prediction · 2026-12-15 10:13
+Hypothesis: The new timing claims can be inspected locally without editing the recordings, revealing identifiers or opening public hosting. All four ledgers should map to the same nine control points for side-by-side playback.
+Test: Check private movie hashes, audio samples, frame counts and first-on-or-after host-frame joins against the exact take and both import outputs. Open an offline comparison in isolated headless Chromium with all remote requests blocked. Exercise synchronized elapsed-time playback, individual action jumps, both layouts, replay, seeking, narrow layout and normal-speed defaults.
+Predicts: All four original movies match their receipts and play. All 36 markers agree with their own ledger, and each pair can be aligned at any of the nine actions without changing playback speed. There is no request for an external resource.
+Against: A changed media digest, a missing or unmet anchor, a misleading offset, a non-silent track, an external request or an unreachable control.
+Refs: results/film-journey-pacing-v1-20261215, 030d52ea, docs/demogeek-handoff.md
