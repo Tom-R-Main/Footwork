@@ -1413,3 +1413,16 @@ Test: Read the previous wheel metadata and install two clean builds through the 
 Predicts: Only Summary in METADATA and its RECORD digest and length change from the previous consumer wheel. Both builds have identical hashes. Discovery still works without host drivers and reports no native qualification.
 Against: Any change outside those metadata entries, a different runtime import, a missing platform, a failed discovery assertion or a new native readiness claim.
 Refs: FWPWU102, scripts/build_capability_wheel.py, scripts/capability_package_check.py, pyproject.toml
+
+## FWPWU110 · update · 2026-12-15 06:36
+Resolves: FWPW96 = held
+Observed: The previous wheel explicitly listed macOS and the browser. Both 5275c38b builds had SHA-256 946a44d309b24c6d20fbc9e36717cb6e1dbd6479e1a25d04f5e83ee5228e375b. Both clean offline installations reported all scoped platforms. Only the Summary and its RECORD entry differed from the previous 280-member wheel. The package audit passed all discovery checks and retained native_qualification=false. Lint and the offline lock check passed.
+Inferred: Consumer discovery can describe the available routes accurately while host-specific drivers and permissions remain separate.
+Next: Keep verification scoped to the installed host and command.
+Refs: 5275c38b, c2ada4b4, scripts/capability_package_check.py, docs/quickstart.md
+
+## FWPWS1 · summary · 2026-12-15 06:36
+Established: The integrated branch implements target-aware movement, bounded waits and holds, guarded typing and scrolling, shot checks, private handoff, workflow recipes, scoped inspection, mobile scratch operations and recording workers. The private export and the local DemoGeek reader joined two panel takes and four journeys to original media with 32 aligned moving arrivals. Eight stationary typing actions retained a separate assessment. The revised isolated browser battery passed its 20 first attempts. Application evidence, capture evidence and external judgment remained separate. Offline, browser and installed-wheel validation are recorded in FWPWU105 and FWPWU110.
+Uncertain: Neither viewer preference nor a general first-attempt success rate follows from these development examples. Mac first attempts missed the registered goals. Later mobile refinements have offline coverage only. Physical devices, post-consent portal input, real sign-in, cross-process switching, arbitrary app coverage and native dialog or recorder recovery are outside the demonstrated results. The local-only task verdict is unverifiable.
+Decision: Retain opt-in profiles, independent readback, explicit custody and original failure records. Keep Windows on the later backlog. Use the matched viewer protocol with permission before deciding on new defaults. Keep original captures and local players private, and leave DemoGeek changes in its working tree.
+Refs: docs/portable-workflows.md, docs/demogeek-handoff.md, docs/film-study.md, results/film-desktop-battery-v1-20261215, results/film-journey-frame-dwell-v1-20261215, results/film-viewport-journey-v1-20261215, results/mobile-scratch-20261214, results/portable-linux-vm-v1-20261215, results/portable-linux-portal-v2-20261215, results/parallel-vm-workers-v1-20261215
