@@ -297,3 +297,25 @@ Test: Require the independent loopback and file checks in the battery, VM displa
 Predicts: A rejected check reaches no app. The independent panel and multiline recordings seal with the existing host verifier, with exactly loopback at both checks.
 Against: A stale network check is reused, an action reaches a rejected guest, wrong_guest persists or any required host evidence fails.
 Refs: FWDBU20, scripts/linux/arm_vm/worker_display.py, scripts/linux/arm_vm/worker_barrier.py
+
+## FWDBU21 · update · 2026-12-15 06:00
+Resolves: FWDB22 = held
+Observed: All 126 focused tests passed after preserving route validation before the interface check. The replacement guests at 326c299a passed both interface reads. The Harbor panel sealed 301 frames and two verified actions. The Folio note sealed 410 frames and three actions, with exact application evidence for its otherwise silent Save. Both shut down cleanly.
+Inferred: These two diagnostic cases can proceed on this specific replacement guest with zero extra interfaces. Neither is a substitute for its corresponding first-batch failure.
+Next: Use a separate revision for all twenty.
+Refs: 326c299a, scripts/linux/arm_vm/battery.py, tests/test_portable_arm_vm.py
+
+## FWDBU22 · update · 2026-12-15 06:00
+Resolves: FWDB18 = held
+Observed: All 93 battery checks passed including substitution, omitted cases, repeated boot and media, unexpected results and unrecognized data. The new offline reader rechecked the original application outcomes on twenty distinct boots. It reopened twelve sealed records and retained the seven video format failures and one shutdown fault. It returned incomplete with exit code 1.
+Inferred: Every original app readback passed independently. The first full recording decision is still a failure.
+Next: Use the identical batch reader on the replacement configuration and commit both bounded projections.
+Refs: bb8c95eb, 12cf43b9, tests/test_desktop_battery_batch.py
+
+## FWDB23 · prediction · 2026-12-15 06:00
+Revises: FWDB16
+Hypothesis: The independent replacement guest configuration supports a complete frozen set of application and recording evidence with the original checks.
+Test: Execute run_battery_set.sh once at this commit using the LinuxKit 7.0.14 kernel, two vCPUs, normal recorder priority, unchanged userspace and ARM64 wheel, no competing test workload and the same original order. Reopen all original summaries, app state and sealed files. Report every failure. Do not pool with or overwrite the first batch.
+Predicts: All twenty attempts on twenty separate boots qualify in this batch alone, with no kernel error and no reused movie or receipt.
+Against: Any rejection, incomplete attempt, modified evidence, replayed action, missing app proof or guest isolation violation.
+Refs: FWDBU16, FWDBU21, FWDBU22, docs/experiments/film-desktop-battery-v1.md
