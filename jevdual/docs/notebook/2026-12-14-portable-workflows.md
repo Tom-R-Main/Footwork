@@ -634,3 +634,16 @@ Test: Follow the registered native Linux operator experiment in isolation. Exerc
 Predicts: If the host qualifies, both scheduled takes supply continuous records for the right browser and a single verified save per layout. An unsupported cursor shape cannot certify an alignment.
 Against: A missing precondition bypassed, a failed attempt omitted, a new action after uncertainty, replayed input, silent substitution, an unbound file accepted or a clock mixed between machines.
 Refs: FWPW45, docs/experiments/film-journey-linux-capture-v1.md, results/film-journey-linux-v1-20261215/report.md
+
+## FWPWU48 · update · 2026-12-15 01:33
+Observed: The original recorder and helper built offline. The synthetic Linux and Mac recorder checks passed. Native setup-only probe 568e7688 found the active XID and passed ordinary ownership, geometry and preflight, but the additional centre hit and client class guard returned x11_owner. No recorder opened, no input or ledger event was posted. Holder, reservation and disposable browser closed.
+Inferred: This groups three cases together. The hit could belong to a different window, a different process or the exact browser with a different WM_CLASS literal.
+Next: FWPW47. Keep the original refusal, determine which condition failed without starting another recorder and exercise the precise mismatch before any correction.
+Refs: FWPW45, 568e7688, scripts/linux/portable_capture.py, tests/test_portable_linux_capture.py
+
+## FWPW47 · prediction · 2026-12-15 01:33
+Hypothesis: The actual Google Chrome for Testing X11 client class differs from the three anticipated literal values. The browser XID, PID, process executable and topmost hit still agree on this guest.
+Test: Inspect just the XID identity and centre hit of a new blank local test client in the same network-detached, ordinary-user Xvfb guest without input or capture. Compare native class with the current allowlist. If discrepant, reproduce the exact finding first on the simulator and compare with a different owner, changed class and overlay. Preserve the raw class when checking the recorder target. Run another setup-only probe.
+Predicts: The process and topmost hit match. The new class, if present, is from the installed test binary and the other-owner checks continue to refuse. Only then may the native recorder initialize.
+Against: Another owner, title, live app, broad class matching, or a substituted recorder identity.
+Refs: FWPWU48, scripts/linux/portable_browser.py, python/jevdual/linux_x11.py, tests/test_session_scenarios.py
