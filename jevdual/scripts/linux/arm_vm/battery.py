@@ -18,7 +18,8 @@ from jevdual.artifacts import read_regular
 from evals.film_battery.server import serving
 from scripts.linux.arm_vm.worker import EXCHANGE, ROOT
 from scripts.linux.arm_vm.worker_display import APP, LAYOUTS, capture_spec, entry_page, pointer
-from scripts.linux.portable_browser import active_window, fixture, screen_bounds, start_accessibility
+from scripts.linux.arm_vm.writer import start_accessibility
+from scripts.linux.portable_browser import active_window, fixture, screen_bounds
 from scripts.linux.portable_desktop import Blocked, command, owned_process, require, until
 from scripts.linux.portable_input import _one_shot, active_holder, cli, do, journal
 
