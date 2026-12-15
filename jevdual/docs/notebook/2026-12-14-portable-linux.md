@@ -141,3 +141,17 @@ Test: Try a fresh nested-gl mode with software GL, bounded Hyprland diagnostics,
 Predicts: Weston starts, Hyprland reports an initialization failure and no monitor is observed.
 Against: A real monitor is available, or the parent fails first.
 Refs: results/portable-linux-v1-20261214/hyprland-nested-a813c3e8.json
+
+## FWLQU10 · update · 2026-12-14 22:56
+Resolves: FWLQ10 = inconclusive
+Observed: The new integrated 401f99c0 desktop exited before a Writer receipt was available. The launcher suppressed private diagnostics and returned status 1. Mousepad did not start. Import checks succeeded separately. This attempt has no app outcome.
+Inferred: The new X11 scene query reads C-owned class hints through c_char_p fields and frees pointers converted from Python bytes. A native abort before geometry evidence would explain the early exit.
+Next: Retain only fault-handler module/line identifiers and launcher exit status. Repeat on a fresh isolated session with the affected code before attempting a fix.
+Refs: 401f99c0, python/jevdual/linux_x11.py, scripts/linux/portable_desktop.sh
+
+## FWLQ12 · prediction · 2026-12-14 22:56
+Hypothesis: Freeing the wrong XClassHint buffer aborts the probe during the first scene query.
+Test: Use a named source archive with the exact affected linux_x11.py, Linux faulthandler output enabled and a redacted failure-only receipt. Retain source basename, line, function and exit status only. The independent harness must never recreate an absent write result.
+Predicts: The fault stack identifies _read_x11_class reached from query_scene_state before any document operation.
+Against: A completed probe, import or fixture error, different native failure, or missing diagnostic.
+Refs: 401f99c0, python/jevdual/linux_x11.py
