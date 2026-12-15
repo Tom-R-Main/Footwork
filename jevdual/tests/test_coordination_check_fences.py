@@ -1,13 +1,13 @@
-"""Ownership checks on the input path read the registry without its write lock (GPC1).
+"""Fences on the per-sample ownership check path, across processes (GPC1, GPC2).
 
-Each test uses a real disposable registry; the cross-process ones use real processes. No desktop."""
+Each test uses a real disposable registry; the cross-process ones use real processes. No desktop.
+They hold with the registry's BEGIN IMMEDIATE check and with the reverted read-only candidate
+(a3beb8a8), so any later change to how a check reads the registry has to keep them."""
 from __future__ import annotations
 
 import asyncio
 import multiprocessing
 import os
-import sqlite3
-import time
 
 import pytest
 from jevdual import drag
@@ -16,20 +16,10 @@ from jevdual.coordination import (
     Coordinator,
     activated,
     cancelled,
-    check_ownership,
     checkpoint,
 )
 
 CTX = multiprocessing.get_context("spawn")
-
-
-def _hold_write_lock(path, began, release):
-    db = sqlite3.connect(path, timeout=5, isolation_level=None)
-    db.execute("BEGIN IMMEDIATE")
-    began.set()
-    release.wait(5)
-    db.rollback()
-    db.close()
 
 
 def _revoke(path, token):
@@ -77,33 +67,6 @@ def _stop(proc, conn):
     proc.join(10)
     assert proc.exitcode == 0
 
-
-async def test_check_does_not_queue_behind_another_process_write_lock(tmp_path):
-    path = tmp_path / "registry.sqlite"
-    registry = Coordinator(path)
-    async with registry.claim("film", ["desktop"]) as claim:
-        began, release = CTX.Event(), CTX.Event()
-        holder = CTX.Process(target=_hold_write_lock, args=(path, began, release))
-        holder.start()
-        try:
-            assert began.wait(10)
-            started = time.monotonic()
-            claim.check()
-            check_ownership(token=claim.token, owner=claim.owner, reservation="", desktop=claim.desktop,
-                            registry=registry)
-            read_s = time.monotonic() - started
-            # the write path still waits for the lock: the mechanism the read path avoids
-            timer = asyncio.get_running_loop().call_later(0.3, release.set)
-            started = time.monotonic()
-            with registry.db():
-                pass
-            write_s = time.monotonic() - started
-            timer.cancel()
-        finally:
-            release.set()
-            holder.join(10)
-        assert read_s < 0.1
-        assert write_s >= 0.25
 
 
 async def test_revocation_from_another_process_stops_the_next_sample(tmp_path):
@@ -201,25 +164,6 @@ async def test_a_replaced_registry_refuses(tmp_path):
             assert cancelled()
 
 
-async def test_a_removed_registry_refuses_and_is_not_recreated_by_a_check(tmp_path):
-    path = tmp_path / "registry.sqlite"
-    claim = await Coordinator(path).claim("film", ["desktop"]).__aenter__()
-    try:
-        path.unlink()
-        with pytest.raises(sqlite3.OperationalError):
-            claim.check()
-        assert not path.exists()
-    finally:
-        claim.lock.close()
-        claim.lock = None
-
-
-async def test_the_check_transaction_cannot_write(tmp_path):
-    registry = Coordinator(tmp_path / "registry.sqlite")
-    async with registry.claim("film", ["desktop"]) as claim:
-        with pytest.raises(sqlite3.OperationalError), registry.read() as db:
-            db.execute("UPDATE requests SET state='revoked' WHERE token=?", (claim.token,))
-        claim.check()
 
 
 async def test_cleanup_and_orphaning_are_unchanged(tmp_path):
