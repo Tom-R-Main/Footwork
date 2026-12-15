@@ -48,3 +48,17 @@ Test: In a new guest, require the independently observed window class in additio
 Predicts: All three observations agree, exactly one complete glide, no keyboard or button event and no residual claim.
 Against: Wrong target, additional action, empty trace, other app, no acknowledged completion or lost evidence.
 Refs: FWVG3, docs/experiments/parallel-vm-workers-v1.md
+
+## FWVGU4 · update · 2026-12-15 04:49
+Resolves: FWVG4 = failed
+Observed: At 3f6f3094 the exact X11 class and app grant agreed. The command then refused with effector_unavailable and no delivery. The source disk and image do not contain the native Linux CUA wheel. The planner in drag.plan_path imports it before it posts anything.
+Inferred: This is a genuine required dependency of the motion planner on this route even though XTest posts the events.
+Next: Rebuild the registered native wheel, check its digest against the original result, provision it privately in the read-only source image and repeat the rehearsal in a fresh VM.
+Refs: 3f6f3094, python/jevdual/drag.py, scripts/linux/build_cua_arm64.sh
+
+## FWVG5 · prediction · 2026-12-15 04:49
+Hypothesis: The same pinned Linux ARM64 planner verified on Ubuntu works on the Arch guest and enables the ordinary granted glide with XTest.
+Test: Use the existing isolated source wheel recipe, compare with the committed release digest and inspect the installed distribution before repeating the unrecorded trial in a new VM with the same class and screen checks. Verify the command, trace, page sequence and custody independently.
+Predicts: Identical wheel SHA, one complete acknowledged movement at the requested point, no button event or application mutation, no live claims and a clean halt.
+Against: A different digest, unavailable native library, refusal, extra action or any missing evidence.
+Refs: FWVGU4, docs/experiments/cua-linux-arm64-build-v1.md, results/cua-linux-arm64-build-20261214/verification.json
