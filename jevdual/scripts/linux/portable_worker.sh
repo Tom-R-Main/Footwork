@@ -6,7 +6,7 @@ test -z "${DISPLAY-}${WAYLAND_DISPLAY-}${DBUS_SESSION_BUS_ADDRESS-}" || exit 2
 test "$(wc -l </proc/net/route)" = 1 || exit 2
 umask 077
 ulimit -c 0
-home=$(mktemp -d /tmp/footwork-worker.XXXXXXXX)
+home=$(mktemp -d /tmp/footwork-x11.worker-XXXXXXXX)
 trap 'rm -rf -- "$home"' EXIT
 mkdir "$home/runtime"
 cd "$home"

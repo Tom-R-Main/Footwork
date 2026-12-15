@@ -287,7 +287,7 @@ def run(revision):
         os.getuid() != 0
         and Path("/.dockerenv").is_file()
         and Path.cwd() == Path.home()
-        and re.fullmatch(r"/tmp/footwork-worker\.[A-Za-z0-9]{8}", str(Path.home()))
+        and re.fullmatch(r"/tmp/footwork-x11\.worker-[A-Za-z0-9]{8}", str(Path.home()))
         and re.fullmatch(r":\d+", os.environ.get("DISPLAY", ""))
         and loopback_only(Path("/sys/class/net"))
         and re.fullmatch("[0-9a-f]{40}", revision),
