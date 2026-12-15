@@ -30,7 +30,7 @@ from typing import Any, Literal
 
 from jevdual import linux_ax, linux_guards, linux_pointer
 from jevdual.ax import AXError
-from jevdual.coordination import checkpoint
+from jevdual.coordination import CoordinationError, checkpoint
 
 _HEX_ADDR_RE = re.compile(r"^0x[0-9a-fA-F]+$")
 _WRITER_CLASSES = frozenset({"libreoffice-writer", "org.libreoffice.libreoffice.writer"})
@@ -1350,6 +1350,15 @@ def guarded_scratch_edit(
                     detail=f"post-write readback failed after acknowledged write: {exc}",
                     handle=binding.handle,
                 )
+    except CoordinationError:
+        if not dispatched:
+            raise
+        return WriterEditResult(
+            operation=operation, outcome="unknown", dispatched=True, delivery_status="unknown",
+            paragraph_index=authorization.paragraph_index, before_text=before, after_text=None,
+            expected_text=expected, readback_matches=False, code="post_write_custody_lost",
+            detail="Writer custody lost after dispatch. Do not repeat the edit.", handle=binding.handle,
+        )
     except WaylandWriterRefusal as exc:
         if not dispatched:
             return _refused(exc.code, exc.reason, before=before)
@@ -1387,6 +1396,7 @@ def guarded_scratch_edit(
 
     # Revalidate compositor & process after readback
     try:
+        checkpoint()
         _revalidate_compositor_and_process(
             binding,
             require_active_workspace=True,
@@ -1395,7 +1405,8 @@ def guarded_scratch_edit(
             process_identity_fn=proc_fn,
             desktop_dirs=desktop_dirs,
         )
-    except WaylandWriterRefusal as exc:
+        checkpoint()
+    except (WaylandWriterRefusal, CoordinationError) as exc:
         return WriterEditResult(
             operation=operation,
             outcome="unknown",
@@ -1406,7 +1417,7 @@ def guarded_scratch_edit(
             after_text=after,
             expected_text=expected,
             readback_matches=(after == expected),
-            code="post_write_identity_changed",
+            code="post_write_custody_lost" if isinstance(exc, CoordinationError) else "post_write_identity_changed",
             detail=f"identity changed after write: {exc}",
             handle=binding.handle,
         )

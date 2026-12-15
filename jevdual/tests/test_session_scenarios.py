@@ -6951,3 +6951,36 @@ def test_native_gtk_writer_with_pinned_offscreen_fillers(world, monkeypatch, tmp
     assert bus.paragraphs == ["Footwork scratch 481 checked"]
     assert bus.writes == [("InsertText", (20, " checked", 8))]
     assert not world.tool_calls
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_wayland_writer_requires_custody_before_edit(world, monkeypatch, capsys, standalone):
+    import asyncio
+
+    from jevdual import coordination, linux_ax, linux_wayland_writer, linux_wayland_writer_cli
+
+    from tests.test_linux_wayland_writer import _proc_identity, _snapshot, native_gtk_window
+
+    client, bus = native_gtk_window()
+
+    class FixtureBus(linux_ax._Bus):
+        def __new__(cls):
+            return bus
+
+    monkeypatch.setattr(linux_ax, "_Bus", FixtureBus)
+    monkeypatch.setattr(linux_wayland_writer, "_default_hyprland_snapshot", lambda: _snapshot([client]))
+    monkeypatch.setattr(linux_wayland_writer, "_default_process_identity", _proc_identity)
+    args = [
+        "append", "--address", client.address, "--document-name", "Scratch.odt", "--text", " checked",
+        "--expect-text", "Footwork scratch 481", "--authorize-scratch-edit",
+    ]
+    claim = coordination.Coordinator().claim("other-client", ["desktop"])
+    asyncio.run(claim.__aenter__())
+    try:
+        code = linux_wayland_writer_cli.main(args) if standalone else cli.main(["wayland-writer", *args])
+        assert bus.writes == [] and not world.tool_calls and bus.paragraphs == ["Footwork scratch 481"]
+        result = json.loads(capsys.readouterr().out)
+        assert code == 4 and result["code"] == "writer_custody_unavailable"
+        assert result["outcome"] == "refused" and result["dispatched"] is False
+    finally:
+        claim.close()

@@ -14,11 +14,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from jevdual import coordination
 from jevdual.linux_wayland_writer import (
     WaylandWriterRefusal,
     WriterScratchAuthorization,
@@ -75,7 +77,24 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 async def command(args: Any) -> int:
-    """Execute the parsed ``wayland-writer`` subcommand and print JSON output."""
+    """Keep custody through binding, a single attempted edit and final readback."""
+    if args.action not in {"append", "replace"}:
+        return await _execute(args)
+    resources = ["desktop", coordination.app_resource("LibreOffice Writer")]
+    try:
+        async with coordination.Coordinator().claim(
+            f"wayland-writer:{os.getpid()}", resources, timeout=0.0,
+        ) as claim:
+            with coordination.activated(claim):
+                return await _execute(args)
+    except coordination.CoordinationError:
+        # The effector classifies loss after dispatch separately as unknown.
+        print(json.dumps({"action": args.action, "outcome": "refused", "dispatched": False,
+                          "code": "writer_custody_unavailable"}, sort_keys=True))
+        return 4
+
+
+async def _execute(args: Any) -> int:
     action = args.action
     try:
         binding = await asyncio.to_thread(
@@ -138,7 +157,7 @@ async def command(args: Any) -> int:
         allowed_scratch_dir=getattr(args, "scratch_dir", None),
         document_path=getattr(args, "document_path", None),
     )
-    result = await asyncio.to_thread(
+    result = await coordination.owned_thread(
         guarded_scratch_edit,
         binding,
         text,

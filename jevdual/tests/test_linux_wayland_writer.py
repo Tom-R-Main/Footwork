@@ -959,3 +959,72 @@ def test_open_or_changed_native_gtk_popover_blocks_dispatch(fault):
     edit = guarded_scratch_edit(binding, " checked",
                                 WriterScratchAuthorization(True, "Scratch.odt", bus.paragraphs[0]), **options)
     assert not edit.dispatched and not bus.writes and edit.outcome == "refused"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["before", "after", "cancel", "contended"])
+async def test_writer_ownership_survives_dispatch_until_readback(when, monkeypatch, capsys):
+    import asyncio
+    import threading
+
+    from jevdual import coordination
+
+    client, bus = native_gtk_window()
+    monkeypatch.setattr(linux_wayland_writer, "_default_hyprland_snapshot", lambda: _snapshot([client]))
+    monkeypatch.setattr(linux_wayland_writer, "_default_process_identity", _proc_identity)
+    monkeypatch.setattr(linux_ax, "_Bus", lambda: bus)
+    args = linux_wayland_writer_cli.build_parser().parse_args([
+        "append", "--document-name", "Scratch.odt", "--authorize-scratch-edit", "--text", " checked",
+        "--expect-text", "Footwork scratch 481",
+    ])
+    registry = coordination.Coordinator()
+    resource = coordination.app_resource("LibreOffice Writer")
+    if when == "contended":
+        async with registry.claim("other-editor", [resource]):
+            assert await args.fn(args) == 4
+            assert not bus.writes
+            read = linux_wayland_writer_cli.build_parser().parse_args(["read", "--document-name", "Scratch.odt"])
+            assert await read.fn(read) == 0
+        return
+    entered, release = threading.Event(), threading.Event()
+    original = bus.call
+
+    def intercept(ref, interface, method, *extra):
+        reply = original(ref, interface, method, *extra)
+        claim = coordination._CURRENT.get()
+        if not entered.is_set() and (
+            (when == "before" and method == "GetText") or (when == "after" and method == "InsertText")
+        ):
+            entered.set()
+            registry.revoke(claim.token)
+        if when == "cancel" and method == "InsertText":
+            entered.set()
+            assert release.wait(timeout=5)
+        return reply
+
+    monkeypatch.setattr(bus, "call", intercept)
+    task = asyncio.create_task(args.fn(args))
+    if when == "cancel":
+        try:
+            assert await asyncio.to_thread(entered.wait, 4)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+            with pytest.raises(coordination.CoordinationError):
+                async with registry.claim("must-wait", ["desktop"], timeout=0):
+                    pytest.fail("desktop released while Writer call in flight")
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert len(bus.writes) == 1
+    else:
+        code = await task
+        result = json.loads(capsys.readouterr().out)
+        if when == "before":
+            assert code == 4 and result["dispatched"] is False and not bus.writes
+        else:
+            assert code == 5 and result["result"]["code"] == "post_write_custody_lost"
+            assert result["result"]["outcome"] == "unknown" and len(bus.writes) == 1
+    async with registry.claim("next", ["desktop", resource], timeout=0):
+        pass
