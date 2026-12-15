@@ -85,3 +85,18 @@ Test: Compare the evaluator's bounded panel-state and reverse-link report with t
 Predicts: The observed disagreement is a consistent reverse parent, with no active panels and no unrelated owner. Any resolved route stays strictly read-only and requires both stable membership and the exact original focused paragraph.
 Against: A conflicting or foreign owner, uncertainty about activity, a different failure site, a changed object accepted or any input delivered to Writer.
 Refs: 942d30bf, python/jevdual/linux_ax.py _writer_read, docs/notebook/2026-12-14-portable-linux.md FWLQ16.
+
+## FWXIU7 · update · 2026-12-14 23:05
+Resolves: FWXI6 = failed
+Observed: The independent bounded walk found nine distinct toggle buttons as the reverse Parents, not one common Parent. Each inactive panel has only the enabled, sensitive and modal flags, no name or children, offscreen sentinel geometry and index -1. Every toggle has a reciprocal chain of indexed children through a toolbar to one common hidden scroll pane. Its Parent is the exact retained root pane, at an unlisted position equal to the number of listed children. The controls and containers have one bus owner and no active or showing state.
+Inferred: The two off-tree endpoints and all reciprocal links between them can be checked independently of the target ancestry. No title or sibling count alone could prove this relationship.
+Next: Verify this restricted hidden-toolbar path on each read with no changes to the actual target traversal or write policy.
+Refs: results/portable-linux-v1-20261214/x11-writer-6107c1c7.json, results/portable-linux-v1-20261214/x11-writer-1da7439d.json, results/portable-linux-v1-20261214/x11-writer-8eeb642e.json.
+
+## FWXI7 · prediction · 2026-12-14 23:05
+Revises: FWXI6
+Hypothesis: Hidden GTK toolbar popovers can be positively identified from the offscreen empty panel, exact untoggled control, all same-owner indexed reciprocal intermediate edges, and common nonvisible scroll pane ending at the original root pane. Retaining the exact path, state and indices around reads should distinguish them from active dialogs or drifting targets.
+Test: Reproduce the isolated hidden-toggle path in the CLI before editing production. Verify owner, geometry, topology, index, closure, state and hidden-pane changes before and after the bind. Recheck the fresh named archive with the isolated evaluator.
+Predicts: The simulated scenario initially lacks the exact value. Only a fully proven inactive route exposes the two matching paragraph reads. Actual modal surfaces, unproven target links and writes stay blocked. The isolated Writer confirms its text unchanged after refusal, while Mousepad still qualifies.
+Against: An unresolved positive read, an unproven panel admitted, a write allowed on the split route, a timeout under the original bounds or a regression in Mousepad.
+Refs: results/portable-linux-v1-20261214/x11-writer-8eeb642e.json, tests/test_session_scenarios.py, tests/test_linux_ax_writer.py.
