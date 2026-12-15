@@ -20,3 +20,17 @@ Test: Repeat the same registered scenario on a new guest and committed revision.
 Predicts: Registry and Chromium start successfully and a single click is verified with the original checks.
 Against: Any missing evidence, additional dispatch, error, changed app or failure of the independent checks.
 Refs: FWDBU1, docs/experiments/film-desktop-battery-v1.md
+
+## FWDBU2 · update · 2026-12-15 05:13
+Resolves: FWDB2 = failed
+Observed: At bfdeae80 the actual held session dispatched a single click with one confirmed receipt. The app oracle returned true with 32 browser moves. All 169 frames of the single H.264 track decoded. The supervisor returned JSONDecodeError and could not attest clean completion.
+Inferred: The worker supervisor assumes stdout contains exactly one JSON object. A desktop activation peer can share the same output stream. The precise extra bytes were not retained.
+Next: Use an exclusive result file in the new private VM home for this helper only. Suppress auxiliary stdout and reject missing, linked or wrong files.
+Refs: bfdeae80, scripts/linux/arm_vm/worker.py, scripts/linux/arm_vm/battery.py
+
+## FWDB3 · prediction · 2026-12-15 05:13
+Hypothesis: A separate bounded result can preserve the outer supervisor decision without accepting incidental process output.
+Test: Repeat the same registered scenario on a new guest and committed revision. Require the original independent receipt, application result, recording and cleanup checks. Retain all unsuccessful attempts.
+Predicts: The same app, command and recording checks pass, with shutdown and final release also verified.
+Against: Any missing evidence, additional dispatch, error, changed app or failure of the independent checks.
+Refs: FWDBU2, docs/experiments/film-desktop-battery-v1.md
