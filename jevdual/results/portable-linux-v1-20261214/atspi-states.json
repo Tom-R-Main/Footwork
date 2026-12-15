@@ -1,0 +1,19 @@
+{
+  "at-spi2-core": "2.52.0-1build1",
+  "api": "gi.repository.Atspi.StateType",
+  "indices": {
+    "ACTIVE": 1,
+    "DEFUNCT": 6,
+    "EDITABLE": 7,
+    "ENABLED": 8,
+    "FOCUSABLE": 11,
+    "FOCUSED": 12,
+    "MULTI_LINE": 17,
+    "SENSITIVE": 24,
+    "SHOWING": 25,
+    "SINGLE_LINE": 26,
+    "STALE": 27,
+    "TRANSIENT": 28,
+    "VISIBLE": 30
+  }
+}

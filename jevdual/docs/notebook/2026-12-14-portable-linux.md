@@ -58,3 +58,17 @@ Test: Repeat the same registered probes and retain only static linux_ax function
 Predicts: Writer again refuses in linux_ax._state during resolve and the independently visible paragraph is present. Mousepad passes and access is never forced after a refusal.
 Against: A different rejecting branch, failure to reproduce, or mismatched independent initial observation.
 Refs: python/jevdual/linux_ax.py, scripts/linux/portable_desktop.py
+
+## FWLQU4 · update · 2026-12-14 22:46
+Resolves: FWLQ5 = failed
+Observed: Writer's independent tree had 1,954 nodes and zero defunct or stale states. Its focused visible paragraph again matched. The production refusal occurred in resolve at _validate's reverse Parent comparison. The GTK title also failed the configured Writer suffix test. AT-SPI 2.52's exported focused and visible indices differed from the corresponding constants in the two new modules. Mousepad passed all checks.
+Inferred: The binding needs a diagnosis at the exact parent-child edge. Separate metadata discrepancies warrant production review independently of the Writer refusal.
+Next: Record role-only forward and reverse ancestry and a bounded title convention classification. Share these diagnostics with the production owner.
+Refs: b5303ceb, results/portable-linux-v1-20261214/x11-writer-b5303ceb.json, results/portable-linux-v1-20261214/x11-mousepad-b5303ceb.json, results/portable-linux-v1-20261214/atspi-states.json
+
+## FWLQ6 · prediction · 2026-12-14 22:46
+Hypothesis: LibreOffice GTK exposes an additional wrapper in the top-down chain which is absent or different in the upward Parent property. The visible English title likely uses a Unicode dash.
+Test: On the same registered Writer fixture, after production refusal, run a separate bounded read-only walk checking each parent edge. Export a small vocabulary of role codes, equality flags and a title separator enum only. Test the diagnostic projection for disagreement and redaction.
+Predicts: At least one edge is consistently asymmetric and the title uses a non-ASCII separator. No additional append is attempted.
+Against: A fully symmetric live chain, unexplained title variation, or evidence of drift instead of consistent asymmetry.
+Refs: docs/experiments/portable-linux-v1.md, python/jevdual/linux_ax.py, python/jevdual/linux_wayland_writer.py
