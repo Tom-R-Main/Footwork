@@ -15,7 +15,6 @@ import re
 import socket
 import stat
 import sys
-import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,9 +25,7 @@ from jevdual.linux_pointer import (
     hyprland_ipc_query,
     hyprland_socket_path,
 )
-
-_X_LOCK = threading.Lock()
-_IS_VIEWABLE = 2
+from jevdual.linux_x11 import _IS_VIEWABLE, _X_LOCK, _read_x11_class, _XClassHint, _XWindowAttributes
 
 
 @dataclass(frozen=True)
@@ -1083,38 +1080,6 @@ class HyprlandInputGuard:
 # ---- X11 Recipient Hit-Test Fallback ------------------------------------------------------------
 
 
-class _XWindowAttributes(ctypes.Structure):
-    _fields_ = [
-        ("x", ctypes.c_int),
-        ("y", ctypes.c_int),
-        ("width", ctypes.c_int),
-        ("height", ctypes.c_int),
-        ("border_width", ctypes.c_int),
-        ("depth", ctypes.c_int),
-        ("visual", ctypes.c_void_p),
-        ("root", ctypes.c_ulong),
-        ("c_class", ctypes.c_int),
-        ("bit_gravity", ctypes.c_int),
-        ("win_gravity", ctypes.c_int),
-        ("backing_store", ctypes.c_int),
-        ("backing_planes", ctypes.c_ulong),
-        ("backing_pixel", ctypes.c_ulong),
-        ("save_under", ctypes.c_int),
-        ("colormap", ctypes.c_ulong),
-        ("map_installed", ctypes.c_int),
-        ("map_state", ctypes.c_int),
-        ("all_event_masks", ctypes.c_long),
-        ("your_event_mask", ctypes.c_long),
-        ("do_not_propagate_mask", ctypes.c_long),
-        ("override_redirect", ctypes.c_int),
-        ("screen", ctypes.c_void_p),
-    ]
-
-
-class _XClassHint(ctypes.Structure):
-    _fields_ = [("res_name", ctypes.c_char_p), ("res_class", ctypes.c_char_p)]
-
-
 def x11_window_at(point: tuple[float, float]) -> dict[str, Any]:
     """Return the topmost viewable X11 window owner/class covering ``point``, or raise ``LookupError``."""
     from jevdual import linux_x11
@@ -1166,18 +1131,8 @@ def x11_app_at(point: tuple[float, float]) -> str:
 
 
 def _x11_read_class(x11: Any, dpy: Any, win: int) -> str | None:
-    hint = _XClassHint()
-    if x11.XGetClassHint(dpy, win, ctypes.byref(hint)):
-        try:
-            raw = hint.res_class or hint.res_name
-            if raw:
-                return raw.decode("utf-8", errors="replace").strip() or None
-        finally:
-            if hint.res_name:
-                x11.XFree(ctypes.cast(hint.res_name, ctypes.c_void_p))
-            if hint.res_class:
-                x11.XFree(ctypes.cast(hint.res_class, ctypes.c_void_p))
-    return None
+    # Share the scene reader's original Xlib allocations and class/name fallback.
+    return _read_x11_class(x11, dpy, win) or None
 
 
 def _x11_topmost_class(x11: Any, dpy: Any, parent: int, px: float, py: float, depth: int = 0) -> str | None:

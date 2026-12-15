@@ -5305,3 +5305,67 @@ def test_filmed_rehearsal_waits_for_exact_off_camera_mark(tmp_path, monkeypatch,
         state = json.loads((w.root / "session" / "session.json").read_text())
         assert state["filmed"]["take_ended"] == "starting_mark_unconfirmed"
 
+
+
+@pytest.mark.parametrize(("instance", "window_class", "expected"), [
+    (b"mousepad", b"Mousepad", "Mousepad"),
+    (b"shared", b"shared", "shared"),
+    (b"google-chrome", None, "Google Chrome"),
+    (b"fallback", b"", "fallback"),
+    (None, b"Chromium\xff", "Chromium\ufffd"),
+    (b"", b"", None),
+    (None, None, None),
+])
+def test_linux_app_at_releases_class_and_tree_allocations(monkeypatch, instance, window_class, expected):
+    """Follow the glide recipient route through an Openbox frame without calling a native free."""
+    import ctypes
+    from unittest.mock import Mock
+
+    from jevdual import linux_pointer, point_drag
+
+    monkeypatch.setattr(point_drag, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(linux_pointer, "hyprland_socket_path", lambda: None)
+    monkeypatch.setenv("DISPLAY", ":99")
+    lib = Mock()
+    monkeypatch.setattr(ctypes, "CDLL", lambda name: lib)
+    lib.XOpenDisplay.return_value = 100
+    lib.XDefaultRootWindow.return_value = 1
+    # Root has two children. Only the second, topmost frame should be visited.
+    arrays = {1: (ctypes.c_ulong * 2)(8, 2), 2: (ctypes.c_ulong * 1)(3)}
+    strings = [ctypes.create_string_buffer(v) if v is not None else None for v in (instance, window_class)]
+    if instance == b"shared":
+        strings[1] = strings[0]  # an aliased hint must not cause a double free
+    addresses = [ctypes.addressof(s) if s is not None else None for s in strings]
+
+    def children(_, win, root, parent, data, count):
+        if win not in arrays:
+            return 0
+        ctypes.cast(data, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(arrays[win])
+        count._obj.value = len(arrays[win])
+        return 1
+
+    def attributes(_, win, out):
+        attrs = out._obj
+        attrs.x, attrs.y = (80, 60) if win == 2 else (5, 5) if win == 3 else (0, 0)
+        attrs.width, attrs.height, attrs.map_state = 85, 65, 2
+        return 1
+
+    def hint(_, win, out):
+        if win != 3:
+            return 0
+        fields = ctypes.cast(out, ctypes.POINTER(ctypes.c_void_p))
+        fields[0], fields[1] = addresses
+        return 1
+
+    released = []
+    lib.XQueryTree.side_effect = children
+    lib.XGetWindowAttributes.side_effect = attributes
+    lib.XGetClassHint.side_effect = hint
+    lib.XFree.side_effect = lambda ptr: released.append(ctypes.cast(ptr, ctypes.c_void_p).value)
+    if expected:
+        assert point_drag.app_at((100, 90)) == expected
+    else:
+        with pytest.raises(LookupError, match="WM_CLASS"):
+            point_drag.app_at((100, 90))
+    assert released == list(dict.fromkeys(p for p in addresses if p)) + [ctypes.addressof(arrays[w]) for w in (2, 1)]
+    lib.XCloseDisplay.assert_called_once_with(100)
