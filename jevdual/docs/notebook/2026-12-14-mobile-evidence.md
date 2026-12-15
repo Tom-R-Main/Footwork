@@ -13,3 +13,18 @@ Test: Supply a confirmed synthetic journal row with each contradictory input ind
 Predicts: A conflict currently admits a cue. With additional checks the exporter retains the original outcome and requested intent, withholds the conflicting cue, emits no provenance strings and continues to accept consistent legacy evidence.
 Against: The prior exporter already withholds every conflicting cue or the fix changes earlier valid cue intervals, alters custody or leaks app or helper identity.
 Refs: python/jevdual/mobile/export.py, tests/test_mobile_export.py, docs/mobile-interchange.md
+
+## FWMEU1 · update · 2026-12-14 23:14
+Resolves: FWME1 = failed
+Observed: The baseline confirmed a synthetic tap despite a foreign helper foreground package. After adding helper, geometry and strict backend continuity checks the new drift scenarios passed. Two existing direct iOS focus scenarios then failed on the first read showing the keyboard. The initial healthy snapshot omitted a backend and the healthy keyboard snapshot reported tree.
+Inferred: An absent backend becoming explicit on the first direct iOS focus transition is not a contradiction. Requiring backend equality on that transition discards independent, positive keyboard and control evidence.
+Next: Allow that transition only for the existing direct scratch focus path, retaining the geometry checks and refusal on contradictory known backends.
+Refs: tests/test_mobile.py::test_android_helper_conflicting_evidence, tests/test_session_scenarios.py::test_mobile_ios_focus_with_missing_false
+
+## FWME3 · prediction · 2026-12-14 23:14
+Revises: FWME1
+Hypothesis: A first direct scratch iOS focus observation with a verified, visible keyboard can qualify a previously absent backend becoming tree while all reported geometry stays bound.
+Test: Repeat the existing focus, keyboard, mobile CLI and helper-conflict scenarios with the scoped allowance, including a known conflicting backend and a new backend outside that transition.
+Predicts: The existing positive focus scenario confirms. Conflicting helpers, changed coordinate spaces and unsupported backend switches remain refused before dispatch or unknown after dispatch.
+Against: An unreported helper can switch freely on an unrelated action, or an existing valid focus still loses its independent readback.
+Refs: tests/test_session_scenarios.py, tests/test_mobile.py
