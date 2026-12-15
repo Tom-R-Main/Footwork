@@ -877,3 +877,10 @@ Observed: The Mac original contains 550 repeated source ticks and precisely 550 
 Inferred: Equal ticks in a monotone source can safely travel together when independently accounted for. A repeated source is still one observation regardless of how many output frames show it.
 Next: Leave intervals advisory and retain the recorder count and clock requirements. No automatic edit or verdict change.
 Refs: DemoGeek app/src/proof_bundle/recording/review.rs, results/film-journey-local-v1-20261215, results/film-x11-command-reuse-v1-20261215
+
+## FWPW63 · prediction · 2026-12-15 02:36
+Hypothesis: The two focus-only receipts can be confirmed under the registered route using the actual pinned CUA result and unchanged scoped observations. Unjudged sessions still cannot yield an accepted DemoGeek proof.
+Test: Exercise the transferred proof validator with contradictory counts and invented focus receipts. On the committed revision run the two isolated recording arms in the focus transition registration. Check both applications, frame timing, private command stamps and the independently reopened members. Use only local checks.
+Predicts: All four new receipts have a specific field_focus_changed code and agree with the session, ledger and separate readback. An original seven-confirmation run still reports failed. Clean nine-confirmation runs remain unverifiable at the session level without an external judgement.
+Against: A focus claim without the matching code, confirmed action or field checks, a skipped or repeated action, changed earlier verdict, missing evidence, invalid recording, or false full proof.
+Refs: FWPW62, docs/experiments/film-focus-transition-v1.md, scripts/linux/portable_proof.py
