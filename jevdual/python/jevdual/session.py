@@ -1955,7 +1955,8 @@ def _start_cli_data(state: SessionState, nm: Any) -> dict[str, Any]:
 
 
 async def observe(
-    state: SessionState, bridge: NativeBridge, *, secret_value: str | None = None, unique_capture: bool = False
+    state: SessionState, bridge: NativeBridge, *, secret_value: str | None = None,
+    unique_capture: bool = False, capture_screenshot: bool = True,
 ) -> tuple[NativeMenu, dict[str, Any] | None]:
     shot: str | None = None
     if state.browser_target.get("private_grant"):
@@ -1965,7 +1966,7 @@ async def observe(
         # no screenshot is written. Keyed on the session's own record, not on whether the value is still
         # in the environment or long enough to scrub (secondary audit 2026-09-27, both rounds)
         state.log({"kind": "screenshot withheld", "reason": "the session holds a secret"})
-    else:
+    elif capture_screenshot:
         shots = state.path / "screenshots"
         shots.mkdir(exist_ok=True)
         stamp = time.time_ns() if unique_capture else int(time.time())
@@ -3044,14 +3045,18 @@ async def cmd_look(args: Any) -> int:
     driver, bridge = await bind(state)
     nm, receipt, matches = None, None, []
     timed_out = False
+
+    async def read():
+        return await observe(
+            state, bridge, unique_capture=until is not None,
+            capture_screenshot=not getattr(args, "no_screenshot", False),
+        )
+
     try:
         if until is None:
-            nm, receipt = await observe(state, bridge)
+            nm, receipt = await read()
         else:
-            waited = await target_wait.wait_for(
-                bridge, until, condition, timeout,
-                read=lambda: observe(state, bridge, unique_capture=True),
-            )
+            waited = await target_wait.wait_for(bridge, until, condition, timeout, read=read)
             nm, receipt = waited.observation, waited.receipt
             timed_out = not waited.satisfied
             matches = range(waited.matches)

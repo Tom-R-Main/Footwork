@@ -899,6 +899,10 @@ def build_parser() -> argparse.ArgumentParser:
     ko.set_defaults(fn=S.cmd_keep_out)
     lk = sub.add_parser("look", help="observe; prints the receipt for the last action")
     lk.add_argument("--menu-bar", action="store_true", help="native: also list the app's menu items")
+    lk.add_argument(
+        "--no-screenshot", action="store_true",
+        help="skip optional PNG capture for this look, including every --until poll",
+    )
     target_wait.arguments(lk)
     lk.add_argument("--format", choices=("text", "json"), default="text", help="output format (default text)")
     common(lk)
