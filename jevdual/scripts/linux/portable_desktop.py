@@ -425,6 +425,47 @@ def panel_controls(bus, pid, targets, paths, root):
     def role(ref):
         return enum_name(Atspi.Role, bus.call(ref, linux_ax._ACCESSIBLE, "GetRole")[0])
 
+    aliases = {}
+
+    def upward(ref):
+        visited = set()
+        result = []
+        for _ in range(12):
+            if ref in visited:
+                return result + [{"cycle": True}]
+            visited.add(ref)
+            flags = linux_ax._state(bus, ref)
+            row = {
+                "node": aliases.setdefault(ref, len(aliases)),
+                "role": role(ref),
+                "states": [enum_name(Atspi.StateType, bit) for bit in range(64) if flags & (1 << bit)],
+                "index": bus.call(ref, linux_ax._ACCESSIBLE, "GetIndexInParent")[0],
+                "within_forward_tree": ref in paths,
+                "child_count": len(bus.children(ref)),
+                "empty_name": bus.prop(ref, linux_ax._ACCESSIBLE, "Name") == "",
+            }
+            result.append(row)
+            if ref in paths:
+                row["forward_roles"] = [role(r) for r in paths[ref]]
+                row["forward_through_pane"] = root in paths[ref]
+                return result
+            raw = bus.prop(ref, linux_ax._ACCESSIBLE, "Parent")
+            row["stable_parent"] = raw == bus.prop(ref, linux_ax._ACCESSIBLE, "Parent")
+            if not raw[0]:
+                row["no_owner"] = True
+                return result
+            parent = bus.unique(raw, pid)
+            row["parent_same_owner"] = parent[0] == ref[0]
+            if raw[1] == "/org/a11y/atspi/null":
+                row["canonical_null"] = True
+                return result
+            if parent[0] != ref[0]:
+                return result
+            children = [bus.unique(c, pid) for c in bus.children(parent)]
+            row["positions"] = [i for i, c in enumerate(children) if c == ref]
+            ref = parent
+        return result + [{"depth_bound": True}]
+
     reports = []
     for ref, key in targets.items():
         path = paths.get(ref, ())
@@ -434,7 +475,7 @@ def panel_controls(bus, pid, targets, paths, root):
             "role": role(ref),
             "ancestry": [role(r) for r in path],
             "within_root": root in path,
-            "same_owner": bool(path) and all(r[0] == ref[0] for r in path),
+            "forward_path_same_owner": all(r[0] == ref[0] for r in path) if path else None,
             "states": [enum_name(Atspi.StateType, bit) for bit in range(64) if state & (1 << bit)],
             "empty_name": bus.prop(ref, linux_ax._ACCESSIBLE, "Name") == "",
             "children": len(bus.children(ref)),
@@ -443,6 +484,10 @@ def panel_controls(bus, pid, targets, paths, root):
             "non_unique_edges": [],
         }
         reports.append(row)
+        try:
+            row["reverse_path"] = upward(ref)
+        except AXError as exc:
+            row["reverse_error"] = exc.reason
         try:
             relations = bus.call(ref, linux_ax._ACCESSIBLE, "GetRelationSet")[0]
             row["relations"] = [enum_name(Atspi.RelationType, r[0]) for r in relations]
