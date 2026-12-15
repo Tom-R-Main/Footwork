@@ -1,0 +1,298 @@
+"""One filmed CLI workflow on the disposable X11 VM. No host desktop route."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from jevdual import browser_driver, coordination
+from jevdual.artifacts import read_regular
+
+from evals.film_battery.server import serving
+from scripts.linux.arm_vm.worker import EXCHANGE, ROOT
+from scripts.linux.arm_vm.worker_display import APP, LAYOUTS, capture_spec, entry_page, pointer
+from scripts.linux.portable_browser import active_window, fixture, screen_bounds, start_accessibility
+from scripts.linux.portable_desktop import Blocked, command, owned_process, require, until
+from scripts.linux.portable_input import _one_shot, active_holder, cli, do, journal
+
+ROUTES = {"visible_filter": [("click", "Open")]}
+SESSION = Path("session")
+FILES = ("take-events.jsonl", "pointer-gestures.jsonl", "session.jsonl")
+
+
+def scene(proc, xid):
+    require(proc.poll() is None and browser_driver.chrome_pid() == proc.pid, "browser_changed")
+    require(active_window(proc.pid) == xid and len(command("wmctrl", "-lp").splitlines()) == 1, "owner")
+    require(command("xprop", "-id", str(xid), "WM_CLASS").strip().endswith(f', "{APP}"'), "wrong_class")
+    require(screen_bounds(xid)[0] == (0, 0, 1440, 960), "wrong_geometry")
+
+
+def save(name, item):
+    with (EXCHANGE / name).open("xb") as stream:
+        stream.write(json.dumps(item, sort_keys=True, allow_nan=False).encode() + b"\n")
+
+
+@contextlib.contextmanager
+def record(report, chrome, xid):
+    scene(chrome, xid)
+    args, _ = capture_spec(chrome.pid, xid)
+    target = EXCHANGE / "take.mp4"
+    require(not target.exists(), "existing_media")
+    argv = [str(target) if field == "{output}" else field for field in args["argv"]]
+    with subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    ) as proc:
+        report["record_start"] = time.monotonic_ns()
+        try:
+            time.sleep(1.2)
+            require(proc.poll() is None, "recorder_early_exit")
+            scene(chrome, xid)
+            yield proc
+            scene(chrome, xid)
+        finally:
+            stopped = proc.poll() is None
+            if stopped:
+                proc.send_signal(signal.SIGINT)
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+                raise Blocked("recorder_forced") from None
+            report["record_stop"] = time.monotonic_ns()
+            report["recorder_exit"] = proc.returncode
+        require(
+            stopped
+            and proc.returncode in args["stop_exit_codes"]
+            and 0 < target.stat().st_size <= 32 * 1024**2,
+            "recording_failed",
+        )
+
+
+def check_start(before, layout, scenario):
+    require(
+        before["setup"]["app"] == layout
+        and before["setup"]["scenario"] == scenario
+        and not before["events"]
+        and before["before"] == before["after"]
+        and before["after"]["active"]
+        and before["after"]["viewport"] == [1440, 960, 1]
+        and not before["page_pointer"]["dropped"]
+        and all(sample[1] == "pointermove" for sample in before["page_pointer"]["samples"]),
+        "changed_setup",
+    )
+
+
+def check_end(before, after):
+    require(
+        before["attempt"] == after["attempt"]
+        and before["setup_sha256"] == after["setup_sha256"]
+        and after["verified"] is True
+        and after["checks"]
+        and all(v is True for v in after["checks"].values())
+        and after["after"]["visible"]
+        and after["after"]["active"]
+        and after["after"]["viewport"] == [1440, 960, 1],
+        "application_result",
+    )
+    pointer_log = after["page_pointer"]
+    require(
+        not pointer_log["dropped"] and any(p[1] == "pointermove" for p in pointer_log["samples"]),
+        "missing_movement",
+    )
+
+
+def ready(report, step, index):
+    op, label, *_ = step
+    status, envelope = _one_shot(("look",), {})
+    view = envelope.get("data") or {}
+    require(
+        status == 0
+        and view.get("schema") == "footwork.observation"
+        and view["incomplete"] is False
+        and not view.get("secrets_withheld"),
+        "observation",
+    )
+    matches = [e for e in view["elements"] if e.get("label") == label and op in e.get("operations", [])]
+    require(len(matches) == 1, "target_count")
+    target = matches[0]["id"]
+    snapshot = view["snapshot_id"]
+    require(type(target) is int and isinstance(snapshot, str) and snapshot, "target")
+    shot = {"op": op, "target": target}
+    if op == "scroll":
+        shot["direction"] = "down"
+    plan = Path(f"plan-{index}.json")
+    with plan.open("x") as stream:
+        json.dump({"schema": "shot/1", "film": True, "snapshot_id": snapshot, "steps": [shot]}, stream)
+    code = cli(report, "preflight", "--plan", str(plan))
+    require(code == 0 and report["calls"][-1]["ready"], "preflight")
+    return str(target), snapshot
+
+
+def perform(report, chrome, xid, url, holder, recorder, route):
+    for index, step in enumerate(route):
+        report["stage"] = f"preflight_{index}"
+        target, snapshot = ready(report, step, index)
+        scene(chrome, xid)
+        require(active_holder(holder) and recorder.poll() is None, "owner_lost")
+        report["stage"] = f"action_{index}"
+        do(report, step[0], target, *step[2:], "--snapshot-id", snapshot)
+        scene(chrome, xid)
+        fixture(url, action=True)
+
+
+def capture(report, chrome, xid, url, layout, scenario):
+    report["stage"] = "start"
+    code = cli(
+        report,
+        "start",
+        "Check one disposable local fixture",
+        "--browser",
+        "--mode",
+        "exclusive_desktop",
+        "--pointer-motion",
+        "filmed",
+        "--performance-profile",
+        "efficient",
+        "--capture-fps",
+        "24",
+        "--timeline",
+    )
+    require(code == 0, "start_failed")
+    state = json.loads(read_regular(SESSION / "session.json"))
+    holder = state["browser_holder"]
+    token = state["coordination_token"]
+    coordinator = coordination.Coordinator()
+    try:
+        report["stage"] = "binding"
+        require(
+            state["pid"] == chrome.pid
+            and state["window_id"] == xid
+            and state["browser_target"]["pid"] == chrome.pid
+            and state["last_url"] == url
+            and active_holder(holder)
+            and state["take"]["clock"] == "CLOCK_MONOTONIC",
+            "wrong_binding",
+        )
+        claim = coordinator.reservation_record(token)
+        require(claim and claim["state"] == "active" and "desktop" in claim["resources"], "missing_claim")
+        before = fixture(url)
+        check_start(before, layout, scenario)
+        save("before.json", before)
+        pointer()
+        report["stage"] = "record"
+        with record(report, chrome, xid) as recorder:
+            perform(report, chrome, xid, url, holder, recorder, ROUTES[scenario])
+            report["stage"] = "readback"
+            time.sleep(0.8)
+            after = fixture(url, action=True)
+            save("after.json", after)
+            check_end(before, after)
+            require(active_holder(holder), "holder_changed")
+            pointer()
+        report["application"] = True
+    finally:
+        try:
+            report["done"] = cli(report, "done") == 0 and not active_holder(holder)
+        finally:
+            report["yielded"] = cli(report, "control", "yield", token) == 0
+            claim = coordinator.reservation_record(token)
+            report["released"] = not claim or claim["state"] == "revoked"
+            for name in FILES:
+                if (SESSION / name).is_file():
+                    data = read_regular(SESSION / name, limit=4 * 1024**2)
+                    with (EXCHANGE / name).open("xb") as output:
+                        output.write(data)
+    require(report["released"] and report["yielded"] and report["done"], "release_failed")
+    report["stage"] = "ledger"
+    times = journal("take-events.jsonl")
+    gestures = journal("pointer-gestures.jsonl")
+    count = len(ROUTES[scenario])
+    require(
+        times[0]["what"] == "take_start"
+        and times[-1]["what"] == "take_end"
+        and sum(t["what"] == "action_start" for t in times) == count
+        and sum(t["what"] == "action_end" for t in times) == count
+        and len(gestures) == count,
+        "action_count",
+    )
+
+
+def operate(report, layout, scenario):
+    mode = f"desk-{layout}-{scenario.replace('_', '-')}"
+    require(
+        layout in LAYOUTS
+        and scenario in ROUTES
+        and Path.cwd() == Path.home() == Path("/home/qualifier")
+        and os.getuid() == 1000
+        and (ROOT / "mode").read_text().strip() == mode
+        and os.environ["XDG_SESSION_TYPE"] == "x11"
+        and not os.environ.get("WAYLAND_DISPLAY")
+        and {entry.name for entry in Path("/sys/class/net").iterdir()} == {"lo"}
+        and any(
+            row.split()[:3] == ["fw_exchange", str(EXCHANGE), "virtiofs"]
+            for row in Path("/proc/mounts").read_text().splitlines()
+        )
+        and not list(EXCHANGE.iterdir())
+        and not SESSION.exists(),
+        "wrong_guest",
+    )
+    report["stage"] = "accessibility"
+    with owned_process("openbox"):
+        until(
+            lambda: (
+                "_NET_SUPPORTING_WM_CHECK(WINDOW)" in command("xprop", "-root", "_NET_SUPPORTING_WM_CHECK")
+                and "Openbox" in command("wmctrl", "-m")
+            )
+        )
+        start_accessibility({})
+        require(not command("wmctrl", "-lp").strip(), "prior_client")
+        with serving(scenario, app=layout) as server, entry_page(server) as entry:
+            url = server.info()["url"]
+            report["stage"] = "launch"
+            browser_driver.PROFILE_DIR.mkdir(mode=0o700)
+            args = browser_driver._chrome_args(entry, page_accessibility=True, ozone_x11=True)
+            args[1:1] = [
+                "--kiosk",
+                "--disable-dev-shm-usage",
+                "--disable-sync",
+                "--disable-extensions",
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                "--force-device-scale-factor=1",
+            ]
+            with owned_process(*args) as chrome:
+                sample = fixture(url)
+                xid = active_window(chrome.pid)
+                scene(chrome, xid)
+                check_start(sample, layout, scenario)
+                capture(report, chrome, xid, url, layout, scenario)
+            until(lambda: not command("wmctrl", "-lp").strip())
+    report.update(stage="released", passed=True)
+
+
+def main():
+    os.umask(0o077)
+    report = {"passed": False, "stage": "init", "calls": []}
+    try:
+        operate(report, *sys.argv[1:])
+    except Exception as exc:  # noqa: BLE001 - allow only bounded diagnostics in the console projection
+        reason = str(exc) if isinstance(exc, Blocked) else type(exc).__name__
+        report["reason"] = reason if re.fullmatch("[a-zA-Z0-9_]{1,72}", reason) else "unavailable"
+    print(json.dumps(report, allow_nan=False, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

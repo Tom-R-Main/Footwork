@@ -41,7 +41,7 @@ def marker(report):
     report["status"] = "published"
 
 
-def display(report, layout):
+def display(report, layout, scenario=None):
     require(layout in ("harbor", "folio"), "unknown_layout")
     require(not list(EXCHANGE.iterdir()) and (EXCHANGE.stat().st_mode & 0o077) == 0, "unsafe_exchange")
     env = {key: os.environ[key] for key in ("XDG_RUNTIME_DIR", "PYTHONPATH", "HOME", "LANG")}
@@ -52,6 +52,18 @@ def display(report, layout):
         JEVDUAL_PURE_PY="1",
         PYTHONDONTWRITEBYTECODE="1",
     )
+    if scenario:
+        home = Path.home()
+        env.update(
+            NO_AT_BRIDGE="0",
+            FOOTWORK_CHROME_PROFILE=str(home / "chrome"),
+            FOOTWORK_CHROME_EXECUTABLE="/usr/lib/chromium/chromium",
+            FOOTWORK_CHROME_OZONE="x11",
+            FOOTWORK_SESSION=str(home / "session"),
+            FOOTWORK_BROWSER_HOLDER="1",
+            TMPDIR=str(home / "runtime"),
+        )
+        (home / "runtime").mkdir(mode=0o700)
     result = subprocess.run(
         [
             "xvfb-run",
@@ -62,12 +74,13 @@ def display(report, layout):
             sys.executable,
             "-B",
             "-m",
-            "scripts.linux.arm_vm.worker_display",
+            "scripts.linux.arm_vm.battery" if scenario else "scripts.linux.arm_vm.worker_display",
             layout,
+            *([scenario] if scenario else []),
         ],
         capture_output=True,
         env=env,
-        timeout=130,
+        timeout=210 if scenario else 130,
         check=False,
     )
     report["returncode"] = result.returncode
@@ -103,6 +116,9 @@ def main():
             marker(report)
         elif mode == "rehearse":
             display(report, "harbor")
+        elif re.fullmatch(r"desk-(harbor|folio)-[a-z-]+", mode):
+            _, layout, scenario = mode.split("-", 2)
+            display(report, layout, scenario.replace("-", "_"))
         elif mode in ("worker-harbor", "worker-folio"):
             display(report, mode.removeprefix("worker-"))
         else:
