@@ -5901,6 +5901,7 @@ def test_filmed_journey_rebinds_renumbered_controls_only_on_independent_identity
 
 def test_filmed_guest_journey_starts_on_a_blank_surface_then_visits_the_fixture_once(tmp_path, monkeypatch):
     from contextlib import nullcontext
+    from urllib.parse import unquote
 
     from scripts.linux import portable_browser as launch
     from scripts.linux import portable_input as guest
@@ -5943,7 +5944,10 @@ def test_filmed_guest_journey_starts_on_a_blank_surface_then_visits_the_fixture_
     monkeypatch.setattr(launch, "fixture", observe)
     monkeypatch.setattr(guest, "cli", start)
     guest.run("journey_folio", "a" * 40)
-    assert visits == [("launch", "about:blank"), ("start", url)]
+    assert len(visits) == 2 and visits[0][0] == "launch" and visits[1] == ("start", url)
+    initial = visits[0][1]
+    assert initial != "about:blank", "Chromium can keep focus in the omnibox on this special page"
+    assert unquote(initial) == "data:text/html,<title>Footwork</title>"
 
 
 def test_filmed_linux_rehearsal_requires_document_focus_even_with_an_active_window(tmp_path, monkeypatch):

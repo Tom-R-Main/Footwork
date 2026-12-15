@@ -172,7 +172,9 @@ def chrome_process(url, *, defer_navigation=False):
     profile = browser.PROFILE_DIR
     require(profile == Path.home() / "chrome" and not profile.exists(), "existing_profile")
     profile.mkdir(mode=0o700)
-    launch = session.START_LAUNCH_PAGE if defer_navigation else url
+    # Chromium can leave the omnibox focused on about:blank. An inert document
+    # lets the held session navigate once after the window has settled.
+    launch = "data:text/html,%3Ctitle%3EFootwork%3C%2Ftitle%3E" if defer_navigation else url
     args = browser._chrome_args(launch, page_accessibility=True, ozone_x11=True)
     args[1:1] = [
         "--no-sandbox",
