@@ -682,3 +682,23 @@ Test: In the ignored test helper only, take a fixed guest helper directory conta
 Predicts: Genuine cross-platform evidence can be registered without impersonating a Mac recorder. Unavailable decoded positions stay unassessed and no recording is changed during a verifier retry.
 Against: Trusting a path from a proof file, treating a Linux guest program as executable on the host, changing any app delivery rules, or accepting the wrong bytes or clock.
 Refs: FWPW28, FWPW46, DemoGeek app/src/mission/project_tests.rs
+
+## FWPWU52 · update · 2026-12-15 01:42
+Observed: The first scheduled Harbor run at a7f641b2 aborted on recorder status before take start. The private operation recorded helper_stopped with a finalize error claiming that no recording was active. There was no media and no journey action. The guest cgroup reported one denied task, peak 384 of 384, no memory kills and 107 zombies. The first-attempt decision can no longer pass.
+Inferred: The guest has little spare task capacity and orphaned helpers accumulate between runs. A retry of stop can also overwrite the cause after consuming the first result. Neither proves which process failed to start.
+Next: Keep this attempt. Separate guest capacity from recorder terminal-error behavior before any new attempt.
+Refs: FWPW46, docs/experiments/film-journey-linux-capture-v1.md, DemoGeek capture/crates/capture-helper/src/linux/backend.rs
+
+## FWPW50 · prediction · 2026-12-15 01:42
+Hypothesis: Giving an isolated guest bounded task headroom and an ordinary-user child subreaper stops repeated setup runs from exhausting the task budget.
+Test: Model one cgroup task rejection and lingering descendants in the simulated suite. Exercise the guest supervisor with a child exiting early. Raise the task ceiling to 512 and count new cgroup rejections and outstanding descendants around a fresh setup and both registered runs.
+Predicts: The supervisor refuses a nominal success if any new task is denied or any child survives. With headroom, no new task is denied and the no-input operation seals again.
+Against: Another limit hit, orphan accumulation, a positive receipt despite a denied task or incomplete teardown, or dropping the original refusal code.
+Refs: FWPW46, FWPWU52, scripts/linux/portable_browser.sh
+
+## FWPW51 · prediction · 2026-12-15 01:42
+Hypothesis: The Linux worker's first terminal error is lost because the first stop consumes the receiver and the next stop attempts to consume it again.
+Test: Drive the native backend with a failed worker result, call stop twice and require the identical original error. Retain timeout semantics and check a complete take and a fresh preparation.
+Predicts: Caching successful and failed terminal results only until the next preparation returns the original cause on both calls. A timeout with a live worker is still retriable.
+Against: No reproducible loss of the cause, a stale result reused for a new take, or changing the outcome of a normal recording.
+Refs: FWPWU52, DemoGeek capture/crates/capture-helper/src/linux/backend.rs

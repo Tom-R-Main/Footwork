@@ -67,3 +67,19 @@ and binary digests. Test the unchanged frame and export checks. Do not estimate
 past timestamps or modify an earlier operation. The first two scheduled
 journeys still require the original acceptance conditions and a qualified
 setup-only probe.
+
+## Amendment 2026-12-15 after the first Harbor recording
+
+The first scheduled Harbor attempt at `a7f641b2` stopped at recorder status
+before any journey input. The existing guest's process limit of 384 was
+reached once. There were 107 defunct processes from the guest's setup and
+previous probes and zero out-of-memory kills. The stop retry lost the worker
+error. Neither the counter nor that message identifies which task failed.
+
+Keep that first failure. For a separate Harbor recovery and the still
+unattempted Folio, retain the four-CPU, 4 GiB budget and raise the task ceiling
+to 512 in this same detached guest. Make an ordinary-user subprocess collect
+its own orphaned descendants on exit. Require unchanged cgroup rejection count,
+no surviving child and no extra input even on failure. Check that terminal
+helper errors survive the existing stop retry. Start with another no-input
+probe after these corrections. Do not accept a probe as a completed journey.
