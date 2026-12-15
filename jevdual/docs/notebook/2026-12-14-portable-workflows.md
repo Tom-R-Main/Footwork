@@ -981,3 +981,10 @@ Test: Reproduce each through simulated field clicks, an isolated driver acknowle
 Predicts: A dialog or unsupported reply cannot create a press marker. A proved partial down stays distinguishable. No interrupted or page-blurred input can earn field_focus_changed. A focused predicate must agree on both projections. The registered earlier clean exports remain usable.
 Against: Losing an acknowledged complete press, claiming an unknown press, mistake on a password, accepting a mislabeled predicate or changing prior verdicts.
 Refs: 1b245066, 078aabb4, tests/test_session_scenarios.py, tests/test_filmed_page_pointer.py, python/jevdual/effectors/field_identity.py
+
+## FWPW70 · prediction · 2026-12-15 03:07
+Hypothesis: The foreground recorder's guarded snapshots can be measured in the guest independently of the asynchronous observer, then joined exactly to the verified host command intervals.
+Test: Add opt-in instrumentation local to the private X11 guest. Test scheduling, nested or interrupted checks, background activity, malformed private files, unexpected command overlaps, and an unchanged run with instrumentation off. Perform the two registered dev arms and compare the host and ledger projection against the original.
+Predicts: The measured phases sum to each check. Checks in all eight gaps fit entirely between the command brackets. Verification and the release decisions remain unchanged. No private content crosses into the totals.
+Against: Altered verification behavior, false attribution to a different thread or an unsound, partial or overlapping interval, extra input or exposure of private evidence.
+Refs: docs/experiments/film-guard-timing-v1.md, scripts/linux/portable_gaps.py, evals/film_recorder/__init__.py
