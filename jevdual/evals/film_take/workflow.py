@@ -169,6 +169,12 @@ def _record(options, browser, evidence, report, check_cancelled):
     save(root / "before.json", before)
     with (root / "setup.json").open("xb") as stream:
         stream.write(setup_bytes(before["setup"]))
+    if getattr(options, "starting_mark", False):
+        from evals.film_recorder.mark import starting_mark
+
+        report["stage"] = "starting_mark"
+        report["starting_mark_pt"] = starting_mark(browser.session, evidence.url, check_cancelled)
+        evidence.settled("before", newer_than=before["last_received_ns"])
     report["stage"] = "preflight"
     op, label = ("scroll", ANCHOR) if panel else ("click", "Open")
     prepared = _prepare(browser, 1, op, label)

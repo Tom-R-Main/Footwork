@@ -13,7 +13,7 @@ From `jevdual/`, set `DEMOGEEK` to the host checkout, `HELPER` to its native
 uv run --no-sync python -m evals.film_take \
   --scenario visible_filter --app harbor --profile natural \
   --takeover "$DEMOGEEK/tools/takeover.sh" --helper "$HELPER" \
-  --output "$TAKES/harbor-open-01" --execute-live
+  --output "$TAKES/harbor-open-01" --starting-mark --execute-live
 ```
 
 Use `--scenario panel_filter` for the wheel and reacquisition route, or `--app folio`
@@ -23,9 +23,11 @@ and a separate engineering journey. This command covers the two registered filte
 It accepts no caller-supplied URL, profile directory, port, arbitrary command or field value.
 
 The harness calls the host takeover script itself. Cancel its start prompt to decline.
-Once accepted, leave the mouse, keyboard and window alone until the done prompt. Keep the
-pointer within the expected Chrome window at the start. A blocked path or a background
-window can fail preflight. There is no setup gesture, foreground recovery or second start.
+Once accepted, leave the mouse, keyboard and window alone until the done prompt. For matched takes, `--starting-mark` places the real pointer once at 75% of the viewport
+width and height. This happens after window ownership is checked and before preflight and
+recording. The separate private `session/starting-mark.jsonl` receipt is outside the camera
+timeline. Omitting the option leaves the pointer where it is. A blocked path or background
+window can fail preflight. There is no foreground recovery or second start.
 
 - A loopback battery and a fresh holder-backed Chrome session run under an exclusive desktop
   reservation. The commands use Footwork's JSON stdin router. Only these isolated synthetic
