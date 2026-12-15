@@ -21,3 +21,15 @@ Observed: A disposable Chrome headless probe using the pinned driver's insertTex
 Inferred: A plan that ends bursts on a space can manufacture a mismatch on an ordinary rich editor. Exact readback needs explicit block separators and cannot equate nonbreaking and ordinary spaces.
 Next: Keep inter-word spaces with the following burst and reject predictable transformations before sending. Re-prove the focused ref through the existing driver and retain the isolated document, node and block identities independently. Exercise those cases in the local headless tests.
 Refs: vendor/cua-driver/patches/ref-locate.patch DOM_FILMED_INSERT, vendor/cua-driver/native-source.tar.gz browser/tools.rs semantic_ref_value, tests/test_typed_input_browser.py.
+
+## FWTP-U2 · update · 2026-12-14 22:05
+Observed: The first local headless positive control refused target_unfocused on its first inspection after two successful simulated focused-ref locates. No insertion reached the page. The offline bridge, planner and related browser, holder and filmed tests passed.
+Next: Separate document focus from field focus on this headless host before attributing the refusal to the structural reader.
+Refs: tests/test_typed_input_browser.py test_exact_qualified_readback_in_chromium, tests/test_filmed_typing.py.
+
+## FWTP3 · prediction · 2026-12-14 22:05
+Hypothesis: The fresh background headless document lacks window focus even though the editable element is its active element. Simulating only window focus on the disposable test connection should admit that control and preserve all recipient checks.
+Test: Inspect document.hasFocus and the active element independently. If needed enable Chrome's focus emulation on the fixture connection only, require real active-element equality and the isolated reader, and exercise the changed-focus negative control.
+Predicts: The first element is active and the document initially reports no focus. With emulation the same guard succeeds and moving focus to the sibling still stops subsequent input.
+Against: The document is already focused, emulation leaves that refusal unchanged, or the new focus is accepted as the original recipient.
+Refs: tests/test_typed_input_browser.py Page.setup and test_changed_recipient_caret_or_structure_stops_real_chromium_input.
