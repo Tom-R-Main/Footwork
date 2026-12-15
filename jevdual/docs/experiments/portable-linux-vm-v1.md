@@ -65,3 +65,11 @@ Its reply, process, exact text, parent and observed focus must agree before the
 stale-value control and the single edit are eligible. Report whether focus was
 requested. This does not add automatic focus to Footwork. A guest kernel error
 during shutdown disqualifies that boot even after the application closes.
+
+### 2026-12-15 supplemental development arm after f270c4ce
+
+Keep the unit-scale result fixed. In another offline boot exercise the same client
+with 1.25 compositor scale and an explicit move to a different guest workspace.
+Check logical bounds, live scene refusal and non-delivery while inactive. Return
+to the original workspace and rebind before the normal one-append test. Keep this
+stress check separate from the registered primary result.
