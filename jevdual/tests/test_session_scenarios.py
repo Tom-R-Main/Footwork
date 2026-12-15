@@ -6445,3 +6445,26 @@ def test_kde_missing_pipewire_response2_preserves_restore_token_and_reports_back
     assert sum(1 for _d, _i, m, _p in events if m == "Start") == 1
     assert sum(1 for _d, i, m, _p in events if i == "org.freedesktop.portal.Session" and m == "Close") == 1
     assert not any(m.startswith("Notify") for _d, _i, m, _p in events)
+
+
+def test_operator_preserves_xvfb_testing_chrome_class_and_requires_the_exact_owner(monkeypatch):
+    from types import SimpleNamespace
+
+    from evals.film_recorder import RecordingRefused, operator
+    from scripts.linux import portable_capture as adapter
+
+    film = SimpleNamespace(content=(40, 100, 1100, 760))
+    hit = {"window_id": 414, "pid": 988, "override_redirect": False, "app_class": "Chromium-browser"}
+    monkeypatch.setattr(adapter, "active_window", lambda _: 414)
+    monkeypatch.setattr(adapter.linux_x11, "window_at", lambda _: hit)
+    value = adapter._client_window(988, 414, film)
+    scene = operator._X11Scene(988, 414, (40, 40, 1100, 820), film.content, 1, (1100, 760, 1), value)
+    assert operator._native_target(scene, {"timebase": {"num": 1, "den": 1}}) == {
+        "window_id": 414, "bundle_id": "Chromium-browser"
+    }
+    for key, wrong in (("window_id", 415), ("pid", 989), ("app_class", "Chromium-browser-twin"),
+                       ("override_redirect", True)):
+        with monkeypatch.context() as wrong_scene:
+            wrong_scene.setitem(hit, key, wrong)
+            with pytest.raises(RecordingRefused, match="x11_owner"):
+                adapter._client_window(988, 414, film)

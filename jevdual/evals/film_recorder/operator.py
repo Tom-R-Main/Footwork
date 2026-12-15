@@ -45,6 +45,7 @@ MONITORING = {"kind": "monitoring_unavailable", "code": "helper_protocol_gap"}
 SUFFIXES = {"video": ".mp4", "capture": ".capture.json", "frames": ".frames.json", "take": ".take.json"}
 _TOOL_ERRORS = _HELPER_ERRORS | {"not_prepared"}
 _ENV = ("HOME", "TMPDIR", "LANG", "USER")
+_X11_CLASSES = frozenset({"Chromium", "Chromium-browser", "Google-chrome", "Google-chrome-for-testing"})
 
 
 def operator_records_ok(target, operation_id, capture, frames, take):
@@ -429,7 +430,7 @@ def _native_target(scene, frames):
     if not isinstance(scene, _X11Scene):
         return {"bundle_id": "com.google.Chrome", "window_id": scene.window_id}
     ratio = frames.get("timebase") or {}
-    require(scene.window_class in ("Chromium", "Google-chrome", "Google-chrome-for-testing")
+    require(scene.window_class in _X11_CLASSES
             and type(scene.window_id) is int and scene.window_id > 0
             and ratio == {"num": 1, "den": 1} and all(type(v) is int for v in ratio.values())
             and scene.backing_scale == 1, "x11_capture_identity")

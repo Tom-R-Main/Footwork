@@ -52,7 +52,7 @@ def _client_window(pid, xid, film):
     hit = linux_x11.window_at((x + w / 2, y + h / 2))
     require(hit and hit.get("window_id") == xid and hit.get("pid") == pid
             and hit.get("override_redirect") is False
-            and hit.get("app_class") in ("Google-chrome", "Chromium", "Google-chrome-for-testing"), "x11_owner")
+            and hit.get("app_class") in operator._X11_CLASSES, "x11_owner")
     return hit["app_class"]
 
 
@@ -89,6 +89,8 @@ class _Window:
                 and all(getattr(state, k) == browser.owner[k] for k in (
                     "pid", "window_id", "last_url", "browser_target", "browser_holder", "coordination_token")),
                 "recording_scope")
+        require(os.path.samefile(psutil.Process(state.pid).exe(), os.environ["FOOTWORK_CHROME_EXECUTABLE"])
+                and Path(state.browser_target["profile"]) == Path.home() / "chrome", "unowned_browser")
         scope._reservation(state)
         record, pin = state.browser_holder, state.browser_target
         live = browser_session_holder.holder_live(Path(record["runtime"]))
