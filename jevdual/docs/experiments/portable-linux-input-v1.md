@@ -54,3 +54,18 @@ override gates, invoke a save, write clipboard data or inject page state.
 Keep raw sessions, logs, screenshots and traces private to the ephemeral
 home. Export bounded evidence only, including counts and hashes for text.
 Do not claim a physical wheel, a video or human-rated appearance.
+
+## Amendment on 2026-12-14 before either run
+
+Static inspection found the fixture's Filters button has sticky
+positioning. The production recipient check refuses a sticky descendant
+before reaching its scrollable ancestor. Preserve the registered attempt
+and denominator. Add a distinct, descriptive `panel_row` arm in a new
+fresh profile, using the same `panel_filter` fixture and 400 CSS pixel
+request anchored on the visible All orders row. This row moves with the
+content. Require the original stationary screen point to remain inside
+the same measured scroll container, each wheel event at that point, and
+the sticky Filters header itself to stay fixed. Apply the same independent
+offset, full Closed target, single selection and postcondition checks.
+Fulfilling this control cannot qualify a failed sticky arm. Do not retry
+any action in a profile or change the production route.
