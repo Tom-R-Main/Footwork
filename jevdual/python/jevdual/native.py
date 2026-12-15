@@ -118,12 +118,14 @@ FOREGROUND_CONNECTED_CUA_VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.hel
 #: with clipping, document visibility and an optional point to hit-test)
 FOREGROUND_LOCATE_CUA_VERSION = FOREGROUND_CONNECTED_CUA_VERSION + ".locate10"
 FOREGROUND_EDGE_CUA_VERSION = FOREGROUND_LOCATE_CUA_VERSION + ".row4.trace2.parent1.edge1"
+BACKGROUND_WEB_TEXT_CUA_VERSION = FOREGROUND_EDGE_CUA_VERSION + ".focus2"
 FOREGROUND_WEB_TEXT_CUA_VERSIONS = frozenset({
     FOREGROUND_WEB_TEXT_CUA_VERSION,
     FOREGROUND_HELPTAG_CUA_VERSION,
     FOREGROUND_CONNECTED_CUA_VERSION,
     FOREGROUND_LOCATE_CUA_VERSION,
     FOREGROUND_EDGE_CUA_VERSION,
+    BACKGROUND_WEB_TEXT_CUA_VERSION,
 })
 _PRE_DISPATCH_REFUSAL_CODES = frozenset({
     "select_menu_would_raise_window",
@@ -2297,6 +2299,50 @@ class NativeBridge:
         note = "front app restored" if rec.get("restored") else "front app changed"
         return dataclasses.replace(eff, foreground=rec, summary=f"foreground ({note}); {eff.summary}"[:200])
 
+    def _web_focus_stop(
+        self, target: int, label: str, result: Any, delivery: str, *, selection: bool = False
+    ) -> NativeEffect | None:
+        """Distinguish a proven pre-dispatch focus refusal from uncertain input."""
+        try:
+            proof = json.loads(getattr(result, "structured_json", None) or "{}")
+        except (TypeError, ValueError):
+            proof = {}
+        if not isinstance(proof, dict):
+            proof = {}
+        code = "target_focus_unconfirmed"
+        action = getattr(result, "action", None)
+        codes = (proof.get("code"), getattr(result, "error_code", None),
+                 getattr(getattr(action, "error", None), "code", None))
+        if code not in codes:
+            return None
+        dispatch = getattr(action, "delivery", None)
+        delivered = getattr(dispatch, "delivered_count", None)
+        count = "delivered_keys" if selection else "delivered_chars"
+        if not (
+            getattr(result, "is_error", False) is True
+            and proof.get("code") == code and all(c in (None, code) for c in codes)
+            and proof.get("effect") == "refused" and proof.get("dispatched") is False
+            and type(proof.get(count)) is int and proof[count] == 0
+            and ("delivered_chars" if selection else "delivered_keys") not in proof
+            and proof.get("delivery_mode", "foreground") == delivery
+            and _enum_name(getattr(action, "effect", None)) in (None, "refused")
+            and _enum_name(getattr(dispatch, "mode", None)) in (None, delivery)
+            and (delivered is None or type(delivered) is int and delivered == 0)
+        ):
+            return NativeEffect(
+                "type", target, label, "unverifiable", error_code=code, delivery=delivery,
+                summary="the focus failure did not establish whether input was sent",
+            )
+        step = "selection" if selection else "text"
+        return dataclasses.replace(
+            self._not_sent("type", target, label, code,
+                           f"the driver could not confirm focus on the exact web field before {step}", delivery),
+            native_readback={
+                "producer": "cua_driver", "kind": f"{delivery}_web_text_delivery",
+                f"{step}_dispatch": {key: proof[key] for key in ("code", "effect", "dispatched", count)},
+            },
+        )
+
     async def _key_route(
         self, operation: str, target: int, label: str, key: str, mods: list[str], token: str | None
     ) -> NativeEffect:
@@ -2345,6 +2391,10 @@ class NativeBridge:
             outcome = await self.driver.call_tool("press_key", json.dumps(args))
         except Exception as exc:  # noqa: BLE001 - delivery may be uncertain
             outcome = exc
+        if operation == "type":
+            stop = self._web_focus_stop(target, label, outcome, "background", selection=True)
+            if stop is not None:
+                return stop
         background = self._effect(operation, target, label, outcome, "background")
         # Only the SDK's structured no-send refusal authorizes another input.
         # Prose, exceptions and contradictory positive delivery stay uncertain.
@@ -2355,7 +2405,12 @@ class NativeBridge:
         async def foreground_call() -> Any:
             if self.observation_guard is not None:
                 await self.observe()
-            return await self.driver.call_tool("press_key", json.dumps(fg))
+            key_result = await self.driver.call_tool("press_key", json.dumps(fg))
+            if operation == "type":
+                stop = self._web_focus_stop(target, label, key_result, "foreground", selection=True)
+                if stop is not None:
+                    return stop
+            return key_result
 
         eff = await self._foreground(
             operation,
@@ -2603,6 +2658,13 @@ class NativeBridge:
         selected first with Command-A on that element, through the key route and so through the posture.
         The field is read back: ``confirmed`` only when it holds the text."""
         label = cand.label
+        # Older builds may synthesize input into a different web frame after
+        # an acknowledged focus request. Check the pin before even Select All.
+        if sys.platform == "darwin" and _foreground_web_text_version() != BACKGROUND_WEB_TEXT_CUA_VERSION:
+            return self._not_sent(
+                "type", id, label, "background_web_text_runtime_unqualified",
+                "background web text requires the pinned driver with exact focus checks", "background",
+            )
         selected = False
         if nm.values.get(id, "").strip():
             sel = await self._key_route("type", id, label, "a", ["ctrl" if sys.platform == "linux" else "cmd"], token)
@@ -2637,7 +2699,8 @@ class NativeBridge:
             outcome: Any = await self.driver.call_tool("type_text", json.dumps(args))
         except Exception as exc:  # noqa: BLE001 - delivery may be uncertain
             outcome = exc
-        eff = self._effect("type", id, label, outcome, "background")
+        stop = self._web_focus_stop(id, label, outcome, "background")
+        eff = stop if stop is not None else self._effect("type", id, label, outcome, "background")
         typing_refused = not eff.dispatched
         if selected and not eff.dispatched:
             eff = dataclasses.replace(
@@ -2681,12 +2744,11 @@ class NativeBridge:
     ) -> NativeEffect:
         """Explicit foreground type, never a fallback from an uncertain background operation."""
         selection_attempted = False
-        text_refusal = None
         focus_preparation = None
         text_attempted = False
 
         async def call() -> Any:
-            nonlocal selection_attempted, text_refusal, focus_preparation, text_attempted
+            nonlocal selection_attempted, focus_preparation, text_attempted
             await self._front_and_key()
             current, target_id = await self._live(nm, id, "type")
             target, token = self._require_fresh(current, target_id)
@@ -2751,7 +2813,9 @@ class NativeBridge:
                     "pid": self.pid, "window_id": self.window_id, "element_token": token,
                     "key": "a", "modifiers": ["cmd"], "delivery_mode": "foreground", "session": self.session,
                 }))
-                selected = self._effect("type", target_id, target.label, outcome, "foreground")
+                selected = self._web_focus_stop(target_id, target.label, outcome, "foreground", selection=True)
+                if selected is None:
+                    selected = self._effect("type", target_id, target.label, outcome, "foreground")
                 if not selected.dispatched or selected.error_code or getattr(outcome, "is_error", False):
                     selection_attempted = selected.dispatched
                     return selected
@@ -2772,21 +2836,9 @@ class NativeBridge:
                 # including when web ancestry becomes unreadable during delivery.
                 "text": text, "delay_ms": 1, "delivery_mode": "foreground", "session": self.session,
             }))
-            try:
-                proof = json.loads(getattr(outcome, "structured_json", None) or "{}")
-            except (TypeError, ValueError):
-                proof = {}
-            action = getattr(outcome, "action", None)
-            action_effect = _enum_name(getattr(action, "effect", None))
-            delivered = getattr(getattr(action, "delivery", None), "delivered_count", None)
-            if (isinstance(proof, dict) and proof.get("code") == "target_focus_unconfirmed"
-                    and proof.get("effect") == "refused" and proof.get("dispatched") is False
-                    and type(proof.get("delivered_chars")) is int and proof["delivered_chars"] == 0
-                    and action_effect in (None, "refused") and delivered in (None, 0)
-                    and getattr(outcome, "is_error", False) is True):
-                text_refusal = {key: proof[key] for key in ("code", "effect", "dispatched", "delivered_chars")}
-                return self._not_sent("type", target_id, target.label, "target_focus_unconfirmed",
-                                      "the SDK refused text before synthesis; zero text characters dispatched", "foreground")
+            stop = self._web_focus_stop(target_id, target.label, outcome, "foreground")
+            if stop is not None:
+                return stop
             if text_range is None:
                 return outcome
             sent = self._effect("type", target_id, target.label, outcome, "foreground")
@@ -2829,10 +2881,6 @@ class NativeBridge:
                 effect, effect="unverifiable", dispatched=True, delivery_basis="unknown", delivered_count=None,
                 evidence=(*effect.evidence, "selection was attempted; subsequent typing was withheld"),
             )
-        if text_refusal is not None:
-            effect = dataclasses.replace(effect, native_readback={
-                "producer": "cua_driver", "kind": "foreground_web_text_delivery", "text_dispatch": text_refusal,
-            }, evidence=(*effect.evidence, "SDK text-dispatch refusal: zero characters; preparation may have occurred"))
         if focus_preparation is not None:
             proof = effect.native_readback or {"producer": "footwork.native", "kind": "foreground_web_text_selection"}
             proof = {**proof, "focus_preparation": focus_preparation}

@@ -90,9 +90,18 @@ ambiguity checks. Appearance proves neither task completion nor that an action i
 The deadline bounds cooperative observation and polling; driver shutdown still runs to completion.
 This option currently supports native sessions only; ordinary `look` is unchanged.
 
-On macOS, `footwork do type "Observed web field" "Text" --web-text-delivery foreground`
-explicitly uses the focus-guarded native web text route. It requires the exact
-`cua-driver==0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10` runtime (or an earlier qualified focus1 build) and a session started with
+On macOS, typing into a web field through a native app session requires
+the pinned `cua-driver` build ending in `.edge1.focus2` for background input.
+Footwork checks the installed version before selecting existing text or
+inserting anything. A web frame can acknowledge a focus request while the
+outer editor still owns keyboard input. If exact focus cannot be confirmed,
+inspect the intended field and its value before continuing. A refusal to type
+can follow an earlier selection. The receipt keeps that earlier input.
+
+`footwork do type "Observed web field" "Text" --web-text-delivery foreground`
+explicitly uses the focus-guarded native web text route. It accepts the
+current pin or an earlier explicitly qualified foreground build and requires
+a session started with
 `--mode foreground_permitted` or `exclusive_desktop`. Shared foreground mode still requires three
 seconds without human input. Existing action and replacement authorization gates apply;
 `--no-judge`, browser mode, append and other operations refuse this option. A non-web target also

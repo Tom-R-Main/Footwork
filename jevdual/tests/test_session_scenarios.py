@@ -7133,3 +7133,111 @@ def test_verified_multiline_edit_rechecks_the_projected_field(fw, monkeypatch, c
             assert ops.checks == 1
     finally:
         store.revoke(state.coordination_token)
+
+
+def _embedded_note(world, monkeypatch, initial, *, pin, stop=None, contradiction=None):
+    """The inner web editor can decline focus while the outer composer keeps it."""
+    from jevdual import ax, native
+
+    note = _native_styles_field(world, monkeypatch, initial=initial)
+    note.update(label="Editor note", in_web_content=True, parent_index=915)
+    composer = {**note, "element_index": 911, "element_token": "initial:911",
+                "label": "Main composer", "value": "", "parent_index": 914,
+                "frame": {**note["frame"], "y": 234}}
+    world.base["elements"].extend([
+        {"role": "AXWebArea", "element_index": 914, "parent_index": 0, "label": "Outer"},
+        {"role": "AXWebArea", "element_index": 915, "parent_index": 914, "label": "Embedded"},
+        composer,
+    ])
+    monkeypatch.setattr(native, "_foreground_web_text_version", lambda: pin)
+    monkeypatch.setattr(ax, "resolve", lambda pid, wid, role, frame: note if frame.y == 20 else composer)
+    monkeypatch.setattr(ax, "value", lambda el: el["value"])
+    monkeypatch.setattr(ax, "placeholder", lambda el: None)
+    original = world.call_tool
+
+    async def insert(name, encoded):
+        if name not in {"press_key", "type_text"}:
+            return await original(name, encoded)
+        args = json.loads(encoded)
+        world.tool_calls.append((name, args))
+        assert args["delivery_mode"] == "background" and args["element_token"].endswith(":910")
+        if name == stop:
+            count = "delivered_keys" if name == "press_key" else "delivered_chars"
+            info = {"code": "target_focus_unconfirmed", "dispatched": False, "effect": "refused",
+                    "delivery_mode": "background", count: 0}
+            info.update(contradiction or {})
+            return SimpleNamespace(
+                action=None, text="focus refusal", is_error=True,
+                error_code="target_focus_unconfirmed", structured_json=json.dumps(info),
+            )
+        if name == "type_text":
+            # Model the pinned legacy SDK posting to the wrong first responder.
+            (note if pin.endswith(".focus2") else composer)["value"] = args["text"]
+        return SimpleNamespace(action=SimpleNamespace(effect=cd.ActionEffect.CONFIRMED, delivery=None),
+                               is_error=False, text="", error_code=None)
+
+    monkeypatch.setattr(world, "call_tool", insert)
+    return note, composer
+
+
+def _do_embedded_note(fw):
+    assert fw("start", "Edit note", "--app", "Calculator", "--mode", "background_only")[0] == 0
+    code, out, err = fw("do", "type", "Editor note", "status update", "--authorize", "replace")
+    assert code == 0, (out, err)
+    records = [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()]
+    return next(record for record in records if record["kind"] == "receipt")
+
+
+@pytest.mark.parametrize("initial", ["", "original"])
+@pytest.mark.parametrize("pin_suffix", ["", ".focus20", ".unknown"])
+def test_embedded_note_rejects_unqualified_background_before_any_key(world, fw, monkeypatch, initial, pin_suffix):
+    from jevdual import native
+
+    pin = native.FOREGROUND_EDGE_CUA_VERSION + pin_suffix
+    note, composer = _embedded_note(world, monkeypatch, initial, pin=pin)
+    receipt = _do_embedded_note(fw)
+    assert composer["value"] == "" and note["value"] == initial
+    assert not world.tool_calls
+    assert receipt["dispatched"] is False
+    assert "background_web_text_runtime_unqualified" in json.dumps(receipt)
+
+
+@pytest.mark.parametrize("initial,stop", [("", "type_text"), ("old", "press_key"), ("old", "type_text")])
+def test_embedded_note_stops_on_exact_focus_refusal(world, fw, monkeypatch, initial, stop):
+    from jevdual import native
+
+    note, composer = _embedded_note(world, monkeypatch, initial, pin=native.FOREGROUND_EDGE_CUA_VERSION + ".focus2",
+                                    stop=stop)
+    receipt = _do_embedded_note(fw)
+    assert note["value"] == initial and composer["value"] == ""
+    assert [name for name, _ in world.tool_calls] == ((["press_key"] if initial else []) +
+                                                     (["type_text"] if stop == "type_text" else []))
+    assert receipt["dispatched"] is (bool(initial) and stop == "type_text")
+    field = "text_dispatch" if stop == "type_text" else "selection_dispatch"
+    refusal = receipt["action"]["native_readback"][field]
+    assert refusal["code"] == "target_focus_unconfirmed" and refusal["dispatched"] is False
+
+
+@pytest.mark.parametrize("conflict", [
+    {"delivered_chars": False}, {"delivered_chars": 1}, {"dispatched": True},
+    {"delivery_mode": "foreground"}, {"effect": "confirmed"}, {"delivered_keys": 1},
+])
+def test_embedded_note_contradiction_does_not_certify_zero_dispatch(world, fw, monkeypatch, conflict):
+    from jevdual import native
+
+    _embedded_note(world, monkeypatch, "", pin=native.FOREGROUND_EDGE_CUA_VERSION + ".focus2",
+                   stop="type_text", contradiction=conflict)
+    receipt = _do_embedded_note(fw)
+    assert receipt["dispatched"] is not False
+    assert [name for name, _ in world.tool_calls] == ["type_text"]
+
+
+@pytest.mark.parametrize("initial", ["", "old"])
+def test_embedded_note_verified_path_is_single_write(world, fw, monkeypatch, initial):
+    from jevdual import native
+
+    note, composer = _embedded_note(world, monkeypatch, initial, pin=native.FOREGROUND_EDGE_CUA_VERSION + ".focus2")
+    receipt = _do_embedded_note(fw)
+    assert note["value"] == "status update" and composer["value"] == ""
+    assert [name for name, _ in world.tool_calls] == (["press_key"] if initial else []) + ["type_text"]
+    assert receipt["dispatched"] is True
