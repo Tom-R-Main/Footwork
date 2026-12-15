@@ -117,6 +117,7 @@ class Browser:
         self.launch = self.holder = self.target = self.token = None
         self.binding = self.take_id = None
         self.started = False
+        self.journey = False
 
     def _intact(self):
         try:
@@ -173,8 +174,10 @@ class Browser:
             driver.PROFILE_DIR == self.profile and driver.PORT == self.port and driver.chrome_pid() is None,
             "browser_not_new",
         )
+        task = ("Navigate synthetic orders, filter Closed and save one test project"
+                if self.journey else "Filter the synthetic orders once")
         data = self.command(
-            "start", "Filter the synthetic orders once", "--browser", "--url", url,
+            "start", task, "--browser", "--url", url,
             "--mode", "exclusive_desktop", "--pointer-motion", "filmed", "--performance-profile", profile,
         )
         state = load_session(self.session)

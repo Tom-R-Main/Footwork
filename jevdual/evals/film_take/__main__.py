@@ -31,6 +31,8 @@ def parse(argv):
     parser = _Parser(prog="python -m evals.film_take", description=__doc__, allow_abbrev=False)
     parser.add_argument("--scenario", choices=("visible_filter", "panel_filter"), required=True)
     parser.add_argument("--app", choices=APPS, required=True)
+    parser.add_argument("--journey", action="store_true",
+                        help="run the registered engineering journey on panel_filter only")
     parser.add_argument("--starting-mark", action="store_true",
                         help="place the real pointer once off camera at a fixed viewport fraction before preflight")
     parser.add_argument("--profile", choices=PROFILE_NAMES, required=True,
@@ -41,6 +43,8 @@ def parse(argv):
     parser.add_argument("--execute-live", action="store_true", required=True,
                         help="allow one live isolated local take with a real pointer and window recording")
     options = parser.parse_args(argv)
+    if options.journey and options.scenario != "panel_filter":
+        parser.error("the engineering journey requires panel_filter")
     if options.profile == "legacy" and options.scenario == "panel_filter":
         parser.error("filmed scrolling requires a non-legacy profile")
     return options
@@ -69,11 +73,18 @@ def _interrupts():
 def _rehearse(options, root, report, check):
     check()
     report["stage"] = "fixture"
+    journey = getattr(options, "journey", False)
     with (
-        serving(options.scenario, app=options.app) as server,
+        serving(options.scenario, app=options.app, **({"journey": True} if journey else {})) as server,
         owned_browser(root, report["cleanup"]) as browser,
     ):
-        perform(options, browser, server, report, check)
+        if journey:
+            from .journey import perform as perform_journey
+
+            browser.journey = True
+            perform_journey(options, browser, server, report, check)
+        else:
+            perform(options, browser, server, report, check)
 
 
 def _run(options, root, report, check):
