@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import psutil
 import pytest
 from jevdual import (
     browser_driver as driver,
@@ -207,12 +208,25 @@ class World:
 
     def terminate(self):
         self.events.append("terminate")
+        if self.fault in {"slow-shutdown", "changed-after-term"}:
+            return
+        self.pid = None
+
+    def kill(self):
+        self.events.append("kill")
         self.pid = None
 
     def process(self, pid):
+        if self.pid is None:
+            raise psutil.NoSuchProcess(pid)
         assert self.pid == pid == 71
+
+        def wait(*, timeout):
+            if self.pid:
+                raise psutil.TimeoutExpired(timeout)
+
         return SimpleNamespace(create_time=lambda: 14.5 if self.fault == "reused" else 12.5,
-                               terminate=self.terminate, wait=lambda **kw: None)
+                               status=lambda: "running", terminate=self.terminate, kill=self.kill, wait=wait)
 
     async def resolve(self, pid, *, url=None, expected=None):
         assert pid == self.pid
@@ -276,6 +290,8 @@ class World:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
+    if os.environ.get("FOOTWORK_LIVE") == "1":
+        pytest.skip("this offline suite requires the isolated coordination registry")
     tmp_path = tmp_path.resolve()
     w = World(tmp_path)
     monkeypatch.setattr(main, "notice", w.notice)
@@ -283,10 +299,15 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "serving", w.serving)
     monkeypatch.setattr(host, "_port", lambda: PORT)
     monkeypatch.setattr(host, "tempfile", SimpleNamespace(mkdtemp=w.private))
-    monkeypatch.setattr(host, "psutil", SimpleNamespace(Process=w.process))
+    monkeypatch.setattr(host, "psutil", SimpleNamespace(
+        Process=w.process, NoSuchProcess=psutil.NoSuchProcess, TimeoutExpired=psutil.TimeoutExpired,
+        STATUS_ZOMBIE=psutil.STATUS_ZOMBIE,
+    ))
     monkeypatch.setattr(host, "_invoke", w.invoke)
     monkeypatch.setattr(driver, "chrome_pid", lambda: w.pid)
-    monkeypatch.setattr(driver, "_incarnation", lambda pid: 12.5)
+    monkeypatch.setattr(driver, "_incarnation", lambda pid: (
+        14.5 if w.fault == "changed-after-term" and "terminate" in w.events else 12.5
+    ))
     monkeypatch.setattr(driver, "PORT", PORT)
     monkeypatch.setattr(driver, "PROFILE_DIR", w.scratch / "profile")
     monkeypatch.setattr(effectors, "require_available", lambda _: None)
@@ -533,3 +554,54 @@ def test_refuse_untrusted_inputs_before_notice(world, monkeypatch, problem):
         world.script.unlink()
         world.script.symlink_to(world.helper)
     assert main.main(world.args()) == 1 and not world.events
+
+
+def test_preexisting_reservation_is_not_this_new_run(world, monkeypatch):
+    registry = coordination.Coordinator()
+    assert registry.path.parent.resolve() == world.tmp_path
+
+    async def previous():
+        owner = str(world.root / "session")
+        async with registry.claim(owner, ["desktop", coordination.app_resource("Chrome")]) as claim:
+            return registry.reserve(claim, claim.resources)
+
+    token = asyncio.run(previous())
+    calls = []
+
+    def blocked(env, command, args):
+        calls.append(command)
+        return 7, {"exit_code": 7, "command_completed": False, "error": {"code": "coordination_refused"}}
+
+    monkeypatch.setattr(host, "_invoke", blocked)
+    assert main.main(world.args()) == 1
+    assert registry.reservation_record(token)["state"] == "active"
+    assert calls == []
+    assert world.events[-1] == "notice-done"
+
+
+def test_absent_profile_lookup_alone_does_not_prove_exit(world, monkeypatch):
+    monkeypatch.setattr(driver, "chrome_pid", lambda: None if "done" in world.events else world.pid)
+    assert main.main(world.args()) == 1
+    assert not read(world.root / "report.json")["cleanup"]["browser"]
+    assert world.pid == 71 and "terminate" not in world.events
+    assert (world.scratch / "profile").is_dir()
+    assert not (world.root / "export").exists()
+
+
+@pytest.mark.parametrize("fault", ["slow-shutdown", "changed-after-term", "already-gone"])
+def test_shutdown_verifies_original_incarnation(world, monkeypatch, fault):
+    world.fault = fault
+    if fault == "already-gone":
+        def lookup():
+            if "done" in world.events:
+                world.pid = None
+            return world.pid
+
+        monkeypatch.setattr(driver, "chrome_pid", lookup)
+    replaced = fault == "changed-after-term"
+    assert main.main(world.args()) == int(replaced)
+    assert ("terminate" in world.events) == (fault != "already-gone")
+    assert ("kill" in world.events) == (fault == "slow-shutdown")
+    assert world.scratch.exists() == replaced
+    assert (world.root / "export").is_dir() != replaced
+    assert world.events[-1] == "notice-done"
