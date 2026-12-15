@@ -259,15 +259,15 @@ to exercise the protocol.
 
 ## Limits
 
-- Nothing here has run against a real VM, desktop or recorder. The tests in
-  `tests/test_workers.py` use Python fixture scripts and stand-ins. The example recorders are
-  unqualified.
-- A step tool that calls a Footwork command needing `desktop` is refused unless the manifest marks
-  it `"custody": "inherit"`. Inherited custody has been tested only with fixture stages that
-  acquire through `Coordinator.claim` the way pointer commands do
-  (`tests/test_worker_custody_handoff.py`). It has not been tested with real `glide`, `do` or
-  session commands on a desktop. A Footwork session started inside a stage cannot keep a
-  reservation beyond the stage.
+- The [two-VM check](../results/parallel-vm-workers-v1-20261215/report.md) verified a pair of
+  single-window Chromium recordings on separate Linux ARM64 guests. It used FFmpeg with
+  window-specific capture and silent output. Follow the [operator recipe](../scripts/linux/arm_vm/README.md#record-two-application-windows-concurrently)
+  to reproduce it. Other hypervisors, the general-purpose example manifests and macOS
+  recording guests remain unqualified.
+- A command needing the desktop requires `"custody": "inherit"`. Real `glide` ran under the
+  inherited grant in those guests and in an earlier [Mousepad check](../results/portable-linux-worker-v1-20261214/report.md).
+  Arbitrary `do` and session commands have no matching live qualification. A session started
+  inside a stage cannot keep a reservation beyond that stage.
 - Jobs are local: no URLs, no secrets and no sign-in. Interactive sign-in belongs off camera,
   before the job.
 - A stop never interrupts a running tool step, and a step timeout marks the step's effect

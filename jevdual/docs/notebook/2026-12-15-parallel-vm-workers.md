@@ -132,3 +132,16 @@ Test: Check that the gate leaves fixture state, assets and setup digest untouche
 Predicts: Both pairs pass all original checks on the first scheduled attempts. The entry page never writes to the observer and no setup events are excused.
 Against: Any changed initial condition, incorrect origin, missed startup mutation, failed overlap, lost recorder or unverified evidence.
 Refs: FWVGU9, evals/film_battery/server.py, docs/experiments/parallel-vm-workers-v1.md
+
+## FWVGU10 · update · 2026-12-15 05:07
+Resolves: FWVG10 = held
+Observed: All 71 offline checks passed, including a simulated browser that lost focus, resized, then became hidden. Both clean scheduled pairs at af4bd36d and 8dbd9493 met every registered check with the unmodified fixture and zero setup events. Each recording decoded to 109 silent frames. All 17 kernel boot identities across preparation and paired attempts differed. The frozen worker root digest was unchanged.
+Inferred: A stable page before the first app observation removes the specific first-paint ambiguity in these two trials, without accepting any new setup event or adjusting playback thresholds.
+Next: Retain both refusals and all verified results. Discard intermediate guest disks after the operator checks.
+Refs: af4bd36d, 8dbd9493, results/parallel-vm-workers-v1-20261215/summary.json
+
+## FWVGS1 · summary · 2026-12-15 05:07
+Established: The worker exchange, real simultaneous claims, independent recorders, one-time dispatch, host collection and ordered movement all worked on two unprivileged Linux guest kernels. The CLI controls exposed and fixed five false completions on deadline or recording faults.
+Uncertain: Other applications, Windows, macOS guests, general recorder contracts and capture timing have no matching result. The host provisions isolation. Two moving patches do not independently validate the precise cursor path.
+Decision: Keep the gated two-guest script and distinguish completed recording work from a video quality claim. Preserve negative arms and the original labeled evidence.
+Refs: FWVGU8, FWVGU9, FWVGU10, results/parallel-vm-workers-v1-20261215/report.md, scripts/linux/arm_vm/README.md

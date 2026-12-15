@@ -55,3 +55,16 @@ IDs and altered evidence must be refused. Report missing evidence,
 failed cleanups and non-overlap as such. This establishes neither
 DemoGeek cinema quality nor any human preference or security isolation
 beyond the explicitly provisioned resources.
+
+## Result
+
+The [attempt history and receipts](../../results/parallel-vm-workers-v1-20261215/report.md)
+include both refusals before dispatch and four successful pairs. The
+initial revision failed. The final browser readiness revision and a
+repeat with the same executable sources both met the registered decision
+on fresh boots. The host observed simultaneous recording, verified both
+application readbacks and decoded both videos. Each negative control
+refused. The worker now reports incomplete recorder shutdowns, omitted
+recordings and deadline-truncated waits as failed jobs. Retain the
+specific X11/Chromium procedure as a development qualification. No
+general playback or perceived quality claim follows.
