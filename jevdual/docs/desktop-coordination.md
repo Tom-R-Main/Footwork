@@ -88,6 +88,13 @@ async task cannot abandon a mutating worker thread: ownership remains until that
 thread has finished cleanup. Readback and driver shutdown remain possible after
 revocation, and conflicting work cannot start until the active command exits.
 This is cooperative cancellation, not interruption inside an opaque SDK RPC.
+Inside a thread that owns input, an ownership check waits at most 50 ms
+(`LIVE_CHECK_WAIT_S`, equal to the drag gap limit) for another process's registry
+write transaction. Past that it refuses as a revocation would, and the command
+admits no further input under that claim. A drag then sends Escape and releases its
+button. A press refused this way was never posted. The check still takes the write
+lock; only its wait is bounded. Every other check, and every registry write, still
+waits up to 5 s. That includes the revocation a cancelled task makes.
 Motion records retain a refused playback interval separately from successful
 post gaps, plus the longest poster-call duration. These diagnostics do not change
 the motion gap limit or suppress a stalled-take refusal.

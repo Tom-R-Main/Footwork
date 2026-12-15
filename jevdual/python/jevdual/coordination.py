@@ -3,6 +3,8 @@
 The registry arbitrates resources; a kernel lock keeps an active request owned until
 its dispatch, readback and cleanup finish. Revocation fences subsequent RPCs, never
 hands an in-flight transaction to a new owner. Reservations deliberately have no TTL.
+A thread that owns input checks ownership with a short bounded wait for the registry's
+write lock (``LIVE_CHECK_WAIT_S``) and refuses past it; every other access waits up to 5 s.
 """
 from __future__ import annotations
 
@@ -35,6 +37,15 @@ _CURRENT: contextvars.ContextVar[Any] = contextvars.ContextVar("footwork_owner",
 GRANT_ENV = "FOOTWORK_CUSTODY_GRANT"
 GRANT_BIND_WAIT_S = 3.0
 GRANT_MAX_TTL_S = 3600.0
+
+#: How long an ownership check made inside ``owned_thread`` waits for another process's registry write
+#: transaction (BLW1). It equals ``drag.DragSettings.max_gap_s``: a gesture sample whose check waits that
+#: long is refused as a stall anyway. Past it the check refuses as a revocation would, and the refusal
+#: holds for the rest of the claim. Checks outside an owned thread and every registry write still wait up
+#: to the 5 s busy timeout, so a stuck or stopped registry writer no longer holds a live gesture for
+#: seconds, with its button possibly down, before a stop can be seen.
+LIVE_CHECK_WAIT_S = 0.05
+_LIVE_INPUT: contextvars.ContextVar[bool] = contextvars.ContextVar("footwork_live_input", default=False)
 
 
 def _mono() -> float:
@@ -131,8 +142,8 @@ class Coordinator:
                 expires REAL NOT NULL, label TEXT NOT NULL)""")
 
     @contextlib.contextmanager
-    def db(self):
-        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+    def db(self, *, wait: float = 5):
+        db = sqlite3.connect(self.path, timeout=wait, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
             db.execute("BEGIN IMMEDIATE")
@@ -361,6 +372,12 @@ def _grant_problem(db, token: str, desktop: str, *, bound_to_self: bool,
     return None
 
 
+def _lock_wait_expired(exc: sqlite3.OperationalError) -> bool:
+    """Whether SQLite gave up waiting for another connection's lock (SQLITE_BUSY), not any other error."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    return isinstance(code, int) and code & 0xFF == sqlite3.SQLITE_BUSY
+
+
 def _check_ownership(db, token, owner, reservation, desktop, locks=None):
     row = db.execute("SELECT * FROM requests WHERE token=?", (token,)).fetchone()
     if row is None or row["state"] != "active":
@@ -394,6 +411,8 @@ class Claim:
         self.grant = (os.environ.get(GRANT_ENV, "") if grant is None else grant).strip()
         self.lock = None
         self.abandoned = False
+        #: why a live check could not confirm ownership; once set, every later check refuses
+        self.unconfirmed: str | None = None
 
     def _parent_waiver(self, db, resources) -> tuple[str, int] | None:
         """The parent request token and queue position this claim may pass, or None without a grant.
@@ -426,11 +445,27 @@ class Claim:
             await asyncio.sleep(0.01)
 
     def _check(self, db):
+        if self.unconfirmed:
+            raise CoordinationError(self.unconfirmed)
         _check_ownership(db, self.token, self.owner, self.reservation, self.desktop, self.registry.locks)
 
     def check(self):
-        with self.registry.db() as db:
-            self._check(db)
+        if self.unconfirmed:
+            raise CoordinationError(self.unconfirmed)
+        if not _LIVE_INPUT.get():
+            with self.registry.db() as db:
+                self._check(db)
+            return
+        # Still BEGIN IMMEDIATE and the same reads: only the wait for another writer is bounded.
+        try:
+            with self.registry.db(wait=LIVE_CHECK_WAIT_S) as db:
+                self._check(db)
+        except sqlite3.OperationalError as exc:
+            if not _lock_wait_expired(exc):
+                raise
+            self.unconfirmed = (f"ownership not confirmed: the registry stayed locked for "
+                                f"{LIVE_CHECK_WAIT_S * 1000:.0f} ms; no further input is admitted")
+            raise CoordinationError(self.unconfirmed) from exc
 
     async def expand(self, extra_resources: list[str]) -> list[str]:
         """Add ``extra_resources`` to this active claim once no other owner conflicts."""
@@ -642,9 +677,17 @@ def guard_driver(driver):
     return GuardedDriver(driver) if _CURRENT.get() is not None else driver
 
 
+def _owning_input(fn, /, *args, **kwargs):
+    # asyncio.to_thread runs this in a copy of the caller's context: the mark stays in the worker.
+    _LIVE_INPUT.set(True)
+    return fn(*args, **kwargs)
+
+
 async def owned_thread(fn, *args, **kwargs):
-    """Task cancellation cannot abandon a thread that still owns pointer input."""
-    task = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs))
+    """Task cancellation cannot abandon a thread that still owns pointer input.
+
+    The thread's ownership checks wait at most ``LIVE_CHECK_WAIT_S`` for the registry's write lock."""
+    task = asyncio.create_task(asyncio.to_thread(_owning_input, fn, *args, **kwargs))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
