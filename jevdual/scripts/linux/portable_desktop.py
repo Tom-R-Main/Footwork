@@ -155,7 +155,7 @@ def top_window(name, exe, group):
     return pid, int(xid, 16)
 
 
-def x11_frames(info, prop):
+def x11_frames(info, prop, *, require_title_bar=True):
     """Independent client coordinates from xwininfo and Openbox's measured frame extents."""
     fields = ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")
     values = [re.search(rf"^\s*{field}:\s*(-?\d+)\s*$", info, re.MULTILINE) for field in fields]
@@ -163,7 +163,7 @@ def x11_frames(info, prop):
     require(all(values) and extents, "x11_evidence_incomplete")
     x, y, w, h = (int(m.group(1)) for m in values)
     left, right, top, bottom = map(int, extents.groups())
-    require(min(w, h, top) > 0, "x11_evidence_invalid")
+    require(min(w, h) > 0 and (top > 0 or not require_title_bar), "x11_evidence_invalid")
     return (x, y, w, h), (x - left, y - top, w + left + right, h + top + bottom)
 
 
