@@ -13,3 +13,10 @@ Test: Simulate ordered and invalid helper replies, missing media, malformed or i
 Predicts: Only a matching, cleanly stopped recording with observed cursor, silent source, bounded geometry and coherent display ticks yields a private take directory. Repeated display ticks stay distinct from invented timestamps.
 Against: Interrupted, mismatched, stale or malformed evidence is accepted, or the adapter has to synthesize presentation times to supply the contract.
 Refs: DemoGeek capture-proto, capture-helper macOS window backend, verify-media
+
+## FWRC3 · prediction · 2026-12-14 22:50
+Hypothesis: A CUA connection-local tab handle can legitimately rotate between two operator commands while the CDP page, process, holder and window stay the same. Including that handle in the lifetime pin will falsely reject valid takes.
+Test: Update only the local tab handle in a simulated open session, then substitute a page with the identical URL under a different persistent target ID.
+Predicts: The first case fails before the correction and succeeds afterwards. The page replacement is always refused.
+Against: The local handle can already refresh without invalidating the recording, or a foreign page survives the correction.
+Refs: python/jevdual/session.py rebind logic, python/jevdual/browser_driver.py BrowserBridge.attach
