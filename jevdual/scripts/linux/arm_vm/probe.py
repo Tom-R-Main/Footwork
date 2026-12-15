@@ -52,6 +52,23 @@ def require(value, reason):
         raise Stop(reason)
 
 
+def check_interfaces(report, names):
+    if names == {"lo"}:
+        return
+    report["loopback"] = "lo" in names
+    counts = {}
+    for name in names - {"lo"}:
+        match = re.fullmatch(
+            r"(dummy|bond|teql|tunl|sit|ip6tnl|ip_vti|ip6_vti|erspan|ip6erspan|"
+            r"gre|ip6gre|gretap|ip6gretap|ifb|nlmon|can|vcan|bat|ham|hwsim|rmnet|eth)[0-9]+",
+            name,
+        )
+        kind = match[1] if match else "unknown"
+        counts[kind] = counts.get(kind, 0) + 1
+    report["extra_devices"] = counts
+    raise Stop("network_device")
+
+
 def check_isolation(report, *, worker=False):
     report["uid"] = os.getuid()
     kernel = platform.release()
@@ -61,7 +78,7 @@ def check_isolation(report, *, worker=False):
         platform.machine() == "aarch64" and os.getuid() == 1000 and not Path("/.dockerenv").exists(),
         "wrong_guest",
     )
-    require({p.name for p in Path("/sys/class/net").iterdir()} == {"lo"}, "network_device")
+    check_interfaces(report, {p.name for p in Path("/sys/class/net").iterdir()})
     require(
         Path("/sys/block/vda/ro").read_text().strip() == "0"
         and Path("/sys/block/vdb/ro").read_text().strip() == "1",

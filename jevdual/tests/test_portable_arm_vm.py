@@ -309,3 +309,26 @@ def test_guest_projection_keeps_only_verified_outcomes(fault, tmp_path):
     result = receipts.collect([directory])
     assert result["attempts"][0]["qualified"] is (fault is None)
     assert "NEVER_PUBLISH" not in json.dumps(result) and data["boot_digest"] not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("names", "categories"),
+    [
+        ({"lo"}, None),
+        (set(), {}),
+        ({"lo", "dummy0", "dummy1", "bond0"}, {"dummy": 2, "bond": 1}),
+        ({"lo", "gre0", "ip6tnl0", "teql0"}, {"gre": 1, "ip6tnl": 1, "teql": 1}),
+        ({"lo", "private-adapter", "secret1", "dummyX"}, {"unknown": 3}),
+    ],
+)
+def test_guest_requires_only_loopback_and_never_logs_unknown_names(names, categories):
+    from scripts.linux.arm_vm import probe
+
+    report = {}
+    if categories is None:
+        probe.check_interfaces(report, names)
+        assert report == {}
+    else:
+        with pytest.raises(probe.Stop, match="network_device"):
+            probe.check_interfaces(report, names)
+        assert report == {"loopback": "lo" in names, "extra_devices": categories}
