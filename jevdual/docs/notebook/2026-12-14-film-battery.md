@@ -45,3 +45,24 @@ Test: Rerun both layouts through real Chromium input and the revised visibility 
 Predicts: A correct single note is verified after a fresh file read. Duplicate and reordered effects still fail. The ten final screens and their changes are distinguishable in the stated scratch scopes.
 Against: A legitimate edit or any positive workflow still fails, a duplicate write, wrong or missing effect qualifies, or the recording, native scope or driver result is inferred from app evidence.
 Refs: tests/test_film_battery_browser.py, tests/test_film_battery.py
+
+## FWBTU3 · update · 2026-12-14 22:12
+Resolves: FWBT3 = failed
+Observed: The revised probe fixed Open, the preview and the map. A partially clipped Closed was rejected and a subsequent read saw it fully visible. Both wheel and browser bridge selection returned eight correct rows, but every panel verdict failed its revealed check with the page and sticky header fixed.
+Inferred: The check combines a transient scroll callback's observation with the settled result. Those two readings need to be inspected separately.
+Next: FWBT5.
+Refs: tests/test_film_battery_browser.py::test_scenario, test_combined_workflow_recycles_rows_and_resets, test_footwork_observes_and_activates_fresh_filter
+
+## FWBTU4 · update · 2026-12-14 22:12
+Resolves: FWBT4 = failed
+Observed: The document, menu and map checks now pass in both apps. The panel exception remains a false negative for a valid single effect.
+Next: Keep the multiline observer and rerun all positive and negative cases after FWBT5.
+Refs: tests/test_film_battery_browser.py::test_scenario
+
+## FWBT5 · prediction · 2026-12-14 22:12
+Revises: FWBT3
+Hypothesis: A recycled row may not yet hit-test during its scroll callback. Checking exposure at selection and at the final result, together with the preceding scroll history and unchanged page, will distinguish a settled selection from a clipped one.
+Test: Inspect the callback, selection and settled geometry separately. Exercise both wheel and Footwork bridge routes, including a deliberately clipped activation. Re-run both apps, the repeated navigation route and FWBT4's negative controls.
+Predicts: The callback can report a false hit test even when the click-time and result checks are positive. Deferring the exposure requirement to selection admits the observed successful actions and rejects clipped, stale, wrong, reordered and duplicate effects.
+Against: The failure has another cause, the clipped selection is accepted, the exposure check misses a fully visible row, or any of the other positive or negative controls is wrong.
+Refs: evals/film_battery/app.js, evals/film_battery/oracle.py, tests/test_film_battery_browser.py
