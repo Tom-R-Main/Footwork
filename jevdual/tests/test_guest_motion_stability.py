@@ -542,6 +542,35 @@ async def test_mid_glide_grant_expiry_stops_next_sample_immediately(tmp_path: Pa
             claim.close()
 
 
+async def test_readonly_glide_connect_busy_marks_claim_unconfirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "coordination.sqlite"
+    registry = Coordinator(db_path)
+
+    async with registry.claim("worker", ["desktop"]) as claim:
+        real_connect = coordination.sqlite3.connect
+
+        def busy_connect(*args, **kwargs):
+            if kwargs.get("uri"):
+                err = sqlite3.OperationalError("database is locked")
+                err.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                raise err
+            return real_connect(*args, **kwargs)
+
+        monkeypatch.setattr(coordination.sqlite3, "connect", busy_connect)
+
+        def run_check() -> None:
+            with coordination.readonly_glide_checks():
+                claim.check()
+
+        with activated(claim), pytest.raises(CoordinationError, match="ownership not confirmed"):
+            await owned_thread(run_check)
+        assert claim.unconfirmed is not None
+        with pytest.raises(CoordinationError, match="ownership not confirmed"):
+            claim.check()
+
+
 # ---------------------------------------------------------------------------
 # 3. portable_browser.py in-process X11 query replacement
 # ---------------------------------------------------------------------------

@@ -530,22 +530,24 @@ class Claim:
             return
         key = (str(path), st.st_dev, st.st_ino)
         db = cache.get("db")
-        if db is None or cache.get("key") != key:
-            _close_glide_cache(cache)
-            uri = "file:" + urllib.parse.quote(str(path), safe="/") + "?mode=ro"
-            db = sqlite3.connect(uri, uri=True, timeout=wait, isolation_level=None)
-            db.row_factory = sqlite3.Row
-            cache["db"] = db
-            cache["key"] = key
         try:
+            if db is None or cache.get("key") != key:
+                _close_glide_cache(cache)
+                db = None
+                uri = "file:" + urllib.parse.quote(str(path), safe="/") + "?mode=ro"
+                db = sqlite3.connect(uri, uri=True, timeout=wait, isolation_level=None)
+                db.row_factory = sqlite3.Row
+                cache["db"] = db
+                cache["key"] = key
             db.execute("BEGIN DEFERRED")
             self._check(db)
             if db.in_transaction:
                 db.execute("COMMIT")
         except sqlite3.OperationalError as exc:
-            with contextlib.suppress(sqlite3.Error):
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
+            if db is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
             if _LIVE_INPUT.get() and _lock_wait_expired(exc):
                 self.unconfirmed = (
                     f"ownership not confirmed: the registry stayed locked for "
@@ -554,9 +556,10 @@ class Claim:
                 raise CoordinationError(self.unconfirmed) from exc
             raise
         except BaseException:
-            with contextlib.suppress(sqlite3.Error):
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
+            if db is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
             raise
 
     def check(self):
