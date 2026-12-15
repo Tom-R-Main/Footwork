@@ -7,7 +7,10 @@ monotonic clock, and seals a digest-bound bundle into the exchange outbox.
 
 It never opens a socket, never runs a shell, and never runs a job twice: a job whose journal
 exists is never executed again, and a job interrupted by a crash is sealed ``interrupted`` on the
-next start while its desktop custody stays orphaned until an operator recovers it.
+next start while its desktop custody stays orphaned until an operator recovers it. A job task
+that is cancelled settles in place: it stops what it started, ends every grant it issued, and
+releases custody only when no step was cut off mid-run; otherwise it abandons the custody family
+for the same explicit recovery.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import platform
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import time
 from pathlib import Path
@@ -92,6 +96,20 @@ class Journal:
             except ValueError:
                 events.append({"stage": "corrupt_line"})  # a torn final write after a crash
         return events
+
+
+class _Live:
+    """What one job has running now, so an interruption can settle it without awaiting again."""
+
+    def __init__(self) -> None:
+        self.step: dict | None = None  # the tool step in flight: index, proc, grant, settled, signalled
+        self.recorder: dict | None = None  # the recorder from the moment it is spawned
+        self.steps: list[dict] = []
+        #: a step was cut off, or a loan could not be settled clean: input state is unknown
+        self.uncertain = False
+
+
+_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
 
 class GuestAgent:
@@ -169,9 +187,12 @@ class GuestAgent:
                 job_dir = self.jobs / job_id
                 job_dir.mkdir(mode=0o700)
                 journal = Journal(job_dir / "journal.jsonl", self.boot)
-                journal.append("claimed", recovered=True)
-                recovered.append(self._seal(job_id, None, "", journal, status="interrupted",
-                                            reason="claimed_before_journal", executed=False))
+                job, digest_, evidence = self._claimed_evidence(job_id, [])
+                journal.append("claimed", recovered=True, claim_evidence=evidence,
+                               **({"job_digest": digest_} if digest_ else {}))
+                recovered.append(self._seal(job_id, job, digest_, journal, status="interrupted",
+                                            reason="claimed_before_journal", executed=False,
+                                            claim_evidence=evidence))
         for job_dir in sorted(p for p in self.jobs.iterdir() if p.is_dir()):
             journal = Journal(job_dir / "journal.jsonl", self.boot)
             events = journal.read()
@@ -185,15 +206,14 @@ class GuestAgent:
             last = next((s for s in reversed(stages) if s not in {"corrupt_line"}), "none")
             recorder = self._stop_orphan_recorder(events, journal)
             claim_token = next((e.get("claim_token") for e in events if e.get("stage") == "custody_acquired"), None)
-            digest_ = next((e.get("job_digest") for e in events if e.get("job_digest")), "")
-            job = self._read_claimed(job_id)
+            job, digest_, evidence = self._claimed_evidence(job_id, events)
             executed = any(s in {"recorder_started", "step_started"} for s in stages)
             stage = self._lent_stage(events)
             journal.append("interrupted", last_stage=last)
             recovered.append(self._seal(
                 job_id, job, digest_, journal, status="interrupted", reason="worker_exited_during_job",
                 executed=executed, recorder=recorder, custody_token=claim_token, last_stage=last,
-                stage_process=stage,
+                stage_process=stage, claim_evidence=evidence,
                 custody_note=("desktop custody stays orphaned until an operator checks held input and runs "
                               "`worker guest recover`") if claim_token and "custody_released" not in stages else None))
         return recovered
@@ -233,35 +253,68 @@ class GuestAgent:
         running = isinstance(pid, int) and born is not None and _process_start(pid) == born
         return {"index": lent[-1].get("index"), "pid": pid, "possibly_running": running}
 
-    def _read_claimed(self, job_id: str) -> dict | None:
+    def _claimed_evidence(self, job_id: str, events: list[dict]) -> tuple[dict | None, str, str]:
+        """The job, digest and evidence verdict an interrupted job is sealed with.
+
+        The digest the journal recorded at claim time is authoritative. Without one, the digest is
+        rebuilt only from a claimed file that reads back regular and bounded, parses as a job for this
+        guest and names this job id; anything else seals with no digest, so the host cannot match it to
+        a dispatched job. The claimed file's own content (its label) is used only when it matches."""
+        journaled = {e.get("job_digest") for e in events if e.get("stage") == "claimed" and e.get("job_digest")}
+        if len(journaled) > 1 or any(not isinstance(d, str) or not _DIGEST.fullmatch(d) for d in journaled):
+            return None, "", "journal_conflict"
+        recorded = next(iter(journaled), "")
+        path = self.claimed / f"{job_id}.json"
+        if not path.exists() and not path.is_symlink():
+            return None, recorded, "missing"
         try:
-            raw = json.loads(read_regular(self.claimed / f"{job_id}.json", limit=MAX_JOB_FILE))
-            return raw if isinstance(raw, dict) else None
-        except (ArtifactError, ValueError):
-            return None
+            raw = json.loads(read_regular(path, limit=MAX_JOB_FILE))
+        except (ArtifactError, ValueError, OSError):
+            return None, recorded, "unreadable"
+        if not isinstance(raw, dict):
+            return None, recorded, "unreadable"
+        if raw.get("job_id") != job_id:
+            return None, recorded, "wrong_job"
+        try:
+            parse_job(raw, self.m)
+        except SpecError:
+            return None, recorded, "invalid"
+        found = job_digest(raw)
+        if recorded and found != recorded:
+            return None, recorded, "digest_mismatch"
+        return raw, found, "valid"
 
     def recover_custody(self, job_id: str, *, input_cleaned: bool, recorder_stopped: bool) -> dict:
         """Release an interrupted job's orphaned custody after the operator's explicit checks."""
         if not input_cleaned or not recorder_stopped:
             raise SpecError("recovery_unconfirmed", "recovery requires --input-cleaned and --recorder-stopped")
-        if not safe_name(job_id):
+        if not safe_name(job_id) or not _JOB_FILE.fullmatch(f"{job_id}.json"):
             raise SpecError("invalid_job_id", "job id")
         journal = Journal(self.jobs / job_id / "journal.jsonl", self.boot)
         events = journal.read()
         if not any(e.get("stage") in {"interrupted", "custody_abandoned"} for e in events):
             raise SpecError("not_interrupted", "only an interrupted job's custody, or custody a stage left "
                             "held, can be recovered")
-        token = next((e.get("claim_token") for e in events if e.get("stage") == "custody_acquired"), None)
-        if not token:
-            raise SpecError("no_custody", "this job never acquired custody")
+        tokens = {e.get("claim_token") for e in events if e.get("stage") == "custody_acquired"}
+        if len(tokens) != 1 or not isinstance(token := next(iter(tokens)), str) or not token:
+            raise SpecError("no_custody", "this job never acquired exactly one custody request")
         assert self.registry is not None
+        owner = f"worker:{self.m.guest_id}:{job_id}"
+        parent = next((r for r in self.registry.status()["requests"] if r["token"] == token), None)
+        if parent is not None and parent["owner"] != owner:
+            # Recovery acts only on this guest's own request for this job, never another owner's orphan.
+            raise SpecError("custody_owner_mismatch", "the journaled custody belongs to another owner")
         try:
             # The job's own request and any stage request borrowed under it go together, or not at all.
             released = self.registry.recover_with_borrowers(token)
         except CoordinationError as exc:
             raise SpecError("custody_not_orphaned", str(exc)) from exc
-        journal.append("custody_recovered", claim_token=token, stage_requests=len(released) - 1)
-        return {"job_id": job_id, "recovered_token": token, "stage_requests": len(released) - 1}
+        parent_recovered = token in released
+        stage_requests = sum(1 for t in released if t != token)
+        journal.append("custody_recovered", claim_token=token, parent_recovered=parent_recovered,
+                       stage_requests=stage_requests)
+        return {"job_id": job_id, "recovered_token": token, "parent_recovered": parent_recovered,
+                "stage_requests": stage_requests}
 
     # -- intake ----------------------------------------------------------------------------
     def stop_requested(self, job_id: str) -> bool:
@@ -350,34 +403,77 @@ class GuestAgent:
             journal.append("refused", reason="custody_unavailable")
             return self._seal(job_id, job, digest_, journal, status="refused", reason="custody_unavailable",
                               detail=str(exc)[:300])
+        except BaseException as exc:
+            # Interrupted while waiting: the claim withdrew its own request; nothing ran.
+            self._seal_interrupted(job_id, job, digest_, journal, _Live(), exc, custody=None)
+            raise
         journal.append("custody_acquired", claim_token=claim.token, resources=resources, desktop=claim.desktop)
-        abandon = False
+        live = _Live()
         try:
-            outcome = await self._execute(job, claim, journal, artifacts)
-            abandon = bool(outcome.pop("abandon_custody", False))
-        finally:
-            if abandon:
-                # A stage left lent custody held, so its input state is unknown: keep the whole
-                # family orphaned until an operator checks the guest and recovers it.
-                claim.abandon()
-                journal.append("custody_abandoned", claim_token=claim.token)
-            else:
-                await claim.__aexit__(None, None, None)
-                journal.append("custody_released")
-        if abandon:
-            outcome["custody_note"] = ("a stage left lent desktop custody held; it stays orphaned until an operator "
-                                       "checks held input and runs `worker guest recover`")
+            outcome = await self._execute(job, claim, journal, artifacts, live)
+        except BaseException as exc:
+            # Cancelled or failed mid-job. _execute has already stopped what it started and ended every
+            # grant; custody is released only when nothing was cut off mid-run.
+            custody = self._settle_custody(claim, journal, abandon=live.uncertain)
+            self._seal_interrupted(job_id, job, digest_, journal, live, exc, custody=custody)
+            raise
+        abandon = bool(outcome.pop("abandon_custody", False))
+        # A stage left lent custody held, so its input state is unknown: keep the whole family
+        # orphaned until an operator checks the guest and recovers it.
+        if self._settle_custody(claim, journal, abandon=abandon) == "abandoned":
+            outcome["custody_note"] = ("a stage left lent desktop custody held; it stays orphaned until an "
+                                       "operator checks held input and runs `worker guest recover`")
         return self._seal(job_id, job, digest_, journal, **outcome)
 
-    async def _execute(self, job: dict, claim, journal: Journal, artifacts: Path) -> dict:
+    @staticmethod
+    def _settle_custody(claim, journal: Journal, *, abandon: bool) -> str:
+        """Release the job's claim, or abandon it to explicit recovery; never raises past the decision."""
+        if not abandon:
+            try:
+                claim.close()
+            except (CoordinationError, sqlite3.Error, OSError):
+                # The row may still exist with this process's lock gone: the registry orphans it, and
+                # the journal must say so rather than claim a release.
+                abandon = True
+        if abandon:
+            claim.abandon()
+        with contextlib.suppress(OSError):
+            if abandon:
+                journal.append("custody_abandoned", claim_token=claim.token)
+            else:
+                journal.append("custody_released")
+        return "abandoned" if abandon else "released"
+
+    def _seal_interrupted(self, job_id: str, job: dict, digest_: str, journal: Journal, live: _Live,
+                          exc: BaseException, *, custody: str | None) -> None:
+        """Seal a job whose task ended under it, before the interruption propagates. If sealing fails the
+        journal stays unsealed and the next start seals it; nothing is executed again either way."""
+        reason = "worker_cancelled" if isinstance(exc, asyncio.CancelledError) else "worker_error"
+        steps = list(live.steps)
+        for index in range(len(steps), len(job["steps"])):
+            steps.append({"index": index, "outcome": "not_run"})
+        with contextlib.suppress(Exception):
+            events = journal.read()
+            stages = [e.get("stage") for e in events]
+            journal.append("interrupted", reason=reason, error=type(exc).__name__,
+                           last_stage=next((s for s in reversed(stages) if s != "corrupt_line"), "none"))
+            self._seal(job_id, job, digest_, journal, status="interrupted", reason=reason,
+                       executed=any(s in {"recorder_started", "step_started"} for s in stages), steps=steps,
+                       recorder=self._recorder_summary(live.recorder) if live.recorder else None,
+                       custody=custody,
+                       custody_note=("a step was cut off holding desktop custody; it stays orphaned until an "
+                                     "operator checks held input and runs `worker guest recover`")
+                       if custody == "abandoned" else None)
+
+    async def _execute(self, job: dict, claim, journal: Journal, artifacts: Path, live: _Live) -> dict:
         job_id = job["job_id"]
         deadline = time.monotonic() + job.get("max_seconds", self.m.limits["max_job_seconds"])
         recorder = None
-        steps: list[dict] = []
+        steps = live.steps
         status, reason, abandon = "completed", None, False
         try:
             if job.get("record"):
-                recorder = await self._start_recorder(job, journal, artifacts)
+                recorder = await self._start_recorder(job, journal, artifacts, live)
                 if recorder.get("error"):
                     return {"status": "failed", "reason": recorder["error"], "steps": steps,
                             "recorder": self._recorder_summary(recorder)}
@@ -396,7 +492,7 @@ class GuestAgent:
                 if recorder is not None and recorder["proc"].poll() is not None:
                     status, reason = "failed", "recorder_exited"
                     break
-                record = await self._run_step(index, step, job, journal, artifacts, deadline, claim)
+                record = await self._run_step(index, step, job, journal, artifacts, deadline, claim, live)
                 steps.append(record)
                 if record.get("custody_left_held"):
                     status, reason, abandon = "failed", "stage_custody_left_held", True
@@ -413,10 +509,14 @@ class GuestAgent:
                 if record["outcome"] != "exited" or record.get("exit_code") != 0:
                     status, reason = "failed", f"step_{record['outcome']}"
                     break
-        finally:
             summary = None
             if recorder is not None and "proc" in recorder:
                 summary = await self._stop_recorder(recorder, journal, artifacts)
+        except BaseException:
+            # Never await again here: a second cancellation must not leave the recorder running.
+            if live.recorder is not None and not live.recorder.get("stopped"):
+                self._halt_recorder(live.recorder, journal)
+            raise
         for index in range(len(steps), len(job["steps"])):
             steps.append({"index": index, "outcome": "not_run"})
         if status == "completed" and summary is not None:
@@ -451,7 +551,7 @@ class GuestAgent:
                                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                     start_new_session=True, close_fds=True)
 
-    async def _start_recorder(self, job: dict, journal: Journal, artifacts: Path) -> dict:
+    async def _start_recorder(self, job: dict, journal: Journal, artifacts: Path, live: _Live) -> dict:
         rec = self.m.recorder
         assert rec is not None
         output = artifacts / rec.output
@@ -462,15 +562,36 @@ class GuestAgent:
         except OSError:
             journal.append("recorder_failed", reason="spawn_failed")
             return {"error": "recorder_spawn_failed"}
+        # Visible to the interruption path before anything else can fail or await.
+        live.recorder = recorder = {"proc": proc, "output": output}
         born = _process_start(proc.pid)
         started = journal.append("recorder_started", recorder_pid=proc.pid, recorder_create_time=born)
+        recorder["started_mono_ns"] = started["mono_ns"]
         await asyncio.sleep(rec.settle_ms / 1000)
         if proc.poll() is not None:
+            recorder["stopped"] = True
             journal.append("recorder_stopped", exit_code=proc.returncode, early=True)
             return {"error": "recorder_exited_early", "exit_code": proc.returncode,
                     "started_mono_ns": started["mono_ns"]}
         journal.append("recorder_ready")
-        return {"proc": proc, "started_mono_ns": started["mono_ns"], "output": output}
+        return recorder
+
+    def _recorder_stopped(self, recorder: dict, journal: Journal, *, requested: bool, forced: bool,
+                          **extra: Any) -> dict:
+        rec = self.m.recorder
+        assert rec is not None
+        proc: subprocess.Popen = recorder["proc"]
+        recorder["stopped"] = True
+        expected = requested and not forced and proc.returncode in rec.stop_exit_codes
+        stopped = journal.append("recorder_stopped", exit_code=proc.returncode, forced=forced,
+                                 stop_requested=requested, expected_exit=expected, **extra)
+        size = None
+        with contextlib.suppress(OSError):
+            if recorder["output"].is_file() and not recorder["output"].is_symlink():
+                size = recorder["output"].stat().st_size
+        recorder.update(stopped_mono_ns=stopped["mono_ns"], exit_code=proc.returncode, forced=forced,
+                        output_bytes=size, stop_requested=requested, expected_exit=expected)
+        return self._recorder_summary(recorder)
 
     async def _stop_recorder(self, recorder: dict, journal: Journal, artifacts: Path) -> dict:
         rec = self.m.recorder
@@ -480,7 +601,7 @@ class GuestAgent:
         if proc.poll() is None:
             with contextlib.suppress(OSError):
                 os.killpg(proc.pid, getattr(signal, rec.stop_signal))
-                requested = True
+                requested = recorder["stop_signalled"] = True
             deadline = time.monotonic() + rec.stop_timeout_s
             while proc.poll() is None and time.monotonic() < deadline:
                 await asyncio.sleep(_POLL)
@@ -489,33 +610,58 @@ class GuestAgent:
                 with contextlib.suppress(OSError):
                     os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
-        expected = requested and not forced and proc.returncode in rec.stop_exit_codes
-        stopped = journal.append("recorder_stopped", exit_code=proc.returncode, forced=forced,
-                                 stop_requested=requested, expected_exit=expected)
-        size = None
+        return self._recorder_stopped(recorder, journal, requested=requested, forced=forced)
+
+    def _halt_recorder(self, recorder: dict, journal: Journal) -> None:
+        """Stop the recorder without awaiting, for a job whose task is being torn down. Bounded by the
+        manifest's stop timeout; always journals the stop so recovery never signals a reused pid."""
+        rec = self.m.recorder
+        assert rec is not None
+        proc: subprocess.Popen = recorder["proc"]
+        requested, forced = bool(recorder.get("stop_signalled")), False
+        if proc.poll() is None:
+            if not requested:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, getattr(signal, rec.stop_signal))
+                    requested = True
+            deadline = time.monotonic() + rec.stop_timeout_s
+            while proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(_POLL)
+            if proc.poll() is None:
+                forced = True
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        recorder["stopped"] = True
         with contextlib.suppress(OSError):
-            if recorder["output"].is_file() and not recorder["output"].is_symlink():
-                size = recorder["output"].stat().st_size
-        recorder.update(stopped_mono_ns=stopped["mono_ns"], exit_code=proc.returncode, forced=forced,
-                        output_bytes=size, stop_requested=requested, expected_exit=expected)
-        return self._recorder_summary(recorder)
+            self._recorder_stopped(recorder, journal, requested=requested, forced=forced, interrupted=True)
 
     @staticmethod
     def _recorder_summary(recorder: dict) -> dict:
-        return {k: v for k, v in recorder.items() if k not in {"proc", "output"}} | (
+        return {k: v for k, v in recorder.items() if k not in {"proc", "output", "stopped", "stop_signalled"}} | (
             {"output": recorder["output"].name} if "output" in recorder else {})
 
     async def _run_step(self, index: int, step: dict, job: dict, journal: Journal, artifacts: Path,
-                        deadline: float, claim=None) -> dict:
+                        deadline: float, claim=None, live: _Live | None = None) -> dict:
         job_id = job["job_id"]
+        live = live if live is not None else _Live()
         if "wait_ms" in step:
             start = journal.append("step_started", index=index, kind="wait", wait_ms=step["wait_ms"])
             end_at = time.monotonic() + step["wait_ms"] / 1000
-            while time.monotonic() < min(end_at, deadline):
-                if self.stop_requested(job_id):
-                    journal.append("step_finished", index=index, outcome="stopped")
-                    return {"index": index, "kind": "wait", "outcome": "stopped", "started_mono_ns": start["mono_ns"]}
-                await asyncio.sleep(_POLL)
+            try:
+                while time.monotonic() < min(end_at, deadline):
+                    if self.stop_requested(job_id):
+                        journal.append("step_finished", index=index, outcome="stopped")
+                        return {"index": index, "kind": "wait", "outcome": "stopped",
+                                "started_mono_ns": start["mono_ns"]}
+                    await asyncio.sleep(_POLL)
+            except BaseException:
+                # A wait holds no input: its interruption is recorded, and changes nothing about custody.
+                live.steps.append({"index": index, "kind": "wait", "outcome": "interrupted",
+                                   "started_mono_ns": start["mono_ns"]})
+                with contextlib.suppress(OSError):
+                    journal.append("step_finished", index=index, outcome="interrupted")
+                raise
             outcome = "timeout" if end_at > deadline else "exited"
             end = journal.append("step_finished", index=index, outcome=outcome)
             return {"index": index, "kind": "wait", "outcome": outcome,
@@ -538,29 +684,85 @@ class GuestAgent:
                                                   label=f"worker:{self.m.guest_id}:{job_id}:{index}")
             except CoordinationError:
                 return {"index": index, "tool": tool.name, "outcome": "custody_revoked"}
-        start = journal.append("step_started", index=index, kind="tool", tool=tool.name,
-                               **({"custody": "inherited"} if grant else {}))
+        # From here every exit, normal or not, settles this loan exactly once.
+        live.step = st = {"index": index, "tool": tool.name, "grant": grant, "proc": None, "settled": grant is None,
+                          "signalled": False, "finished": False}
         try:
-            proc = self._spawn(argv, job_id, artifacts, f"step-{index:02d}.log",
-                               {GRANT_ENV: grant} if grant else None)
-        except OSError:
-            if grant:
-                self.registry.end_grant(grant)
-            journal.append("step_finished", index=index, outcome="spawn_failed")
-            return {"index": index, "tool": tool.name, "outcome": "spawn_failed", "started_mono_ns": start["mono_ns"]}
-        try:
-            return await self._wait_step(proc, index, tool, journal, start, timeout, grant, lent)
+            start = journal.append("step_started", index=index, kind="tool", tool=tool.name,
+                                   **({"custody": "inherited"} if grant else {}))
+            st["started_mono_ns"] = start["mono_ns"]
+            try:
+                st["proc"] = proc = self._spawn(argv, job_id, artifacts, f"step-{index:02d}.log",
+                                                {GRANT_ENV: grant} if grant else None)
+            except OSError:
+                if grant:
+                    self._end_grant(st, journal, report=False)
+                st["finished"] = True
+                journal.append("step_finished", index=index, outcome="spawn_failed")
+                return {"index": index, "tool": tool.name, "outcome": "spawn_failed",
+                        "started_mono_ns": start["mono_ns"]}
+            return await self._wait_step(proc, index, tool, journal, start, timeout, grant, lent, st)
+        except BaseException:
+            live.steps.append(self._interrupt_step(st, journal, live))
+            raise
         finally:
-            if grant and proc.poll() is None:
-                # Only reached when this coroutine is torn down mid-step; the stage is not left running
-                # with a grant it can no longer return.
+            live.step = None
+
+    def _end_grant(self, st: dict, journal: Journal, *, report: bool = True) -> list[dict]:
+        """End this step's grant once; return the borrowed requests it left behind."""
+        assert self.registry is not None
+        st["settled"] = True  # never retried: a failed end leaves the family to explicit recovery
+        left = self.registry.end_grant(st["grant"])
+        if report:
+            journal.append("custody_returned", index=st["index"], left_held=len(left),
+                           left_states=sorted({r["state"] for r in left}))
+        return left
+
+    def _interrupt_step(self, st: dict, journal: Journal, live: _Live) -> dict:
+        """Settle a step whose job task is being torn down, without awaiting.
+
+        A step still running is killed with its whole process group, so it is never left behind; its
+        input state is then unknown. A step that already exited by itself is reaped. Its grant is
+        ended in both cases, and anything it left held makes the outcome uncertain."""
+        prior, live.uncertain = live.uncertain, True  # until this step is shown settled
+        proc: subprocess.Popen | None = st["proc"]
+        record = {"index": st["index"], "tool": st["tool"], "outcome": "interrupted"}
+        if "started_mono_ns" in st:
+            record["started_mono_ns"] = st["started_mono_ns"]
+        cut_off = st["signalled"]
+        if proc is not None:
+            if proc.poll() is None:
+                cut_off = True
                 with contextlib.suppress(OSError):
                     os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
-                self.registry.end_grant(grant)
+            proc.wait()
+            record["exit_code"] = proc.returncode
+            if cut_off:
+                record["effect"] = "uncertain"
+        left: list[dict] = []
+        ending, unsettled = not st["settled"], False
+        if ending:
+            try:
+                left = self._end_grant(st, journal, report=False)
+            except (CoordinationError, sqlite3.Error, OSError):
+                unsettled = record["custody_unsettled"] = True
+        if st["grant"]:
+            record["custody"] = "inherited"
+        if left:
+            record["custody_left_held"] = len(left)
+            record["effect"] = "uncertain"
+        live.uncertain = prior or cut_off or bool(left) or unsettled
+        with contextlib.suppress(OSError):
+            if proc is not None and not st["finished"]:
+                journal.append("step_finished", index=st["index"], outcome="interrupted",
+                               exit_code=proc.returncode, cut_off=cut_off)
+            if ending and not unsettled:
+                journal.append("custody_returned", index=st["index"], left_held=len(left),
+                               left_states=sorted({r["state"] for r in left}))
+        return record
 
     async def _wait_step(self, proc: subprocess.Popen, index: int, tool, journal: Journal, start: dict,
-                         timeout: float, grant: str | None, lent: list[str]) -> dict:
+                         timeout: float, grant: str | None, lent: list[str], st: dict) -> dict:
         if grant:
             assert self.registry is not None
             try:
@@ -569,7 +771,8 @@ class GuestAgent:
                 with contextlib.suppress(OSError):
                     os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
-                self.registry.end_grant(grant)
+                self._end_grant(st, journal, report=False)
+                st["finished"] = True
                 journal.append("step_finished", index=index, outcome="custody_bind_failed")
                 return {"index": index, "tool": tool.name, "outcome": "custody_bind_failed",
                         "started_mono_ns": start["mono_ns"]}
@@ -583,6 +786,7 @@ class GuestAgent:
         outcome = "exited"
         if proc.poll() is None:
             outcome = "timeout"
+            st["signalled"] = True
             with contextlib.suppress(OSError):
                 os.killpg(proc.pid, signal.SIGTERM)
             for _ in range(100):
@@ -594,15 +798,16 @@ class GuestAgent:
                     os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
         end = journal.append("step_finished", index=index, outcome=outcome, exit_code=proc.returncode)
+        st["finished"] = True
         record = {"index": index, "tool": tool.name, "outcome": outcome, "exit_code": proc.returncode,
                   "started_mono_ns": start["mono_ns"], "ended_mono_ns": end["mono_ns"]}
         if outcome == "timeout":
             record["effect"] = "uncertain"
         if grant:
-            assert self.registry is not None
-            left = self.registry.end_grant(grant)
+            left = self._end_grant(st, journal, report=False)
             journal.append("custody_returned", index=index, left_held=len(left),
                            left_states=sorted({r["state"] for r in left}))
+            st["returned"] = True
             record["custody"] = "inherited"
             if left:
                 # The stage (or a process it left behind) still holds, or died holding, lent custody.
