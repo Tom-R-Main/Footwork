@@ -18,7 +18,8 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from .spec import BUNDLE_SCHEMA, digest, safe_name
+from ..artifacts import ArtifactError, read_regular
+from .spec import BUNDLE_SCHEMA, RESULT_SCHEMA, digest, safe_name
 
 CONTROL_FILES = frozenset({"result.json", "bundle.json"})
 _CHUNK = 1024 * 1024
@@ -146,9 +147,20 @@ def seal_bundle(*, staging: Path, artifacts: Path, result: dict, job_digest: str
     return bundle
 
 
-def _load_json(path: Path, limit: int = 16 * 1024 * 1024) -> Any:
-    hash_regular(path, limit=limit)  # refuses symlinks and oversize control files
-    return json.loads(path.read_bytes())
+def _load_json(path: Path, *, expected_sha: str | None = None) -> dict:
+    try:
+        raw = read_regular(path, limit=16 * 1024 * 1024)
+    except ArtifactError as exc:
+        raise EvidenceError("unreadable", f"{path.name} is not a stable bounded file") from exc
+    if expected_sha is not None and hashlib.sha256(raw).hexdigest() != expected_sha:
+        raise EvidenceError("digest_mismatch", f"{path.name} does not match its bound digest")
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise EvidenceError("invalid_json", f"{path.name} is not readable JSON") from exc
+    if not isinstance(obj, dict):
+        raise EvidenceError("schema_mismatch", f"{path.name} must contain an object")
+    return obj
 
 
 def verify_bundle(directory: Path, *, job_id: str, job_digest: str, guest_id: str, boot: str | None,
@@ -161,7 +173,8 @@ def verify_bundle(directory: Path, *, job_id: str, job_digest: str, guest_id: st
     if not stat.S_ISDIR(info.st_mode):
         raise EvidenceError("not_directory", "bundle is not a real directory")
     bundle = _load_json(directory / "bundle.json")
-    if not isinstance(bundle, dict) or bundle.get("schema") != BUNDLE_SCHEMA:
+    if (bundle.get("schema") != BUNDLE_SCHEMA or not isinstance(bundle.get("boot"), str)
+            or not bundle["boot"].isascii()):
         raise EvidenceError("schema_mismatch", "bundle.json has the wrong schema")
     for key, expected in (("job_id", job_id), ("job_digest", job_digest), ("guest_id", guest_id)):
         if bundle.get(key) != expected:
@@ -181,9 +194,10 @@ def verify_bundle(directory: Path, *, job_id: str, job_digest: str, guest_id: st
     unlisted = present - names - CONTROL_FILES
     if unlisted:
         raise EvidenceError("unlisted_file", f"{len(unlisted)} file(s) present but not bound by bundle.json")
-    _, result_sha = hash_regular(directory / "result.json", limit=16 * 1024 * 1024)
-    if result_sha != bundle.get("result_sha256"):
-        raise EvidenceError("digest_mismatch", "result.json does not match its bound digest")
+    result_sha = bundle.get("result_sha256")
+    if not isinstance(result_sha, str):
+        raise EvidenceError("digest_mismatch", "missing result digest")
+    result = _load_json(directory / "result.json", expected_sha=result_sha)
     for item in files:
         size, sha = hash_regular(directory / item["name"], limit=max_file_bytes)
         if (size, sha) != (item["bytes"], item["sha256"]):
@@ -192,7 +206,10 @@ def verify_bundle(directory: Path, *, job_id: str, job_digest: str, guest_id: st
                               result_sha256=result_sha, files=files)
     if bundle.get("binding") != expected:
         raise EvidenceError("binding_mismatch", "bundle binding does not match its contents")
-    result = _load_json(directory / "result.json")
+    if (result.get("schema") != RESULT_SCHEMA
+            or result.get("status") not in ("completed", "failed", "refused", "stopped", "interrupted")
+            or result.get("reason") is not None and not safe_name(result["reason"])):
+        raise EvidenceError("schema_mismatch", "result.json has an invalid status or reason")
     if result.get("job_id") != job_id or result.get("job_digest") != job_digest or result.get("guest_id") != guest_id:
         raise EvidenceError("binding_mismatch", "result.json names another job or guest")
     return {"bundle": bundle, "result": result}

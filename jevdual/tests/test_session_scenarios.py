@@ -7612,3 +7612,69 @@ def test_web_field_click_refuses_trailing_input(world, fw, monkeypatch):
     code, _, _ = fw("do", "click", "Editor note", "extra", "--click-delivery", "foreground",
                     "--authorize", "Editor note")
     assert code == 2 and attempts == [] and _no_text_input(world)
+
+
+@pytest.mark.parametrize(("control", "damaged", "reason"), [
+    ("bundle.json", b'{"private":"BODY"', "invalid_json"),
+    ("bundle.json", b'\xffBODY', "invalid_json"),
+    ("result.json", b'{"private":"BODY"', "invalid_json"),
+    ("result.json", b'["BODY"]', "schema_mismatch"),
+    ("result.json", b'{"status":["BODY"]}', "schema_mismatch"),
+    pytest.param("result.json", b"[" * 2000 + b"]" * 2000, ("invalid_json", "schema_mismatch"), id="deep-array"),
+    ("result.json", b"BODY", "digest_mismatch"),
+])
+def test_worker_collect_quarantines_only_the_bad_job(tmp_path, capsys, control, damaged, reason):
+    import asyncio
+    import hashlib
+
+    from jevdual.workers.evidence import bundle_binding
+    from jevdual.workers.host import Dispatcher, Ledger, load_pool
+
+    from tests.test_workers import RECORDER, TOOL, _script, agent_for, job, launches, pool_file
+
+    fx = {"root": tmp_path, "tool": _script(tmp_path / "tool", TOOL),
+          "recorder": _script(tmp_path / "recorder", RECORDER), "log": tmp_path / "launches.log"}
+    guests = ["g-bad", "g-good"]
+    pool = pool_file(fx, [(g, "stand_in") for g in guests])
+    ledger_file, results = tmp_path / "ledger.sqlite", tmp_path / "results"
+    ledger = Ledger(ledger_file)
+    dispatcher = Dispatcher(load_pool(pool), ledger, results, allow_stand_in=True, host_boot="host")
+    agents = [agent_for(fx, g) for g in guests]
+
+    async def publish():
+        for agent in agents:
+            agent.open()
+        try:
+            jobs = [job(f"job-{g}-01", [{"tool": "note", "params": {"text": "ok"}}], guest=g) for g in guests]
+            assert len((await dispatcher.run(jobs, wait=False))["sent"]) == 2
+            for agent in agents:
+                await agent.run_once()
+        finally:
+            for agent in agents:
+                agent.close()
+
+    asyncio.run(publish())
+    bad = agents[0].outbox / "job-g-bad-01"
+    (bad / control).write_bytes(damaged)
+    if control == "result.json" and reason != "digest_mismatch":
+        manifest = bad / "bundle.json"
+        bundle = json.loads(manifest.read_bytes())
+        bundle["result_sha256"] = hashlib.sha256(damaged).hexdigest()
+        bundle["binding"] = bundle_binding(**{k: v for k, v in bundle.items() if k not in {"binding", "schema"}})
+        manifest.write_text(json.dumps(bundle))
+    before = launches(fx)
+    args = ["worker", "collect", "--pool", str(pool), "--results", str(results), "--ledger", str(ledger_file),
+            "--allow-stand-in"]
+    assert cli.main(args) == 0
+    output = capsys.readouterr()
+    assert "BODY" not in output.out + output.err
+    collected = {r["guest_id"]: r for r in json.loads(output.out)["collected"]}
+    assert collected["g-bad"]["status"] == "verify_failed"
+    assert collected["g-bad"]["reason"] in ((reason,) if isinstance(reason, str) else reason)
+    assert collected["g-good"]["status"] == "completed"
+    assert (results / "g-bad" / "job-g-bad-01.rejected" / control).read_bytes() == damaged
+    assert (results / "g-good" / "job-g-good-01" / "note.txt").is_file()
+    assert all(row["state"] == "collected" for row in ledger.rows())
+    assert "BODY" not in json.dumps(ledger.rows())
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["collected"] == [] and launches(fx) == before
