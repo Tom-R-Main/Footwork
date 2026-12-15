@@ -651,3 +651,84 @@ def test_managed_host_config_is_not_opened(call, device):
     assert not Path(device.args[5]).exists()
     assert call(*device.start)["platform"] == device.entry["platform"]
     assert not Path(device.args[5]).exists()
+
+
+def _change_snapshot(device, monkeypatch, phase, apply):
+    if phase == "before":
+        apply(device.tree)
+        return
+
+    async def change_on_readback(command, args, stdin):
+        if args[0] == "snapshot" and device.sent:
+            apply(device.tree)
+        return await device.invoke(command, args, stdin)
+
+    monkeypatch.setattr(driver, "_invoke", change_on_readback)
+
+
+def _check_scope_drift(call, device, gen, phase):
+    sent = phase == "after"
+    result = call(*tap(gen), rc=5 if sent else 4)["receipt"]
+    assert result["outcome"] == ("unknown" if sent else "refused")
+    assert result["potentially_sent"] == sent and len(device.sent) == int(sent)
+    assert call("status")["review_required"] == sent
+
+
+@pytest.mark.parametrize("phase", ["before", "after"])
+@pytest.mark.parametrize("field,value", [
+    ("foregroundWindowPackage", PRIVATE), ("systemSurfaceOnly", True), ("rootPresent", False),
+    ("helperTruncated", True), ("occlusionScanUnavailable", True), ("missingRootWindowTypes", [2]),
+    ("helperVersion", "0.22.1"), ("pixelDensity", 3.25), ("pixelDensity", float("nan")),
+])
+def test_android_helper_conflicting_evidence(call, tmp_path, monkeypatch, phase, field, value):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    device = FakeDevice("android", tmp_path)
+    monkeypatch.setattr(driver, "_invoke", device.invoke)
+    monkeypatch.setattr(driver, "boot_identity", lambda: "kernel-1")
+    device.tree["androidSnapshot"] = {"backend": "android-helper", "helperVersion": "0.22.0",
+                                       "foregroundWindowPackage": APP, "pixelDensity": 3.0}
+    call(*device.start)
+    gen = call("look")["generation"]
+    _change_snapshot(device, monkeypatch, phase, lambda tree: tree["androidSnapshot"].update({field: value}))
+    _check_scope_drift(call, device, gen, phase)
+    assert PRIVATE.encode() not in (tmp_path / ".local/state/footwork/mobile/authority.sqlite").read_bytes()
+
+
+@pytest.mark.parametrize("phase", ["before", "after"])
+@pytest.mark.parametrize("change", [
+    lambda tree: tree["viewport"].update(x=50),
+    lambda tree: tree["viewport"].update(y=-5),
+    lambda tree: tree.update(displayRotation="portrait-upside-down"),
+    lambda tree: tree.update(captureScale=2.0),
+    lambda tree: tree.update(captureScale=False),
+])
+def test_same_size_mobile_viewport_drift(call, device, monkeypatch, phase, change):
+    device.tree["viewport"].update(x=0, y=0)
+    device.tree.update(displayRotation="portrait", captureScale=1)
+    call(*device.start)
+    gen = call("look")["generation"]
+    _change_snapshot(device, monkeypatch, phase, change)
+    _check_scope_drift(call, device, gen, phase)
+
+
+def test_stable_geometry_adds_only_bounded_readback_size(call, device):
+    device.tree.update(displayRotation="portrait", captureScale=2.5)
+    device.tree["viewport"].update(x=0, y=0)
+    if device.entry["platform"] == "android":
+        device.tree["androidSnapshot"] = {"backend": "android-helper", "helperVersion": "0.22.0",
+                                           "foregroundWindowPackage": APP, "pixelDensity": 3.0}
+    call(*device.start)
+    details = call(*tap(call("look")["generation"]))["receipt"]["details"]
+    assert details["readback_viewport"] == details["viewport"] == [400, 800]
+    assert "displayRotation" not in details and "captureScale" not in details
+
+
+@pytest.mark.parametrize("backend", ["unreported", "queries"])
+def test_backend_transition_is_not_accepted_for_ordinary_taps(call, device, monkeypatch, backend):
+    if backend != "unreported":
+        device.tree["snapshotQuality"] = {"state": "healthy", "backend": backend}
+    call(*device.start)
+    gen = call("look")["generation"]
+    _change_snapshot(device, monkeypatch, "after", lambda tree: tree.update(
+        snapshotQuality={"state": "healthy", "backend": "tree"}))
+    _check_scope_drift(call, device, gen, "after")

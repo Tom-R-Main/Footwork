@@ -16,6 +16,7 @@ DIRECTIONS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 _ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,191}")
 _SENSITIVE = re.compile(r"password|passcode|securetext|one.?time|credit.?card|\b(pin|otp|cvv)\b", re.IGNORECASE)
 _SYSTEM_DESCRIPTIONS = ("com.android.systemui:id/clock", "com.android.systemui:id/mobile_combo")
+_ROTATIONS = ("portrait", "portrait-upside-down", "landscape-left", "landscape-right")
 
 
 def grants(options: list[str]) -> dict[str, list[str]]:
@@ -48,6 +49,34 @@ def _backend(data: dict) -> dict:
         return result
     name = data.get("snapshotQuality", {}).get("backend")
     return {"backend": name if name in ("tree", "queries", "private-ax", "android-helper") else "unreported"}
+
+
+def _surface(app: str, platform: str, data: dict, viewport: dict) -> tuple:
+    """Do not project coordinates across surfaces. Screenshot scale never rescales driver input."""
+    for key in ("x", "y"):
+        offset = viewport.get(key, 0)
+        require(_number(offset) and offset == 0, "unsupported_viewport_origin")
+    android = data.get("androidSnapshot", {})
+    require(isinstance(android, dict) and (not android or platform == "android"), "wrong_device")
+    if android:
+        require(android.get("foregroundWindowPackage", app) == app, "wrong_app")
+        require(android.get("rootPresent", True) is True and
+                all(android.get(key, False) is False for key in
+                    ("helperTruncated", "systemSurfaceOnly", "occlusionScanUnavailable")),
+                "incomplete_snapshot")
+        # Android accessibility window types 1 and 2 are the application and input method.
+        # An unavailable root for either leaves the contact surface uncertain.
+        missing = android.get("missingRootWindowTypes", [])
+        require(isinstance(missing, list) and all(type(v) is int and v not in (1, 2) for v in missing),
+                "incomplete_snapshot")
+    rotation = data.get("displayRotation")
+    require("displayRotation" not in data or rotation in _ROTATIONS, "unmeasured_viewport")
+    facts = []
+    for record, key in ((data, "captureScale"), (android, "pixelDensity")):
+        if key in record:
+            require(_number(record[key]) and record[key] > 0, "unmeasured_viewport")
+        facts.append(record.get(key))
+    return rotation, *facts
 
 
 def _keyboard_scene(nodes: list[dict], children: list[dict], keyboard: dict, full: dict) -> list[dict]:
@@ -135,6 +164,7 @@ class Screen:
     unknown_presentation: bool
     direct_ios: bool
     backend: dict
+    surface: tuple
 
     @classmethod
     def parse(cls, app: str, platform: str, activity: str, data: dict, *, direct_ios: bool) -> Screen:
@@ -156,7 +186,7 @@ class Screen:
             require("snapshotQuality" in data, "scene_uncertain")
             nodes = _check_ios_scene(app, data, nodes, size, direct_ios)
         return cls(app, platform, activity, epoch, (size["width"], size["height"]), nodes, keyboard, unknown,
-                   direct_ios, _backend(data))
+                   direct_ios, _backend(data), _surface(app, platform, data, size))
 
     def fingerprint(self, key: bytes) -> str:
         # Do not retain any tree, label, typed text, placeholder or raw screenshot.
@@ -168,8 +198,8 @@ class Screen:
                 if n.get("systemBar") == "status" and n.get("bundleId") == "com.android.systemui"
                 and n.get("identifier") in _SYSTEM_DESCRIPTIONS else n for n in self.nodes
             ]
-        body = json.dumps([self.activity, self.size, nodes, self.keyboard, self.unknown_presentation, self.backend], sort_keys=True,
-                          allow_nan=False).encode()
+        body = json.dumps([self.activity, self.size, nodes, self.keyboard, self.unknown_presentation,
+                           self.backend, self.surface], sort_keys=True, allow_nan=False).encode()
         return hmac.digest(key, body, "sha256").hex()
 
     def node(self, target: str) -> dict:
@@ -347,8 +377,17 @@ class Request:
 
     def readback(self, before: Screen, after: Screen, details: dict) -> bool:
         """False permits another observation only when the expected value is still unchanged."""
+        # The direct scratch runner may first name its tree backend when focus opens
+        # the verified keyboard scene. A previously reported backend cannot change.
+        focus_tree = (
+            before.direct_ios and before.platform == "ios" and before.app == SCRATCH_APP
+            and self.action == "tap" and self.predicate == "focused" and self.target == "project_name"
+            and before.backend == {"backend": "unreported"} and before.keyboard.get("kind") == "absent"
+            and after.backend == {"backend": "tree"} and after.unknown_presentation
+            and after.keyboard.get("kind") == "visible"
+        )
         require(after.activity == before.activity and after.size == before.size
-                and (before.backend["backend"] == "unreported" or after.backend == before.backend),
+                and (after.backend == before.backend or focus_tree) and after.surface == before.surface,
                 "readback_scope_changed")
         identifier = self.observer or self.target
         if self.predicate == "appears":

@@ -128,6 +128,7 @@ async def _observe(journal, driver, row, req, before, details):
                     "readback_scope_changed")
             last = details["readback_epoch"] = after.epoch
             details["readback_snapshot"] = after.backend
+            details["readback_viewport"] = after.size
             details["observations"] += 1
             if req.readback(before, after, details):
                 return
