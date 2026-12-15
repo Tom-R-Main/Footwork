@@ -55,3 +55,16 @@ Observed: On 8fab3b3e the independent reader rejected all four late changes, but
 Inferred: The stamp reader already has the evidence for a late refusal. The host needs to compare the expected stamp bytes and original preflight data again after handback, immediately before calling the exporter. No change to preflight or the starting mark is indicated.
 Next: Apply the release-time check and rerun these cases before resolving FWWC4.
 Refs: tests/test_film_warm_commands.py test_late_evidence_change_before_export_blocks_host_success, test_existing_mark_checks_and_operator_files_are_preserved
+
+## FWWCU5 · update · 2026-12-15 01:45
+Resolves: FWWC4 = held
+Observed: The host now rejects a plausible interval change, an absent or linked stamp file, a contradictory preflight and a byte-only preflight rewrite during the return notice. Each completed ledger and capture remained available without a new action or export. The intact helper and simulated operator routes passed. The starting-mark mismatch was still refused at preflight and later simulated displacement was refused at either original mark check.
+Inferred: A digest computed from each response and the intended stamp bytes before handback can be checked against disk and the original ledger at the existing export boundary.
+Next: Hand off the opt-in path with the checks and limits documented.
+Refs: ae0d899e, tests/test_film_warm_commands.py test_late_evidence_change_before_export_blocks_host_success, test_existing_mark_checks_and_operator_files_are_preserved
+
+## FWWCS1 · summary · 2026-12-15 01:45
+Established: The ordinary one-shot path is still the default. One optional private child handles the three registered short commands, retaining no browser controller or active claim. Complete synthetic journeys passed across real pipes. The startup-only dev comparison met its pre-registered rule on 85b9d212. The focused take, host, journey, operator, series, worker and notebook checks passed together after the release-time correction.
+Uncertain: No live desktop, browser, device, recorder, account, network, private attempt or heldout was used. Real timing, input, recording quality and native library behavior remain unmeasured. The command stamps are consistency evidence against the retained report and ledger, with no independent signature. They do not classify silence in an existing recording.
+Decision: Keep warm commands opt-in for named-profile single takes. Preserve every existing hold, observer, guard and independent offline boundary. Fail on missing or inconsistent replies and retain the original evidence on failure. Any live comparison needs a separately authorized and registered run.
+Refs: 3921b7c3, f5f09539, 66e01f5a, 85b9d212, ae0d899e, docs/film-warm-commands.md, docs/experiments/film-warm-commands-dev-v1.md, tests/test_film_command_pipe.py, tests/test_film_warm_commands.py
