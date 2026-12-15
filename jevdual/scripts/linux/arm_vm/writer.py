@@ -340,7 +340,54 @@ def inspect_tree(report, client):
             level[key] = level.get(key, 0) + 1
 
 
-def run(report, runtime, *, inspect_only=False):
+def _switch(destination):
+    require(destination in (1, 2), "unknown_workspace")
+    expression = f"hl.dispatch(hl.dsp.focus({{ workspace = {destination} }}))"
+    fixture.command("hyprctl", "eval", expression)
+    fixture.until(
+        lambda: json.loads(linux_pointer.hyprland_ipc_query("j/activeworkspace")).get("id") == destination
+    )
+
+
+def fractional_workspace(report, client, path):
+    """Prove the current scene, refuse the stale one, then independently rebind."""
+    from jevdual.filmed import Filmed
+
+    report["stage"] = "fractional"
+    pid, address = client["pid"], client["address"]
+    scene = linux_filmed.resolve_linux_filmed_geometry(pid, 0, window_address=address)
+    report["logical_1280x800"] = scene.display_bounds == ((0, 0, 1280, 800),)
+    require(report["logical_1280x800"] and scene.workspace_id == 1, "unexpected_geometry")
+    filmed = Filmed(window=scene.window, content=scene.content, linux_scene=scene.to_dict())
+    require(linux_filmed.linux_filmed_scene_change(pid, 0, filmed) is None, "initial_scene")
+    binding = writer.bind_writer(address=address, document_name=path.name, require_focus=True)
+    require(binding.process.pid == pid and binding.handle.bounds == scene.window, "wrong_binding")
+    before = writer.read_writer(binding, require_focus=True)
+    require(
+        before.complete and len(before.paragraphs) == 1 and before.full_text == INITIAL, "initial_mismatch"
+    )
+    report["stage"] = "switch"
+    _switch(2)
+    reason = linux_filmed.linux_filmed_scene_change(pid, 0, filmed)
+    require(bool(reason) and reason.startswith("linux_window_inactive_workspace:"), "inactive_scene")
+    report["scene_blocked"] = True
+    inactive = _edit(binding, path, INITIAL)
+    report["inactive"] = _outcome(inactive)
+    require(
+        inactive.outcome == "refused"
+        and inactive.dispatched is False
+        and inactive.delivery_status == "not_sent"
+        and inactive.code == "window_not_on_active_workspace",
+        "inactive_control",
+    )
+    report["stage"] = "return"
+    _switch(1)
+    fixture.until(lambda: not linux_filmed.linux_filmed_scene_change(pid, 0, filmed))
+    report["restored"] = _observe(pid)["sha256"] == digest(INITIAL)
+    require(report["restored"], "changed_on_inactive_workspace")
+
+
+def run(report, runtime, *, inspect_only=False, fractional=False):
     report["stage"] = "accessibility"
     try:
         require(not os.environ.get("DISPLAY") and (runtime / "bus").is_socket(), "session_bus")
@@ -358,6 +405,8 @@ def run(report, runtime, *, inspect_only=False):
                 inspect_tree(report, client)
                 report["stage"] = "inspected"
             else:
+                if fractional:
+                    fractional_workspace(report, client, path)
                 exercise(report, path, client)
         require(not report["forced_writer"], "forced_writer")
         return True

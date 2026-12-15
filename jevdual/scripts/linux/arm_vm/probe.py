@@ -17,11 +17,29 @@ CONFIG = """hl.config({debug={disable_logs=false,enable_stdout_logs=true}})
 hl.monitor({output="",mode="preferred",position="auto",scale=1})
 """
 DIAGNOSTICS = (
-    "failed to open a seat", "no backend", "no render node", "no drm device",
-    "failed to create a backend", "cbackend::create() failed", "no gpu", "egl_not_initialized",
-    "egl_bad", "failed to create renderer", "failed to open drm", "no monitors",
-    "failed to initialize", "failed to load", "permission denied", "llvmpipe", "software renderer",
-    "libseat", "libinput", "no allocator", "dma-buf", "booted up", "parse error",
+    "failed to open a seat",
+    "no backend",
+    "no render node",
+    "no drm device",
+    "failed to create a backend",
+    "cbackend::create() failed",
+    "no gpu",
+    "egl_not_initialized",
+    "egl_bad",
+    "failed to create renderer",
+    "failed to open drm",
+    "no monitors",
+    "failed to initialize",
+    "failed to load",
+    "permission denied",
+    "llvmpipe",
+    "software renderer",
+    "libseat",
+    "libinput",
+    "no allocator",
+    "dma-buf",
+    "booted up",
+    "parse error",
 )
 
 
@@ -39,20 +57,34 @@ def check_isolation(report):
     kernel = platform.release()
     require(re.fullmatch(r"[a-zA-Z0-9.+_-]{1,90}", kernel), "kernel")
     report["kernel"] = kernel
-    require(platform.machine() == "aarch64" and os.getuid() == 1000 and not Path("/.dockerenv").exists(),
-            "wrong_guest")
+    require(
+        platform.machine() == "aarch64" and os.getuid() == 1000 and not Path("/.dockerenv").exists(),
+        "wrong_guest",
+    )
     require({p.name for p in Path("/sys/class/net").iterdir()} == {"lo"}, "network_device")
-    require(Path("/sys/block/vda/ro").read_text().strip() == "0"
-            and Path("/sys/block/vdb/ro").read_text().strip() == "1", "guest_drives")
+    require(
+        Path("/sys/block/vda/ro").read_text().strip() == "0"
+        and Path("/sys/block/vdb/ro").read_text().strip() == "1",
+        "guest_drives",
+    )
     mounts = [line.split() for line in Path("/proc/mounts").read_text().splitlines()]
-    require(not any(row[2] in {"9p", "virtiofs", "nfs", "cifs"} for row in mounts)
-            and any(row[:3] == ["/dev/vdb", str(ROOT), "ext4"] and "ro" in row[3].split(",")
-                    for row in mounts), "guest_mounts")
-    require(not any(os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE")),
-            "existing_session")
+    require(
+        not any(row[2] in {"9p", "virtiofs", "nfs", "cifs"} for row in mounts)
+        and any(row[:3] == ["/dev/vdb", str(ROOT), "ext4"] and "ro" in row[3].split(",") for row in mounts),
+        "guest_mounts",
+    )
+    require(
+        not any(os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE")),
+        "existing_session",
+    )
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", "/"))
-    require(runtime == Path("/run/user/1000") and runtime.stat().st_uid == os.getuid()
-            and runtime.stat().st_mode & 0o777 == 0o700 and not list(runtime.glob("wayland-*")), "runtime")
+    require(
+        runtime == Path("/run/user/1000")
+        and runtime.stat().st_uid == os.getuid()
+        and runtime.stat().st_mode & 0o777 == 0o700
+        and not list(runtime.glob("wayland-*")),
+        "runtime",
+    )
     report["isolated"] = True
     report["boot_digest"] = hashlib.sha256(Path("/proc/sys/kernel/random/boot_id").read_bytes()).hexdigest()
     return runtime
@@ -64,47 +96,73 @@ def displays(report):
         if list(Path("/dev/dri").glob("card*")) and Path("/run/seatd.sock").is_socket():
             break
         time.sleep(0.1)
-    report.update(cards=len(list(Path("/dev/dri").glob("card*"))),
-                  render_nodes=len(list(Path("/dev/dri").glob("renderD*"))),
-                  seat=Path("/run/seatd.sock").is_socket(),
-                  drivers=sorted({entry.resolve().name for entry in Path("/sys/class/drm").glob("card*/device/driver")
-                                  if re.fullmatch("virtio_gpu|virtio-pci|simple-framebuffer", entry.resolve().name)}))
+    report.update(
+        cards=len(list(Path("/dev/dri").glob("card*"))),
+        render_nodes=len(list(Path("/dev/dri").glob("renderD*"))),
+        seat=Path("/run/seatd.sock").is_socket(),
+        drivers=sorted(
+            {
+                entry.resolve().name
+                for entry in Path("/sys/class/drm").glob("card*/device/driver")
+                if re.fullmatch("virtio_gpu|virtio-pci|simple-framebuffer", entry.resolve().name)
+            }
+        ),
+    )
     report["connectors"] = [
-        {"connected": (p / "status").read_text().strip() == "connected",
-         "modes": [s for s in (p / "modes").read_text().splitlines() if re.fullmatch(r"[0-9]{2,5}x[0-9]{2,5}", s)][:6]}
-        for p in Path("/sys/class/drm").glob("card*-*") if (p / "status").exists()
+        {
+            "connected": (p / "status").read_text().strip() == "connected",
+            "modes": [
+                s for s in (p / "modes").read_text().splitlines() if re.fullmatch(r"[0-9]{2,5}x[0-9]{2,5}", s)
+            ][:6],
+        }
+        for p in Path("/sys/class/drm").glob("card*-*")
+        if (p / "status").exists()
     ]
-    require(report["seat"] and report["cards"] and any(c["connected"] for c in report["connectors"]),
-            "display_prerequisite")
+    require(
+        report["seat"] and report["cards"] and any(c["connected"] for c in report["connectors"]),
+        "display_prerequisite",
+    )
 
 
 @contextlib.contextmanager
-def desktop(report, runtime):
+def desktop(report, runtime, *, fractional=False):
     from jevdual import linux_pointer
 
     config = runtime / "desktop.lua"
-    config.write_text(CONFIG)
-    os.environ.update(XDG_SESSION_TYPE="wayland", XDG_CURRENT_DESKTOP="Hyprland",
-                      LIBGL_ALWAYS_SOFTWARE="1", GDK_BACKEND="wayland", NO_AT_BRIDGE="0")
+    config.write_text(CONFIG.replace("scale=1", "scale=1.25") if fractional else CONFIG)
+    os.environ.update(
+        XDG_SESSION_TYPE="wayland",
+        XDG_CURRENT_DESKTOP="Hyprland",
+        LIBGL_ALWAYS_SOFTWARE="1",
+        GDK_BACKEND="wayland",
+        NO_AT_BRIDGE="0",
+    )
     output = runtime / "compositor.log"
     with output.open("xb") as log:
-        proc = subprocess.Popen(["Hyprland", "--config", str(config)], stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(
+            ["Hyprland", "--config", str(config)],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
     try:
         deadline = time.monotonic() + 18
         while time.monotonic() < deadline and proc.poll() is None:
             endpoints = list(runtime.glob("hypr/*/.socket.sock"))
             displays = [p for p in runtime.glob("wayland-*") if p.is_socket()]
             if len(endpoints) == len(displays) == 1:
-                os.environ.update(HYPRLAND_INSTANCE_SIGNATURE=endpoints[0].parent.name,
-                                  WAYLAND_DISPLAY=displays[0].name)
+                os.environ.update(
+                    HYPRLAND_INSTANCE_SIGNATURE=endpoints[0].parent.name, WAYLAND_DISPLAY=displays[0].name
+                )
                 try:
                     mons = json.loads(linux_pointer.hyprland_ipc_query("j/monitors"))
                     if len(mons) == 1 and mons[0]["width"] > 0 and mons[0]["height"] > 0:
                         mon = mons[0]
                         report["monitor"] = {k: mon.get(k) for k in ("width", "height", "scale", "focused")}
-                        require(all(type(n) in (int, float, bool) for n in report["monitor"].values()),
-                                "monitor_unavailable")
+                        require(
+                            all(type(n) in (int, float, bool) for n in report["monitor"].values()),
+                            "monitor_unavailable",
+                        )
                         break
                 except (ValueError, OSError, linux_pointer.LinuxPointerUnavailable):
                     pass
@@ -134,15 +192,19 @@ def main():
         report["commit"] = rev
         runtime = check_isolation(report)
         displays(report)
-        with desktop(report, runtime):
-            mode = (ROOT / "mode").read_text().strip()
+        mode = (ROOT / "mode").read_text().strip()
+        with desktop(report, runtime, fractional=mode == "fractional"):
             if mode == "probe":
                 report["status"] = "active_output"
-            elif mode in {"writer", "inspect"}:
+            elif mode in {"writer", "inspect", "fractional"}:
                 from scripts.linux.arm_vm import writer
 
                 report["writer"] = {}
-                if writer.run(report["writer"], runtime, inspect_only=mode == "inspect"):
+                if mode == "fractional":
+                    require(report["monitor"]["scale"] == 1.25, "wrong_scale")
+                if writer.run(
+                    report["writer"], runtime, inspect_only=mode == "inspect", fractional=mode == "fractional"
+                ):
                     report["status"] = "inspected" if mode == "inspect" else "native_writer_confirmed"
             else:
                 raise Stop("unknown_mode")
