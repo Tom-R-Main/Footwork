@@ -17,11 +17,11 @@ _GROUPS = {
 }
 
 
-def _observe(pid, xid, film, url, *, measured, now=time.monotonic_ns):
+def _observe(pid, xid, film, url, *, measured, bus_type=linux_ax._Bus, now=time.monotonic_ns):
     elapsed, calls = {}, {}
     boundary = []
 
-    class TimedBus(linux_ax._Bus):
+    class TimedBus(bus_type):
         def __init__(self):
             boundary.append(now())
             super().__init__()
@@ -68,3 +68,24 @@ def measure(pid, xid, film, url):
             "walk_fraction": sum(r["walk_ns"] for r in timed) / total,
             "ownership_fraction": sum(r["method_ns"]["owners"] for r in timed) / total,
             "median_ratio": median(r["total_ns"] for r in timed) / median(r["total_ns"] for r in plain)}
+
+
+def compare_owners(pid, xid, film, url):
+    rows, ratios = [], []
+    reduced = True
+    for pair in range(12):
+        by_arm = {}
+        for candidate in ((True, False) if pair % 2 else (False, True)):
+            bus = linux_filmed._ViewportBus if candidate else linux_ax._Bus
+            sample = _observe(pid, xid, film, url, measured=True, bus_type=bus)
+            rows.append({**sample, "candidate": candidate})
+            by_arm[candidate] = sample
+        control, trial = by_arm[False], by_arm[True]
+        counts = control["calls"].copy()
+        counts["setup"] = counts.get("setup", 0) + 1
+        counts["owners"] = trial["calls"]["owners"]
+        require(trial["calls"] == counts, "scene_coverage_changed")
+        reduced &= 5 * counts["owners"] <= control["calls"]["owners"]
+        ratios.append(trial["total_ns"] / control["total_ns"])
+    return {"schema": "footwork.scene-owner/1", "samples": rows,
+            "median_paired_ratio": median(ratios), "owner_reduction_met": reduced}

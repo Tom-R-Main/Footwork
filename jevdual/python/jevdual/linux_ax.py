@@ -179,11 +179,16 @@ class _Bus:
             raise AXError("invalid_reply", "the accessibility property reply is malformed")
         return reply[0][1]
 
-    def unique(self, ref: Any, pid: int | None = None) -> tuple[str, str]:
+    @staticmethod
+    def _reference(ref: Any) -> tuple[str, str]:
         if (not isinstance(ref, (tuple, list)) or len(ref) != 2
                 or not all(isinstance(value, str) for value in ref)
                 or not ref[0] or not ref[1].startswith("/") or len(ref[1]) > 2048):
             raise AXError("lost_identity", "invalid accessibility object reference")
+        return ref[0], ref[1]
+
+    def unique(self, ref: Any, pid: int | None = None) -> tuple[str, str]:
+        ref = self._reference(ref)
         owner = self.call(_DBUS, "org.freedesktop.DBus", "GetNameOwner", "s", (ref[0],))[0]
         if not isinstance(owner, str) or not owner.startswith(":"):
             raise AXError("lost_identity", "the accessibility object has no unique bus owner")

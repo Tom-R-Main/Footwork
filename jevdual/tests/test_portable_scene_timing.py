@@ -63,3 +63,31 @@ def test_unknown_method_and_payload_are_never_recorded(scene):
             assert row["calls"] == {"owners": 1, "role": 1, "state": 1, "other": 1}
         else:
             assert set(row) == {"total_ns", "measured"}
+
+
+@pytest.mark.parametrize("fault", ["coverage", "few", None])
+def test_owner_comparison_validates_coverage_and_pairing(monkeypatch, fault):
+    arms = []
+
+    def sample(pid, xid, film, url, *, measured, bus_type):
+        candidate = bus_type is timing.linux_filmed._ViewportBus
+        assert measured and (candidate or bus_type is linux_ax._Bus)
+        pair = len(arms) // 2
+        arms.append(candidate)
+        cost = (1000 + 100 * pair) * ((0.5 if pair < 6 else 0.9) if candidate else 1)
+        calls = {"owners": (21 if fault == "few" else 20) if candidate else 100,
+                 "setup": 1 + int(candidate), "state": 3, "role": 3}
+        if candidate and fault == "coverage":
+            del calls["state"]
+        return {"calls": calls, "total_ns": cost}
+
+    monkeypatch.setattr(timing, "_observe", sample)
+    if fault == "coverage":
+        with pytest.raises(Blocked):
+            timing.compare_owners(41, 22, "film", "url")
+        return
+    report = timing.compare_owners(41, 22, "film", "url")
+    assert arms == [False, True, True, False] * 6
+    assert [r["candidate"] for r in report["samples"]] == arms
+    assert report["owner_reduction_met"] is (fault != "few")
+    assert report["median_paired_ratio"] == pytest.approx(0.7)

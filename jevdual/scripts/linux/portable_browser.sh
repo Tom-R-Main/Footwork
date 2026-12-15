@@ -15,6 +15,8 @@ measure_checks=0
 measure_scene=0
 if [ "$#" = 4 ] && [ "$4" = --measure-scene ] && [ "$1" = caption_check ]; then
   measure_scene=1
+elif [ "$#" = 4 ] && [ "$4" = --compare-owners ] && [ "$1" = caption_check ]; then
+  measure_scene=2
 elif [ "$#" != 3 ]; then
   test "$#" = 4 && test "$4" = --measure-checks || exit 2
   case "$1" in capture_warm_harbor|capture_warm_folio|capture_once_harbor|capture_once_folio) measure_checks=1 ;; *) exit 2 ;; esac

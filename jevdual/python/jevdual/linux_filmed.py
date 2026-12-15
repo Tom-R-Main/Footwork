@@ -621,6 +621,46 @@ def _read_web_area_doc_url(bus: Any, ref: tuple[str, str]) -> str | None:
     return reply[0].strip() or None
 
 
+class _ViewportBus(linux_ax._Bus):
+    """Bracket exact D-Bus unique names within one AT-SPI browser walk.
+
+    A unique name is never reassigned during the lifetime of its bus.
+    Well-known aliases, paths and requests without a PID must be resolved
+    independently. Every node is still visited on the live connection.
+    """
+
+    def __enter__(self):
+        self._owners: dict[str, int] = {}
+        return super().__enter__()
+
+    def __exit__(self, *args: object) -> None:
+        try:
+            super().__exit__(*args)
+        finally:
+            self._owners = {}
+
+    def unique(self, ref: Any, pid: int | None = None) -> tuple[str, str]:
+        name, path = self._reference(ref)
+        if pid is not None and self._owners.get(name) == pid:
+            return name, path
+        owner, path = super().unique((name, path), pid)
+        if pid is not None and name.startswith(":"):
+            if name != owner:
+                raise AXError("lost_identity", "the accessibility connection changed")
+            self._owners[name] = pid
+        return owner, path
+
+    def confirm_owners(self) -> None:
+        checkpoint()
+        if self.call(linux_ax._DBUS, "org.freedesktop.DBus", "GetId") != (self.identity,):
+            raise AXError("lost_identity", "the accessibility bus changed during observation")
+        for name, pid in self._owners.items():
+            checkpoint()
+            owner, _ = super().unique((name, "/"), pid)
+            if owner != name:
+                raise AXError("lost_identity", "the accessibility connection changed")
+
+
 def _read_web_area_atspi(
     pid: int,
     reading: _WindowReading,
@@ -727,6 +767,8 @@ def _web_area_identity(
                         "linux_url_mismatch",
                         "AT-SPI DocURL differs from the session page",
                     )
+            if isinstance(bus, _ViewportBus):
+                bus.confirm_owners()
             return web_ref, web_rect
     except LinuxFilmedRefusal:
         raise

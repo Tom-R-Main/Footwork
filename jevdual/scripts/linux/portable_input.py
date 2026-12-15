@@ -573,13 +573,16 @@ def _measure(result, chrome, url, server, *, warm=None):
 
             return rehearse(result, state, server, JOURNEYS[scenario])
         if scenario == "caption_check":
-            if os.environ.get("FOOTWORK_X11_MEASURE_SCENE") == "1":
+            measurement = os.environ.get("FOOTWORK_X11_MEASURE_SCENE")
+            if measurement in {"1", "2"}:
                 from scripts.linux import portable_scene_timing
 
                 with stage(result, "scene_timing"):
                     at = independent_pointer()
                     before = journal("session.jsonl")
-                    timing = portable_scene_timing.measure(chrome.pid, xid, film, url)
+                    measure = (portable_scene_timing.compare_owners if measurement == "2"
+                               else portable_scene_timing.measure)
+                    timing = measure(chrome.pid, xid, film, url)
                     require(at == independent_pointer() and not journal("pointer-gestures.jsonl")
                             and before == journal("session.jsonl") and active_holder(record), "probe_changed_state")
                     evidence["scene_timing"] = timing
