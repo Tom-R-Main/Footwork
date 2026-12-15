@@ -34,7 +34,7 @@ def parse(argv):
     parser.add_argument("--journey", action="store_true",
                         help="run the registered engineering journey on panel_filter only")
     parser.add_argument("--starting-mark", action="store_true",
-                        help="place the real pointer once off camera at a fixed viewport fraction before preflight")
+                        help="prepare document focus on named profiles and place the pointer once off camera")
     parser.add_argument("--profile", choices=PROFILE_NAMES, required=True,
                         help="motion profile (legacy supports visible_filter only)")
     mode = parser.add_mutually_exclusive_group(required=True)

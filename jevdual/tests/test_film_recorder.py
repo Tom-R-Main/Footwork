@@ -538,3 +538,25 @@ def test_native_diagnostics_are_fixed_categories_only():
     source = BytesIO(marker * 1000 + b"\nthread panicked at stream.rs:12\nInvalid message send: " + marker)
     assert protocol._classify(source) == ["objc_signature", "rust_panic", "stream"]
     assert source.closed
+
+
+def test_pending_mark_can_only_recheck_its_original_scene(world):
+    guard = scope.Guard(world.options["session"], URL)
+    with pytest.raises(scope.RecordingRefused):
+        guard.check_preparing()
+    guard.check(opening=True)
+    with pytest.raises(scope.RecordingRefused):
+        guard.check_preparing()
+    world.state.filmed["take_ended"] = "starting_mark_unconfirmed"
+    world.state.save()
+    assert guard.check_preparing() is None
+    with pytest.raises(scope.RecordingRefused):
+        guard.check(opening=True)
+    with pytest.raises(scope.RecordingRefused):
+        with record_scratch(**world.options):
+            pytest.fail("premature recorder")
+    assert not world.peer.opened
+    world.state.filmed["last_pointer"] = [1, 2]
+    world.state.save()
+    with pytest.raises(scope.RecordingRefused):
+        guard.check_preparing()

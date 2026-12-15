@@ -93,6 +93,15 @@ async def _mark(guard, check_cancelled):
                     state.save()
                     check_cancelled()
                     checkpoint()
+                    if film.profile != "legacy":
+                        from .document import focus_document
+
+                        await focus_document(state, guard, file, check_cancelled)
+                        require(_free_pointer() and not browser_scene_change(
+                            state.pid, state.window_id, film, guard.url, point=mark
+                        ), "setup_scene_changed")
+                        check_cancelled()
+                        checkpoint()
                     record = await _confirmed_place(film, mark, check_cancelled)
                     require(record["outcome"] == "arrived" and math.dist(mark, record["to"]) <= 0.5
                             and not browser_scene_change(state.pid, state.window_id, film, guard.url,

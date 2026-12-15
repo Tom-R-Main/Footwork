@@ -94,3 +94,9 @@ It skips recording and ledger creation, and refuses action commands. Omit
 
 For the combined navigation, filtering and form workflow, see the
 [engineering journey](JOURNEY.md).
+
+On a named profile, `--starting-mark` first checks keyboard focus on the disposable
+page. It can request focus on the one visible web area before moving the pointer.
+The original tab, exact URL and focused window must remain bound. The web area
+must report focus before movement. Any uncertainty aborts setup. The journal
+records this off-camera preparation independently of the recorded action timeline.

@@ -5563,3 +5563,86 @@ def test_filmed_caption_preflight_preserves_bounded_failure(tmp_path, monkeypatc
     plan = (w.root / "preflight-1.json").read_text()
     assert SENTINEL not in plan + console.out + console.err
     assert json.loads(plan)["first_blocker"]["code"] == reason
+
+@pytest.mark.parametrize("focus", ["chrome", "already", "ambiguous", "unwritable", "lost", "stale", "denied"])
+def test_filmed_starting_mark_checks_the_document_before_recording(tmp_path, monkeypatch, capsys, focus):
+    """A foreground Chrome window can still give its keyboard to the address bar."""
+    import sys
+
+    from jevdual import ax, browser_session_holder, drag, filmed, preflight
+    from jevdual.effectors.base import BrowserReply
+
+    from evals.film_recorder import mark
+    from evals.film_take import __main__ as rehearsal
+    from tests.test_film_take import rehearsal_world
+    from tests.test_pointer_delivery import Clock, DelayedPoster
+
+    w = rehearsal_world(tmp_path, monkeypatch)
+    clock = Clock()
+    poster = DelayedPoster(clock, delay=0.0)
+    poster.pointer = (500.0, 400.0)
+    window, area, other = object(), object(), object()
+    writes = []
+    keyboard = area if focus == "already" else other
+
+    def attr(el, name):
+        if name == "AXChildren":
+            return ([area, object()] if focus == "ambiguous" else [area]) if el is window else []
+        if name == "AXRole":
+            return "AXWindow" if el is window else "AXWebArea"
+        if name == "AXURL":
+            return w.page.info()["url"] + ("other" if focus == "stale" else "")
+        if name == "AXFocusedUIElement":
+            return keyboard
+        if name == "AXFocused":
+            return el is keyboard
+
+    def request(el, name, value):
+        nonlocal keyboard
+        assert el is area and name == "AXFocused" and value is True and not poster.moves()
+        assert (w.root / "session" / "starting-mark.jsonl").read_text().strip()
+        writes.append(el)
+        if focus == "denied":
+            return 5
+        if focus != "lost":
+            keyboard = el
+        return 0
+
+    async def inspect(self, **kw):
+        from jevdual.caption import refused
+
+        if keyboard is not area:
+            return refused("caption_focus")
+        return BrowserReply("ok", "", False, {"choice": 0}, dispatched=False)
+
+    def scene(*args, **kwargs):
+        w.page.send("sample")
+
+    monkeypatch.setitem(sys.modules, "ApplicationServices", SimpleNamespace(
+        AXUIElementIsAttributeSettable=lambda *args: (0, focus != "unwritable"),
+        AXUIElementSetAttributeValue=request,
+    ))
+    monkeypatch.setattr(ax, "window_element", lambda *_: window)
+    monkeypatch.setattr(ax, "_app_element", lambda *_: window)
+    monkeypatch.setattr(ax, "_attr", attr)
+    monkeypatch.setattr(ax, "same_element", lambda a, b: a is b)
+    monkeypatch.setattr(ax, "is_main", lambda *_: True)
+    monkeypatch.setattr(ax, "focused_window_id", lambda pid: 42)
+    monkeypatch.setattr(ax, "focused_element_matches", lambda pid, wid, el: keyboard is el)
+    monkeypatch.setattr(drag, "MonotonicClock", lambda: clock)
+    monkeypatch.setattr(drag, "default_poster", lambda: poster)
+    monkeypatch.setattr(filmed, "browser_scene_change", scene)
+    monkeypatch.setattr(mark, "_free_pointer", lambda: True)
+    monkeypatch.setattr(preflight, "_read_pointer", poster.location)
+    monkeypatch.setattr(browser_session_holder.RemoteBrowserOperations, "inspect_caption", inspect)
+    code = rehearsal.main([*w.args(profile="natural"), "--starting-mark"])
+    report = json.loads(capsys.readouterr().out)
+    assert all(report["cleanup"].values())
+    if focus in ("chrome", "already"):
+        assert code == 0, report
+        assert len(w.inputs) == poster.moves() == 1
+        assert writes == ([] if focus == "already" else [area])
+    else:
+        assert report["stage"] == "starting_mark" and code == 1
+        assert not w.inputs and not poster.moves() and "helper-start" not in w.events
+        assert writes == ([area] if focus in ("lost", "denied") else [])

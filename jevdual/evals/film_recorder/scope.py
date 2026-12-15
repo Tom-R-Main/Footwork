@@ -213,10 +213,23 @@ class Guard:
         self.seen = 0
 
     def check(self, *, opening=False):
+        return self._check(opening=opening, preparing=False)
+
+    def check_preparing(self):
+        """Recheck a pinned off-camera setup. This path cannot open or check a recorder."""
+        require(self.pin is not None, "scope_denied")
+        self._check(opening=True, preparing=True)
+
+    def _check(self, *, opening, preparing):
         from jevdual.surface_inspect import load_session
 
         try:
             state = load_session(self.session)
+            if preparing:
+                require(state.filmed and state.filmed.get("take_ended") == "starting_mark_unconfirmed"
+                        and not state.take and not state.pending and state.status == "open"
+                        and not state.filmed.get("gestures") and not state.filmed.get("last_pointer"),
+                        "setup_not_fresh")
             require(
                 state.mode == "browser"
                 and state.posture == "exclusive_desktop"
@@ -226,7 +239,7 @@ class Guard:
                 and state.browser_tab
                 and state.last_url == self.url
                 and state.filmed
-                and not state.filmed.get("take_ended")
+                and (preparing or not state.filmed.get("take_ended"))
                 and set(state.browser_target) == {"pid", "incarnation", "profile", "port", "target"},
                 "scope_denied",
             )

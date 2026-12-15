@@ -49,7 +49,7 @@ def notice(script: Path, mode: str, *, series=False, probe=False, mark=False) ->
     )
     if starting and probe:
         message = ("Footwork will check one local test window. "
-                   + ("The pointer will move once to the starting mark. " if mark else "")
+                   + ("The test page may receive focus and the pointer will move to the starting mark. " if mark else "")
                    + "No clicks, typing or recording.")
     if starting and series:
         message = ("Footwork will run up to four local rehearsals, one disposable Chrome window at a time. "
