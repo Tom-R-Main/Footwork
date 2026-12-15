@@ -33,6 +33,8 @@ def parse(argv):
     parser.add_argument("--app", choices=APPS, required=True)
     parser.add_argument("--journey", action="store_true",
                         help="run the registered engineering journey on panel_filter only")
+    parser.add_argument("--warm-commands", action="store_true",
+                        help="reuse one private CLI interpreter for this named-profile take")
     parser.add_argument("--starting-mark", action="store_true",
                         help="prepare document focus on named profiles and place the pointer once off camera")
     parser.add_argument("--profile", choices=PROFILE_NAMES, required=True,
@@ -48,6 +50,8 @@ def parse(argv):
     parser.add_argument("--execute-live", action="store_true", required=True,
                         help="allow one live isolated local take with a real pointer and window recording")
     options = parser.parse_args(argv)
+    if options.warm_commands and (options.preflight_only or options.profile == "legacy"):
+        parser.error("warm commands require a named-profile recording")
     if options.preflight_only and options.capture_mcp is not None:
         parser.error("operator recording requires --helper")
     if options.preflight_only and options.journey:
@@ -86,8 +90,13 @@ def _rehearse(options, root, report, check):
     with (
         serving(options.scenario, app=options.app, **({"journey": True} if journey else {})) as server,
         owned_browser(root, report["cleanup"]) as browser,
+        contextlib.ExitStack() as commands,
     ):
         browser.preflight_only = getattr(options, "preflight_only", False)
+        if getattr(options, "warm_commands", False):
+            from .warm_commands import WarmCommands
+
+            browser.warm = commands.enter_context(WarmCommands(browser, options, report))
         if journey:
             from .journey import perform as perform_journey
 
@@ -123,6 +132,10 @@ def _run(options, root, report, check):
         report["stage"] = "checked"
         return
     report["stage"] = "export"
+    if getattr(options, "warm_commands", False):
+        from .warm_commands import verify_stamps
+
+        verify_stamps(root, report=report)
     if options.capture_mcp is not None:
         require(getattr(options, "operator_seal", None) is not None, "operator_not_finalized")
         export(root, operator_seal=options.operator_seal)
