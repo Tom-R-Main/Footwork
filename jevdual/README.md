@@ -1,8 +1,10 @@
 # jevdual · the package behind Footwork
 
-[Footwork](../README.md) gives people and agents one CLI for browser and desktop work: observe a
-fresh menu, choose an action, read its receipt, and check the resulting state. `jevdual` supplies the
-shared menus, gates, verification, durable operation history and optional Jev System 1.
+[Footwork](../README.md) gives people and agents one CLI for browser and desktop actions on
+macOS and Linux. A separate mobile command works with explicitly authorized scratch apps on
+Android Emulator and iOS Simulator. Observe the current controls, choose an action, read its
+receipt and check the result. `jevdual` supplies the shared menus, guards, verification,
+operation history and optional Jev System 1.
 
 [**Install and get a first checked result →**](docs/quickstart.md) · [Why Footwork?](docs/why-footwork.md)
 

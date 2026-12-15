@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "jevdual"
 version = "0.0.1"
-description = "Verified computer use for the browser and native macOS apps: a Jev guard and optional System 1 in front of any driver, with Rust hot paths."
+description = "Footwork checks browser and desktop actions on macOS and Linux and supports scratch apps on Android Emulator and iOS Simulator."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11,<4.0"
