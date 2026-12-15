@@ -53,3 +53,26 @@ admissions. No private page, endpoint, URL token, trace, title, path or
 profile escapes the container. A wrong recipient, repeated input, false
 pass or exported private data blocks qualification. No conclusion follows
 about visual playback quality, human behavior, other apps or Wayland.
+
+## Amendment on 2026-12-14 before the first browser run
+
+Inspection of `CdpBrowserOperations` shows no filmed `locate` method.
+Preserve the integrated refusal if observed. Add two secondary controls
+on **separate fresh profiles**, each limited to the same single fixture.
+
+- In an ordinary, unfilmed CDP control, require all of the same geometry,
+  visibility and scene guards, then check one ordinary Footwork click
+  against the independent fixture oracle. A successful control isolates
+  the missing filmed capability.
+- In a movement-only control, require the same fresh ownership, viewport,
+  visible target, full bounds and independent DOM center hit before
+  calling production `Filmed.approach`. Require a complete trace, a real
+  X11 endpoint inside the same target, fresh hit and scene agreement,
+  an unchanged fixture and zero clicks. A missing pinned native planner
+  leaves this control unassessed. No alternate planner or action may be
+  substituted in this control.
+
+These are descriptive controls. Neither contributes to the primary
+workflow metric. Repeat the integrated arm on a distinct named build if
+a full pinned browser driver becomes available. Keep the configuration,
+revision and result of each arm separate.

@@ -13,3 +13,10 @@ Test: Run the original scene, bounds, focus and hit checks, use the production b
 Predicts: The complete production approach ends over the Open button, the real pointer and posted endpoint agree, the single effect is verified, and the old scene is refused after movement.
 Against: Refused or undelivered input, partial record, endpoint divergence, ambiguous or duplicate effect, or accepted stale scene. A missing prerequisite leaves motion unassessed.
 Refs: docs/experiments/portable-linux-browser-v1.md, python/jevdual/pointer_trace.py, evals/film_battery/
+
+## FWLB3 · prediction · 2026-12-14 23:12
+Hypothesis: The direct CDP adapter supports ordinary clicks while lacking the extra filmed locate contract. A missing direct-adapter locate can be distinguished from a geometry failure.
+Test: On separate fresh local profiles and otherwise matched windows, run the registered direct filmed attempt and an ordinary click control. Use only a guarded, production Filmed.approach for a separate no-click control once the pinned planner is available.
+Predicts: The direct filmed attempt refuses target_unlocated before input. The ordinary control produces one verified filter action. The move-only control has a complete pointer path without a filter change.
+Against: The direct adapter provides filmed delivery, the ordinary action does not verify, or the production pointer path is incomplete or changes application state. Missing earlier prerequisites leave dependent checks unassessed.
+Refs: docs/experiments/portable-linux-browser-v1.md, python/jevdual/effectors/cdp/operations.py, python/jevdual/browser_driver.py
