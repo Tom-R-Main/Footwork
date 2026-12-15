@@ -43,3 +43,10 @@ within the existing lag budget, the two stationary approaches, three
 rejected edits and full release. Report other capture and motion gates
 independently. This does not identify the cause of either earlier failure,
 qualify performance, change the default or establish a viewer preference.
+
+## Result
+
+At `c786f449` the registered decision failed at 1/2 projects. Neither run
+reported an incomplete controller census. Folio refused at Save before
+any pointer posts in that approach. Its cause is unclassified. See the
+[report](../../results/film-holder-readers-v1-20261215/report.md).

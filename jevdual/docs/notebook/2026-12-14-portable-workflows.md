@@ -1104,3 +1104,10 @@ Test: Exercise ordinary help, default tools, default schema, explicit full catal
 Predicts: A user can find the scratch-only surface without full detail. The examples use a 15 percent upward finger gesture, distinct input and observation scopes, a total wait budget and a separately authorized direct iOS exception. No live request serves as a test.
 Against: Missing or contradictory commands, an example outside the existing grant grammar, unbounded wait, excessive catalog size or an unsupported qualification claim.
 Refs: docs/mobile.md, docs/mobile-reference-patterns.md, python/jevdual/agent_cli.py, results/mobile-scratch-20261214/summary.json
+
+## FWPWU85 · update · 2026-12-15 03:40
+Resolves: FWPW76 = failed
+Observed: Harbor reopened with all nine effects and seven aligned arrivals, 37 commands and 63 measured checks. Folio refused the ninth action with zero posts and no specific retained reason. Both released custody and neither reported a controller scan refusal.
+Inferred: The controller interleaving correction survived these cases, but the two-project criterion failed. The evidence cannot assign the Folio refusal to a specific motion check.
+Next: Project known stop families separately from an unknown condition. Measure the cost of fresh viewport checks without live input.
+Refs: FWPW76, c786f449, results/film-holder-readers-v1-20261215/report.md
