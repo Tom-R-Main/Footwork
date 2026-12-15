@@ -150,8 +150,11 @@ class Browser:
 
     def start(self, url: str, profile: str):
         from jevdual import browser_driver as driver
+        from jevdual.coordination import Coordinator
         from jevdual.surface_inspect import load_session
 
+        # An earlier reservation can outlive a deleted output directory. Never adopt its token.
+        require(not self._reservations(Coordinator()), "session_already_reserved")
         require(
             driver.PROFILE_DIR == self.profile and driver.PORT == self.port and driver.chrome_pid() is None,
             "browser_not_new",
@@ -228,39 +231,65 @@ class Browser:
         from jevdual import browser_driver as driver
 
         pid = driver.chrome_pid()  # checks executable, uid, port, exact profile and uniqueness
+        launch = self.launch
         if pid is not None:
-            launch = self.launch
             require(launch and launch.get("new_process") is True and pid == launch["pid"], "browser_mismatch")
             process = psutil.Process(pid)
             require(process.create_time() == launch["incarnation"] and driver.chrome_pid() == pid,
                     "browser_replaced")
             # psutil checks PID reuse again at signal time. Never signal a process group.
             process.terminate()
-            process.wait(timeout=10)
+            try:
+                process.wait(timeout=10)
+            except psutil.TimeoutExpired:
+                require(
+                    self._intact() and driver.chrome_pid() == pid
+                    and driver._incarnation(pid) == launch["incarnation"],
+                    "browser_replaced",
+                )
+                process.kill()
+                process.wait(timeout=5)
+        elif launch and launch.get("new_process") is True:
+            # No profile match could also mean that the process list was incomplete.
+            with contextlib.suppress(psutil.NoSuchProcess):
+                process = psutil.Process(launch["pid"])
+                require(
+                    process.create_time() != launch["incarnation"] or process.status() == psutil.STATUS_ZOMBIE,
+                    "browser_survived",
+                )
         require(driver.chrome_pid() is None, "browser_survived")
+
+    def _reservations(self, registry):
+        status = registry.status()
+        rows = [r for r in status["reservations"]
+                if r["state"] == "active" and r["owner"] == str(self.session)]
+        requests = [r for r in status["requests"] if r["owner"] == str(self.session)]
+        require(not requests and len(rows) <= 1, "uncertain_ownership")
+        return rows
 
     def _release(self):
         from jevdual.coordination import Coordinator, app_resource, desktop_id
+        from jevdual.surface_inspect import load_session
 
         registry = Coordinator()
-
-        def owned():
-            status = registry.status()
-            rows = [r for r in status["reservations"]
-                    if r["state"] == "active" and r["owner"] == str(self.session)]
-            requests = [r for r in status["requests"] if r["owner"] == str(self.session)]
-            require(not requests and len(rows) <= 1, "uncertain_ownership")
-            return rows
-
-        for row in owned():
+        for row in self._reservations(registry):
+            if not self.token:
+                # The CLI response was lost. Recover the exact token from this launch only.
+                state = load_session(self.session)
+                require(
+                    state.browser_launch == self.launch and state.browser_target["port"] == self.port
+                    and state.browser_target["profile"] == str(self.profile),
+                    "reservation_mismatch",
+                )
+                self.token = state.coordination_token
             require(
                 row["desktop"] == desktop_id()
                 and set(row["resources"]) == {"desktop", app_resource("Google Chrome")}
-                and (not self.token or row["token"] == self.token),
+                and row["token"] == self.token,
                 "reservation_mismatch",
             )
             registry.revoke(row["token"])
-        require(not owned(), "reservation_survived")
+        require(not self._reservations(registry), "reservation_survived")
 
     def cleanup(self, status: dict):
         # Keep trying independent exits even when one fails. An uncertain owner retains private bytes.
@@ -268,7 +297,10 @@ class Browser:
                                 ("reservation", self._release)):
             try:
                 if self.started:
-                    if name != "reservation":
+                    if name == "holder":
+                        require(os.path.samestat(self.directories[self.scratch], self.scratch.lstat()),
+                                "path_replaced")
+                    if name == "browser":
                         require(self._intact(), "path_replaced")
                     operation()
                 status[name] = True
