@@ -338,3 +338,127 @@ async def test_a_registry_error_other_than_a_held_lock_is_not_rewritten(tmp_path
 
 def test_the_live_wait_is_inside_the_gap_a_moving_gesture_may_go_without_a_post():
     assert 0 < coordination.LIVE_CHECK_WAIT_S <= drag.DEFAULT.max_gap_s
+
+
+async def test_cancel_services_loop_while_writer_blocks_revocation(tmp_path):
+    path = tmp_path / "registry.sqlite"
+    registry = Coordinator(path)
+    holder = Holder(path, hold_s=1.5)
+    loop = asyncio.get_running_loop()
+    taken = asyncio.Event()
+
+    def on_drag(n):
+        if n == 2:
+            holder.acquire()
+            loop.call_soon_threadsafe(taken.set)
+
+    poster = Poster(on_drag)
+    async with registry.claim("film", ["desktop"]) as claim:
+        try:
+            with activated(claim):
+                task = asyncio.create_task(owned_thread(drag.play_drag, PLAN, poster, Clock()))
+                await taken.wait()
+                task.cancel()
+                # This heartbeat must run while the writer is still inside its transaction.
+                await asyncio.sleep(0.025)
+                before_unlock = not holder.released_at.value
+                task.cancel()
+                still_draining = not task.done()
+                locally_fenced = claim.unconfirmed is not None
+                holder.release.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+        finally:
+            holder.stop()
+        assert before_unlock and locally_fenced and still_draining
+        assert poster.events(since=holder.taken_at) == ["escape", "up"]
+        assert [r["state"] for r in registry.status()["requests"]] == ["revoked"]
+    assert registry.status()["requests"] == []
+
+
+@pytest.mark.parametrize(("write_fails", "button_uncertain"), [(True, True), (True, False), (False, True)])
+async def test_cancel_drains_and_orphans_even_if_revocation_fails(
+        tmp_path, monkeypatch, write_fails, button_uncertain):
+    registry = Coordinator(tmp_path / "registry.sqlite")
+    started, finish, cleaned, attempted = (threading.Event() for _ in range(4))
+    original = registry.revoke
+    checks = []
+
+    def revoke(token):
+        attempted.set()
+        if write_fails:
+            raise sqlite3.OperationalError("database is locked")
+        original(token)
+
+    def worker():
+        started.set()
+        finish.wait(5)
+        checks.append(cancelled())
+        cleaned.set()
+        if button_uncertain:
+            raise drag.ButtonMayBeDown("release uncertain")
+
+    monkeypatch.setattr(registry, "revoke", revoke)
+    async with registry.claim("film", ["desktop"]) as claim:
+        with activated(claim):
+            task = asyncio.create_task(owned_thread(worker))
+            try:
+                assert await asyncio.to_thread(started.wait, 3)
+                task.cancel()
+                assert await asyncio.to_thread(attempted.wait, 3)
+                task.cancel()
+                await asyncio.sleep(0)
+                pending = not task.done() and claim.lock is not None
+            finally:
+                finish.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert pending and cleaned.is_set() and checks == [True]
+            assert claim.abandoned and claim.lock is None
+            # A browser holder may recheck the claim before status() can mark it orphaned.
+            with pytest.raises(CoordinationError):
+                coordination.check_ownership(registry=registry, token=claim.token, owner=claim.owner,
+                                             reservation=None, desktop=claim.desktop)
+    assert [r["state"] for r in registry.status()["requests"]] == ["orphaned"]
+    with pytest.raises(CoordinationError, match="busy"):
+        async with registry.claim("other", ["desktop"], timeout=0):
+            pytest.fail("admitted a second owner")
+    registry.recover(claim.token)
+    assert registry.status()["requests"] == []
+
+
+async def test_cancel_locally_fences_while_the_revocation_worker_is_queued(tmp_path, monkeypatch):
+    registry = Coordinator(tmp_path / "registry.sqlite")
+    running, resume, revoking, release = (threading.Event() for _ in range(4))
+    original = registry.revoke
+    seen = []
+
+    def delayed(token):
+        revoking.set()
+        release.wait(2)
+        original(token)
+
+    def worker():
+        running.set()
+        resume.wait(3)
+        seen.append(cancelled())
+
+    monkeypatch.setattr(registry, "revoke", delayed)
+    async with registry.claim("film", ["desktop"]) as claim:
+        with activated(claim):
+            task = asyncio.create_task(owned_thread(worker))
+            try:
+                assert await asyncio.to_thread(running.wait, 3)
+                task.cancel()
+                assert await asyncio.to_thread(revoking.wait, 3)
+                resume.set()
+                await asyncio.sleep(0.05)
+                draining = not task.done() and cancelled()
+            finally:
+                resume.set()
+                release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert draining and seen == [True]
+        assert not claim.abandoned
+

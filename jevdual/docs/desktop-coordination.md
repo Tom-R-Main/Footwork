@@ -94,7 +94,12 @@ write transaction. Past that it refuses as a revocation would, and the command
 admits no further input under that claim. A drag then sends Escape and releases its
 button. A press refused this way was never posted. The check still takes the write
 lock; only its wait is bounded. Every other check, and every registry write, still
-waits up to 5 s. That includes the revocation a cancelled task makes.
+waits up to 5 s. A cancelled task fences its input thread immediately and makes
+the revocation write off the event loop. It keeps the claim until the write and
+worker cleanup have both finished, including after another cancellation. A failed
+revocation or uncertain button release leaves the desktop for explicit recovery.
+A holder also checks the request's kernel lock before acting on a client's behalf,
+so it refuses a stale active row even before the registry marks it orphaned.
 Motion records retain a refused playback interval separately from successful
 post gaps, plus the longest poster-call duration. These diagnostics do not change
 the motion gap limit or suppress a stalled-take refusal.

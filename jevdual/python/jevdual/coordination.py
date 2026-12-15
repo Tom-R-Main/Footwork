@@ -401,6 +401,10 @@ def check_ownership(*, token, owner, reservation, desktop, registry=None):
     registry = registry or Coordinator()
     with registry.db() as db:
         _check_ownership(db, token, owner, reservation, desktop, registry.locks)
+        # A failed cancellation write can leave an active row until the next prune.
+        # Never dispatch on another process's behalf once its kernel lock has gone.
+        if not _lock_held(registry.locks / token):
+            raise CoordinationError("ownership ended; no further input is admitted")
 
 
 class Claim:
@@ -692,23 +696,24 @@ async def owned_thread(fn, *args, **kwargs):
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         claim = _CURRENT.get()
+        # Fence the shared claim before yielding. Make the normal durable write off the
+        # event loop so a locked registry never blocks stop signals or worker cleanup.
+        pending = [task]
         if claim is not None:
-            claim.registry.revoke(claim.token)
-        # Retain resource ownership until the thread's finally block releases input.
-        while not task.done():
+            claim.unconfirmed = claim.unconfirmed or "ownership cancelled; no further input is admitted"
+            pending.append(asyncio.create_task(asyncio.to_thread(claim.registry.revoke, claim.token)))
+        # Repeated cancellation must not detach the writer or the input owner. Keep the
+        # kernel lock until both are done, even if the writer itself fails.
+        draining = asyncio.gather(*pending, return_exceptions=True)
+        while not draining.done():
             try:
-                await asyncio.shield(task)
+                await asyncio.shield(draining)
             except asyncio.CancelledError:
                 continue
-            except BaseException:  # noqa: BLE001 - drain worker before inspecting failure
-                break
-        # Inspect worker failure before re-raising cancellation: if the worker could not establish
-        # button release (ButtonMayBeDown), abandon the claim so the desktop stays orphaned.
-        if not task.cancelled():
-            exc = task.exception()
-            if exc is not None:
-                from jevdual.drag import ButtonMayBeDown
+        if claim is not None:
+            from jevdual.drag import ButtonMayBeDown
 
-                if isinstance(exc, ButtonMayBeDown) and claim is not None:
-                    claim.abandon()
+            worker, revoke = draining.result()
+            if isinstance(revoke, BaseException) or isinstance(worker, ButtonMayBeDown):
+                claim.abandon()
         raise
