@@ -83,3 +83,14 @@ its own orphaned descendants on exit. Require unchanged cgroup rejection count,
 no surviving child and no extra input even on failure. Check that terminal
 helper errors survive the existing stop retry. Start with another no-input
 probe after these corrections. Do not accept a probe as a completed journey.
+
+## Result
+
+**1 of 2 first attempts. The repeatability criterion failed.** The first
+Harbor operation stopped before input. Its recovery and the first Folio
+operation each produced one save and a verified eight-member local project.
+The [report](../../results/film-journey-linux-capture-v1-20261215/report.md)
+retains the setup refusals, recorder correction, per-layout decisions and
+limits. Original analysis without X11 shapes left alignment unassessed.
+A [separate calibration](film-x11-cursor-v1.md) subsequently tested the same
+bytes. The file decision is independent of presentation.

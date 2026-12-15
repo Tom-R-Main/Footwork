@@ -47,3 +47,15 @@ reader works across these two takes. Otherwise retain the shortfall as a dev
 result. This cannot establish that scrolling, cadence, comprehension or
 visual preference passes. A registered project independent of this optional
 calibration must remain readable.
+
+## Result
+
+**14 of 14 moving arrivals aligned.** The controlled detector checks passed,
+including blank, duplicate and mixed cursors. The original decoder without
+these templates returned no decoded samples. With the registered source
+bytes the reader located 207 samples on Harbor and 219 on Folio. Each
+reported zero frames of lag. The proof and posting verdicts stayed the same.
+Supplying this calibration to the Mac recording was refused. Original and
+calibrated results are in the [redacted summary](../../results/film-journey-linux-capture-v1-20261215/summary.json).
+The [report](../../results/film-journey-linux-capture-v1-20261215/report.md)
+details why neither recording earns a cinema pass.

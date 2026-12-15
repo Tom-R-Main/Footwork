@@ -744,3 +744,24 @@ Test: Reconcile the two originals and test swapped proof or media, contradictory
 Predicts: Both intact guest records yield separate application, recording integrity and cinema facts. Edited members and inflated verdicts fail before a summary can be issued.
 Against: A corrupt member, unsupported measurement or failure can be reported as successful, the provenance for an observed count is missing, or the output contains private free text.
 Refs: FWPW44, FWPW46, FWPW49, FWPW52, FWPW53, evals/film_take/journey_summary.py
+
+## FWPWU56 · update · 2026-12-15 02:00
+Resolves: FWPW46 = failed
+Observed: One of the two scheduled first attempts met the independent fixture and project checks. The first Harbor recorder stopped before any journey input, the recovery succeeded and Folio succeeded on its first attempt. Each complete operation had one save, nine dispatches and seven confirmed effects. Both projects reopened and rejected changed members.
+Inferred: End-to-end recording and import work on both layouts under the revised guest conditions. First-attempt repeatability did not meet the registered decision.
+Next: Keep application, import, cadence and viewer conclusions distinct in the usage guide.
+Refs: FWPWU52, FWPWU54, FWPWU55, results/film-journey-linux-capture-v1-20261215/report.md
+
+## FWPWU57 · update · 2026-12-15 02:00
+Resolves: FWPW52 = held
+Observed: Both original Linux takes reported no decoded samples without the selected theme. Adwaita at 1.2 fit passed all three shape calibrations and negative controls. The calibrated reader found 207 and 219 samples and located 14 of 14 moving arrivals with zero frames of reported lag. Mac geometry was refused. Registered project integrity, posting gates and the failed proof verdicts did not change.
+Inferred: Explicitly selected, digest-pinned X11 templates qualify for this one fit and setup. Stationary typing does not count as a moving arrival.
+Next: Keep unsupported Linux recordings unassessed and retain the earlier native Mac controls.
+Refs: docs/experiments/film-x11-cursor-v1.md, results/film-journey-linux-capture-v1-20261215/summary.json, DemoGeek app/src/proof_bundle/recording/adwaita.rs
+
+## FWPWU58 · update · 2026-12-15 02:00
+Resolves: FWPW54 = held
+Observed: Both controlled reports reconcile to the eight original files, recorder identities, fresh project results, observed outcomes and nine ordered action intervals. The new assessment includes the verified binding digest, including for undecoded takes. Private disposable copies with each of eight individual changes and two foreign analyses were refused. The restored copy passed and original hashes stayed unchanged. Sixty-five focused tests passed and the result scan changed zero files.
+Inferred: The guest and project facts can be published together without admitting a different assessment, mirroring a positive fixture check into an overall verdict or disclosing the originals.
+Next: Retain the fixed reporting scope for the paired command exercise.
+Refs: 62af0c68, tests/test_portable_linux_proof.py, results/film-journey-linux-capture-v1-20261215/summary.json
