@@ -28,3 +28,10 @@ Test: Repeat the isolated pipeline suite with Jeepney 0.9.0 after correcting onl
 Predicts: The surface test and the other 74 tests pass on this installed binding.
 Against: A binding method or message format still fails on the unchanged transport.
 Refs: 6d11aa1b, tests/test_linux_atspi_pipeline.py, python/jevdual/linux_atspi_pipeline.py
+
+## JPU2 · update · 2026-12-15 09:55
+Resolves: JP3 = held
+Observed: On the disconnected Linux guest, the original interface name failed in the Jeepney constructor. With the corrected interface, all 75 pipeline tests passed under Jeepney 0.9.0, including the message round trip. An intermediate unprivileged collection attempt could not read the copied test module. The test-only copy was made readable before execution.
+Inferred: The missing coverage was a fixture issue. The offline test does not establish live bus performance.
+Next: Exercise the opt-in path on real isolated Chromium.
+Refs: tests/test_linux_atspi_pipeline.py, fdc4e302

@@ -620,7 +620,7 @@ def test_installed_jeepney_offers_the_blocking_surface():
     # A reply parsed off the wire carries the request's serial where the transport looks for it.
     import jeepney
 
-    call = jeepney.new_method_call(jeepney.DBusAddress("/p", bus_name=":1.9", interface="i"), "M")
+    call = jeepney.new_method_call(jeepney.DBusAddress("/p", bus_name=":1.9", interface="org.footwork.Test"), "M")
     call.header.serial = 41
     parser = Parser()
     parser.add_data(jeepney.new_method_return(call, "s", ("x",)).serialise(serial=7))
