@@ -482,3 +482,17 @@ Test: Time a single untouched Harbor import in isolation. Reproduce the pump bot
 Predicts: Readiness wakeups remove fixed empty-read pauses. The exact pinned verifier either completes both checks under its original deadline or names an independent blocker. All frames, silence, digests and original safety limits remain mandatory.
 Against: Skipping any media check, unbounded I/O, raising a budget, accepting a timeout as success, or an unconfirmed process cleanup.
 Refs: FWPWU33, DemoGeek app/src/media_verifier.rs, app/src/proof_bundle/recording.rs, docs/experiments/film-journey-local-v1.md
+
+## FWPWU35 · update · 2026-12-15 00:52
+Resolves: FWPW36 = held
+Observed: With a distinct connection-local handle the simulated setup failed at document_binding. After 4ee4fd1d the guest verified the bound process, window and exact catalog, released its observer and ran an ordinary look. AT-SPI reported the web document already focused. The isolated caption probe independently reported caption_focus. Preflight refused and the take closed without input.
+Inferred: AT-SPI FOCUSED and document.hasFocus can disagree. Chromium can retain omnibox focus when its first surface is about:blank. No accessibility focus call was made on this attempt.
+Next: FWPW38. Change the guest's inert startup page, with no change to the fixture, production launch, recorder or caption requirement.
+Refs: 4ee4fd1d, scripts/linux/portable_browser.py, python/jevdual/caption.py
+
+## FWPW38 · prediction · 2026-12-15 00:52
+Hypothesis: Launching the isolated guest with a static empty HTML document instead of Chromium's special about:blank surface lets the initially active browser hold keyboard focus in the document while still deferring all application work until the held navigation.
+Test: In the simulated guest first, model the initial browser control focus for about:blank. Require a title-only data document with zero script, content or request capability, followed by the same single ordinary fixture navigation on stdin. Test the first caption focus refusal remains enforced. Keep all earlier attempts. Run one fresh detached Folio rehearsal.
+Predicts: The inert document has no application or network activity. The new held document passes the existing independent focus and scene checks and can progress to ordinary action preflight.
+Against: Sending a keystroke, dismissing the browser UI, injecting code, changing measured fixture events, authorizing a less exact page, or another caption_focus refusal.
+Refs: FWPWU35, tests/test_session_scenarios.py, docs/experiments/film-journey-linux-v1.md
