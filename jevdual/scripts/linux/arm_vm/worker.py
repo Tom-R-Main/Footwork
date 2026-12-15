@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 from scripts.linux.arm_vm.probe import ROOT, Stop, check_isolation, require
@@ -39,7 +41,57 @@ def marker(report):
     report["status"] = "published"
 
 
+def display(report, layout):
+    require(layout in ("harbor", "folio"), "unknown_layout")
+    require(not list(EXCHANGE.iterdir()) and (EXCHANGE.stat().st_mode & 0o077) == 0, "unsafe_exchange")
+    env = {key: os.environ[key] for key in ("XDG_RUNTIME_DIR", "PYTHONPATH", "HOME", "LANG")}
+    env.update(
+        XDG_SESSION_TYPE="x11",
+        PATH="/usr/bin:/bin",
+        GDK_BACKEND="x11",
+        JEVDUAL_PURE_PY="1",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    result = subprocess.run(
+        [
+            "xvfb-run",
+            "--auto-servernum",
+            "--server-args=-screen 0 1440x960x24 -nolisten tcp -noreset",
+            "dbus-run-session",
+            "--",
+            sys.executable,
+            "-B",
+            "-m",
+            "scripts.linux.arm_vm.worker_display",
+            layout,
+        ],
+        capture_output=True,
+        env=env,
+        timeout=130,
+        check=False,
+    )
+    report["returncode"] = result.returncode
+    if result.returncode:
+        text = result.stderr.decode(errors="ignore")
+        report["failures"] = [
+            key
+            for key in (
+                "Xvfb failed",
+                "command not found",
+                "ImportError",
+                "ModuleNotFoundError",
+                "No such file",
+            )
+            if key in text
+        ]
+        raise Stop("display_failed")
+    report["worker"] = json.loads(result.stdout)
+    require(report["worker"].get("passed") is True, "worker_failed")
+    report["status"] = "released"
+
+
 def main():
+    os.umask(0o077)
     report = {"schema": "footwork.vm-worker/1", "status": "unassessed"}
     try:
         rev = (ROOT / "revision").read_text().strip()
@@ -47,8 +99,12 @@ def main():
         report["commit"] = rev
         check_isolation(report, worker=True)
         mode = (ROOT / "mode").read_text().strip()
-        require(mode == "exchange", "unknown_mode")
-        marker(report)
+        if mode == "exchange":
+            marker(report)
+        elif mode == "rehearse":
+            display(report, "harbor")
+        else:
+            raise Stop("unknown_mode")
     except Stop as exc:
         report.update(status="unassessed", reason=str(exc))
     except Exception as exc:  # noqa: BLE001 - no local identifiers leave the guest
