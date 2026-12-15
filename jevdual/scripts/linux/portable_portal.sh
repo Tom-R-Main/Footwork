@@ -8,12 +8,18 @@ test "$(wc -l </proc/net/route)" = 1 || exit 2
 test ! -e /dev/dri || exit 2
 case "${1-}" in gnome|kde) ;; *) exit 2 ;; esac
 rev="${2:-unknown}"
+shift 2 || exit 2
 extra=""
-if [ "${3-}" = "--start-pipewire" ]; then
-    extra="--start-pipewire"
-elif [ -n "${3-}" ]; then
-    exit 2
-fi
+for arg in "$@"; do
+    case "$arg" in
+        --start-pipewire|--stop-before-start)
+            extra="$extra $arg"
+            ;;
+        *)
+            exit 2
+            ;;
+    esac
+done
 umask 077
 ulimit -c 0
 home=$(mktemp -d /tmp/footwork-portal.XXXXXXXX)

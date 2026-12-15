@@ -281,3 +281,78 @@ def test_parse_introspection_xml_supports_backend_impl_interfaces() -> None:
     assert parsed["remote_desktop_present"] is True
     assert "ConnectToEIS" not in parsed["remote_desktop_methods"]
     assert parsed["screencast_present"] is False
+
+
+def test_sanitize_dbus_error_preserves_backend_response_code_without_leaking_text() -> None:
+    err = linux_portal_pointer.PortalBackendError(
+        "secret /home/ubuntu detail (response=2)",
+        code="portal_backend_error",
+        response_code=2,
+        dbus_error="org.freedesktop.portal.Error.Failed",
+    )
+    summary = probe.sanitize_dbus_error(err)
+    assert summary == {
+        "type": "PortalBackendError",
+        "code": "portal_backend_error",
+        "dbus_error": "org.freedesktop.portal.Error.Failed",
+        "response_code": 2,
+    }
+    assert "secret" not in json.dumps(summary)
+
+
+def test_exercise_production_pregrant_stop_before_start_never_calls_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+
+    class _FakeClient:
+        def __init__(
+            self,
+            *,
+            timeout_s: float = 5.0,
+            cancel_event: threading.Event | None = None,
+            select_screencast_sources: bool = True,
+            env: dict[str, str] | None = None,
+        ) -> None:
+            if env is not None and not env.get("DBUS_SESSION_BUS_ADDRESS"):
+                raise linux_portal_pointer.PortalRemoteDesktopUnavailable(
+                    "unset", code="portal_dbus_unconfigured"
+                )
+            self._cancel = cancel_event
+            self._closed = False
+
+        def create_session(self) -> str:
+            if self._cancel is not None and self._cancel.is_set():
+                raise linux_portal_pointer.PortalRequestCancelled("cancelled", code="portal_cancelled")
+            events.append("create_session")
+            return "/org/freedesktop/portal/desktop/session/1_42/fws_stop"
+
+        def is_session_closed(self, _handle: str) -> bool:
+            return self._closed
+
+        def select_devices(self, _session_handle: str, **_kwargs: Any) -> None:
+            events.append("select_devices")
+
+        def start(self, _session_handle: str, **_kwargs: Any) -> Any:
+            raise AssertionError("Start must never be called when stop_before_start=True")
+
+        def close_session(self, _session_handle: str) -> None:
+            self._closed = True
+            events.append("close_session")
+
+        def close(self) -> None:
+            self._closed = True
+
+    monkeypatch.setattr(linux_portal_pointer, "JeepneyRemoteDesktopClient", _FakeClient)
+    res = probe.exercise_production_pregrant_lifecycle(stop_before_start=True)
+    assert res["stop_before_start"] is True
+    assert res["empty_env_refused_code"] == "portal_dbus_unconfigured"
+    assert res["pre_cancelled_create_refused"] is True
+    assert res["create_session_ok"] is True
+    assert res["is_session_closed_while_open"] is False
+    assert res["select_devices_ok"] is True
+    assert res["start_outcome"] == "stopped_before_start"
+    assert res["session_closed"] is True
+    assert res["is_session_closed_after_close"] is True
+    assert events == ["create_session", "select_devices", "close_session"]
+    probe.assert_receipt_sanitized(res)

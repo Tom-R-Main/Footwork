@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import ctypes
+import importlib.metadata
 import json
 import os
 import platform
@@ -226,20 +227,26 @@ def parse_introspection_xml(
 def sanitize_dbus_error(exc: BaseException) -> dict[str, Any]:
     """Return a bounded, secret-free error summary from an exception."""
     dbus_name: str | None = None
-    raw_name = getattr(exc, "name", None)
-    if isinstance(raw_name, str) and _DBUS_ERROR_RE.match(raw_name):
-        dbus_name = raw_name
-    elif exc.__cause__ is not None:
-        cause_name = getattr(exc.__cause__, "name", None)
-        if isinstance(cause_name, str) and _DBUS_ERROR_RE.match(cause_name):
-            dbus_name = cause_name
+    for candidate in (
+        getattr(exc, "dbus_error", None),
+        getattr(exc, "name", None),
+        getattr(exc.__cause__, "dbus_error", None) if exc.__cause__ is not None else None,
+        getattr(exc.__cause__, "name", None) if exc.__cause__ is not None else None,
+    ):
+        if isinstance(candidate, str) and _DBUS_ERROR_RE.match(candidate):
+            dbus_name = candidate
+            break
     code = getattr(exc, "code", None)
     safe_code = code if isinstance(code, str) and re.match(r"^[a-z0-9_]+$", code) else None
-    return {
+    summary: dict[str, Any] = {
         "type": type(exc).__name__,
         "code": safe_code,
         "dbus_error": dbus_name,
     }
+    raw_rc = getattr(exc, "response_code", None)
+    if isinstance(raw_rc, int) and not isinstance(raw_rc, bool):
+        summary["response_code"] = raw_rc
+    return summary
 
 
 def extract_log_markers(text: str) -> list[str]:
@@ -582,6 +589,7 @@ def exercise_independent_pregrant_lifecycle(
     timeout_s: float = 4.0,
     select_screencast: bool = True,
     persist_mode: int = 2,
+    stop_before_start: bool = False,
 ) -> dict[str, Any]:
     """Exercise CreateSession -> SelectDevices -> Start+Request.Close -> Session.Close directly."""
     from jeepney import DBusAddress, new_method_call
@@ -658,18 +666,21 @@ def exercise_independent_pregrant_lifecycle(
                 ss.pop("_raw_results")
                 out["select_sources"] = ss
 
-            st_tok = f"fwi_{uuid.uuid4().hex[:10]}"
-            st = _independent_portal_call(
-                conn,
-                "Start",
-                "osa{sv}",
-                (session_handle, "", {"handle_token": ("s", st_tok)}),
-                st_tok,
-                timeout_s=timeout_s,
-                cancel_after_s=cancel_delay_s,
-            )
-            st.pop("_raw_results")
-            out["start_and_cancel"] = st
+            if stop_before_start:
+                out["start_and_cancel"] = {"stopped_before_start": True}
+            else:
+                st_tok = f"fwi_{uuid.uuid4().hex[:10]}"
+                st = _independent_portal_call(
+                    conn,
+                    "Start",
+                    "osa{sv}",
+                    (session_handle, "", {"handle_token": ("s", st_tok)}),
+                    st_tok,
+                    timeout_s=timeout_s,
+                    cancel_after_s=cancel_delay_s,
+                )
+                st.pop("_raw_results")
+                out["start_and_cancel"] = st
         finally:
             if session_handle is not None:
                 sess_addr = DBusAddress(session_handle, bus_name=PORTAL_BUS, interface=SESSION_IFACE)
@@ -703,43 +714,86 @@ def exercise_production_pregrant_lifecycle(
     cancel_delay_s: float = 0.35,
     timeout_s: float = 4.0,
     select_screencast_sources: bool = True,
+    stop_before_start: bool = False,
 ) -> dict[str, Any]:
     """Exercise Footwork's unmodified ``JeepneyRemoteDesktopClient`` through pre-grant cancellation."""
     out: dict[str, Any] = {
         "select_screencast_sources": select_screencast_sources,
+        "stop_before_start": stop_before_start,
+        "empty_env_refused_code": None,
+        "explicit_env_connect_ok": None,
         "pre_cancelled_create_refused": False,
         "create_session_ok": False,
         "session_handle_valid_shape": False,
+        "is_session_closed_while_open": None,
         "select_devices_ok": False,
         "start_cancelled_by_client": False,
+        "start_exception_is_backend_error": False,
+        "start_exception_is_grant_revoked": False,
         "start_outcome": "not_run",
         "start_elapsed_ms": None,
         "restore_token_received": False,
         "session_closed": False,
+        "is_session_closed_after_close": None,
         "errors": {},
     }
 
-    # Negative control: pre-set cancel_event must refuse CreateSession before touching D-Bus.
+    # Explicit env negative control: empty env must refuse even when ambient DBUS_SESSION_BUS_ADDRESS is set.
+    try:
+        empty_client = linux_portal_pointer.JeepneyRemoteDesktopClient(
+            timeout_s=timeout_s,
+            select_screencast_sources=select_screencast_sources,
+            env={},
+        )
+        with contextlib.suppress(Exception):
+            empty_client.close()
+        out["errors"]["empty_env"] = {"type": "UnexpectedSuccess", "code": None, "dbus_error": None}
+    except linux_portal_pointer.PortalRemoteDesktopUnavailable as exc:
+        out["empty_env_refused_code"] = exc.code
+    except TypeError:
+        # Backwards compatibility with test doubles lacking an env parameter.
+        out["empty_env_refused_code"] = "unsupported_in_double"
+    except Exception as exc:  # noqa: BLE001
+        out["errors"]["empty_env"] = sanitize_dbus_error(exc)
+
+    # Explicit env positive control + pre-cancelled CreateSession refusal.
     pre_cancel = threading.Event()
     pre_cancel.set()
     pre_client = None
+    explicit_bus = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
     try:
-        pre_client = linux_portal_pointer.JeepneyRemoteDesktopClient(
-            timeout_s=timeout_s,
-            cancel_event=pre_cancel,
-            select_screencast_sources=select_screencast_sources,
-        )
+        try:
+            pre_client = linux_portal_pointer.JeepneyRemoteDesktopClient(
+                timeout_s=timeout_s,
+                cancel_event=pre_cancel,
+                select_screencast_sources=select_screencast_sources,
+                env={"DBUS_SESSION_BUS_ADDRESS": explicit_bus} if explicit_bus else None,
+            )
+            if explicit_bus:
+                out["explicit_env_connect_ok"] = True
+        except TypeError:
+            pre_client = linux_portal_pointer.JeepneyRemoteDesktopClient(
+                timeout_s=timeout_s,
+                cancel_event=pre_cancel,
+                select_screencast_sources=select_screencast_sources,
+            )
         try:
             pre_client.create_session()
             out["errors"]["pre_cancel"] = {"type": "UnexpectedSuccess", "code": None, "dbus_error": None}
         except linux_portal_pointer.PortalRequestCancelled as exc:
             out["pre_cancelled_create_refused"] = exc.code == "portal_cancelled"
     except Exception as exc:  # noqa: BLE001
+        if explicit_bus and out["explicit_env_connect_ok"] is None:
+            out["explicit_env_connect_ok"] = False
         out["errors"]["pre_cancel"] = sanitize_dbus_error(exc)
     finally:
         if pre_client is not None:
             with contextlib.suppress(Exception):
-                pre_client._conn.close()
+                close_fn = getattr(pre_client, "close", None)
+                if callable(close_fn):
+                    close_fn()
+                else:
+                    pre_client._conn.close()
 
     cancel_ev = threading.Event()
     client = None
@@ -757,6 +811,9 @@ def exercise_production_pregrant_lifecycle(
             out["create_session_ok"] = True
             out["create_session_ms"] = round((time.monotonic() - t_cs) * 1000.0, 2)
             out["session_handle_valid_shape"] = bool(_SESSION_HANDLE_RE.match(session_handle))
+            is_closed_fn = getattr(client, "is_session_closed", None)
+            if callable(is_closed_fn):
+                out["is_session_closed_while_open"] = bool(is_closed_fn(session_handle))
         except Exception as exc:  # noqa: BLE001
             out["create_session_ms"] = round((time.monotonic() - t_cs) * 1000.0, 2)
             out["errors"]["create_session"] = sanitize_dbus_error(exc)
@@ -770,6 +827,10 @@ def exercise_production_pregrant_lifecycle(
         except Exception as exc:  # noqa: BLE001
             out["select_devices_ms"] = round((time.monotonic() - t_sd) * 1000.0, 2)
             out["errors"]["select_devices"] = sanitize_dbus_error(exc)
+            return out
+
+        if stop_before_start:
+            out["start_outcome"] = "stopped_before_start"
             return out
 
         timer = threading.Timer(cancel_delay_s, cancel_ev.set)
@@ -792,6 +853,8 @@ def exercise_production_pregrant_lifecycle(
         except Exception as exc:  # noqa: BLE001
             out["start_elapsed_ms"] = round((time.monotonic() - t_st) * 1000.0, 2)
             out["start_outcome"] = getattr(exc, "code", None) or type(exc).__name__
+            out["start_exception_is_backend_error"] = isinstance(exc, linux_portal_pointer.PortalBackendError)
+            out["start_exception_is_grant_revoked"] = isinstance(exc, linux_portal_pointer.PortalGrantRevoked)
             out["errors"]["start"] = sanitize_dbus_error(exc)
     except Exception as exc:  # noqa: BLE001
         out["errors"]["client_init"] = sanitize_dbus_error(exc)
@@ -803,9 +866,17 @@ def exercise_production_pregrant_lifecycle(
                 with contextlib.suppress(Exception):
                     client.close_session(session_handle)
                     out["session_closed"] = True
+                is_closed_fn = getattr(client, "is_session_closed", None)
+                if callable(is_closed_fn):
+                    with contextlib.suppress(Exception):
+                        out["is_session_closed_after_close"] = bool(is_closed_fn(session_handle))
             else:
                 with contextlib.suppress(Exception):
-                    client._conn.close()
+                    close_fn = getattr(client, "close", None)
+                    if callable(close_fn):
+                        close_fn()
+                    else:
+                        client._conn.close()
     return out
 
 
@@ -910,34 +981,66 @@ def _dpkg_versions(packages: Sequence[str]) -> list[str]:
     return out
 
 
+def _python_runtime_versions() -> dict[str, str | None]:
+    versions: dict[str, str | None] = {"python": platform.python_version()}
+    for pkg in ("jeepney", "psutil", "wcwidth", "orjson"):
+        try:
+            versions[pkg] = importlib.metadata.version(pkg)
+        except importlib.metadata.PackageNotFoundError:
+            versions[pkg] = None
+    return versions
+
+
 def _probe_active_session(
     *,
     test_request_cancel: bool,
     cancel_delay_s: float,
     timeout_s: float,
     probe_no_screencast: bool = False,
+    stop_before_start: bool = False,
 ) -> dict[str, Any]:
     wayland = probe_wayland_registry()
     dbus_probe = probe_portal_dbus()
     libei = probe_libei_symbols()
+    prod_probe_default = linux_portal_pointer.probe_portal_remote_desktop()
+    explicit_bus = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    prod_probe_explicit = (
+        linux_portal_pointer.probe_portal_remote_desktop(env={"DBUS_SESSION_BUS_ADDRESS": explicit_bus})
+        if explicit_bus
+        else None
+    )
+    prod_probe_empty = linux_portal_pointer.probe_portal_remote_desktop(env={})
     prod_available = linux_portal_pointer.portal_remote_desktop_available()
     dev_qual = linux_dev_qualify.run_linux_dev_qualification(surfaces=("portal",), execute_live=False)
+    empty_env_host = linux_dev_qualify.probe_linux_host(env={})
     portal_surface = dev_qual["surfaces"][0] if dev_qual.get("surfaces") else {}
+    dev_host = dev_qual.get("host") or {}
 
     result: dict[str, Any] = {
         "wayland": wayland,
         "dbus_portal": dbus_probe,
         "libei": libei,
         "production_portal_available": prod_available,
+        "production_portal_probe": {
+            "default": prod_probe_default,
+            "explicit_env_matches_default": (
+                prod_probe_explicit == prod_probe_default if prod_probe_explicit is not None else None
+            ),
+            "empty_env_available": bool(prod_probe_empty.get("available")),
+            "empty_env_dbus_configured": bool(prod_probe_empty.get("dbus_session_configured")),
+        },
         "linux_dev_qualify_portal": {
             "overall": dev_qual.get("overall"),
-            "host_status": (dev_qual.get("host") or {}).get("host_status"),
-            "portal_remote_desktop_available": (dev_qual.get("host") or {}).get(
-                "portal_remote_desktop_available"
-            ),
-            "libei_available": (dev_qual.get("host") or {}).get("libei_available"),
+            "host_status": dev_host.get("host_status"),
+            "portal_remote_desktop_available": dev_host.get("portal_remote_desktop_available"),
+            "portal_pointer_supported": dev_host.get("portal_pointer_supported"),
+            "portal_backend_eis_supported": dev_host.get("portal_backend_eis_supported"),
+            "portal_backend_eis_status": dev_host.get("portal_backend_eis_status"),
+            "libei_available": dev_host.get("libei_available"),
             "status": portal_surface.get("status"),
             "missing": portal_surface.get("missing", []),
+            "evidence": portal_surface.get("evidence", {}),
+            "empty_env_host_portal_available": bool(empty_env_host.get("portal_remote_desktop_available")),
         },
         "pregrant_production_default": None,
         "pregrant_production_no_screencast": None,
@@ -950,6 +1053,7 @@ def _probe_active_session(
             cancel_delay_s=cancel_delay_s,
             timeout_s=timeout_s,
             select_screencast_sources=True,
+            stop_before_start=stop_before_start,
         )
         result["pregrant_production_default"] = prod_def
 
@@ -958,10 +1062,11 @@ def _probe_active_session(
             timeout_s=timeout_s,
             select_screencast=True,
             persist_mode=2,
+            stop_before_start=stop_before_start,
         )
         result["pregrant_independent_default"] = indep_def
 
-        if probe_no_screencast and not prod_def.get("start_cancelled_by_client"):
+        if probe_no_screencast and not stop_before_start and not prod_def.get("start_cancelled_by_client"):
             result["pregrant_production_no_screencast"] = exercise_production_pregrant_lifecycle(
                 cancel_delay_s=cancel_delay_s,
                 timeout_s=timeout_s,
@@ -984,6 +1089,7 @@ def run_container_stack(
     cancel_delay_s: float = 0.35,
     timeout_s: float = 4.0,
     start_pipewire: bool = False,
+    stop_before_start: bool = False,
 ) -> dict[str, Any]:
     """Run one real software-rendered compositor + xdg-desktop-portal stack inside an offline container."""
     if stack not in ("gnome", "kde"):
@@ -1029,6 +1135,7 @@ def run_container_stack(
     )
     if start_pipewire:
         pkg_list = [*pkg_list, "pipewire", "wireplumber"]
+    effective_stop_before_start = bool(stop_before_start or (stack == "kde" and start_pipewire))
     receipt: dict[str, Any] = {
         "schema_version": 1,
         "scope": "portable_linux_portal_pregrant",
@@ -1038,6 +1145,8 @@ def run_container_stack(
         "architecture": platform.machine(),
         "kernel": platform.release(),
         "packages": _dpkg_versions(pkg_list),
+        "runtime_versions": _python_runtime_versions(),
+        "stop_before_start": effective_stop_before_start,
         "isolation": {
             "docker_guest": True,
             "non_root": True,
@@ -1229,6 +1338,7 @@ def run_container_stack(
             test_request_cancel=True,
             cancel_delay_s=cancel_delay_s,
             timeout_s=timeout_s,
+            stop_before_start=effective_stop_before_start,
         )
         receipt.update(probe_res)
         receipt["portal_daemons"] = {
@@ -1334,6 +1444,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="with --stack, start a private non-root pipewire daemon inside XDG_RUNTIME_DIR",
     )
+    parser.add_argument(
+        "--stop-before-start",
+        action="store_true",
+        help="stop after SelectDevices/SelectSources without calling RemoteDesktop.Start (always enforced for kde+pipewire)",
+    )
     parser.add_argument("--cancel-delay-ms", type=int, default=350, help="delay before Request.Close (default: 350)")
     parser.add_argument("--timeout-s", type=float, default=4.0, help="per-request D-Bus timeout seconds (default: 4.0)")
     parser.add_argument("--output", type=Path, help="optional path to write redacted JSON receipt")
@@ -1350,6 +1465,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             cancel_delay_s=cancel_delay_s,
             timeout_s=args.timeout_s,
             start_pipewire=bool(args.start_pipewire),
+            stop_before_start=bool(args.stop_before_start),
         )
     else:
         receipt = run_existing_session_diagnostic(
