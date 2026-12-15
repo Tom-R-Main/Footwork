@@ -7,7 +7,16 @@ test "$(wc -l </proc/net/route)" = 1
 test ! -e /dev/dri && test -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}"
 test ! -e /tmp/fw-guest.raw
 test -f /boot/Image && test -e /usr/bin/Hyprland && test -x /usr/bin/libreoffice
-root=/tmp/fw-rootfs
+case "${1:-}" in
+    "") root=/tmp/fw-rootfs; image=/tmp/fw-guest.raw ;;
+    --worker)
+        test -x /usr/lib/chromium/chromium && test -x /usr/bin/ffmpeg
+        root=/tmp/fw-workerfs
+        image=/tmp/fw-worker.raw
+        ;;
+    *) exit 2 ;;
+esac
+test ! -e "$root" && test ! -e "$image" || exit 2
 mkdir -m755 "$root"
 mkdir -m755 "$root"/{boot,dev,home,mnt,opt,proc,run,srv,sys,tmp,root,var}
 mkdir -m755 "$root"/opt/footwork "$root"/var/{cache,lib,log,spool,tmp}
@@ -78,6 +87,26 @@ ExecStart=/usr/bin/python -B /opt/footwork/scripts/linux/arm_vm/probe.py
 TimeoutStartSec=450
 TimeoutStopSec=15
 UNIT
-truncate -s 5G /tmp/fw-guest.raw
-mke2fs -q -t ext4 -m0 -d "$root" -F /tmp/fw-guest.raw
-e2fsck -fn /tmp/fw-guest.raw | tail -1
+if [ "${1:-}" = --worker ]; then
+    mkdir -m755 "$root/exchange" "$d/footwork-check.service.d"
+    cat >"$d/exchange.mount" <<'UNIT'
+[Unit]
+Description=One private worker exchange
+[Mount]
+What=fw_exchange
+Where=/exchange
+Type=virtiofs
+Options=rw,nodev,nosuid,noexec
+UNIT
+    cat >"$d/footwork-check.service.d/worker.conf" <<'UNIT'
+[Unit]
+Requires=exchange.mount
+After=exchange.mount
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python -B /opt/footwork/scripts/linux/arm_vm/worker.py
+UNIT
+fi
+truncate -s 5G "$image"
+mke2fs -q -t ext4 -m0 -d "$root" -F "$image"
+e2fsck -fn "$image" | tail -1

@@ -52,7 +52,7 @@ def require(value, reason):
         raise Stop(reason)
 
 
-def check_isolation(report):
+def check_isolation(report, *, worker=False):
     report["uid"] = os.getuid()
     kernel = platform.release()
     require(re.fullmatch(r"[a-zA-Z0-9.+_-]{1,90}", kernel), "kernel")
@@ -69,7 +69,15 @@ def check_isolation(report):
     )
     mounts = [line.split() for line in Path("/proc/mounts").read_text().splitlines()]
     require(
-        not any(row[2] in {"9p", "virtiofs", "nfs", "cifs"} for row in mounts)
+        [row[:3] for row in mounts if row[2] in {"9p", "virtiofs", "nfs", "cifs"}]
+        == ([["fw_exchange", "/exchange", "virtiofs"]] if worker else [])
+        and (
+            not worker
+            or any(
+                row[1] == "/exchange" and {"rw", "nodev", "nosuid", "noexec"}.issubset(row[3].split(","))
+                for row in mounts
+            )
+        )
         and any(row[:3] == ["/dev/vdb", str(ROOT), "ext4"] and "ro" in row[3].split(",") for row in mounts),
         "guest_mounts",
     )

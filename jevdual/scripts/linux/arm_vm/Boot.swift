@@ -33,7 +33,8 @@ private enum Boot {
 
     @MainActor static func launch() throws {
         guard VZVirtualMachine.isSupported else { throw BootError.unsupported }
-        guard getuid() != 0, CommandLine.arguments.dropFirst() == ["--disposable"] else {
+        let worker = CommandLine.arguments.dropFirst() == ["--worker"]
+        guard getuid() != 0, worker || CommandLine.arguments.dropFirst() == ["--disposable"] else {
             throw BootError.wrongDirectory
         }
         _ = try trusted(".", directory: true)
@@ -59,6 +60,14 @@ private enum Boot {
         configuration.graphicsDevices = [graphics]
         configuration.networkDevices = []
         configuration.directorySharingDevices = []
+        if worker {
+            // Create only a new child of the validated, private boot directory.
+            guard mkdir("exchange", 0o700) == 0 else { throw BootError.wrongDirectory }
+            let shared = try trusted("exchange", directory: true)
+            let share = VZVirtioFileSystemDeviceConfiguration(tag: "fw_exchange")
+            share.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: shared, readOnly: false))
+            configuration.directorySharingDevices = [share]
+        }
         configuration.socketDevices = []
         let output = open("serial.log", O_CREAT | O_WRONLY | O_EXCL | O_NOFOLLOW, 0o600)
         guard output >= 0 else { throw BootError.duplicateLog }
