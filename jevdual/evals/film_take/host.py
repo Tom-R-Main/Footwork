@@ -41,12 +41,15 @@ def _environment() -> dict[str, str]:
     return env
 
 
-def notice(script: Path, mode: str) -> None:
+def notice(script: Path, mode: str, *, series=False) -> None:
     starting = mode == "start"
     message = (
         "Footwork will drive and record one disposable Chrome window with synthetic orders."
         if starting else "The Footwork rehearsal has stopped."
     )
+    if starting and series:
+        message = ("Footwork will run up to four local rehearsals, one disposable Chrome window at a time. "
+                   "Only the synthetic app window will be recorded, without audio.")
     result = subprocess.run(
         [str(script), mode, message, "2"],
         stdin=subprocess.DEVNULL, capture_output=True, env=_environment(), timeout=40, check=False,

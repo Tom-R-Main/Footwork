@@ -67,3 +67,18 @@ They open no application, desktop, network listener or capture stream.
 FOOTWORK_LIVE=0 uv run --no-sync pytest -q tests/test_film_take*.py tests/test_notebook.py
 uv run --no-sync ruff check evals/film_take tests/test_film_take*.py
 ```
+
+## Natural filter sequence
+
+For the registered cases after the legacy reference, `python -m evals.film_take.series` takes
+`--takeover`, `--helper`, a new `--output` and `--execute-live`. It asks once before any input
+and returns the screen once at the end. It runs the visible filter in Harbor and Folio, then
+the panel filter in Harbor and Folio. The starting mark is mandatory. Each case uses a separate
+process, profile, session, reservation and window. The parent refuses another launch on a
+missing or incomplete report, any cleanup issue, cancellation or expiry. The limit on new
+input is 110 seconds. Cleanup may take longer.
+
+`series.json` records the operator handback for the whole sequence. Each child's report has
+`notice: series` and leaves its own handback flag false. After a registered correction, use
+`--first` with a named case and an entirely new output directory to run the remaining suffix.
+The command never schedules an automatic retry. Decode and assess each export independently.

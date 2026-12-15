@@ -66,6 +66,16 @@ def _interrupts():
             signal.signal(sig, previous)
 
 
+def _rehearse(options, root, report, check):
+    check()
+    report["stage"] = "fixture"
+    with (
+        serving(options.scenario, app=options.app) as server,
+        owned_browser(root, report["cleanup"]) as browser,
+    ):
+        perform(options, browser, server, report, check)
+
+
 def _run(options, root, report, check):
     require(sys.platform == "darwin", "macos_required")
     options.helper = trusted(options.helper, "capture-helper")
@@ -75,13 +85,7 @@ def _run(options, root, report, check):
     check()
     notice(script, "start")
     try:
-        check()
-        report["stage"] = "fixture"
-        with (
-            serving(options.scenario, app=options.app) as server,
-            owned_browser(root, report["cleanup"]) as browser,
-        ):
-            perform(options, browser, server, report, check)
+        _rehearse(options, root, report, check)
     finally:
         notice(script, "done")
         report["returned"] = True
@@ -91,14 +95,18 @@ def _run(options, root, report, check):
     report.update(stage="complete", exported=True)
 
 
-def main(argv=None):
-    options = parse(argv)
-    report = {
+def _report(options):
+    return {
         "schema": "film-take/1", "scenario": options.scenario, "app": options.app,
         "profile": options.profile, "stage": "output", "fixture_verified": False,
         "recording_finalized": False, "exported": False, "returned": False, "cleanup": {},
         "cinema": "unassessed",
     }
+
+
+def main(argv=None):
+    options = parse(argv)
+    report = _report(options)
     previous = os.umask(0o077)
     try:
         require(options.execute_live and options.output.name not in ("", ".", ".."), "output_required")
