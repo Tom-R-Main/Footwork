@@ -1,0 +1,275 @@
+{
+  "action_count": 0,
+  "checks": {
+    "accessibility": true,
+    "caption": true,
+    "cleanup": true,
+    "done": true,
+    "geometry": true,
+    "holder": true,
+    "initial": true,
+    "released": true,
+    "result": true,
+    "scene_timing": true,
+    "start": true
+  },
+  "commit": "479801db77d5ff5cef1b4712ad81caf6712ad286",
+  "guest_receipt_sha256": "26b6dc6aaef3949525f5bd230292a9c5586599666e136c721fab2145e57b1512",
+  "measured_scene": {
+    "median_ratio": 1.0298967274829838,
+    "ownership_fraction": 0.23338243392194052,
+    "samples": [
+      {
+        "measured": false,
+        "total_ns": 164515250
+      },
+      {
+        "after_ns": 22166,
+        "before_ns": 18102333,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "measured": true,
+        "method_ns": {
+          "bounds": 266042,
+          "children": 10695913,
+          "document": 146250,
+          "owners": 37741823,
+          "property": 32366412,
+          "role": 30828371,
+          "setup": 279000,
+          "state": 32405365
+        },
+        "total_ns": 165270083,
+        "walk_ns": 147145584
+      },
+      {
+        "after_ns": 23916,
+        "before_ns": 17640166,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "measured": true,
+        "method_ns": {
+          "bounds": 326917,
+          "children": 11097377,
+          "document": 128417,
+          "owners": 39928872,
+          "property": 33948326,
+          "role": 32303130,
+          "setup": 374291,
+          "state": 34803209
+        },
+        "total_ns": 173348291,
+        "walk_ns": 155684209
+      },
+      {
+        "measured": false,
+        "total_ns": 169912125
+      },
+      {
+        "measured": false,
+        "total_ns": 153665000
+      },
+      {
+        "after_ns": 25750,
+        "before_ns": 16631750,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "measured": true,
+        "method_ns": {
+          "bounds": 268625,
+          "children": 10681001,
+          "document": 145875,
+          "owners": 36690568,
+          "property": 30740919,
+          "role": 30421174,
+          "setup": 337583,
+          "state": 31277370
+        },
+        "total_ns": 159834459,
+        "walk_ns": 143176959
+      },
+      {
+        "after_ns": 23625,
+        "before_ns": 17953375,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "measured": true,
+        "method_ns": {
+          "bounds": 320666,
+          "children": 11092832,
+          "document": 139750,
+          "owners": 39784203,
+          "property": 32787828,
+          "role": 31447676,
+          "setup": 321876,
+          "state": 32730452
+        },
+        "total_ns": 169450250,
+        "walk_ns": 151473250
+      },
+      {
+        "measured": false,
+        "total_ns": 145092750
+      },
+      {
+        "measured": false,
+        "total_ns": 167125625
+      },
+      {
+        "after_ns": 21791,
+        "before_ns": 18188084,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "measured": true,
+        "method_ns": {
+          "bounds": 328625,
+          "children": 11297373,
+          "document": 133167,
+          "owners": 39647447,
+          "property": 32829823,
+          "role": 32661863,
+          "setup": 360667,
+          "state": 33957077
+        },
+        "total_ns": 172241125,
+        "walk_ns": 154031250
+      },
+      {
+        "after_ns": 22167,
+        "before_ns": 16704083,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "measured": true,
+        "method_ns": {
+          "bounds": 270374,
+          "children": 10610206,
+          "document": 126750,
+          "owners": 37707428,
+          "property": 30977710,
+          "role": 29772915,
+          "setup": 423542,
+          "state": 31783540
+        },
+        "total_ns": 160899542,
+        "walk_ns": 144173292
+      },
+      {
+        "measured": false,
+        "total_ns": 159904500
+      },
+      {
+        "measured": false,
+        "total_ns": 158321500
+      },
+      {
+        "after_ns": 23083,
+        "before_ns": 16854875,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "measured": true,
+        "method_ns": {
+          "bounds": 330501,
+          "children": 10653041,
+          "document": 117750,
+          "owners": 38786950,
+          "property": 30433337,
+          "role": 30352710,
+          "setup": 352001,
+          "state": 32010422
+        },
+        "total_ns": 162469833,
+        "walk_ns": 145591875
+      },
+      {
+        "after_ns": 17833,
+        "before_ns": 16111042,
+        "calls": {
+          "bounds": 2,
+          "children": 78,
+          "document": 1,
+          "owners": 477,
+          "property": 238,
+          "role": 237,
+          "setup": 2,
+          "state": 237
+        },
+        "measured": true,
+        "method_ns": {
+          "bounds": 263958,
+          "children": 9956710,
+          "document": 116583,
+          "owners": 37041210,
+          "property": 29225918,
+          "role": 28168164,
+          "setup": 337542,
+          "state": 29675511
+        },
+        "total_ns": 153331459,
+        "walk_ns": 137202584
+      },
+      {
+        "measured": false,
+        "total_ns": 157483166
+      }
+    ],
+    "schema": "footwork.scene-time/1",
+    "walk_fraction": 0.8949261039933353
+  },
+  "schema": "film-viewport-cost-v1"
+}

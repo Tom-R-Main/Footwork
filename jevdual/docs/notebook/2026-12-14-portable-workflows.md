@@ -1132,3 +1132,17 @@ Test: Verify the measurement code on simulated bus probes including a changed an
 Predicts: Every observation has the same verdict, measured time and counts add up, the app and pointer remain unchanged and the instrumentation ratio lies between 0.85 and 1.15.
 Against: Admission changes, a missing check, an input, exposed arguments, inconsistent duration or overhead outside the registered limits.
 Refs: FWPWU85, f4934282, docs/experiments/film-viewport-cost-v1.md
+
+## FWPWU87 · update · 2026-12-15 03:43
+Resolves: FWPW78 = held
+Observed: The bounded motion codes and viewport tests passed in a 219-case selection. Unknown, truncated and non-string outcomes projected as unclassified. A contention detail was reduced to its fixed category. Re-reading the earlier complete X11 measurement and frame-aware filter pairs matched.
+Inferred: A future interrupted take can distinguish the major recorded stop categories. No additional evidence exists for the earlier Folio stop.
+Next: Keep the stop reason diagnostic only.
+Refs: FWPW78, 479801db, tests/test_portable_scene_timing.py
+
+## FWPWU88 · update · 2026-12-15 03:43
+Resolves: FWPW79 = held
+Observed: At 479801db all 16 scene checks, caption preflight and cleanup passed. The pointer, page and action logs were unchanged. Eight measured walks each included 237 state, 237 role and 477 ownership calls. Accessibility took 89.49% of scene time, and ownership 23.34%. The instrumentation ratio was 1.030.
+Inferred: Repeating proof of the same unique bus owner in a single viewport walk is worth measuring separately. Display and extent guards did not block this guest.
+Next: Exercise an observation-local ownership proof and keep the live state, extent, role, identity and child probes.
+Refs: FWPW79, 479801db, results/film-viewport-cost-v1-20261215/report.md

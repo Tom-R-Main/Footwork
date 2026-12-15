@@ -40,3 +40,9 @@ inspect the largest other component. If the ratio of measured to plain median
 times lies outside 0.85 to 1.15, report instrumentation uncertainty and avoid
 adopting a change from this diagnostic. No performance threshold or default
 can change on these timings alone.
+
+## Result
+
+At `479801db`, the measured accessibility walk took 89.49% of scene
+time. Ownership accounted for 23.34%. The median instrumented to plain
+ratio was 1.030. See the [breakdown](../../results/film-viewport-cost-v1-20261215/report.md).
