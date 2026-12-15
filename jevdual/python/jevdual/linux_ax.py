@@ -21,9 +21,13 @@ from typing import Any, Self
 
 from jevdual.ax import AXError, Frame
 from jevdual.coordination import checkpoint
+from jevdual.linux_x11_helper import X11WindowHelper, x11_window_context
+from jevdual.linux_x11_helper import active_helper as _active_x11_helper
+from jevdual.linux_x11_helper import x11_environment as _x11_environment
 
-__all__ = ["AXError", "Frame", "can_insert", "can_set_value", "document_path", "frame_of",
-           "insert_at_end", "resolve", "set_value_ack", "text_capabilities", "value"]
+__all__ = ["AXError", "Frame", "X11WindowHelper", "can_insert", "can_set_value", "document_path",
+           "frame_of", "insert_at_end", "resolve", "set_value_ack", "text_capabilities", "value",
+           "x11_window_context"]
 
 _ACCESSIBLE = "org.a11y.atspi.Accessible"
 _APPLICATION = "org.a11y.atspi.Application"
@@ -56,11 +60,46 @@ def _process_start(pid: int) -> str:
         raise AXError("lost_identity", "the original process is unavailable") from exc
 
 
-def _x11_window(pid: int, window_id: int, *, writer: bool = False) -> WindowGeometry:
-    """Isolate Xlib's global handlers and blocking socket I/O from the host driver."""
-    if type(pid) is not int or type(window_id) is not int or not 0 < window_id < 2**32 or pid <= 0:
-        raise AXError("window_missing", "invalid process or X11 window identity")
-    environment = {name: os.environ[name] for name in ("DISPLAY", "HOME", "XAUTHORITY") if name in os.environ}
+class _MalformedX11Reply(ValueError):
+    """Raised when the isolated X11 helper returns malformed or untrusted report fields."""
+
+
+def _parse_x11_report(report: Any, *, ok: bool, writer: bool) -> WindowGeometry:
+    if not isinstance(report, dict) or type(report.get("schema_version")) is not int or report["schema_version"] != 1:
+        raise _MalformedX11Reply("invalid reply schema")
+    if not ok:
+        error = report.get("error", {})
+        code = error.get("code") if isinstance(error, dict) else None
+        if code in {"window_missing", "lost_identity", "x11_unavailable", "geometry_unavailable"}:
+            raise AXError(code, "the isolated X11 query refused the original window")
+        raise _MalformedX11Reply("failed helper")
+    fields = {"schema_version", "client", "frame_extents"}
+    if writer:
+        fields.add("writer_title_digest")
+    if set(report) != fields:
+        raise _MalformedX11Reply("invalid reply fields")
+    client = report["client"]
+    if (not isinstance(client, list) or len(client) != 4 or any(type(n) is not int for n in client)
+            or not all(-2**31 <= n < 2**31 for n in client[:2])
+            or not all(0 < n < 2**31 for n in client[2:])):
+        raise _MalformedX11Reply("invalid client geometry")
+    extents = report["frame_extents"]
+    if extents is not None and not isinstance(extents, list):
+        raise _MalformedX11Reply("invalid extents")
+    try:
+        geometry = _window_geometry(Frame(*client), tuple(extents) if extents is not None else None)
+    except AXError as exc:
+        raise _MalformedX11Reply(str(exc)) from exc
+    if writer:
+        digest = report["writer_title_digest"]
+        if not isinstance(digest, str) or len(digest) != 64 or set(digest) - set("0123456789abcdef"):
+            raise _MalformedX11Reply("invalid Writer title digest")
+        return replace(geometry, writer_title_digest=digest)
+    return geometry
+
+
+def _x11_window_oneshot(pid: int, window_id: int, *, writer: bool = False) -> WindowGeometry:
+    environment = _x11_environment()
     try:
         result = subprocess.run(
             [sys.executable, "-I", str(Path(__file__).with_name("linux_x11.py")), str(pid), str(window_id),
@@ -75,36 +114,26 @@ def _x11_window(pid: int, window_id: int, *, writer: bool = False) -> WindowGeom
         if len(result.stdout) > 4096:
             raise ValueError("oversized reply")
         report = json.loads(result.stdout)
-        if not isinstance(report, dict) or type(report.get("schema_version")) is not int or report["schema_version"] != 1:
-            raise ValueError("invalid reply schema")
-        if result.returncode != 0:
-            error = report.get("error", {})
-            code = error.get("code") if isinstance(error, dict) else None
-            if code in {"window_missing", "lost_identity", "x11_unavailable", "geometry_unavailable"}:
-                raise AXError(code, "the isolated X11 query refused the original window")
-            raise ValueError("failed helper")
-        fields = {"schema_version", "client", "frame_extents"}
-        if writer:
-            fields.add("writer_title_digest")
-        if set(report) != fields:
-            raise ValueError("invalid reply fields")
-        client = report["client"]
-        if (not isinstance(client, list) or len(client) != 4 or any(type(n) is not int for n in client)
-                or not all(-2**31 <= n < 2**31 for n in client[:2])
-                or not all(0 < n < 2**31 for n in client[2:])):
-            raise ValueError("invalid client geometry")
-        extents = report["frame_extents"]
-        if extents is not None and not isinstance(extents, list):
-            raise ValueError("invalid extents")
-        geometry = _window_geometry(Frame(*client), tuple(extents) if extents is not None else None)
-        if writer:
-            digest = report["writer_title_digest"]
-            if not isinstance(digest, str) or len(digest) != 64 or set(digest) - set("0123456789abcdef"):
-                raise ValueError("invalid Writer title digest")
-            return replace(geometry, writer_title_digest=digest)
-        return geometry
+        return _parse_x11_report(report, ok=result.returncode == 0, writer=bool(writer))
     except (ValueError, TypeError) as exc:
         raise AXError("geometry_unavailable", "the isolated X11 reply is invalid or incomplete") from exc
+
+
+def _x11_window(pid: int, window_id: int, *, writer: bool = False) -> WindowGeometry:
+    """Isolate Xlib's global handlers and blocking socket I/O from the host driver."""
+    if type(pid) is not int or type(window_id) is not int or not 0 < window_id < 2**32 or pid <= 0:
+        raise AXError("window_missing", "invalid process or X11 window identity")
+    helper = _active_x11_helper()
+    if helper is not None:
+        outcome = helper.try_query(pid, window_id, writer=bool(writer))
+        if outcome is not None:
+            ok, report = outcome
+            try:
+                return _parse_x11_report(report, ok=ok, writer=bool(writer))
+            except _MalformedX11Reply as exc:
+                helper.invalidate(abort=True)
+                raise AXError("geometry_unavailable", "the isolated X11 reply is invalid or incomplete") from exc
+    return _x11_window_oneshot(pid, window_id, writer=writer)
 
 
 def _window_geometry(client: Frame, extents: tuple[int, ...] | None) -> WindowGeometry:

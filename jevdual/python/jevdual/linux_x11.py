@@ -11,10 +11,15 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import threading
 
 _X_LOCK = threading.Lock()
+_DISPLAY_RE = re.compile(r"(?:unix)?:\d+(?:\.\d+)?")
+_SERVE_REQUEST_LIMIT = 1024
+_SERVE_REPLY_LIMIT = 4096
+_HEX_CHARS = frozenset("0123456789abcdef")
 
 
 class ProbeError(Exception):
@@ -50,12 +55,14 @@ def _writer_title_digest(lib, display, window_id: int) -> str:
             lib.XFree(data)
 
 
-def query(pid: int, window_id: int, *, writer: bool = False) -> dict:
-    """Query the client XID, not a title or window-list ordinal."""
-    if not re.fullmatch(r"(?:unix)?:\d+(?:\.\d+)?", os.environ.get("DISPLAY", "")):
+def _validate_query_inputs(pid: int, window_id: int) -> None:
+    if not _DISPLAY_RE.fullmatch(os.environ.get("DISPLAY", "")):
         raise ProbeError("x11_unavailable", "a local X11 display is required for exact window binding")
     if type(pid) is not int or type(window_id) is not int or not 0 < window_id < 2**32 or pid <= 0:
         raise ProbeError("window_missing", "invalid process or X11 window identity")
+
+
+def _load_query_lib():
     try:
         lib = ctypes.CDLL("libX11.so.6")
     except OSError as exc:
@@ -75,6 +82,11 @@ def query(pid: int, window_id: int, *, writer: bool = False) -> dict:
     lib.XFree.argtypes = [pointer]
     lib.XSync.argtypes = [pointer, integer]
     lib.XSetErrorHandler.argtypes, lib.XSetErrorHandler.restype = [pointer], pointer
+    return lib
+
+
+def _query_with_lib(lib, pid: int, window_id: int, *, writer: bool = False) -> dict:
+    pointer, ulong, uint, integer = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_uint, ctypes.c_int
     errors = []
     callback_type = ctypes.CFUNCTYPE(integer, pointer, pointer)
     callback = callback_type(lambda _display, _event: errors.append(True) or 0)
@@ -134,6 +146,12 @@ def query(pid: int, window_id: int, *, writer: bool = False) -> dict:
             lib.XSync(display, 0)
             lib.XSetErrorHandler(previous)
             lib.XCloseDisplay(display)
+
+
+def query(pid: int, window_id: int, *, writer: bool = False) -> dict:
+    """Query the client XID, not a title or window-list ordinal."""
+    _validate_query_inputs(pid, window_id)
+    return _query_with_lib(_load_query_lib(), pid, window_id, writer=writer)
 
 
 class _XWindowAttributes(ctypes.Structure):
@@ -396,7 +414,128 @@ def window_at(point: tuple[float, float]) -> dict:
 
 
 
+def _encode_frame(obj: dict) -> bytes:
+    return json.dumps(obj, allow_nan=False, separators=(",", ":"), sort_keys=True).encode("ascii") + b"\n"
+
+
+def _decode_request(raw: bytes, expected_seq: int) -> tuple[int, str, int, int, bool]:
+    if not 0 < len(raw) <= _SERVE_REQUEST_LIMIT or not raw.endswith(b"\n"):
+        raise ValueError("invalid request frame")
+    packet = json.loads(raw.decode("ascii"))
+    if not isinstance(packet, dict) or _encode_frame(packet) != raw:
+        raise ValueError("non-canonical request frame")
+    if set(packet) != {"schema_version", "seq", "nonce", "pid", "window_id", "writer"}:
+        raise ValueError("invalid request fields")
+    if type(packet["schema_version"]) is not int or packet["schema_version"] != 1:
+        raise ValueError("invalid request schema")
+    seq = packet["seq"]
+    nonce = packet["nonce"]
+    pid = packet["pid"]
+    window_id = packet["window_id"]
+    writer = packet["writer"]
+    if type(seq) is not int or seq != expected_seq:
+        raise ValueError("invalid request sequence")
+    if not isinstance(nonce, str) or len(nonce) != 32 or set(nonce) - _HEX_CHARS:
+        raise ValueError("invalid request nonce")
+    if type(pid) is not int or type(window_id) is not int or type(writer) is not bool:
+        raise ValueError("invalid request parameters")
+    return seq, nonce, pid, window_id, writer
+
+
+def _serve(read_fd: int, write_fd: int, *, query_fn=None) -> int:
+    """Serve live one-at-a-time X11 geometry queries over inherited anonymous pipes.
+
+    Never caches geometry or Display connections across requests; only the
+    loaded libX11 handle and Python interpreter survive between queries.
+    """
+    if type(read_fd) is not int or type(write_fd) is not int or read_fd <= 2 or write_fd <= 2 or read_fd == write_fd:
+        return 1
+    try:
+        for fd in (read_fd, write_fd):
+            if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+                return 1
+            os.set_inheritable(fd, False)
+    except OSError:
+        return 1
+
+    cached_lib = None
+
+    def run_query(pid: int, window_id: int, writer: bool) -> dict:
+        nonlocal cached_lib
+        if query_fn is not None:
+            return query_fn(pid, window_id, writer=writer)
+        _validate_query_inputs(pid, window_id)
+        if cached_lib is None:
+            cached_lib = _load_query_lib()
+        return _query_with_lib(cached_lib, pid, window_id, writer=writer)
+
+    requests = None
+    responses = None
+    try:
+        requests = os.fdopen(read_fd, "rb")
+        read_fd = -1
+        responses = os.fdopen(write_fd, "wb")
+        write_fd = -1
+        expected_seq = 0
+        while raw := requests.readline(_SERVE_REQUEST_LIMIT + 1):
+            expected_seq += 1
+            seq, nonce, pid, window_id, writer = _decode_request(raw, expected_seq)
+            try:
+                report = run_query(pid, window_id, writer)
+                ok = True
+            except ProbeError as exc:
+                report = {"schema_version": 1, "error": {"code": exc.reason, "message": str(exc)}}
+                ok = False
+            except (ValueError, OSError, OverflowError):
+                report = {"schema_version": 1, "error": {"code": "x11_unavailable",
+                                                         "message": "X11 query could not be completed"}}
+                ok = False
+            frame = _encode_frame({
+                "schema_version": 1,
+                "seq": seq,
+                "nonce": nonce,
+                "ok": ok,
+                "report": report,
+            })
+            if len(frame) > _SERVE_REPLY_LIMIT:
+                return 1
+            responses.write(frame)
+            responses.flush()
+            del raw, seq, nonce, pid, window_id, writer, report, ok, frame
+        return 0
+    except (ValueError, OSError, UnicodeDecodeError, BrokenPipeError):
+        return 1
+    finally:
+        if responses is not None:
+            try:
+                responses.close()
+            except OSError:
+                pass
+        elif write_fd >= 0:
+            try:
+                os.close(write_fd)
+            except OSError:
+                pass
+        if requests is not None:
+            try:
+                requests.close()
+            except OSError:
+                pass
+        elif read_fd >= 0:
+            try:
+                os.close(read_fd)
+            except OSError:
+                pass
+
+
 def main() -> int:
+    if len(sys.argv) == 4 and sys.argv[1] == "--serve":
+        try:
+            read_fd = int(sys.argv[2])
+            write_fd = int(sys.argv[3])
+        except ValueError:
+            return 1
+        return _serve(read_fd, write_fd)
     try:
         writer = sys.argv[3:] == ["--writer"]
         if len(sys.argv) != 3 and not writer:
