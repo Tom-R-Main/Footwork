@@ -419,3 +419,38 @@ Test: Reproduce an unfocused document with the guest journey wrapper in the simu
 Predicts: Setup needs at most one document focus request before any action. The real isolated script check must independently see document focus. No pointer displacement, keystroke or page input is sent for the setup. A refusal leaves the guest unqualified.
 Against: Unowned focus, application events during preparation, a second request, substituting focused-window identity for document focus or continuing after document loss.
 Refs: FWPWU29, scripts/linux/portable_journey.py, python/jevdual/linux_filmed.py, python/jevdual/caption.py
+
+## FWPWU30 · update · 2026-12-15 00:44
+Resolves: FWPW29 = held
+Observed: In the simulated CLI, changing the snapshot reference defeated the old form binding on the first focus. With a8b19d9e a matching node and document survive renumbering, and missing, replaced and changed documents fail. The real Harbor rehearsal accepted both controls after focusing Name. Its next preflight refused path_unavailable before any insertion.
+Inferred: The newly measured identity solves the original binding problem. The last gesture ended exactly at the next control's centre. The planner is asked for a path even though execution would stay still.
+Next: FWPW34. Reproduce before changing either path.
+Refs: 75c13d0e, a8b19d9e, tests/test_session_scenarios.py, tests/test_field_identity.py, docs/experiments/film-journey-local-v1.md
+
+## FWPWU31 · update · 2026-12-15 00:44
+Resolves: FWPW31 = held
+Observed: The third fresh Harbor attempt began after the idle and reservation checks and cancellable notice. Five actions ran, including one independently verified focus. Both identity checks held. Preflight refused the first type. No text went to the application, no operation marker was published and the recorder, browser and claims closed. The prior interruption remains a separate failed attempt.
+Inferred: The document and focus survived, while the independent motion check refused. This run cannot serve as a complete recording.
+Next: Confirm how the stationary position is checked in the simulated CLI.
+Refs: FWPWU30, evals/film_take/journey.py, python/jevdual/preflight.py
+
+## FWPW34 · prediction · 2026-12-15 00:44
+Hypothesis: Asking the moving planner for a path of zero length can refuse a valid already focused typing location. The execution path makes no posts for distances below one point. Both paths can share an explicit stationary admission check.
+Test: First reproduce a focused typing preflight with the prior measured endpoint and pinned planner in a simulated Mac journey. Compare the saved geometry offline. Check stationary and subpoint cases, bounds, protected footprint, wrong target, continuity and moving plans. Exercise the actual no-post record. If these hold, try a new approved Harbor operation on a quiet host under the same notice and fixture guards.
+Predicts: A position inside the admissible target with no movement requires no trajectory. An invalid location still refuses, and a zero-post approach remains unassessed for motion. A fresh rehearsal reaches typing or a separate measured blocker.
+Against: Disabling the location or scene checks, accepting a changed recipient, reporting movement without posts, widening tolerances or admitting a protected position.
+Refs: FWPWU30, python/jevdual/filmed.py, python/jevdual/preflight.py, tests/test_session_scenarios.py
+
+## FWPWU32 · update · 2026-12-15 00:44
+Resolves: FWPW33 = inconclusive
+Observed: The focused and denial controls passed offline. In e6b98151 the fresh Folio guest stopped before the AT-SPI request with document_binding. The ledger closed with zero actions. The program launched the guest's private browser before starting Footwork, which attached the holder to that process.
+Inferred: The recorder's membership RPC requires a process created by the holder. A guest-launched process does not meet that convention. No evidence yet establishes whether the document accepts focus.
+Next: FWPW35. Validate the already bound guest process while the holder is idle in the reserved setup only.
+Refs: e6b98151, scripts/linux/portable_journey.py, python/jevdual/browser_session_holder.py
+
+## FWPW35 · prediction · 2026-12-15 00:44
+Hypothesis: In the detached test guest only, the owner can check the same exact target and URL catalog directly before the first input under its own session and desktop claim. The production recorder's new-process requirement should remain unchanged.
+Test: Reproduce the attached-launch refusal in the simulated CLI suite first. Require exact live holder and browser identity, original process and window, one page, no other clients, unchanged state, pointer and document on both sides of focus. Try a new detached Folio guest and retain all earlier attempts.
+Predicts: No observer connection overlaps an input. Mismatches refuse. The document focus check runs or the report narrows a distinct setup failure.
+Against: Opening a second control channel during delivery, relaxing recorder membership or bypassing a failed identity or scene check.
+Refs: FWPWU32, scripts/linux/portable_input.py, docs/experiments/film-journey-linux-v1.md
