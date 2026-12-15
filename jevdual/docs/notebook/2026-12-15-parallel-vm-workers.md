@@ -6,3 +6,17 @@ Test: Stage the guest package prerequisites. Start a fresh development VM with o
 Predicts: The unprivileged guest can exchange an allowlisted marker atomically on the share. No data is sent to or read from any parent directories.
 Against: Missing kernel driver, refused user access, ambiguous ownership, unintended mount, weakened isolation or inconsistent guest and host evidence.
 Refs: docs/experiments/parallel-vm-workers-v1.md, scripts/linux/arm_vm/Boot.swift, python/jevdual/workers/host.py
+
+## FWVGU1 · update · 2026-12-15 04:42
+Resolves: FWVG1 = held
+Observed: At 1f321b21 one guest verified only its own new private writeable exchange and the read-only source mount, created a hard link, verified the link count, unlinked and renamed a file and directory. The host read the expected marker and observed a single link. Boot and shutdown were clean. The launcher rejected pre-existing, broad and symlinked exchange names as well as an invalid launch mode. The seven additional packages including Chromium were signature validated offline.
+Inferred: A fresh macOS VirtioFS exchange supports the essential operations. Concurrent recorder publication is still untested.
+Next: Validate each bounded Chromium and worker integration point with no access to host content.
+Refs: 1f321b21, scripts/linux/arm_vm/worker.py, docs/experiments/parallel-vm-workers-v1.md
+
+## FWVG2 · prediction · 2026-12-15 04:42
+Hypothesis: A disposable private X server with one local Chromium fixture provides a stable window-only capture subject in the new Arch guest, and the real guest agent can execute an inherited glide without a second actor.
+Test: Run an unrecorded integration guest first. Use an empty Xvfb with no TCP listener and one disposable Chromium app window. Verify exact document, safe target, mapped size, true browser events, fresh display pointer, exactly one trace, no button or app mutation, registry release and shutdown. Inspect recording dependencies and require window-specific X11 support. Use offline negative tests for the fixture and trace boundaries.
+Predicts: The agent's single authorized step produces a complete XTest glide with independent matching browser and display positions. No other client, profile, recorder or job remains active.
+Against: Window mismatch, full-screen recording fallback, credential or host access, wrong application, excess or missing dispatch, a detached stage, or no valid confirmation.
+Refs: FWVG1, scripts/linux/portable_worker.py, scripts/linux/portable_browser.py, docs/experiments/parallel-vm-workers-v1.md
