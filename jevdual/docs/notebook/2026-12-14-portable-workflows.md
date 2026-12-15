@@ -737,3 +737,10 @@ Test: Compare matched, freshly reset warm and cold captures with the constraints
 Predicts: Both layouts finish with the same nine dispatches, one save, two exact field results, seven moving arrivals and intended holds. All workers exit. The median paired ratio of the intervening gaps is below 0.90.
 Against: A slower pair, a broken safeguard, a surviving worker, an altered source member, omitted action or command reuse without a verified application result.
 Refs: FWPW44, FWPW46, docs/experiments/film-x11-command-reuse-v1.md, results/film-warm-commands-dev-v1-85b9d212/summary.json
+
+## FWPW54 · prediction · 2026-12-15 01:54
+Hypothesis: A local reconciliation tool can check the Linux guest's bounded receipt against the private operator marker, eight original bytes, CLI receipts and local project evidence without copying credentials, session content or operation names.
+Test: Reconcile the two originals and test swapped proof or media, contradictory receipt and event counts, failed cleanup, a false input verdict and clock contradictions on synthetic records or disposable copies. Recompute exact event spans and independently check that each source remains unchanged.
+Predicts: Both intact guest records yield separate application, recording integrity and cinema facts. Edited members and inflated verdicts fail before a summary can be issued.
+Against: A corrupt member, unsupported measurement or failure can be reported as successful, the provenance for an observed count is missing, or the output contains private free text.
+Refs: FWPW44, FWPW46, FWPW49, FWPW52, FWPW53, evals/film_take/journey_summary.py
