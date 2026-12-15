@@ -104,3 +104,17 @@ Test: Use the registered CLI and disposable local scripts with a recorder that e
 Predicts: The current worker falsely reports success on at least one fault. With the correction, all faults fail explicitly with evidence preserved. Normal and declared stop exits work with no new default acceptance. Both guests still pass all the original checks.
 Against: Any dropped evidence, unexpected exit accepted, replay after failure, missing recorder considered complete, or change to the authorized use of a successfully finalized guest.
 Refs: FWVGU7, python/jevdual/workers/guest.py, python/jevdual/workers/evidence.py, tests/test_workers.py
+
+## FWVGU8 · update · 2026-12-15 05:02
+Resolves: FWVG8 = held
+Observed: The original CLI reported completed for all five injected failures. At c39a05b4 the same six cases including normal completion, the worker and custody suites, and 12 exit contract controls passed. Both actual FFmpeg processes returned the declared 255 after SIGINT. The second verified pair passed the same independent checks, with 97 frames per recording.
+Inferred: Sealing and shutdown checks close concrete false-completion cases. Output that passes these checks still needs decoding before anyone claims playback.
+Next: Make the qualified operator sequence reproducible without relying on a task-local shell transcript.
+Refs: c39a05b4, tests/test_session_scenarios.py, tests/test_workers.py, scripts/linux/arm_vm/worker_host.py
+
+## FWVG9 · prediction · 2026-12-15 05:02
+Hypothesis: An operator can stage and launch the same pair from the registered revision with a small local script that refuses a reused workspace, unsafe builder or unpinned wheel and waits for both exits.
+Test: Check syntax and pre-execution refusals for missing explicit launch, insecure directory, bad wheel, and occupied run paths. Run the script on a clean private clone of the staged inputs. Confirm the same isolation and paired host checks, boot uniqueness and final recorder seals.
+Predicts: The negative inputs never start guests, and the clean script records two verified concurrent glides from the exact committed revision.
+Against: Any refusal control creates a job or launches a guest, the script loses a child, the wheel differs or either recording is missing or unverified.
+Refs: FWVGU8, scripts/linux/arm_vm/stage.sh, scripts/linux/arm_vm/worker_host.py
