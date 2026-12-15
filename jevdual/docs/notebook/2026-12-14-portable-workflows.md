@@ -1118,3 +1118,17 @@ Observed: Both examples parsed with the existing grants and the corrected upward
 Inferred: The mobile commands can be found without a full tool listing, and the scratch guide reflects the two actual driver paths. This adds no runtime qualification.
 Next: Cover any later presentation options in the same guide after their offline tests.
 Refs: FWPW77, tests/test_mobile_discovery.py, docs/mobile.md, results/mobile-scratch-20261214/summary.json
+
+## FWPW78 · prediction · 2026-12-15 03:41
+Hypothesis: Static stop codes can distinguish stalled, cancelled and contended approaches on future failed guest attempts without exposing coordinates or driver text.
+Test: Check motion projections on known, unknown, non-string and truncated outcomes. Keep successful and stationary projections identical and re-read earlier complete projects.
+Predicts: Only a bounded vocabulary is exported on a failed approach. No raw value reaches the receipt and no failure changes verdict.
+Against: A raw diagnostic, a failed attempt reported as arrived or any change in a successful legacy projection.
+Refs: FWPWU85, scripts/linux/portable_input.py, python/jevdual/drag.py
+
+## FWPW79 · prediction · 2026-12-15 03:41
+Hypothesis: The existing scene checker and a measured accessibility bus can partition fresh browser scene time on an isolated X11 host without altering admission, evidence or application state. The new stricter display and extent checks can pass on that guest.
+Test: Verify the measurement code on simulated bus probes including a changed and incomplete scene, unknown method, changed owner and invalid elapsed times. Run the registered real caption preflight with paired scene observations.
+Predicts: Every observation has the same verdict, measured time and counts add up, the app and pointer remain unchanged and the instrumentation ratio lies between 0.85 and 1.15.
+Against: Admission changes, a missing check, an input, exposed arguments, inconsistent duration or overhead outside the registered limits.
+Refs: FWPWU85, f4934282, docs/experiments/film-viewport-cost-v1.md
