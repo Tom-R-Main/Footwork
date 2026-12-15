@@ -708,3 +708,38 @@ async def test_recorder_only_accepts_declared_stop_status(fixtures, codes, accep
         assert not await agent.run_once()
     finally:
         agent.close()
+
+
+async def test_shared_ledger_excludes_other_pools_including_stop_and_wait(fixtures):
+    ledger = Ledger(fixtures["root"] / "shared.sqlite")
+    other = agent_for(fixtures, "g-remote")
+    other.open()
+    other.close()
+    (other.inbox / ".job-remote-a.sending").write_text("untouched")
+    ledger.begin_send("job-remote-a", "g-remote", "e" * 64, None)
+    ledger.begin_send("job-remote-b", "g-remote", "f" * 64, None)
+    ledger.set("job-remote-b", state="sent")
+    before = ledger.rows()
+    agent = agent_for(fixtures, "g-local")
+    agent.open()
+    try:
+        pool = load_pool(pool_file(fixtures, [("g-local", "stand_in")]))
+        dispatcher = Dispatcher(pool, ledger, fixtures["root"] / "results", allow_stand_in=True, host_boot="host")
+        assert dispatcher.reconcile() == []
+        assert dispatcher.collect() == []
+        with pytest.raises(SpecError, match="unknown_guest"):
+            dispatcher.stop("job-remote-b")
+        assert ledger.rows() == before
+        assert (other.inbox / ".job-remote-a.sending").read_text() == "untouched"
+        assert not (other.control / "job-remote-b.stop").exists()
+        task = job("job-local-1", [{"tool": "note", "params": {"text": "hello"}}])
+        report = await dispatcher.run([task], wait=False)
+        assert report["in_flight"] == [{"job_id": "job-local-1", "guest_id": "g-local"}]
+        [result] = await agent.run_once()
+        assert result["status"] == "completed"
+        report = await asyncio.wait_for(dispatcher.run([], timeout_s=60), 5)
+        assert report["in_flight"] == []
+        assert [r["job_id"] for r in report["collected"]] == ["job-local-1"]
+        assert ledger.rows("sending", "sent") == before
+    finally:
+        agent.close()

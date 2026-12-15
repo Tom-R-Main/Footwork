@@ -275,3 +275,11 @@ to exercise the protocol.
 - One job in flight per guest. A guest that never returns a bundle keeps its job `sent` until an
   operator investigates. There is no lease expiry and no automatic reassignment.
 - The agent polls the inbox. Transport latency is that of the shared folder.
+
+### Sharing a host ledger
+
+Reconciliation, collection, waits and stops apply to the selected pool. A guest
+omitted from a pool keeps its pending jobs in the shared ledger. Use a pool
+containing that guest to recover its evidence or request a stop. Job identifiers
+remain unique across the ledger, so changing the selected pool cannot replay a
+job. A stop outside the selected pool returns `unknown_guest`.

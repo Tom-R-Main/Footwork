@@ -201,6 +201,7 @@ class Dispatcher:
             with contextlib.suppress(Exception):
                 host_boot = boot_identity()
         self.pool, self.ledger, self.results = pool, ledger, Path(results)
+        self._exchanges = {g["guest_id"]: Path(g["exchange"]) for g in pool}
         self.allow_stand_in, self.host_boot = allow_stand_in, host_boot
         self.results.mkdir(parents=True, exist_ok=True)
 
@@ -208,15 +209,16 @@ class Dispatcher:
         return {v.guest_id: v for v in assess_pool(self.pool, host_boot=self.host_boot,
                                                     allow_stand_in=self.allow_stand_in)}
 
-    def _exchange(self, guest_id: str) -> Path:
-        return Path(next(g["exchange"] for g in self.pool if g["guest_id"] == guest_id))
+    def _pool_rows(self, *states: str) -> list[dict]:
+        """Select this pool's jobs without settling another pool's pending sends."""
+        return [row for row in self.ledger.rows(*states) if row["guest_id"] in self._exchanges]
 
     # -- send ------------------------------------------------------------------------------
     def reconcile(self) -> list[dict]:
         """Settle sends interrupted between the ledger write and the job file appearing."""
         settled = []
-        for row in self.ledger.rows("sending"):
-            exchange = self._exchange(row["guest_id"])
+        for row in self._pool_rows("sending"):
+            exchange = self._exchanges[row["guest_id"]]
             job_id = row["job_id"]
             seen = any(p.exists() for p in (exchange / "inbox" / f"{job_id}.json",
                                             exchange / "claimed" / f"{job_id}.json", exchange / "outbox" / job_id))
@@ -250,7 +252,9 @@ class Dispatcher:
         row = self.ledger.get(job_id)
         if row is None or row["state"] != "sent":
             raise SpecError("not_in_flight", "only a sent, uncollected job can be asked to stop")
-        control = self._exchange(row["guest_id"]) / "control"
+        if row["guest_id"] not in self._exchanges:
+            raise SpecError("unknown_guest", "the job's guest is outside the selected pool")
+        control = self._exchanges[row["guest_id"]] / "control"
         control.mkdir(exist_ok=True)
         (control / f"{job_id}.stop").write_text("stop\n")
         return {"job_id": job_id, "stop_requested": True}
@@ -259,8 +263,8 @@ class Dispatcher:
     def collect(self) -> list[dict]:
         collected = []
         views = None
-        for row in self.ledger.rows("sent"):
-            exchange = self._exchange(row["guest_id"])
+        for row in self._pool_rows("sent"):
+            exchange = self._exchanges[row["guest_id"]]
             source = exchange / "outbox" / row["job_id"]
             if not source.is_dir() or source.is_symlink():
                 continue
@@ -315,7 +319,7 @@ class Dispatcher:
         deadline = time.monotonic() + timeout_s
         while True:
             views = self.views()
-            busy = {r["guest_id"] for r in self.ledger.rows(*INFLIGHT)}
+            busy = {r["guest_id"] for r in self._pool_rows(*INFLIGHT)}
             remaining = []
             for job in queue:
                 candidates = [v for v in views.values() if job.get("guest") in (None, v.guest_id)]
@@ -339,7 +343,7 @@ class Dispatcher:
                 busy.add(free[0].guest_id)
             queue = remaining
             report["collected"].extend(self.collect())
-            inflight = self.ledger.rows(*INFLIGHT)
+            inflight = self._pool_rows(*INFLIGHT)
             if not wait or (not queue and not inflight) or time.monotonic() >= deadline:
                 report["pending"] = [j["job_id"] for j in queue]
                 report["in_flight"] = [{"job_id": r["job_id"], "guest_id": r["guest_id"]} for r in inflight]

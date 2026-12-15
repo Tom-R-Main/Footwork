@@ -64,3 +64,10 @@ Test: Place sending and sent rows from one guest in the same ledger as a second 
 Predicts: The old dispatcher raises StopIteration or RuntimeError. The corrected dispatcher leaves unselected rows untouched, completes selected jobs, and refuses cross-pool stop with a typed code and no side effects.
 Against: No prior lookup error, changing another pool's ledger entries or files, an unexpected send, or silently treating an unselected guest as eligible.
 Refs: tests/test_workers.py, python/jevdual/workers/host.py
+
+## FWVU6 · update · 2026-12-15 10:35
+Resolves: FWV6 = held
+Observed: The shared-ledger case raised RuntimeError from a missing guest iterator on the old dispatcher. Pool-scoped reconciliation, collection, busy and completion checks, and the cross-pool stop refusal passed all four selected dispatcher and pool tests.
+Inferred: A guest outside the selected set needs no action and must not extend the wait for this pool. The ledger still protects job IDs globally.
+Next: Keep pool identity explicit in the docs and rerun the integrated worker suites.
+Refs: fe095cdc, tests/test_workers.py, python/jevdual/workers/host.py
