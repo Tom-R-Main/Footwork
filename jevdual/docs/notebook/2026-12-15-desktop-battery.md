@@ -146,3 +146,31 @@ Test: Simulate an active page with a hidden result during playback, an inactive 
 Predicts: One successful save after the hidden period and exact playback completion. Inactive or changed evidence cannot qualify.
 Against: The same clip never reaches a visible saved state, or a missing result or changed clip is accepted.
 Refs: FWDBU8, scripts/linux/arm_vm/battery.py
+
+## FWDBU9 · update · 2026-12-15 05:31
+Resolves: FWDB13 = held
+Observed: The prior wait refused the simulated hidden result. With the correction 29 battery tests passed. A new guest confirmed all four operations and the original oracle saw a visible saved result after decoding the same reopened clip.
+Inferred: The early report was an intermediate observation. The recording itself was usable.
+Next: Include the playback checkpoint and final byte fingerprint in host verification.
+Refs: 45ebcd94, scripts/linux/arm_vm/battery.py, tests/test_desktop_battery.py
+
+## FWDBU10 · update · 2026-12-15 05:31
+Resolves: FWDB12 = inconclusive
+Observed: Eight CLI and Chromium cases reproduced the transient line. All eight passed after grouping the two bursts, with the original block and caret proof. The next real guest confirmed the focus and typing operations but its approach to Save stopped with playback_stall. There was no Save delivery or reopened result.
+Inferred: Intermediate prefixes were correct in controlled tests, but this attempt cannot establish the complete recorded workflow.
+Next: Test the live route with less CPU competition. Keep this refusal and never resume it.
+Refs: 9fb29259, tests/test_typed_input_browser.py, python/jevdual/drag.py
+
+## FWDB14 · prediction · 2026-12-15 05:31
+Hypothesis: A single guest with no concurrent host tests and a lower scheduling priority for its recorder has enough CPU budget to execute the complete note and map at the original playback limits.
+Test: Run one fresh development guest per affected route on the new revision. Check recording throughput, application events and saved state, end-of-input, guard, and all terminal logs. Maintain 24 fps, the same encoder and no-retry or tolerance changes.
+Predicts: The complete note and map can finish without an aborted leg, the note reopens once with monotone prefixes, and each recording decodes fully. This is a feasibility check, not a comparison assigning cause.
+Against: Either recording loses coherence, a note prefix shrinks, an approach aborts or a control is bypassed.
+Refs: FWDBU10, scripts/linux/arm_vm/worker_display.py, scripts/linux/arm_vm/battery.py
+
+## FWDB15 · prediction · 2026-12-15 05:31
+Hypothesis: A canvas pan and the note Save can be measured by the app even where a semantic menu sees no diff. That application evidence must be proved before continuing, while retaining any suspected_noop in the CLI.
+Test: Before any next input, require the same settled attempt, unchanged preceding event history, a single requested pan and matching center, or a single note save and the full original oracle. Reject all unrelated suspected or ambiguous outcomes. Retain an action and app checkpoint pair and verify again on the host. Test changed targets, extra events, receipts, and edited state.
+Predicts: Only these exact app-proven changes can proceed after a silent menu, neither projected as CLI confirmed. Any mismatch stops before the next input.
+Against: Any unmeasured or replayed action advances, or these two independent app changes cannot be verified.
+Refs: ac2e2510, FWDBU7, evals/film_battery/oracle.py
