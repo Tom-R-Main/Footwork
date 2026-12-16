@@ -52,6 +52,25 @@ def _menu(
     )
 
 
+class _IdleActivity:
+    """Host-OS-independent synthetic activity stub (no Quartz or Linux foreground restriction)."""
+
+    foreground_tracking_available = True
+    lock_detection_available = True
+
+    def idle_seconds(self) -> float:
+        return 60.0
+
+    def frontmost_pid(self) -> int | None:
+        return 77
+
+    def activate(self, pid: int) -> bool:
+        return True
+
+    def screen_locked(self) -> bool:
+        return False
+
+
 @dataclass
 class FakeSurfaceBridge:
     """Self-contained synthetic bridge supporting click, key, hotkey, menu, type, scroll, hover, navigate."""
@@ -62,7 +81,9 @@ class FakeSurfaceBridge:
     page_text: str = "Manage account item 42"
     app: str = "Chrome"
     mode: str = "browser"
-    policy: ExecutionPolicy = field(default_factory=lambda: ExecutionPolicy("foreground_permitted"))
+    policy: ExecutionPolicy = field(
+        default_factory=lambda: ExecutionPolicy("foreground_permitted", activity=_IdleActivity())
+    )
     filmed: Any = None
     snapshot_seq: int = 0
     dispatches: list[tuple[str, Any]] = field(default_factory=list)
@@ -227,6 +248,8 @@ def _setup_session(
         Candidate(4, "Docs", "link", ("click",)),
         Candidate(5, "Cancel", "button", ("click",)),
     ]
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(pf, "sys", SimpleNamespace(platform="darwin"))
     bridge = FakeSurfaceBridge(
         candidates=list(default_cands),
         url=url,
@@ -234,7 +257,7 @@ def _setup_session(
         page_text=page_text,
         app=app,
         mode=mode,
-        policy=ExecutionPolicy(posture),
+        policy=ExecutionPolicy(posture, activity=_IdleActivity()),
     )
     state = session.SessionState(
         dir=str(folder),
@@ -1216,6 +1239,51 @@ def test_enter_and_return_key_aliases_share_once_only_key_and_cross_lock(tmp_pat
     report = json.loads(out)["data"]
     assert report["steps"][0]["once_only_locked"] is True
     assert report["first_blocker"]["code"] == "once_only_locked"
+
+
+def test_targeted_delete_click_scopes_once_only_lock_to_current_selection(tmp_path, monkeypatch, capsys):
+    cands = [
+        Candidate(1, "a.txt", "option", ("click",), selected=True),
+        Candidate(2, "b.txt", "option", ("click",), selected=False),
+        Candidate(3, "Delete", "button", ("click",)),
+    ]
+    state, bridge = _setup_session(tmp_path, monkeypatch, authorized=["Delete"], candidates=cands)
+
+    def run_delete_plan(expected_code: int) -> dict[str, Any]:
+        plan_path = tmp_path / "shot-del-selection.json"
+        plan_path.write_text(
+            json.dumps({"schema": "shot/1", "steps": [{"op": "click", "target": "Delete"}], "film": False})
+        )
+        code, out, err = _cli(capsys, state, "preflight", "--plan", str(plan_path), as_json=True)
+        assert code == expected_code, (out, err)
+        return json.loads(out)["data"]
+
+    # 1. With a.txt selected, clicking Delete succeeds and locks repeat Delete on a.txt
+    assert _cli(capsys, state, "do", "click", "Delete", "--no-judge")[0] == 0
+    assert bridge.dispatches == [("click", ("Delete", None))]
+
+    code, out, err = _cli(capsys, state, "do", "click", "Delete", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
+
+    rep_a = run_delete_plan(expected_code=4)
+    assert rep_a["steps"][0]["once_only_locked"] is True
+    assert rep_a["first_blocker"]["code"] == "once_only_locked"
+
+    # 2. Selecting b.txt instead produces a distinct once_only_key: preflight is ready and Delete succeeds!
+    bridge.candidates[0] = Candidate(1, "a.txt", "option", ("click",), selected=False)
+    bridge.candidates[1] = Candidate(2, "b.txt", "option", ("click",), selected=True)
+
+    rep_b = run_delete_plan(expected_code=0)
+    assert rep_b["ready"] is True
+    assert rep_b["steps"][0]["once_only_locked"] is False
+
+    assert _cli(capsys, state, "do", "click", "Delete", "--no-judge")[0] == 0
+    assert len(bridge.dispatches) == 2
+
+    # 3. Repeating Delete while b.txt is still selected locks b.txt too
+    code, out, err = _cli(capsys, state, "do", "click", "Delete", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
+    assert len(bridge.dispatches) == 2
 
 
 def test_write_ahead_pending_lock_persists_before_dispatch_and_clears_on_pre_dispatch_refusal(

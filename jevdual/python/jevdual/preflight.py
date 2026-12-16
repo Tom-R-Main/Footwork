@@ -376,11 +376,7 @@ def _classify_step(state, nm, step, target, destination=None):
         text=dest_text if step.op == "drag" else (step.direction if step.op == "scroll" else None),
     )
     mclass = classify_mutation(action, policy=pol, op=step.op, once_only=step.once_only)
-    selection = (
-        tuple(sorted(c.label for c in nm.menu.candidates if c.selected))
-        if (target is None or step.op == "enter")
-        else ()
-    )
+    selection = tuple(sorted(c.label for c in nm.menu.candidates if c.selected))
     key = once_only_key(
         op=step.op,
         location=session._location(state, nm),

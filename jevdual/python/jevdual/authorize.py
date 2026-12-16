@@ -397,6 +397,8 @@ def once_only_key(
             "label": _norm(target.label) if target is not None else "",
             "element_ref": element_ref or "",
         }
+        if norm_op == "click":
+            payload["selection"] = sorted(_norm(s) for s in selection)
         if norm_op in ("drag", "move") and text is not None:
             payload["destination"] = _norm(text)
     digest = hashlib.sha256(

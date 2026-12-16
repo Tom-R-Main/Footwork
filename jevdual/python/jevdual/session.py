@@ -4188,11 +4188,7 @@ async def cmd_do(args: Any) -> int:
             line += f" text={shown_text[:60]!r}"
         if operations is not None:
             line = _safe_operation_value(state, line, text if secret_used else None)
-        selection = (
-            tuple(sorted(c.label for c in nm.menu.candidates if c.selected))
-            if (target is None or op == "enter")
-            else ()
-        )
+        selection = tuple(sorted(c.label for c in nm.menu.candidates if c.selected))
         file_ref_str = (
             json.dumps(file_target.binding.to_record(), sort_keys=True)
             if file_target is not None
