@@ -607,13 +607,44 @@ async def cmd_run(args: argparse.Namespace) -> int:
     def mark(what: str) -> None:
         marks.append((what, time.perf_counter() - t_start))
 
+    from jevdual.target_exclusion import (
+        ExcludedTargetPolicyError,
+        ExcludedTargetRefusal,
+        TargetIdentity,
+        active_exclusion_policy,
+        resolve_driver_target_identity,
+    )
+
+    try:
+        exclusion_policy = active_exclusion_policy(args=args)
+        if not exclusion_policy.empty:
+            exclusion_policy.require_allowed(TargetIdentity(app_name=args.app or ""), context="run")
+    except ExcludedTargetPolicyError as exc:
+        print(f"excluded_target_policy_invalid: {exc}", file=sys.stderr)
+        return 2
+    except ExcludedTargetRefusal as exc:
+        print(f"excluded_target: {exc}", file=sys.stderr)
+        return 4
     driver = desktop_effector()
     mark("driver up")
     try:
         pid, wid, title = await find_window(driver, args.app, title_contains=args.window or "")
+        if not exclusion_policy.empty:
+            resolved_identity = await resolve_driver_target_identity(
+                driver, pid, window_id=wid, app_name=args.app or "", policy=exclusion_policy
+            )
+            exclusion_policy.require_allowed(resolved_identity, context="run")
         from jevdual.posture import ExecutionPolicy
 
-        bridge = NativeBridge(driver, pid, wid, policy=ExecutionPolicy(args.mode), live_check=True)
+        bridge = NativeBridge(
+            driver,
+            pid,
+            wid,
+            policy=ExecutionPolicy(args.mode),
+            live_check=True,
+            exclusion_policy=exclusion_policy,
+            app_name=args.app or "",
+        )
         mark(f"bound to {args.app} window {wid} {title[:40]!r} ({args.mode})")
         if args.url:
             from urllib.parse import urlsplit
@@ -778,11 +809,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="execution posture: background_only never takes the foreground (default); foreground_permitted "
         "takes it only after 3 s without your input; exclusive_desktop claims this desktop for the command",
     )
+    from jevdual.target_exclusion import add_exclusion_arguments
+
+    add_exclusion_arguments(r)
     r.set_defaults(fn=cmd_run)
     m = sub.add_parser("menu", help="print the menu System 1 would see")
     m.add_argument("--app", required=True)
     m.add_argument("--window")
     m.add_argument("--menu-bar", action="store_true")
+    add_exclusion_arguments(m)
     m.set_defaults(fn=cmd_menu)
     a = sub.add_parser("apps", help="list running desktop apps (use --all for non-running and background processes)")
     a.add_argument("--all", action="store_true", help="include non-running installed apps and background processes")
@@ -909,6 +944,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="cursor image bounds relative to the hotspot, in screen points")
     st.add_argument("--rest", help="filmed: X,Y in viewport CSS px where footwork park rests the pointer")
     st.add_argument("--type-delay-ms", type=int, default=65, help="filmed: milliseconds between typed characters")
+    add_exclusion_arguments(st)
     common(st)
     st.set_defaults(fn=S.cmd_start)
     pk = sub.add_parser("park", help="filmed take: move the pointer to the rest position, or to X Y (viewport CSS px)")
@@ -1165,6 +1201,16 @@ def _legacy_main(argv: list[str] | None = None) -> int:
     except (KeyboardInterrupt, SystemExit):
         raise
     except Exception as exc:  # noqa: BLE001 - every stop names its reason (G7 pilot, 2026-09-27)
+        from jevdual.target_exclusion import ExcludedTargetPolicyError, ExcludedTargetRefusal
+
+        if isinstance(exc, ExcludedTargetRefusal):
+            from jevdual.session import _refuse_excluded_target
+
+            return _refuse_excluded_target(exc)
+        if isinstance(exc, ExcludedTargetPolicyError):
+            from jevdual.session import _refuse_exclusion_policy_error
+
+            return _refuse_exclusion_policy_error(exc)
         return _stopped(args, exc)
 
 

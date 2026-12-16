@@ -88,6 +88,8 @@ HINTS = {
     "wheel_unavailable": "Check the holder, desktop reservation and requested scroll direction.",
     "wheel_recipient_unsafe": "Use a fully visible anchor inside the intended scroll container.",
     "verification_unavailable": "Choose a target with readable effect evidence or an independent check.",
+    "excluded_target": "Choose a non-excluded target application or window.",
+    "excluded_target_policy_invalid": "Fix FOOTWORK_EXCLUDE_* environment variables or --exclude-* flags.",
     "inspection_unavailable": "Check session and host readiness, then observe again.",
 }
 
@@ -589,14 +591,19 @@ def _native_scene(state, film, point):
     if sys.platform != "darwin":
         return False
     from . import ax, point_drag, posture
+    from .target_exclusion import active_exclusion_policy
 
     win = ax.frame_of(ax.window_element(state.pid, state.window_id))
+    hit = point_drag.app_identity_at(point)
+    policy = active_exclusion_policy(session_record=state.excluded_targets)
+    if not policy.empty:
+        policy.require_allowed(hit, context="preflight")
     return (
         win is not None
         and max(abs(a - b) for a, b in zip((win.x, win.y, win.w, win.h), film.window, strict=True)) <= 1
         and posture.frontmost_pid() == state.pid
         and ax.focused_window_id(state.pid) == state.window_id
-        and point_drag.same_app(point_drag.app_at(point), state.app)
+        and point_drag.same_app(hit.app_name, state.app)
     )
 
 

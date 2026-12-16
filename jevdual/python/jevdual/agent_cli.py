@@ -1094,7 +1094,7 @@ _UNKNOWN_SUBCMD_RE = re.compile(r": error: argument (?:cmd|command|llm_cmd|\{[^}
 _STOPPED_LINE_RE = re.compile(r"^stopped:\s+([A-Za-z0-9_-]+):\s*(.*)$")
 _NOT_STARTING_CODE_RE = re.compile(r"^not starting:\s+([a-z][a-z0-9_]+):\s*(.*)$")
 _PREFIXED_CODE_RE = re.compile(
-    r"^(?:not inspected|not inspecting|not admitted|not applied|not glided|not dragged|point refused|park refused|not completed):\s+"
+    r"^(?:not starting|not inspected|not inspecting|not admitted|not applied|not glided|not dragged|point refused|park refused|not completed):\s+"
     r"([a-z][a-z0-9_:-]{1,63}):\s*(.*)$"
 )
 _LEADING_CODE_RE = re.compile(r"^([a-z][a-z0-9]*_[a-z0-9_]{1,60}):\s+(.+)$")
@@ -1294,6 +1294,14 @@ def _classify_error(
 
     if "stale_ref" in combined_low:
         return make("stale_ref", message, "run `footwork look` to obtain the current snapshot_id")
+    if "excluded_target_policy_invalid" in combined_low:
+        return make(
+            "excluded_target_policy_invalid",
+            message,
+            "fix FOOTWORK_EXCLUDE_* environment variables or --exclude-* flags",
+        )
+    if "excluded_target" in combined_low:
+        return make("excluded_target", message, "choose a non-excluded target application or window")
     if "navigate_unsupported_on_native" in combined_low:
         return make("navigate_unsupported_on_native", message, "use `footwork start --browser --url <URL>` for browser navigation")
     if "target_ambiguous" in combined_low or ("matches " in combined_low and " elements:" in combined_low):
