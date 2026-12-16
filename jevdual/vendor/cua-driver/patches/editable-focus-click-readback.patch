@@ -1,0 +1,183 @@
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/browser/tools.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/browser/tools.rs
+@@ -57,6 +57,12 @@
+ const DOM_CLICK_READBACK: &str = r#"function() {
+   const bounded = value => typeof value === 'string' ? value.slice(0, 512) : null;
+   const attr = name => bounded(this.getAttribute(name));
++  const kind = (this.type || 'text').toLowerCase();
++  const editable = this.isContentEditable === true
++    || (this.tagName === 'TEXTAREA' && !this.disabled && !this.readOnly)
++    || (this.tagName === 'INPUT' && !this.disabled && !this.readOnly
++      && !['button','checkbox','color','file','hidden','image','radio','range','reset','submit'].includes(kind));
++  const root = typeof this.getRootNode === 'function' ? this.getRootNode() : this.ownerDocument;
+   return {
+     ariaPressed: attr('aria-pressed'),
+     ariaSelected: attr('aria-selected'),
+@@ -70,7 +76,8 @@
+     innerText: bounded(this.innerText),
+     href: this.ownerDocument && this.ownerDocument.location
+       ? bounded(this.ownerDocument.location.href)
+-      : null
++      : null,
++    focused: editable ? Boolean(root && 'activeElement' in root && root.activeElement === this) : null
+   };
+ }"#;
+ 
+@@ -119,12 +126,14 @@
+         .is_some_and(|(before, after)| before != after)
+ }
+ 
+-async fn observe_dom_click(
+-    conn: &CdpConnection,
+-    cdp: &str,
+-    object_id: &str,
++async fn observe_dom_click_with<F, Fut>(
+     before: Option<Value>,
+-) -> DomClickObservation {
++    mut read_state: F,
++) -> DomClickObservation
++where
++    F: FnMut() -> Fut,
++    Fut: std::future::Future<Output = Option<Value>>,
++{
+     let Some(before) = before else {
+         return DomClickObservation {
+             effect: effect_from_value_readback(false, false, false),
+@@ -143,9 +152,7 @@
+         // keeps a full budget. Clipping an in-flight read to the window's
+         // remainder reported a slow-but-answering page as "readback
+         // unavailable" instead of "state unchanged".
+-        if let Some(after) =
+-            read_dom_click_state(conn, cdp, object_id, DOM_CLICK_READBACK_DEADLINE).await
+-        {
++        if let Some(after) = read_state().await {
+             if dom_click_state_changed(&before, &after) {
+                 return DomClickObservation {
+                     effect: effect_from_value_readback(true, true, true),
+@@ -160,6 +167,18 @@
+         }
+         tokio::time::sleep(DOM_CLICK_READBACK_INTERVAL).await;
+     }
++}
++
++async fn observe_dom_click(
++    conn: &CdpConnection,
++    cdp: &str,
++    object_id: &str,
++    before: Option<Value>,
++) -> DomClickObservation {
++    observe_dom_click_with(before, || {
++        read_dom_click_state(conn, cdp, object_id, DOM_CLICK_READBACK_DEADLINE)
++    })
++    .await
+ }
+ 
+ fn dom_click_action_record(observation: &DomClickObservation) -> ActionExecutionRecord {
+@@ -4513,6 +4532,87 @@
+             DomClickNext::Failed(_)
+         ));
+     }
++
++    fn dom_click_snapshot(focused: Option<bool>) -> Value {
++        json!({
++            "ariaPressed": null,
++            "ariaSelected": null,
++            "ariaChecked": null,
++            "ariaExpanded": null,
++            "ariaCurrent": null,
++            "ariaDisabled": null,
++            "disabled": false,
++            "checked": false,
++            "value": "",
++            "innerText": "",
++            "href": "http://127.0.0.1:41234/app/",
++            "focused": focused,
++        })
++    }
++
++    #[test]
++    fn dom_click_readback_tracks_focus_change_without_false_positives() {
++        assert!(DOM_CLICK_READBACK.contains("focused: editable ?"));
++        assert!(DOM_CLICK_READBACK.contains("activeElement === this"));
++
++        let unfocused = dom_click_snapshot(Some(false));
++        let focused = dom_click_snapshot(Some(true));
++        let non_editable = dom_click_snapshot(None);
++
++        // Editable focus-only click (false -> true) and blur (true -> false) detect state change.
++        assert!(dom_click_state_changed(&unfocused, &focused));
++        assert!(dom_click_state_changed(&focused, &unfocused));
++
++        // True no-op (false -> false), already-focused (true -> true), and non-editable button (null -> null)
++        // never falsely report state change.
++        assert!(!dom_click_state_changed(&unfocused, &unfocused));
++        assert!(!dom_click_state_changed(&focused, &focused));
++        assert!(!dom_click_state_changed(&non_editable, &non_editable));
++    }
++
++    #[tokio::test]
++    async fn observe_dom_click_confirms_focus_only_click_on_first_poll_and_rejects_noop() {
++        use std::sync::atomic::{AtomicUsize, Ordering};
++
++        // 1. Editable focus-only click (focused: false -> true) confirms on the first poll with no 400 ms spin.
++        let polls = AtomicUsize::new(0);
++        let started = Instant::now();
++        let obs = observe_dom_click_with(Some(dom_click_snapshot(Some(false))), || {
++            polls.fetch_add(1, Ordering::SeqCst);
++            async { Some(dom_click_snapshot(Some(true))) }
++        })
++        .await;
++        assert_eq!(polls.load(Ordering::SeqCst), 1);
++        assert_eq!(obs.effect, ActionEffect::Confirmed);
++        assert!(obs.readback_available);
++        assert!(
++            started.elapsed() < DOM_CLICK_READBACK_DEADLINE / 2,
++            "focus-only click spun too long: {:?}",
++            started.elapsed()
++        );
++
++        // 2. True no-op (focused: false -> false) never falsely reports Confirmed.
++        let noop_polls = AtomicUsize::new(0);
++        let noop = observe_dom_click_with(Some(dom_click_snapshot(Some(false))), || {
++            noop_polls.fetch_add(1, Ordering::SeqCst);
++            async { Some(dom_click_snapshot(Some(false))) }
++        })
++        .await;
++        assert!(noop_polls.load(Ordering::SeqCst) > 1);
++        assert_eq!(noop.effect, ActionEffect::Unverifiable);
++        assert!(noop.readback_available);
++
++        // 3. Already-focused click with no other attribute change (focused: true -> true) stays Unverifiable.
++        let same_focus_polls = AtomicUsize::new(0);
++        let same_focus = observe_dom_click_with(Some(dom_click_snapshot(Some(true))), || {
++            same_focus_polls.fetch_add(1, Ordering::SeqCst);
++            async { Some(dom_click_snapshot(Some(true))) }
++        })
++        .await;
++        assert!(same_focus_polls.load(Ordering::SeqCst) > 1);
++        assert_eq!(same_focus.effect, ActionEffect::Unverifiable);
++        assert!(same_focus.readback_available);
++    }
+     use crate::browser::platform::{
+         BrowserPlatform, PrepareAction, PrepareOutcome, PrepareRequest,
+     };
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/browser/v2_tests.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/browser/v2_tests.rs
+@@ -886,10 +886,13 @@
+                 if !st.dom_click_readback_available {
+                     return MockReply::err(-32000, "semantic click readback unavailable");
+                 }
+-                assert!(!call.params["functionDeclaration"]
+-                    .as_str()
+-                    .unwrap()
+-                    .contains("activeElement"));
++                // Non-editable elements (such as buttons) must never report focus as a click state change;
++                // activeElement is only gated behind editability for text-entry controls.
++                let decl = call.params["functionDeclaration"].as_str().unwrap();
++                assert!(
++                    !decl.contains("activeElement")
++                        || decl.contains("focused: editable ? Boolean(root && 'activeElement' in root && root.activeElement === this) : null")
++                );
+                 let value = json!({
+                     "innerText": format!("counter={}", st.dom_click_generation)
+                 });

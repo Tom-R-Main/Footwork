@@ -1,0 +1,20 @@
+{
+  "upstream_commit": "5486b6246e4c807c0d793216e52df283671d9362",
+  "base_version": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus2",
+  "version": "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus3",
+  "base_archive_sha256": "ca478eb646a414bcee66f9c80e3bc29dcfb978af25567414754286ac2b1f3c05",
+  "patched_archive_sha256": "99a05e0037538ffee6df27c6029738365da7804e0ecb4a6e317efae153434daf",
+  "patch_sha256": "cf90b166bcaa77cadc512ff9b8348abe936d3020ee92b55b916fb659cb746f42",
+  "files": {
+    "libs/cua-driver/rust/crates/cua-driver-core/src/browser/tools.rs": {
+      "before": "6bf712ad28a18688d5a639c4b74b87317d64da475abc735fb21e5b843c42f411",
+      "after": "5fc1b8502816341344534b0a190f22a37bacabfe52a15b727565138c86f28a64"
+    },
+    "libs/cua-driver/rust/crates/cua-driver-core/src/browser/v2_tests.rs": {
+      "before": "df7fcb7e49f6f579d0b895e8f9a8feebdf5efdd15d4888cd067d86f9f48909f5",
+      "after": "02bba89ab08e06581e4bd87daec1f5e9ad951c13ffaa1e3a26664ac53bf0a1fa"
+    }
+  },
+  "abi": "Unchanged Python bindings, UniFFI records and dependencies. Editable-only activeElement focus readback in browser DOM_CLICK_READBACK.",
+  "toolchain": "1.97.1"
+}

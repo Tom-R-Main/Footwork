@@ -5,7 +5,7 @@ Reference commit: `5486b6246e4c807c0d793216e52df283671d9362` (release `cua-drive
 Source directory: `libs/cua-driver/python/src/cua_driver`.
 Python/native version: `0.46.0`. License: upstream MIT (`LICENSE.md`, copied as `LICENSE`).
 
-Footwork distribution version: `0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus2`. The published 0.46.0 wheel lacks Footwork's patches and cannot satisfy this exact dependency. The upstream Python `__version__` remains `0.46.0`.
+Footwork distribution version: `0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus3`. The published 0.46.0 wheel lacks Footwork's patches and cannot satisfy this exact dependency. The upstream Python `__version__` remains `0.46.0`.
 
 Three Python files remain byte-for-byte from the exact release source. The contract UniFFI module carries the row2 ABI; the SDK UniFFI module preserves exact landed fdbf48f callback ownership/drop hardening after regeneration. __init__.py additionally exports ExpectedRow and RowReceipt. The published macOS wheel has the same files except that its packaging removes the `x-release-please-version` comment from `__init__.py`. Generated records and native library must always be upgraded together.
 
@@ -20,9 +20,9 @@ Three Python files remain byte-for-byte from the exact release source. The contr
 
 ## Source archive
 
-`native-source.tar.gz` SHA256: `ca478eb646a414bcee66f9c80e3bc29dcfb978af25567414754286ac2b1f3c05` (6,455,797 bytes).
-The seven patches apply in this order — cleanup2, focus1, helptag1, connected4,
-locate10, row4 through edge1, and focus2. Each manifest under `patches/` binds the base archive,
+`native-source.tar.gz` SHA256: `99a05e0037538ffee6df27c6029738365da7804e0ecb4a6e317efae153434daf` (6,456,938 bytes).
+The eight patches apply in this order — cleanup2, focus1, helptag1, connected4,
+locate10, row4 through edge1, focus2, and focus3. Each manifest under `patches/` binds the base archive,
 patch, patched archive and changed files by SHA256. The focus1 archive
 (`804aeb8b2ba5b2b49772250a0435032bd9510835a56a33122d1cab531810cfb2`, 6,403,795 bytes)
 remains in Git history. From `jevdual/`, run the following with an empty temporary directory in
@@ -30,8 +30,8 @@ remains in Git history. From `jevdual/`, run the following with an empty tempora
 
 ```sh
 git show 6e8bb5e:jevdual/vendor/cua-driver/native-source.tar.gz > "$work/focus1.tar.gz"
-python3 scripts/cua_source_chain.py --base "$work/focus1.tar.gz" --output "$work/focus2.tar.gz"
-cmp "$work/focus2.tar.gz" vendor/cua-driver/native-source.tar.gz
+python3 scripts/cua_source_chain.py --base "$work/focus1.tar.gz" --output "$work/focus3.tar.gz"
+cmp "$work/focus3.tar.gz" vendor/cua-driver/native-source.tar.gz
 ```
 
 The complete upstream release archive has SHA256 `032ce99f2e33154082cf854a1a04213e8a7b9eeae0e524564c7c6adb0ae93112`. The selected, unpatched native archive has SHA256 `257a36f5a793ad66d9c3e276709a7c81b667ed960ca5a3544e2d0ea43678fad1`.
@@ -381,3 +381,19 @@ posted pair returns `type_text_delivery_uncertain` with no delivery count or aut
 An observed partial insertion keeps its partial result. AX checks and event posting are separate
 operations. Focus can still change between them, and AX identity alone cannot establish DOM
 acceptance or persistence.
+
+## Editable focus-click readback (focus3)
+
+`patches/editable-focus-click-readback.patch` applies to the focus2 archive
+(`ca478eb646a414bcee66f9c80e3bc29dcfb978af25567414754286ac2b1f3c05`, 6,455,797 bytes, Git `629eb3cb`).
+Its JSON manifest binds two browser files in `cua-driver-core` (`src/browser/tools.rs` and
+`src/browser/v2_tests.rs`). The generated Python bindings, UniFFI contract and Cargo lockfile are
+unchanged.
+
+`DOM_CLICK_READBACK` adds `focused: editable ? Boolean(root && 'activeElement' in root && root.activeElement === this) : null`,
+reusing the exact editability predicate (`isContentEditable`, enabled writable `TEXTAREA`, or
+enabled writable text-entry `INPUT`) and root-node (`getRootNode()`) focus check already used by
+`EDITABLE_AND_FOCUSED_CHECK` and `DOM_FILMED_INSERT`. Focus-only DOM clicks on editable fields
+therefore confirm on the first readback poll rather than spinning out the 400 ms readback deadline,
+while non-editable controls (such as `<button>` in `dom_event_click_remains_unverifiable_when_only_focus_changes`),
+disabled or read-only inputs, already-focused inputs and true no-ops still stay `Unverifiable`.

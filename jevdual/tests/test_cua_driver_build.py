@@ -149,6 +149,7 @@ def test_local_native_patch_has_inspectable_hash_bound_provenance():
         ("ref-locate", 3),
         ("row-recipient", 19),
         ("addressed-text-focus", 4),
+        ("editable-focus-click-readback", 2),
     )
     previous = None
     last_hash = {}

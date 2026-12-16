@@ -169,17 +169,25 @@ def sources(tmp_path_factory) -> dict:
     (work / TOOLS).parent.mkdir(parents=True)
     (work / TOOLS).write_bytes(pinned)
     wanted = f"--- a/{TOOLS}"
-    patch = (VENDOR / "patches/ref-locate.patch").read_text()
-    start = patch.index(wanted)
-    following = patch.find("\n--- a/", start + 1)
-    one_file = patch[start:following + 1 if following != -1 else len(patch)]
-    done = subprocess.run(["patch", "--batch", "--silent", "-R", "-p1"], input=one_file, cwd=work, text=True,
-                          capture_output=True, timeout=60, check=False)
-    assert done.returncode == 0, done.stdout + done.stderr
+    def _reverse_one(step: str) -> None:
+        patch = (VENDOR / f"patches/{step}.patch").read_text()
+        if wanted not in patch:
+            return
+        start = patch.index(wanted)
+        following = patch.find("\n--- a/", start + 1)
+        one_file = patch[start:following + 1 if following != -1 else len(patch)]
+        done = subprocess.run(["patch", "--batch", "--silent", "-R", "-p1"], input=one_file, cwd=work, text=True,
+                              capture_output=True, timeout=60, check=False)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+    # Unwind any post-ref-locate patches on tools.rs (e.g. editable-focus-click-readback) first.
+    _reverse_one("editable-focus-click-readback")
+    at_ref_locate = (work / TOOLS).read_bytes()
+    _reverse_one("ref-locate")
     before = (work / TOOLS).read_bytes()
     record = json.loads((VENDOR / "patches/ref-locate.json").read_text())["files"][TOOLS]
     assert hashlib.sha256(before).hexdigest() == record["before"]
-    assert hashlib.sha256(pinned).hexdigest() == record["after"]
+    assert hashlib.sha256(at_ref_locate).hexdigest() == record["after"]
     return {"pinned": _literal(pinned.decode()), "before": _literal(before.decode()),
             **{name: _literal(pinned.decode(), name) for name in (
                 "DOM_FILMED_INSERT", "DOM_NODE_LOCATE", "DOM_NODE_CONNECTED_CHECK", "DOM_CLICK_READBACK")},
@@ -495,7 +503,7 @@ INSERT_ACTS = {"execCommand": "return { inserted: false, why: 'pointer_hidden' }
 #: on nothing.
 LOCATE_READS = {"getBoundingClientRect", "getRootNode", "elementFromPoint", "contains", "getComputedStyle", "hasFocus",
                 "abs", "map", "slice", "some", "split", "startsWith"}
-READBACK_READS = {"getAttribute", "slice"}
+READBACK_READS = {"getAttribute", "getRootNode", "includes", "slice", "toLowerCase"}
 FUNCTIONS = [("pinned", CLICK_READS, CLICK_ACTS), ("DOM_FILMED_INSERT", INSERT_READS, INSERT_ACTS),
              ("DOM_NODE_LOCATE", LOCATE_READS, {}), ("DOM_NODE_CONNECTED_CHECK", set(), {}),
              ("DOM_CLICK_READBACK", READBACK_READS, {})]
@@ -530,7 +538,7 @@ NAMED = {
                           "reset": 1, "submit": 1},  # input types that are not editable, strings
     "DOM_NODE_LOCATE": {"focus": 1},  # the key of the block's own report of the document's focus
     "DOM_NODE_CONNECTED_CHECK": {},
-    "DOM_CLICK_READBACK": {},
+    "DOM_CLICK_READBACK": {"reset": 1, "submit": 1},  # input types that are not editable, strings
 }
 
 
