@@ -1980,7 +1980,11 @@ async def cdp_viewport_scroll(
 
 
 async def bind_footwork_chrome(
-    url: str | None = None, *, policy: Any = None, wrap_operations: Any = None, page_accessibility: bool = False
+    url: str | None = None,
+    *,
+    policy: Any = None,
+    wrap_operations: Any = None,
+    page_accessibility: bool = False,
 ) -> tuple[Any, BrowserBridge]:
     """Launch or find footwork's Chrome, build the configured Driver, bind its largest window.
 
@@ -1989,6 +1993,23 @@ async def bind_footwork_chrome(
     ``page_accessibility`` is for a filmed start: a browser this call launches is launched with page
     accessibility forced. It does nothing to a browser already running."""
     from jevdual.effectors import require_available
+    from jevdual.target_exclusion import TargetIdentity, active_exclusion_policy, process_identity
+
+    effective_exclusion = active_exclusion_policy()
+    if not effective_exclusion.empty:
+        effective_exclusion.require_allowed(TargetIdentity(app_name="Google Chrome"), context="start")
+        running_pid = chrome_pid()
+        if running_pid is not None:
+            effective_exclusion.require_allowed(
+                process_identity(
+                    running_pid,
+                    app_name="Google Chrome",
+                    include_window_classes=bool(
+                        effective_exclusion.wm_classes or effective_exclusion.bundle_ids
+                    ),
+                ),
+                context="start",
+            )
 
     require_available("browser")
     from jevdual.effectors.cua import list_windows_input
@@ -1998,6 +2019,17 @@ async def bind_footwork_chrome(
     succeeded = False
     deadline = time.monotonic() + 15
     try:
+        if not effective_exclusion.empty:
+            effective_exclusion.require_allowed(
+                process_identity(
+                    pid,
+                    app_name="Google Chrome",
+                    include_window_classes=bool(
+                        effective_exclusion.wm_classes or effective_exclusion.bundle_ids
+                    ),
+                ),
+                context="start",
+            )
         incarnation = _incarnation(pid)
 
         def identity() -> bool:

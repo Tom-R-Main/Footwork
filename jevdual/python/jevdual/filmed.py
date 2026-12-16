@@ -355,12 +355,33 @@ class Filmed:
         with ``at`` (a position ``pointer`` read and the page was asked about), still at that position."""
         await owned_thread(self._hold, at)
 
+    def _check_screen_point_allowed(self, point: Point, *, context: str) -> None:
+        from jevdual import point_drag
+        from jevdual.target_exclusion import active_exclusion_policy
+
+        effective = active_exclusion_policy()
+        attached = getattr(self, "_exclusion_policy", None)
+        if attached is not None:
+            effective = effective.union(attached)
+        if effective.empty:
+            return
+        try:
+            hit = point_drag.app_identity_at(point)
+        except Exception as exc:
+            raise FilmedRefusal(
+                "recipient_unreadable",
+                f"could not verify recipient at {point[0]:g},{point[1]:g} against exclusion policy "
+                f"({type(exc).__name__}: {str(exc)[:80]})",
+            ) from exc
+        effective.require_allowed(hit, context=context)
+
     def _move(self, end: Point, kind: str, label: str, target: Rect | None = None,
               plan: Any = None) -> dict[str, Any]:
         from jevdual import drag
         from jevdual.pointer_trace import new_gesture_id
 
         self.check()
+        self._check_screen_point_allowed(end, context=kind)
         capture = perf.CaptureDwell.from_record(vars(self)) if self.capture_fps is not None else None
         poster, clock = drag.default_poster(), drag.MonotonicClock()
         here = poster.location()
@@ -521,6 +542,7 @@ class Filmed:
         target = point if point is not None else self.rest
         if target is None:
             raise FilmedRefusal("rest_unset", "no rest position; start the take with --rest X,Y")
+        self._check_screen_point_allowed(target, context="place")
         poster = drag.default_poster()
         here = poster.location()
         from jevdual.pointer_trace import GestureTrace, new_gesture_id
@@ -608,14 +630,16 @@ class Filmed:
                 why = "covers_protected"
             else:
                 from jevdual import drag
+                from jevdual.target_exclusion import ExcludedTargetRefusal
 
                 try:
+                    self._check_screen_point_allowed(c, context="voluntary_park")
                     if self.stationary(here, c):
                         why = "covers_result"  # the pointer would stay where it is
                         plan = None
                     else:
                         plan = self.admit(here, c)
-                except (FilmedRefusal, drag.DragRefused) as refusal:
+                except (ExcludedTargetRefusal, FilmedRefusal, drag.DragRefused) as refusal:
                     why = refusal.code
                 else:
                     if plan is not None:

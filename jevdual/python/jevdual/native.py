@@ -1517,6 +1517,8 @@ class NativeBridge:
         ax: Any = None,
         observation_guard: Callable[[NativeMenu], None] | None = None,
         finder_scope: dict[str, Any] | None = None,
+        exclusion_policy: Any = None,
+        app_name: str = "",
     ):
         from jevdual.posture import ExecutionPolicy
 
@@ -1535,12 +1537,32 @@ class NativeBridge:
         self.filmed: Any = None
         self.interrupted_typing: dict[str, Any] | None = None
         self.finder_scope = finder_scope
+        self.exclusion_policy = exclusion_policy
+        self._app_name_hint = app_name
         self._foreground_inputs = 0
         self._ax = ax
         self.last: NativeMenu | None = None
         self._snapshots: dict[str, NativeMenu] = {}
         self._chrome_refs: dict[int, Any] = {}
         self.dispatches = 0
+
+    async def _require_target_allowed(self, *, context: str = "", app_name: str = "") -> None:
+        from jevdual.target_exclusion import active_exclusion_policy, resolve_driver_target_identity
+
+        policy = active_exclusion_policy()
+        if self.exclusion_policy is not None:
+            policy = policy.union(self.exclusion_policy)
+        if policy.empty:
+            return
+        hint_name = app_name or self._app_name_hint or (getattr(self.last, "app_name", "") if self.last is not None else "")
+        target = await resolve_driver_target_identity(
+            self.driver,
+            self.pid,
+            window_id=self.window_id,
+            app_name=hint_name,
+            policy=policy,
+        )
+        policy.require_allowed(target, context=context)
 
     @property
     def ax(self) -> Any:
@@ -1573,6 +1595,7 @@ class NativeBridge:
         if self.policy.locked():
             # nothing on a locked screen can be observed, so nothing can be decided or sent: stop and say why
             raise NativeBridgeError("screen_locked", "the screen is locked; unlock it to continue")
+        await self._require_target_allowed(context="observe")
         require_accessibility()
         # Scope must be checked before retaining pixels. This bounded route uses
         # AX observations only rather than capture a possibly changed page.
@@ -1602,6 +1625,10 @@ class NativeBridge:
             )
         )
         electron_ax_asleep = False
+        snap_app_name = str(_get(snap, "app_name") or "").strip()
+        if snap_app_name:
+            self._app_name_hint = snap_app_name
+            await self._require_target_allowed(context="observe", app_name=snap_app_name)
         if sys.platform == "darwin" and not read_only:
             raw_els = list(_get(snap, "elements") or [])
             app_label = str(_get(snap, "app_name") or "")
@@ -2262,6 +2289,7 @@ class NativeBridge:
         self, operation: str, target: int, label: str, call: Any, *, why: str
     ) -> NativeEffect:
         """One foreground step: asked of the posture first, the front app read before and after."""
+        await self._require_target_allowed(context=operation)
         refusal = self.policy.permits("foreground", why=why)
         if refusal is not None:
             return self._not_sent(operation, target, label, refusal.code, refusal.reason, "foreground")
@@ -3417,6 +3445,7 @@ class NativeBridge:
         self, nm: NativeMenu, operation: str, selector: str, text: str | None = None
     ) -> NativeEffect:
         """Rename or move the exact owned file through Finder's front/key UI."""
+        await self._require_target_allowed(context=operation, app_name=getattr(nm, "app_name", "") or "")
         if self.filmed is not None:
             raise NativeBridgeError("cross_window", "file operations are refused in a filmed take")
         target, id = self.resolve_file(nm, selector)
@@ -3991,6 +4020,7 @@ class NativeBridge:
         source is a planned pointer move; once the button is down every exit releases it."""
         from jevdual import drag as d
 
+        await self._require_target_allowed(context="drag", app_name=getattr(nm, "app_name", "") or "")
         src, _ = self._require_fresh(nm, source)
         dst, _ = self._require_fresh(nm, destination)
         if any(c.native_window_control is not None or c.native_infobar_control is not None for c in (src, dst)):
@@ -4181,6 +4211,7 @@ class NativeBridge:
     ) -> NativeEffect:
         """Dispatch exactly one operation. The caller must reobserve afterwards; ``self.last`` is
         cleared so a second act on the same snapshot is refused as stale."""
+        await self._require_target_allowed(context=operation, app_name=getattr(nm, "app_name", "") or "")
         if append_precondition is not None and operation != "append":
             raise NativeBridgeError(
                 "unknown_operation", "An exact append precondition only applies to append"
@@ -4455,6 +4486,7 @@ class NativeBridge:
         """Press one key or chord in the window in the background (System 2 only; System 1's menu has no
         key operation). Needs the foreground only when the process owns other windows."""
         mods = [{"command": "cmd", "option": "alt", "control": "ctrl"}.get(m, m) for m in (modifiers or [])]
+        await self._require_target_allowed(context="key", app_name=getattr(nm, "app_name", "") or "")
         if self.last is None or nm.snapshot_id != self.last.snapshot_id:
             raise NativeBridgeError("stale", "key press decided on a stale snapshot; reobserve")
         if (refused := await self._filmed_gate("key", -1, "+".join([*mods, key]), None)) is not None:
@@ -4474,6 +4506,7 @@ class NativeBridge:
         """
         if self.observation_guard is not None:
             await self.observe()
+        await self._require_target_allowed(context="bring_to_front")
         try:
             outcome = await self.driver.call_tool(
                 "bring_to_front",
@@ -4589,6 +4622,7 @@ class NativeBridge:
         """Press a chord with the Driver's explicit foreground delivery (it fronts the window, acts, and
         restores the previous frontmost app): the route for native menu key-equivalents, which ignore a
         background chord. Asked of the posture first; ``key`` is the background route for a chord."""
+        await self._require_target_allowed(context="hotkey", app_name=getattr(nm, "app_name", "") or "")
         if self.last is None or nm.snapshot_id != self.last.snapshot_id:
             raise NativeBridgeError("stale", "hotkey decided on a stale snapshot; reobserve")
         if (refused := await self._filmed_gate("hotkey", -1, "+".join(keys), None)) is not None:
@@ -4644,6 +4678,7 @@ class NativeBridge:
         not moved away, the item is pressed through AX, which never re-activates the app (the Driver's
         invoke_menu did, 846 ms after the person had left, Q15 smoke). The front is then handed back.
         invoke_menu remains the route only in exclusive_desktop, for a path AX cannot resolve."""
+        await self._require_target_allowed(context="menu", app_name=getattr(nm, "app_name", "") or "")
         if self.last is None or nm.snapshot_id != self.last.snapshot_id:
             raise NativeBridgeError("stale", "menu decided on a stale snapshot; reobserve")
         if (refused := await self._filmed_gate("menu", -1, " > ".join(path), None)) is not None:
@@ -4772,6 +4807,7 @@ class NativeBridge:
     async def verify(self, predicates: list[Any], *, timeout_ms: int | None = None) -> tuple[str, str]:
         """Run the Driver's ``verify_state`` and return ``(status, text)`` with status one of
         satisfied / unsatisfied / unknown. ``unknown`` never means success."""
+        await self._require_target_allowed(context="verify")
         from jevdual.effectors.cua import verify_state_input
 
         res = await self.driver.verify_state(
