@@ -890,4 +890,3 @@ def test_preflight_surfaces_once_only_lock_for_explicit_type_step(tmp_path, monk
     assert after_implicit["steps"][0]["mutation_class"] == "once_only"
     assert after_implicit["steps"][0]["once_only_locked"] is True
     assert after_implicit["first_blocker"]["code"] == "once_only_locked"
-
