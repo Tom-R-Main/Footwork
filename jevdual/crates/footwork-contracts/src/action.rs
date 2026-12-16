@@ -18,13 +18,85 @@ pub const ACTION_SCHEMA_V1: &str = "footwork.action/1";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ActionOp {
     Click,
+    Type,
+    Append,
+    Enter,
+    Scroll,
+    Hover,
+    Drag,
+    Key,
+    Hotkey,
+    Menu,
+    Navigate,
 }
 
 impl ActionOp {
+    /// All 11 qualified operations supported by `footwork.action/1`.
+    pub const ALL: [Self; 11] = [
+        Self::Click,
+        Self::Type,
+        Self::Append,
+        Self::Enter,
+        Self::Scroll,
+        Self::Hover,
+        Self::Drag,
+        Self::Key,
+        Self::Hotkey,
+        Self::Menu,
+        Self::Navigate,
+    ];
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Click => "click",
+            Self::Type => "type",
+            Self::Append => "append",
+            Self::Enter => "enter",
+            Self::Scroll => "scroll",
+            Self::Hover => "hover",
+            Self::Drag => "drag",
+            Self::Key => "key",
+            Self::Hotkey => "hotkey",
+            Self::Menu => "menu",
+            Self::Navigate => "navigate",
+        }
+    }
+
+    /// Parse a wire operation name into a qualified [`ActionOp`].
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "click" => Some(Self::Click),
+            "type" => Some(Self::Type),
+            "append" => Some(Self::Append),
+            "enter" => Some(Self::Enter),
+            "scroll" => Some(Self::Scroll),
+            "hover" => Some(Self::Hover),
+            "drag" => Some(Self::Drag),
+            "key" => Some(Self::Key),
+            "hotkey" => Some(Self::Hotkey),
+            "menu" => Some(Self::Menu),
+            "navigate" => Some(Self::Navigate),
+            _ => None,
+        }
+    }
+
+    /// Advertised `do <op>` command string for capability checks in `schema`.
+    #[must_use]
+    pub const fn do_command_name(self) -> &'static str {
+        match self {
+            Self::Click => "do click",
+            Self::Type => "do type",
+            Self::Append => "do append",
+            Self::Enter => "do enter",
+            Self::Scroll => "do scroll",
+            Self::Hover => "do hover",
+            Self::Drag => "do drag",
+            Self::Key => "do key",
+            Self::Hotkey => "do hotkey",
+            Self::Menu => "do menu",
+            Self::Navigate => "do navigate",
         }
     }
 }
@@ -370,9 +442,9 @@ fn validate_action(raw: RawAction) -> Result<ActionResult, DecodeError> {
         return Err(DecodeError::UnsupportedActionSchema(raw.schema));
     }
 
-    let op = match raw.op.as_str() {
-        "click" => ActionOp::Click,
-        _ => return Err(DecodeError::UnsupportedOperation(raw.op)),
+    let op = match ActionOp::parse(&raw.op) {
+        Some(op) => op,
+        None => return Err(DecodeError::UnsupportedOperation(raw.op)),
     };
 
     let phase = match Phase::parse(&raw.phase) {

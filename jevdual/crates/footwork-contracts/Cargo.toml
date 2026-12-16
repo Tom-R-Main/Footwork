@@ -11,6 +11,10 @@ default = ["annotations", "sync"]
 annotations = []
 sync = []
 
+[[bin]]
+name = "footwork-verify"
+path = "src/bin/footwork-verify.rs"
+
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"

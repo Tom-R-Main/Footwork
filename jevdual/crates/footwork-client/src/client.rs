@@ -5,17 +5,19 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use footwork_contracts::{
-    Capabilities, ControlStatus, EmptyData, Observation, Phase, SessionStatus, StopAck,
-    TakeBoundary, TakeBoundaryKind, TakeExportOutput, decode_action, decode_capabilities,
-    decode_control_status, decode_envelope, decode_observation, decode_preflight,
-    decode_session_status, decode_stop_ack, decode_take_boundary, decode_take_export,
+    ActionOp, Capabilities, ControlStatus, DoneOutput, EmptyData, Observation, Phase, ProofVerdict,
+    SessionStatus, StartSessionOutput, StopAck, TakeBoundary, TakeBoundaryKind, TakeExportOutput,
+    decode_action, decode_capabilities, decode_control_status, decode_done, decode_envelope,
+    decode_observation, decode_preflight, decode_proof_verdict, decode_session_status,
+    decode_start_session, decode_stop_ack, decode_take_boundary, decode_take_export,
 };
 
 use crate::error::{ClientError, PostSpawnCause, sanitize_cli_code};
 use crate::runner::{ClientConfig, CommandOutput, RunError, SubprocessRunner, has_nul_os};
 use crate::types::{
-    ClickRequest, ExportTakeRequest, ObserveOptions, PreflightOutcome, RequestFingerprint,
-    SessionBinding, StatusQuery, SubmitOutcome,
+    ActionRequest, ClickRequest, DoneRequest, ExportTakeRequest, ObserveOptions, PreflightOutcome,
+    RequestFingerprint, SessionBinding, StartSessionRequest, StartTarget, StatusQuery,
+    SubmitOutcome, VerifyBackend, VerifyTakeProofRequest,
 };
 
 /// Local client wrapper around the installed Footwork CLI.
@@ -35,6 +37,11 @@ impl FootworkClient {
         Ok(Self {
             runner: SubprocessRunner::new(config),
         })
+    }
+
+    /// Construct a client targeting `FOOTWORK_BIN` (when set) or `"footwork"` on `PATH`.
+    pub fn discover() -> Result<Self, ClientError> {
+        Self::new(ClientConfig::discover())
     }
 
     #[must_use]
@@ -80,6 +87,161 @@ impl FootworkClient {
     ) -> Result<SessionHandle, ClientError> {
         binding.validate()?;
         Ok(SessionHandle::new(self.clone(), binding, capabilities))
+    }
+
+    /// Start a new Footwork session via `footwork --json start`, verifying CLI
+    /// capabilities first and returning both the typed start summary and an
+    /// attached [`SessionHandle`].
+    pub fn start_session(
+        &self,
+        request: StartSessionRequest,
+    ) -> Result<(StartSessionOutput, SessionHandle), ClientError> {
+        request.validate()?;
+        let capabilities = self.capabilities()?;
+
+        let mut args = os_args(&["--json", "start"]);
+        match &request.target {
+            StartTarget::App(app) => {
+                args.push(OsString::from("--app"));
+                args.push(OsString::from(app));
+            }
+            StartTarget::Browser { url } => {
+                args.push(OsString::from("--browser"));
+                if let Some(url) = url {
+                    args.push(OsString::from("--url"));
+                    args.push(OsString::from(url));
+                }
+            }
+        }
+        if let Some(pid) = request.pid {
+            args.push(OsString::from("--pid"));
+            args.push(OsString::from(pid.to_string()));
+        }
+        if let Some(window) = &request.window {
+            args.push(OsString::from("--window"));
+            args.push(OsString::from(window));
+        }
+        if let Some(window_id) = request.window_id {
+            args.push(OsString::from("--window-id"));
+            args.push(OsString::from(window_id.to_string()));
+        }
+        if let Some(mode) = request.mode {
+            args.push(OsString::from("--mode"));
+            args.push(OsString::from(mode.as_str()));
+        }
+        if let Some(authority) = &request.authority {
+            args.push(OsString::from("--authority"));
+            args.push(authority.as_os_str().to_os_string());
+        }
+        if request.filmed {
+            args.push(OsString::from("--pointer-motion"));
+            args.push(OsString::from("filmed"));
+        }
+        if let Some(profile) = &request.performance_profile {
+            args.push(OsString::from("--performance-profile"));
+            args.push(OsString::from(profile));
+        }
+        if request.timeline {
+            args.push(OsString::from("--timeline"));
+        }
+        if let Some(require) = &request.require {
+            args.push(OsString::from("--require"));
+            args.push(OsString::from(require));
+        }
+        if !request.authorize.is_empty() {
+            args.push(OsString::from("--authorize"));
+            args.push(OsString::from(request.authorize.join(",")));
+        }
+        if request.answer {
+            args.push(OsString::from("--answer"));
+        }
+        args.push(OsString::from("--session"));
+        args.push(request.session_dir.as_os_str().to_os_string());
+        args.push(OsString::from("--"));
+        args.push(OsString::from(&request.task));
+
+        let output = self.run_read_only("start", &args)?;
+        let env = decode_and_verify_envelope("start", &output, false)?;
+        if env.exit_code != 0 {
+            return Err(cli_failure(
+                "start",
+                env.exit_code,
+                env.error.as_ref(),
+                false,
+            ));
+        }
+        let started =
+            decode_start_session(&output.stdout).map_err(|err| ClientError::Protocol {
+                command: "start",
+                kind: err.kind(),
+                may_have_dispatched: false,
+            })?;
+
+        let durable = request.authority.is_some() || started.is_durable();
+        let mut binding = if durable {
+            SessionBinding::durable(request.session_dir)
+        } else {
+            SessionBinding::ordinary(request.session_dir)
+        };
+        if let Some(session_ref) = started.session_ref() {
+            binding = binding.with_expected_session_ref(session_ref);
+        }
+        let handle = SessionHandle::new(self.clone(), binding, capabilities);
+        Ok((started, handle))
+    }
+
+    /// Verify an exported take proof directory offline via `footwork --json take verify`.
+    ///
+    /// Does not require `--session`. Returns `Ok(ProofVerdict)` on both valid (`exit 0`)
+    /// and invalid/tampered (`exit 4`) proofs, keeping `structural_only == true`.
+    pub fn verify_take_proof_via_cli(
+        &self,
+        request: &VerifyTakeProofRequest,
+    ) -> Result<ProofVerdict, ClientError> {
+        request.validate()?;
+        let mut args = os_args(&["--json", "take", "verify"]);
+        let dir_starts_with_dash = request
+            .export_dir
+            .to_str()
+            .is_some_and(|s| s.starts_with('-'));
+        if !dir_starts_with_dash {
+            args.push(request.export_dir.as_os_str().to_os_string());
+        }
+        if let Some(ext) = &request.external_recorder {
+            args.push(OsString::from("--media"));
+            args.push(ext.media.as_os_str().to_os_string());
+            args.push(OsString::from("--capture"));
+            args.push(ext.capture.as_os_str().to_os_string());
+            args.push(OsString::from("--frames"));
+            args.push(ext.frames.as_os_str().to_os_string());
+        }
+        if request.backend != VerifyBackend::Auto {
+            args.push(OsString::from("--backend"));
+            args.push(OsString::from(request.backend.as_str()));
+        }
+        if request.allow_non_private {
+            args.push(OsString::from("--allow-non-private"));
+        }
+        if dir_starts_with_dash {
+            args.push(OsString::from("--"));
+            args.push(request.export_dir.as_os_str().to_os_string());
+        }
+
+        let output = self.run_read_only("take verify", &args)?;
+        let env = decode_and_verify_envelope("take verify", &output, false)?;
+        if !matches!(env.exit_code, 0 | 4) {
+            return Err(cli_failure(
+                "take verify",
+                env.exit_code,
+                env.error.as_ref(),
+                false,
+            ));
+        }
+        decode_proof_verdict(&output.stdout).map_err(|err| ClientError::Protocol {
+            command: "take verify",
+            kind: err.kind(),
+            may_have_dispatched: false,
+        })
     }
 
     /// Inspect desktop coordination owners, waiters, and reservations via `control status`.
@@ -408,28 +570,30 @@ impl SessionHandle {
         Ok(())
     }
 
-    /// Submit one guarded click through `footwork --json --action-result do ... -- click <TARGET>`.
+    /// Submit one guarded `do <op>` action through `footwork --json --action-result do ...`.
     ///
     /// Pre-spawn checks enforce request validity, durable-token eligibility,
-    /// `footwork.action/1` capability support, stopped-handle refusal,
+    /// per-operation `footwork.action/1` capability support, stopped-handle refusal,
     /// reconciliation latch refusal, `request_id` payload-conflict refusal, and
     /// single-in-flight mutation exclusivity.
     ///
     /// Structured refusals and pending projections return `Ok(SubmitOutcome::Action(..))`
     /// even on non-zero CLI exit codes. Any post-spawn failure (crash, signal,
-    /// timeout, output cap overflow, missing `data.action`, decode error, or
-    /// mismatched `session_ref`) latches `reconciliation_required = true` with
-    /// `may_have_dispatched == true`. Pre-launch spawn errors keep
+    /// timeout, output cap overflow, missing `data.action`, decode error,
+    /// mismatched `op`, or mismatched `session_ref`) latches `reconciliation_required = true`
+    /// with `may_have_dispatched == true`. Pre-launch spawn errors keep
     /// `may_have_dispatched == false` and do not latch.
-    pub fn submit_click(&self, request: ClickRequest) -> Result<SubmitOutcome, ClientError> {
+    pub fn submit(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
         request.validate(self.binding.durable)?;
+        let op = request.op();
+        let command = op.do_command_name();
         let fingerprint = request.fingerprint();
 
         let _in_flight_guard = {
             let mut state = self.lock_state();
-            if !state.capabilities.supports_action_result_click() {
+            if !state.capabilities.supports_action_result_op(op) {
                 return Err(ClientError::UnsupportedCapability {
-                    capability: "footwork.action/1 (do click)",
+                    capability: action_capability_label(op),
                 });
             }
             if state.stopped {
@@ -478,6 +642,9 @@ impl SessionHandle {
             args.push(OsString::from("--authorize"));
             args.push(OsString::from(request.authorize.join(",")));
         }
+        if request.once_only {
+            args.push(OsString::from("--once-only"));
+        }
         if let Some(wait) = &request.until {
             args.push(OsString::from("--until"));
             args.push(OsString::from(&wait.label));
@@ -495,10 +662,9 @@ impl SessionHandle {
             }
         }
         args.push(OsString::from("--"));
-        args.push(OsString::from("click"));
-        args.push(OsString::from(request.target.to_cli_token()));
+        request.payload.push_cli_words(&mut args);
 
-        let output = match self.client.run_mutation("do click", &args) {
+        let output = match self.client.run_mutation(command, &args) {
             Ok(out) => out,
             Err(err) => {
                 if err.may_have_dispatched() {
@@ -508,7 +674,7 @@ impl SessionHandle {
             }
         };
 
-        let env = match decode_and_verify_envelope("do click", &output, true) {
+        let env = match decode_and_verify_envelope(command, &output, true) {
             Ok(env) => env,
             Err(err) => {
                 self.latch_reconciliation();
@@ -521,7 +687,7 @@ impl SessionHandle {
             Err(err) => {
                 self.latch_reconciliation();
                 return Err(ClientError::PostSpawn {
-                    command: "do click",
+                    command,
                     cause: PostSpawnCause::InvalidReply { kind: err.kind() },
                     exit_code: Some(env.exit_code),
                     may_have_dispatched: true,
@@ -532,12 +698,24 @@ impl SessionHandle {
         let Some(action) = maybe_action else {
             self.latch_reconciliation();
             return Err(ClientError::PostSpawn {
-                command: "do click",
+                command,
                 cause: PostSpawnCause::MissingActionResult,
                 exit_code: Some(env.exit_code),
                 may_have_dispatched: true,
             });
         };
+
+        if action.op() != op {
+            self.latch_reconciliation();
+            return Err(ClientError::PostSpawn {
+                command,
+                cause: PostSpawnCause::InvalidReply {
+                    kind: "action_op_mismatch",
+                },
+                exit_code: Some(env.exit_code),
+                may_have_dispatched: true,
+            });
+        }
 
         if let Err(err) = self.check_session_ref(action.session_ref(), true) {
             self.latch_reconciliation();
@@ -549,6 +727,163 @@ impl SessionHandle {
         }
 
         Ok(SubmitOutcome::Action(action))
+    }
+
+    fn submit_expected(
+        &self,
+        expected: ActionOp,
+        request: ActionRequest,
+        mismatch_reason: &'static str,
+    ) -> Result<SubmitOutcome, ClientError> {
+        if request.op() != expected {
+            return Err(ClientError::InvalidRequest(mismatch_reason));
+        }
+        self.submit(request)
+    }
+
+    /// Submit one guarded click through `footwork --json --action-result do ... -- click <TARGET>`.
+    pub fn submit_click(&self, request: ClickRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit(ActionRequest::from(request))
+    }
+
+    /// Submit one guarded `do type` action.
+    pub fn submit_type(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit_expected(
+            ActionOp::Type,
+            request,
+            "submit_type requires an ActionPayload::Type request",
+        )
+    }
+
+    /// Submit one guarded `do append` action.
+    pub fn submit_append(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit_expected(
+            ActionOp::Append,
+            request,
+            "submit_append requires an ActionPayload::Append request",
+        )
+    }
+
+    /// Submit one guarded `do enter` action.
+    pub fn submit_enter(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit_expected(
+            ActionOp::Enter,
+            request,
+            "submit_enter requires an ActionPayload::Enter request",
+        )
+    }
+
+    /// Submit one guarded `do scroll` action.
+    pub fn submit_scroll(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit_expected(
+            ActionOp::Scroll,
+            request,
+            "submit_scroll requires an ActionPayload::Scroll request",
+        )
+    }
+
+    /// Submit one guarded `do hover` action.
+    pub fn submit_hover(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit_expected(
+            ActionOp::Hover,
+            request,
+            "submit_hover requires an ActionPayload::Hover request",
+        )
+    }
+
+    /// Submit one guarded `do drag` action.
+    pub fn submit_drag(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit_expected(
+            ActionOp::Drag,
+            request,
+            "submit_drag requires an ActionPayload::Drag request",
+        )
+    }
+
+    /// Submit one guarded `do key` action.
+    pub fn submit_key(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit_expected(
+            ActionOp::Key,
+            request,
+            "submit_key requires an ActionPayload::Key request",
+        )
+    }
+
+    /// Submit one guarded `do hotkey` action.
+    pub fn submit_hotkey(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit_expected(
+            ActionOp::Hotkey,
+            request,
+            "submit_hotkey requires an ActionPayload::Hotkey request",
+        )
+    }
+
+    /// Submit one guarded `do menu` action.
+    pub fn submit_menu(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit_expected(
+            ActionOp::Menu,
+            request,
+            "submit_menu requires an ActionPayload::Menu request",
+        )
+    }
+
+    /// Submit one guarded `do navigate` action.
+    pub fn submit_navigate(&self, request: ActionRequest) -> Result<SubmitOutcome, ClientError> {
+        self.submit_expected(
+            ActionOp::Navigate,
+            request,
+            "submit_navigate requires an ActionPayload::Navigate request",
+        )
+    }
+
+    /// Close the bound session via `footwork --json done [ANSWER] [--no-judge] --session <DIR>`.
+    pub fn done(&self, request: DoneRequest) -> Result<DoneOutput, ClientError> {
+        request.validate()?;
+
+        let _in_flight_guard = {
+            if self
+                .in_flight
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                return Err(ClientError::MutationInFlight);
+            }
+            InFlightGuard {
+                flag: &self.in_flight,
+            }
+        };
+
+        let mut args = os_args(&["--json", "done", "--session"]);
+        args.push(self.binding.session_dir.as_os_str().to_os_string());
+        if request.no_judge {
+            args.push(OsString::from("--no-judge"));
+        }
+        for ctx in &request.context_from {
+            args.push(OsString::from("--context-from"));
+            args.push(ctx.as_os_str().to_os_string());
+        }
+        if let Some(answer) = &request.answer
+            && !answer.is_empty()
+        {
+            args.push(OsString::from("--"));
+            args.push(OsString::from(answer));
+        }
+
+        let output = self.client.run_read_only("done", &args)?;
+        let env = decode_and_verify_envelope("done", &output, false)?;
+        if env.exit_code != 0 {
+            return Err(cli_failure(
+                "done",
+                env.exit_code,
+                env.error.as_ref(),
+                false,
+            ));
+        }
+        decode_done(&output.stdout).map_err(|err| ClientError::Protocol {
+            command: "done",
+            kind: err.kind(),
+            may_have_dispatched: false,
+        })
     }
 
     /// Issue a capability-gated cooperative stop request via `footwork --json stop`.
@@ -750,6 +1085,22 @@ impl Drop for InFlightGuard<'_> {
 
 fn os_args(items: &[&str]) -> Vec<OsString> {
     items.iter().map(OsString::from).collect()
+}
+
+const fn action_capability_label(op: ActionOp) -> &'static str {
+    match op {
+        ActionOp::Click => "footwork.action/1 (do click)",
+        ActionOp::Type => "footwork.action/1 (do type)",
+        ActionOp::Append => "footwork.action/1 (do append)",
+        ActionOp::Enter => "footwork.action/1 (do enter)",
+        ActionOp::Scroll => "footwork.action/1 (do scroll)",
+        ActionOp::Hover => "footwork.action/1 (do hover)",
+        ActionOp::Drag => "footwork.action/1 (do drag)",
+        ActionOp::Key => "footwork.action/1 (do key)",
+        ActionOp::Hotkey => "footwork.action/1 (do hotkey)",
+        ActionOp::Menu => "footwork.action/1 (do menu)",
+        ActionOp::Navigate => "footwork.action/1 (do navigate)",
+    }
 }
 
 fn map_run_error(command: &'static str, err: RunError, may_have_dispatched: bool) -> ClientError {

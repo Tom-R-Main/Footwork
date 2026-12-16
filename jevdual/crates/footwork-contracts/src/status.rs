@@ -5,13 +5,17 @@ use serde::Deserialize;
 
 use crate::action::{ActionResult, decode_action};
 use crate::envelope::{
-    ContractError, JsonObjectOnly, decode_envelope, validate_nonempty, validate_optional_nonempty,
-    validate_vec_nonempty,
+    ContractError, EFFECT_VERIFICATION_NOT_ASSERTED, JsonObjectOnly, decode_envelope,
+    validate_nonempty, validate_optional_nonempty, validate_vec_nonempty,
 };
+use crate::proof::BindingHashes;
 use crate::schema::STOP_SCHEMA_V1;
 
 /// Supported closed-take export binding schema identifier.
 pub const BINDING_SCHEMA_V1: &str = "footwork.binding/1";
+
+/// Supported offline take-proof verdict schema identifier.
+pub const PROOF_VERDICT_SCHEMA_V1: &str = "footwork.proof_verdict/1";
 
 const EXPECTED_EXPORT_FILES: [&str; 4] = [
     "session.jsonl",
@@ -356,6 +360,86 @@ pub struct TakeExportOutput {
     pub output: String,
     pub files: Vec<String>,
     pub binding: TakeBindingSummary,
+}
+
+/// Validated response from `footwork --json start`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartSessionOutput {
+    pub session: String,
+    pub mode: String,
+    pub app: String,
+    pub pid: Option<i64>,
+    pub window_id: Option<i64>,
+    pub posture: String,
+    pub step: u64,
+    pub snapshot_id: Option<String>,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub elements_count: Option<u64>,
+    pub elements_complete: Option<bool>,
+    pub coordination_token: Option<String>,
+    pub filmed: Option<FilmedStatus>,
+    pub take: Option<String>,
+    pub authority: Option<String>,
+    pub session_id: Option<String>,
+    pub browser_tab: Option<String>,
+}
+
+impl StartSessionOutput {
+    #[must_use]
+    pub const fn is_durable(&self) -> bool {
+        self.authority.is_some()
+    }
+
+    #[must_use]
+    pub fn session_ref(&self) -> Option<&str> {
+        self.session_id.as_deref()
+    }
+
+    #[must_use]
+    pub fn snapshot_id(&self) -> Option<&str> {
+        self.snapshot_id.as_deref()
+    }
+}
+
+/// Validated response from `footwork --json done`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoneOutput {
+    pub closed: bool,
+    pub status: Option<String>,
+    pub session: Option<String>,
+    pub answer: Option<String>,
+    pub band: Option<String>,
+    pub judge_skipped: bool,
+    pub effect_verification: String,
+    pub reason: Option<String>,
+}
+
+/// Validated `footwork.proof_verdict/1` response from `footwork --json take verify`.
+///
+/// [`Self::structural_only`] is always `true`: passing offline verification establishes
+/// binding, integrity, schema, and clock consistency, not visual video quality or
+/// application-level success.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProofVerdict {
+    pub schema: String,
+    pub valid: bool,
+    pub structural_only: bool,
+    pub backend: Option<String>,
+    pub error_kind: Option<String>,
+    pub take_id: Option<String>,
+    pub clock: Option<String>,
+    pub window_id: Option<i64>,
+    pub take_start_ns: Option<i64>,
+    pub take_end_ns: Option<i64>,
+    pub action_count: Option<u64>,
+    pub interrupted_action_count: Option<u64>,
+    pub gesture_count: Option<u64>,
+    pub unassessed_gesture_count: Option<u64>,
+    pub session_line_count: Option<u64>,
+    pub event_line_count: Option<u64>,
+    pub external_recorder_verified: Option<bool>,
+    pub hashes: Option<BindingHashes>,
 }
 
 /// Decode `footwork --json [--action-result] status`, validating any embedded
@@ -744,6 +828,226 @@ pub fn decode_take_export(bytes: &[u8]) -> Result<TakeExportOutput, ContractErro
     })
 }
 
+/// Decode `footwork --json start`.
+pub fn decode_start_session(bytes: &[u8]) -> Result<StartSessionOutput, ContractError> {
+    let envelope = decode_envelope::<RawStartSession>(bytes)?;
+    if envelope.exit_code != 0 {
+        return Err(ContractError::InvalidField {
+            field: "exit_code",
+            reason: "start session envelope did not succeed",
+        });
+    }
+    let raw = envelope.data.ok_or(ContractError::MissingData("data"))?;
+
+    let session = validate_nonempty(raw.session, "data.session")?;
+    let mode = validate_nonempty(raw.mode, "data.mode")?;
+    let app = validate_nonempty(raw.app, "data.app")?;
+    let posture = validate_nonempty(raw.posture, "data.posture")?;
+    let snapshot_id = validate_optional_nonempty(raw.snapshot_id, "data.snapshot_id")?;
+    let coordination_token =
+        validate_optional_nonempty(raw.coordination_token, "data.coordination_token")?;
+    let filmed = match raw.filmed {
+        None => None,
+        Some(JsonObjectOnly(f)) => Some(FilmedStatus {
+            profile: validate_optional_nonempty(f.profile, "data.filmed.profile")?,
+            take_ended: validate_optional_nonempty(f.take_ended, "data.filmed.take_ended")?,
+        }),
+    };
+    let take = validate_optional_nonempty(raw.take, "data.take")?;
+    let authority = validate_optional_nonempty(raw.authority, "data.authority")?;
+    let session_id = validate_optional_nonempty(raw.session_id, "data.session_id")?;
+    let browser_tab = validate_optional_nonempty(raw.browser_tab, "data.browser_tab")?;
+
+    Ok(StartSessionOutput {
+        session,
+        mode,
+        app,
+        pid: raw.pid,
+        window_id: raw.window_id,
+        posture,
+        step: raw.step,
+        snapshot_id,
+        title: raw.title,
+        url: raw.url,
+        elements_count: raw.elements_count,
+        elements_complete: raw.elements_complete,
+        coordination_token,
+        filmed,
+        take,
+        authority,
+        session_id,
+        browser_tab,
+    })
+}
+
+/// Decode `footwork --json done`.
+pub fn decode_done(bytes: &[u8]) -> Result<DoneOutput, ContractError> {
+    let envelope = decode_envelope::<RawDone>(bytes)?;
+    if envelope.exit_code != 0 {
+        return Err(ContractError::InvalidField {
+            field: "exit_code",
+            reason: "done envelope did not succeed",
+        });
+    }
+
+    let Some(raw) = envelope.data else {
+        return Ok(DoneOutput {
+            closed: true,
+            status: None,
+            session: None,
+            answer: None,
+            band: None,
+            judge_skipped: false,
+            effect_verification: envelope.effect_verification,
+            reason: None,
+        });
+    };
+
+    let status = validate_optional_nonempty(raw.status, "data.status")?;
+    let session = validate_optional_nonempty(raw.session, "data.session")?;
+    let band = validate_optional_nonempty(raw.band, "data.band")?;
+    let judge_skipped = raw.judge_skipped.unwrap_or(false);
+    let effect_verification = match raw.effect_verification {
+        Some(ev) => {
+            if ev != EFFECT_VERIFICATION_NOT_ASSERTED {
+                return Err(ContractError::InvalidField {
+                    field: "data.effect_verification",
+                    reason: "done data.effect_verification must be not_asserted",
+                });
+            }
+            ev
+        }
+        None => envelope.effect_verification,
+    };
+
+    if band.as_deref() == Some("refuse") {
+        return Err(ContractError::InvalidField {
+            field: "data.band",
+            reason: "successful done envelope cannot report band=refuse",
+        });
+    }
+    if judge_skipped && band.as_deref() == Some("accept") {
+        return Err(ContractError::InvalidField {
+            field: "data.band",
+            reason: "judge_skipped done cannot claim band=accept",
+        });
+    }
+
+    Ok(DoneOutput {
+        closed: true,
+        status,
+        session,
+        answer: raw.answer,
+        band,
+        judge_skipped,
+        effect_verification,
+        reason: raw.reason,
+    })
+}
+
+/// Decode `footwork --json take verify` (`footwork.proof_verdict/1`).
+///
+/// Accepts both valid (`exit_code == 0`, `valid == true`) and invalid proof
+/// (`exit_code == 4`, `valid == false`) envelopes while rejecting forged
+/// `structural_only == false` or contradictory exit/verdict pairs.
+pub fn decode_proof_verdict(bytes: &[u8]) -> Result<ProofVerdict, ContractError> {
+    let envelope = decode_envelope::<RawProofVerdict>(bytes)?;
+    let raw = envelope.data.ok_or(ContractError::MissingData("data"))?;
+
+    if raw.schema != PROOF_VERDICT_SCHEMA_V1 {
+        return Err(ContractError::UnsupportedSchema {
+            expected: PROOF_VERDICT_SCHEMA_V1,
+            actual: raw.schema,
+        });
+    }
+    if !raw.structural_only {
+        return Err(ContractError::InvalidField {
+            field: "data.structural_only",
+            reason: "proof verdict must always report structural_only=true",
+        });
+    }
+
+    let backend = validate_optional_nonempty(raw.backend, "data.backend")?;
+    let error_kind = validate_optional_nonempty(raw.error_kind, "data.error_kind")?;
+    let take_id = validate_optional_nonempty(raw.take_id, "data.take_id")?;
+    let clock = validate_optional_nonempty(raw.clock, "data.clock")?;
+
+    if raw.valid {
+        if envelope.exit_code != 0 {
+            return Err(ContractError::InvalidField {
+                field: "data.valid",
+                reason: "valid=true proof verdict requires exit_code=0",
+            });
+        }
+        if error_kind.is_some() {
+            return Err(ContractError::InvalidField {
+                field: "data.error_kind",
+                reason: "valid=true proof verdict cannot carry error_kind",
+            });
+        }
+    } else {
+        if envelope.exit_code != 4 {
+            return Err(ContractError::InvalidField {
+                field: "exit_code",
+                reason: "valid=false proof verdict requires exit_code=4",
+            });
+        }
+        if error_kind.is_none() {
+            return Err(ContractError::MissingData("data.error_kind"));
+        }
+    }
+
+    if let Some(window_id) = raw.window_id
+        && window_id <= 0
+    {
+        return Err(ContractError::InvalidField {
+            field: "data.window_id",
+            reason: "window_id must be positive",
+        });
+    }
+    if let (Some(start), Some(end)) = (raw.take_start_ns, raw.take_end_ns)
+        && end < start
+    {
+        return Err(ContractError::InvalidField {
+            field: "data.take_end_ns",
+            reason: "take_end_ns cannot precede take_start_ns",
+        });
+    }
+
+    let hashes = match raw.hashes {
+        None => None,
+        Some(JsonObjectOnly(h)) => Some(BindingHashes {
+            media_sha256: validate_sha256(h.media_sha256, "data.hashes.media_sha256")?,
+            capture_sha256: validate_sha256(h.capture_sha256, "data.hashes.capture_sha256")?,
+            frames_sha256: validate_sha256(h.frames_sha256, "data.hashes.frames_sha256")?,
+            session_sha256: validate_sha256(h.session_sha256, "data.hashes.session_sha256")?,
+            gestures_sha256: validate_sha256(h.gestures_sha256, "data.hashes.gestures_sha256")?,
+            events_sha256: validate_sha256(h.events_sha256, "data.hashes.events_sha256")?,
+        }),
+    };
+
+    Ok(ProofVerdict {
+        schema: raw.schema,
+        valid: raw.valid,
+        structural_only: raw.structural_only,
+        backend,
+        error_kind,
+        take_id,
+        clock,
+        window_id: raw.window_id,
+        take_start_ns: raw.take_start_ns,
+        take_end_ns: raw.take_end_ns,
+        action_count: raw.action_count,
+        interrupted_action_count: raw.interrupted_action_count,
+        gesture_count: raw.gesture_count,
+        unassessed_gesture_count: raw.unassessed_gesture_count,
+        session_line_count: raw.session_line_count,
+        event_line_count: raw.event_line_count,
+        external_recorder_verified: raw.external_recorder_verified,
+        hashes,
+    })
+}
+
 fn validate_rect(rect: &[f64; 4], field: &'static str) -> Result<(), ContractError> {
     if !rect.iter().all(|v| v.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
         return Err(ContractError::InvalidField {
@@ -968,4 +1272,105 @@ struct RawTakeBinding {
     session_sha256: String,
     gestures_sha256: String,
     events_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct RawStartSession {
+    session: String,
+    mode: String,
+    app: String,
+    #[serde(default)]
+    pid: Option<i64>,
+    #[serde(default)]
+    window_id: Option<i64>,
+    posture: String,
+    #[serde(default)]
+    step: u64,
+    #[serde(default)]
+    snapshot_id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    elements_count: Option<u64>,
+    #[serde(default)]
+    elements_complete: Option<bool>,
+    #[serde(default)]
+    coordination_token: Option<String>,
+    #[serde(default)]
+    filmed: Option<JsonObjectOnly<RawFilmedStatus>>,
+    #[serde(default)]
+    take: Option<String>,
+    #[serde(default)]
+    authority: Option<String>,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    browser_tab: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawDone {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    session: Option<String>,
+    #[serde(default)]
+    answer: Option<String>,
+    #[serde(default)]
+    band: Option<String>,
+    #[serde(default)]
+    judge_skipped: Option<bool>,
+    #[serde(default)]
+    effect_verification: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawProofHashes {
+    media_sha256: String,
+    capture_sha256: String,
+    frames_sha256: String,
+    session_sha256: String,
+    gestures_sha256: String,
+    events_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct RawProofVerdict {
+    schema: String,
+    valid: bool,
+    structural_only: bool,
+    #[serde(default)]
+    backend: Option<String>,
+    #[serde(default)]
+    error_kind: Option<String>,
+    #[serde(default)]
+    take_id: Option<String>,
+    #[serde(default)]
+    clock: Option<String>,
+    #[serde(default)]
+    window_id: Option<i64>,
+    #[serde(default)]
+    take_start_ns: Option<i64>,
+    #[serde(default)]
+    take_end_ns: Option<i64>,
+    #[serde(default)]
+    action_count: Option<u64>,
+    #[serde(default)]
+    interrupted_action_count: Option<u64>,
+    #[serde(default)]
+    gesture_count: Option<u64>,
+    #[serde(default)]
+    unassessed_gesture_count: Option<u64>,
+    #[serde(default)]
+    session_line_count: Option<u64>,
+    #[serde(default)]
+    event_line_count: Option<u64>,
+    #[serde(default)]
+    external_recorder_verified: Option<bool>,
+    #[serde(default)]
+    hashes: Option<JsonObjectOnly<RawProofHashes>>,
 }

@@ -50,11 +50,13 @@ pub use crate::schema::{
     ActionResultCapability, Capabilities, STOP_SCHEMA_V1, StopCapability, decode_capabilities,
 };
 pub use crate::status::{
-    ControlRequest, ControlReservation, ControlStatus, DurableOperationProjection,
+    ControlRequest, ControlReservation, ControlStatus, DoneOutput, DurableOperationProjection,
     DurableOperationReceipt, DurableSessionStatus, FilmedStatus, OrdinarySessionStatus,
-    PendingOperation, SessionStatus, SessionStatusKind, StopAck, StopSettlement,
-    TakeBindingSummary, TakeBoundary, TakeBoundaryKind, TakeExportOutput, decode_control_status,
-    decode_session_status, decode_stop_ack, decode_take_boundary, decode_take_export,
+    PROOF_VERDICT_SCHEMA_V1, PendingOperation, ProofVerdict, SessionStatus, SessionStatusKind,
+    StartSessionOutput, StopAck, StopSettlement, TakeBindingSummary, TakeBoundary,
+    TakeBoundaryKind, TakeExportOutput, decode_control_status, decode_done, decode_proof_verdict,
+    decode_session_status, decode_start_session, decode_stop_ack, decode_take_boundary,
+    decode_take_export,
 };
 #[cfg(feature = "sync")]
 pub use crate::sync::{

@@ -80,7 +80,7 @@ pub enum ClientError {
     ReleaseUncertain,
     /// Another mutation is currently in flight on this handle.
     MutationInFlight,
-    /// Caller reused a `request_id` with a different click payload.
+    /// Caller reused a `request_id` with a different action payload.
     RequestIdConflict,
     /// Returned `session_ref` / `session_id` disagreed with `SessionBinding::expected_session_ref`.
     SessionRefMismatch { may_have_dispatched: bool },
@@ -198,7 +198,7 @@ impl fmt::Display for ClientError {
             }
             Self::RequestIdConflict => write!(
                 f,
-                "request_id was already used with a different click payload"
+                "request_id was already used with a different action payload"
             ),
             Self::SessionRefMismatch {
                 may_have_dispatched,

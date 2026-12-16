@@ -49,6 +49,23 @@ impl ClientConfig {
         }
     }
 
+    /// Discover the Footwork CLI executable from `FOOTWORK_BIN` (if set and non-empty),
+    /// otherwise targeting `"footwork"` via OS `PATH` lookup without shell interpolation
+    /// or direct filesystem reads.
+    #[must_use]
+    pub fn from_env_or_path() -> Self {
+        let executable = std::env::var_os("FOOTWORK_BIN")
+            .filter(|val| !val.is_empty() && val.to_str().is_none_or(|s| !s.trim().is_empty()))
+            .map_or_else(|| PathBuf::from("footwork"), PathBuf::from);
+        Self::new(executable)
+    }
+
+    /// Alias for [`Self::from_env_or_path`].
+    #[must_use]
+    pub fn discover() -> Self {
+        Self::from_env_or_path()
+    }
+
     #[must_use]
     pub fn with_base_args<I, S>(mut self, args: I) -> Self
     where

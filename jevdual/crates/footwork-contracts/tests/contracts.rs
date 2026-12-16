@@ -1,9 +1,15 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
 use footwork_contracts::{
-    ACTION_SCHEMA_V1, AxisState, BINDING_SCHEMA_V1, ContractError, DecodeError, ENVELOPE_SCHEMA_V1,
-    EmptyData, OBSERVATION_SCHEMA, OBSERVATION_VERSION_V1, PREFLIGHT_SCHEMA_V1, Phase,
-    STOP_SCHEMA_V1, SessionStatusKind, StopSettlement, TakeBoundaryKind, decode_capabilities,
-    decode_control_status, decode_envelope, decode_observation, decode_preflight,
-    decode_session_status, decode_stop_ack, decode_take_boundary, decode_take_export,
+    ACTION_SCHEMA_V1, ActionOp, AxisState, BINDING_SCHEMA_V1, ContractError, DecodeError,
+    ENVELOPE_SCHEMA_V1, EmptyData, OBSERVATION_SCHEMA, OBSERVATION_VERSION_V1, PREFLIGHT_SCHEMA_V1,
+    PROOF_FILES, PROOF_VERDICT_SCHEMA_V1, Phase, STOP_SCHEMA_V1, SessionStatusKind, StopSettlement,
+    TakeBoundaryKind, decode_capabilities, decode_control_status, decode_done, decode_envelope,
+    decode_observation, decode_preflight, decode_proof_verdict, decode_session_status,
+    decode_start_session, decode_stop_ack, decode_take_boundary, decode_take_export,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1050,4 +1056,409 @@ fn extra_invariants_ready_unresolved_axis_redacted_pending_and_session_ref_misma
     assert!(obs.secrets_withheld);
     assert_eq!(obs.receipt.as_ref().and_then(|r| r.dispatched), None);
     assert_eq!(obs.until.as_ref().map(|u| u.matches), Some(1));
+}
+
+#[test]
+fn capabilities_multi_op_and_legacy_partial_gating() {
+    let all_commands: Vec<String> = ActionOp::ALL
+        .iter()
+        .map(|op| op.do_command_name().to_owned())
+        .chain(std::iter::once("status".to_owned()))
+        .collect();
+    let all_ops: Vec<&str> = ActionOp::ALL.iter().map(|op| op.as_str()).collect();
+    let full = ok_envelope(json!({
+        "action_result": {
+            "schema": ACTION_SCHEMA_V1,
+            "prefix": ["--json", "--action-result"],
+            "ops": all_ops,
+            "commands": all_commands
+        }
+    }));
+    let caps = decode_capabilities(&full).expect("multi-op capabilities");
+    for op in ActionOp::ALL {
+        assert!(
+            caps.supports_action_result_op(op),
+            "expected support for {op}"
+        );
+    }
+    assert_eq!(caps.supported_action_result_ops(), ActionOp::ALL.to_vec());
+    assert!(caps.supports_action_result_click());
+    assert!(caps.supports_action_result_status());
+
+    // Older CLI listing only ["do click", "status"] without `ops` decodes cleanly.
+    let click_only = ok_envelope(json!({
+        "action_result": {
+            "schema": ACTION_SCHEMA_V1,
+            "prefix": ["--json", "--action-result"],
+            "commands": ["do click", "status"]
+        }
+    }));
+    let old_caps = decode_capabilities(&click_only).expect("click-only capabilities");
+    assert!(old_caps.supports_action_result_op(ActionOp::Click));
+    assert!(old_caps.supports_action_result_click());
+    for op in ActionOp::ALL.into_iter().filter(|&o| o != ActionOp::Click) {
+        assert!(!old_caps.supports_action_result_op(op));
+    }
+
+    // Empty entry inside optional `ops` array is rejected.
+    let bad_ops = ok_envelope(json!({
+        "action_result": {
+            "schema": ACTION_SCHEMA_V1,
+            "prefix": ["--json", "--action-result"],
+            "ops": ["click", ""],
+            "commands": ["do click", "status"]
+        }
+    }));
+    assert!(matches!(
+        decode_capabilities(&bad_ops),
+        Err(ContractError::EmptyField("data.action_result.ops"))
+    ));
+}
+
+#[test]
+fn start_session_done_and_proof_verdict_decoders_enforce_contracts() {
+    // Ordinary native start with empty filmed `{}` object (matching session.py _start_cli_data).
+    let start_native = ok_envelope(json!({
+        "session": "/tmp/sess-start",
+        "mode": "native",
+        "app": "Calculator",
+        "pid": 4321,
+        "window_id": 88,
+        "posture": "background_only",
+        "step": 0,
+        "snapshot_id": "snap-0",
+        "title": "Calculator",
+        "url": "",
+        "elements_count": 12,
+        "elements_complete": true,
+        "coordination_token": null,
+        "filmed": {}
+    }));
+    let started = decode_start_session(&start_native).expect("native start");
+    assert_eq!(started.session, "/tmp/sess-start");
+    assert_eq!(started.mode, "native");
+    assert_eq!(started.app, "Calculator");
+    assert_eq!(started.pid, Some(4321));
+    assert_eq!(started.window_id, Some(88));
+    assert_eq!(started.snapshot_id(), Some("snap-0"));
+    assert!(!started.is_durable());
+
+    // Durable filmed start with authority + session_id + take.
+    let start_durable = ok_envelope(json!({
+        "session": "/tmp/sess-dur",
+        "mode": "native",
+        "app": "Calculator",
+        "pid": 4321,
+        "window_id": 88,
+        "posture": "exclusive_desktop",
+        "step": 0,
+        "snapshot_id": "snap-dur-0",
+        "authority": "/tmp/authority.sqlite",
+        "session_id": "sess-dur-99",
+        "take": "take-uuid-1",
+        "filmed": {"profile": "natural", "take_ended": null}
+    }));
+    let started_dur = decode_start_session(&start_durable).expect("durable start");
+    assert!(started_dur.is_durable());
+    assert_eq!(started_dur.session_ref(), Some("sess-dur-99"));
+    assert_eq!(started_dur.take.as_deref(), Some("take-uuid-1"));
+    assert_eq!(
+        started_dur
+            .filmed
+            .as_ref()
+            .and_then(|f| f.profile.as_deref()),
+        Some("natural")
+    );
+
+    // Non-zero start envelope rejected.
+    assert!(matches!(
+        decode_start_session(&err_envelope(2, Value::Null, "app_not_running")),
+        Err(ContractError::InvalidField {
+            field: "exit_code",
+            ..
+        })
+    ));
+
+    // Done: --no-judge output matching _cmd_done_unjudged.
+    let done_unjudged = ok_envelope(json!({
+        "status": "done",
+        "session": "/tmp/sess-start",
+        "answer": "42",
+        "judge_skipped": true,
+        "effect_verification": "not_asserted"
+    }));
+    let done_u = decode_done(&done_unjudged).expect("unjudged done");
+    assert!(done_u.closed);
+    assert!(done_u.judge_skipped);
+    assert_eq!(done_u.session.as_deref(), Some("/tmp/sess-start"));
+    assert_eq!(done_u.answer.as_deref(), Some("42"));
+    assert_eq!(done_u.effect_verification, "not_asserted");
+
+    // Done: judged accept with data: null (legacy verified accept).
+    let done_null = ok_envelope(Value::Null);
+    let done_n = decode_done(&done_null).expect("null-data verified done");
+    assert!(done_n.closed);
+    assert!(!done_n.judge_skipped);
+    assert_eq!(done_n.band, None);
+
+    // Done: judged accept with structured data.
+    let done_judged = ok_envelope(json!({
+        "status": "done",
+        "session": "/tmp/sess-start",
+        "band": "accept",
+        "judge_skipped": false,
+        "effect_verification": "not_asserted"
+    }));
+    let done_j = decode_done(&done_judged).expect("judged done");
+    assert_eq!(done_j.band.as_deref(), Some("accept"));
+    assert!(!done_j.judge_skipped);
+
+    // Done rejections: judge_skipped + accept, refuse on exit 0, forged effect_verification.
+    let forged_accept = ok_envelope(json!({
+        "band": "accept",
+        "judge_skipped": true,
+        "effect_verification": "not_asserted"
+    }));
+    assert!(matches!(
+        decode_done(&forged_accept),
+        Err(ContractError::InvalidField {
+            field: "data.band",
+            ..
+        })
+    ));
+    let forged_ev = ok_envelope(json!({
+        "judge_skipped": true,
+        "effect_verification": "verified"
+    }));
+    assert!(matches!(
+        decode_done(&forged_ev),
+        Err(ContractError::InvalidField {
+            field: "data.effect_verification",
+            ..
+        })
+    ));
+    assert!(matches!(
+        decode_done(&err_envelope(5, Value::Null, "verification_refused")),
+        Err(ContractError::InvalidField {
+            field: "exit_code",
+            ..
+        })
+    ));
+
+    // ProofVerdict: valid exit 0 with hashes.
+    let digest = "b".repeat(64);
+    let verdict_ok = ok_envelope(json!({
+        "schema": PROOF_VERDICT_SCHEMA_V1,
+        "valid": true,
+        "structural_only": true,
+        "backend": "native",
+        "take_id": "11111111-1111-4111-8111-111111111111",
+        "clock": "CLOCK_UPTIME_RAW",
+        "window_id": 42,
+        "take_start_ns": 1000,
+        "take_end_ns": 2000,
+        "action_count": 1,
+        "interrupted_action_count": 0,
+        "gesture_count": 1,
+        "unassessed_gesture_count": 0,
+        "session_line_count": 2,
+        "event_line_count": 4,
+        "external_recorder_verified": true,
+        "hashes": {
+            "media_sha256": digest,
+            "capture_sha256": digest,
+            "frames_sha256": digest,
+            "session_sha256": digest,
+            "gestures_sha256": digest,
+            "events_sha256": digest
+        }
+    }));
+    let v_ok = decode_proof_verdict(&verdict_ok).expect("valid proof verdict");
+    assert!(v_ok.valid);
+    assert!(v_ok.structural_only);
+    assert_eq!(v_ok.backend.as_deref(), Some("native"));
+    assert_eq!(v_ok.window_id, Some(42));
+    assert!(v_ok.hashes.is_some());
+
+    // ProofVerdict: invalid exit 4.
+    let verdict_invalid = err_envelope(
+        4,
+        json!({
+            "schema": PROOF_VERDICT_SCHEMA_V1,
+            "valid": false,
+            "structural_only": true,
+            "backend": "pure",
+            "error_kind": "hash_mismatch"
+        }),
+        "take_proof_invalid",
+    );
+    let v_bad = decode_proof_verdict(&verdict_invalid).expect("invalid proof verdict");
+    assert!(!v_bad.valid);
+    assert!(v_bad.structural_only);
+    assert_eq!(v_bad.error_kind.as_deref(), Some("hash_mismatch"));
+
+    // ProofVerdict rejections: structural_only=false, mismatched exit codes, missing error_kind.
+    let non_structural = ok_envelope(json!({
+        "schema": PROOF_VERDICT_SCHEMA_V1,
+        "valid": true,
+        "structural_only": false
+    }));
+    assert!(matches!(
+        decode_proof_verdict(&non_structural),
+        Err(ContractError::InvalidField {
+            field: "data.structural_only",
+            ..
+        })
+    ));
+    let valid_on_exit4 = err_envelope(
+        4,
+        json!({
+            "schema": PROOF_VERDICT_SCHEMA_V1,
+            "valid": true,
+            "structural_only": true
+        }),
+        "take_proof_invalid",
+    );
+    assert!(matches!(
+        decode_proof_verdict(&valid_on_exit4),
+        Err(ContractError::InvalidField {
+            field: "data.valid",
+            ..
+        })
+    ));
+    let invalid_missing_kind = err_envelope(
+        4,
+        json!({
+            "schema": PROOF_VERDICT_SCHEMA_V1,
+            "valid": false,
+            "structural_only": true
+        }),
+        "take_proof_invalid",
+    );
+    assert!(matches!(
+        decode_proof_verdict(&invalid_missing_kind),
+        Err(ContractError::MissingData("data.error_kind"))
+    ));
+}
+
+#[test]
+fn footwork_verify_binary_end_to_end() {
+    let bin = env!("CARGO_BIN_EXE_footwork-verify");
+
+    // --help and --version exit 0.
+    let help = Command::new(bin)
+        .arg("--help")
+        .output()
+        .expect("run --help");
+    assert_eq!(help.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("footwork-verify"));
+
+    let version = Command::new(bin)
+        .arg("--version")
+        .output()
+        .expect("run --version");
+    assert_eq!(version.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&version.stdout).contains("footwork-verify"));
+
+    // Bad CLI args exit 2.
+    let no_args = Command::new(bin).output().expect("run no args");
+    assert_eq!(no_args.status.code(), Some(2));
+    let partial_ext = Command::new(bin)
+        .args(["/tmp/nonexistent", "--media", "/tmp/a.mp4"])
+        .output()
+        .expect("run partial external flags");
+    assert_eq!(partial_ext.status.code(), Some(2));
+
+    // Materialize recorded-take-v1 fixture into a private temp directory.
+    let fixture_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/contract/recorded-take-v1.json");
+    let raw = fs::read_to_string(&fixture_path).expect("read recorded-take-v1.json");
+    let map: BTreeMap<String, String> = serde_json::from_str(&raw).expect("parse fixture");
+
+    let base = fs::canonicalize(std::env::temp_dir()).expect("canonicalize temp_dir");
+    let root = base.join(format!("footwork-verify-bin-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let export_dir = root.join("export");
+    let rec_dir = root.join("rec");
+    fs::create_dir_all(&export_dir).expect("create export dir");
+    fs::create_dir_all(&rec_dir).expect("create rec dir");
+
+    for name in PROOF_FILES {
+        fs::write(export_dir.join(name), map[name].as_bytes()).expect("write proof file");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&export_dir, fs::Permissions::from_mode(0o700)).expect("chmod dir");
+        for name in PROOF_FILES {
+            fs::set_permissions(export_dir.join(name), fs::Permissions::from_mode(0o600))
+                .expect("chmod file");
+        }
+    }
+    let media = rec_dir.join("take.mp4");
+    let capture = rec_dir.join("take.capture.json");
+    let frames = rec_dir.join("take.frames.json");
+    fs::write(&media, map["take.mp4"].as_bytes()).expect("write media");
+    fs::write(&capture, map["take.capture.json"].as_bytes()).expect("write capture");
+    fs::write(&frames, map["take.frames.json"].as_bytes()).expect("write frames");
+
+    // Valid proof without external recorder -> exit 0.
+    let ok_out = Command::new(bin)
+        .arg(&export_dir)
+        .output()
+        .expect("verify export dir");
+    assert_eq!(ok_out.status.code(), Some(0));
+    let verdict: Value = serde_json::from_slice(&ok_out.stdout).expect("verdict JSON");
+    assert_eq!(verdict["schema"], PROOF_VERDICT_SCHEMA_V1);
+    assert_eq!(verdict["valid"], true);
+    assert_eq!(verdict["structural_only"], true);
+    assert_eq!(verdict["backend"], "rust_standalone");
+    assert_eq!(verdict["external_recorder_verified"], false);
+    assert_eq!(
+        verdict["hashes"]["events_sha256"].as_str().map(str::len),
+        Some(64)
+    );
+
+    // Valid proof WITH external recorder -> exit 0.
+    let ext_out = Command::new(bin)
+        .arg(&export_dir)
+        .arg("--media")
+        .arg(&media)
+        .arg("--capture")
+        .arg(&capture)
+        .arg("--frames")
+        .arg(&frames)
+        .output()
+        .expect("verify with external recorder");
+    assert_eq!(ext_out.status.code(), Some(0));
+    let ext_verdict: Value = serde_json::from_slice(&ext_out.stdout).expect("ext verdict JSON");
+    assert_eq!(ext_verdict["valid"], true);
+    assert_eq!(ext_verdict["external_recorder_verified"], true);
+
+    // Tamper 1 byte in take-events.jsonl -> exit 4 with safe JSON + concise stderr.
+    let events_path = export_dir.join("take-events.jsonl");
+    let mut tampered = fs::read(&events_path).expect("read events");
+    tampered.push(b' ');
+    fs::write(&events_path, &tampered).expect("write tampered events");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&events_path, fs::Permissions::from_mode(0o600)).expect("chmod");
+    }
+
+    let bad_out = Command::new(bin)
+        .arg(&export_dir)
+        .output()
+        .expect("verify tampered export dir");
+    assert_eq!(bad_out.status.code(), Some(4));
+    let bad_verdict: Value = serde_json::from_slice(&bad_out.stdout).expect("tampered JSON");
+    assert_eq!(bad_verdict["schema"], PROOF_VERDICT_SCHEMA_V1);
+    assert_eq!(bad_verdict["valid"], false);
+    assert_eq!(bad_verdict["structural_only"], true);
+    assert_eq!(bad_verdict["error_kind"], "hash_mismatch");
+    let stderr_text = String::from_utf8_lossy(&bad_out.stderr);
+    assert!(stderr_text.contains("error: hash_mismatch"));
+    assert!(!stderr_text.contains("take_start"));
+
+    let _ = fs::remove_dir_all(&root);
 }

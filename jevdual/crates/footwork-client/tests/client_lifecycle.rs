@@ -1,14 +1,19 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use footwork_client::{
-    ClickRequest, ClickTarget, ClientConfig, ClientError, Effect, ExportTakeRequest,
-    FootworkClient, OutputStream, Phase, PostSpawnCause, PreflightOutcome, SessionBinding,
-    SessionStatusKind, StatusQuery, StopSettlement, SubmitOutcome, TakeBoundaryKind, WaitUntil,
+    ActionOp, ActionRequest, ActionTarget, ClickRequest, ClickTarget, ClientConfig, ClientError,
+    DoneRequest, Effect, ExportTakeRequest, ExternalRecorderFiles, FootworkClient, OutputStream,
+    PROOF_FILES, PROOF_VERDICT_SCHEMA_V1, Phase, PostSpawnCause, PreflightOutcome,
+    ProofVerifyOptions, ScrollDirection, SessionBinding, SessionStatusKind, StartMode,
+    StartSessionRequest, StatusQuery, StopSettlement, SubmitOutcome, TakeBoundaryKind,
+    VerifyBackend, VerifyTakeProofRequest, WaitUntil, verify_take_proof,
 };
 use footwork_contracts::{
     ACTION_SCHEMA_V1, ActionResultCapability, Capabilities, STOP_SCHEMA_V1, StopCapability,
@@ -148,12 +153,32 @@ rest = args[1:]
 if cmd == "schema":
     if mode == "legacy":
         emit(0, {"command": ["do"], "arguments": [], "subcommands": []})
+    if mode == "click_only":
+        emit(0, {
+            "command": ["do"],
+            "action_result": {
+                "schema": "footwork.action/1",
+                "prefix": ["--json", "--action-result"],
+                "commands": ["do click", "status"],
+            },
+            "stop": {
+                "schema": "footwork.stop/1",
+                "command": "stop",
+                "cooperative_pre_dispatch": True,
+                "cancellable_gestures": ["move", "drag"],
+            },
+        })
+    ops = [
+        "click", "type", "append", "enter", "scroll", "hover",
+        "drag", "key", "hotkey", "menu", "navigate",
+    ]
     data = {
         "command": ["do"],
         "action_result": {
             "schema": "footwork.action/1",
             "prefix": ["--json", "--action-result"],
-            "commands": ["do click", "status"],
+            "ops": ops,
+            "commands": [f"do {op}" for op in ops] + ["status"],
         },
         "stop": {
             "schema": "footwork.stop/1",
@@ -163,6 +188,64 @@ if cmd == "schema":
         },
     }
     emit(0, data)
+
+if cmd == "start":
+    session_path = rest[rest.index("--session") + 1]
+    is_browser = "--browser" in rest
+    app = "Chromium" if is_browser else rest[rest.index("--app") + 1]
+    posture = rest[rest.index("--mode") + 1] if "--mode" in rest else "background_only"
+    authority = rest[rest.index("--authority") + 1] if "--authority" in rest else None
+    filmed = {}
+    if "--pointer-motion" in rest and rest[rest.index("--pointer-motion") + 1] == "filmed":
+        profile = (
+            rest[rest.index("--performance-profile") + 1]
+            if "--performance-profile" in rest
+            else "legacy"
+        )
+        filmed = {"profile": profile, "take_ended": None}
+    payload = {
+        "session": session_path,
+        "mode": "browser" if is_browser else "native",
+        "app": app,
+        "pid": None if is_browser else 4242,
+        "window_id": None if is_browser else 99,
+        "posture": posture,
+        "step": 0,
+        "snapshot_id": "snap-start-0",
+        "title": app,
+        "url": rest[rest.index("--url") + 1] if "--url" in rest else "",
+        "elements_count": 2,
+        "elements_complete": True,
+        "coordination_token": None,
+        "filmed": filmed,
+    }
+    if authority:
+        payload["authority"] = authority
+        payload["session_id"] = "sess-dur-started"
+    else:
+        payload["session_id"] = "sess-ord-1"
+    emit(0, payload)
+
+if cmd == "done":
+    session_path = rest[rest.index("--session") + 1]
+    no_judge = "--no-judge" in rest
+    answer = rest[rest.index("--") + 1] if "--" in rest else ""
+    if no_judge:
+        emit(0, {
+            "status": "done",
+            "session": session_path,
+            "answer": answer,
+            "judge_skipped": True,
+            "effect_verification": "not_asserted",
+        })
+    emit(0, {
+        "status": "done",
+        "session": session_path,
+        "answer": answer,
+        "band": "accept",
+        "judge_skipped": False,
+        "effect_verification": "not_asserted",
+    })
 
 if cmd == "look":
     if mode == "rogue_error_secret":
@@ -375,7 +458,20 @@ if cmd == "control":
         emit(0, None, output="orphaned transaction released")
 
 if cmd == "do":
-    assert action_result, "do click must pass --action-result"
+    assert action_result, "do action must pass --action-result"
+    op_words = rest[rest.index("--") + 1:] if "--" in rest else []
+    op_name = op_words[0] if op_words else "click"
+    if mode == "op_mismatch":
+        emit(0, {
+            "action": {
+                "schema": "footwork.action/1",
+                "op": "click" if op_name != "click" else "type",
+                "phase": "resolved",
+                "dispatched": True,
+                "effect": "confirmed",
+                "session_ref": "sess-ord-1",
+            }
+        })
     if mode == "crash_sigkill":
         os.kill(os.getpid(), signal.SIGKILL)
     if mode == "truncated_secret":
@@ -516,7 +612,7 @@ if cmd == "do":
     emit(0, {
         "action": {
             "schema": "footwork.action/1",
-            "op": "click",
+            "op": op_name,
             "phase": "resolved",
             "dispatched": True,
             "effect": "confirmed",
@@ -568,6 +664,43 @@ if cmd == "take":
                 "window_id": 42,
                 "window": [0.0, 0.0, 800.0, 600.0],
                 "content": [0.0, 28.0, 800.0, 572.0],
+                "media_sha256": digest,
+                "capture_sha256": digest,
+                "frames_sha256": digest,
+                "session_sha256": digest,
+                "gestures_sha256": digest,
+                "events_sha256": digest,
+            },
+        })
+
+    if boundary == "verify":
+        if mode == "proof_invalid":
+            emit(4, {
+                "schema": "footwork.proof_verdict/1",
+                "valid": False,
+                "structural_only": True,
+                "backend": "pure" if "--backend" in rest and "pure" in rest else "native",
+                "error_kind": "hash_mismatch",
+            }, error={"code": "take_proof_invalid", "message": "take proof verification failed (hash_mismatch)"})
+        digest = "c" * 64
+        emit(0, {
+            "schema": "footwork.proof_verdict/1",
+            "valid": True,
+            "structural_only": True,
+            "backend": "pure" if "--backend" in rest and "pure" in rest else "native",
+            "take_id": "11111111-1111-4111-8111-111111111111",
+            "clock": "CLOCK_UPTIME_RAW",
+            "window_id": 42,
+            "take_start_ns": 1000,
+            "take_end_ns": 2000,
+            "action_count": 1,
+            "interrupted_action_count": 0,
+            "gesture_count": 1,
+            "unassessed_gesture_count": 0,
+            "session_line_count": 2,
+            "event_line_count": 4,
+            "external_recorder_verified": "--media" in rest,
+            "hashes": {
                 "media_sha256": digest,
                 "capture_sha256": digest,
                 "frames_sha256": digest,
@@ -1524,5 +1657,737 @@ fn config_validation_and_cli_failure_secret_redaction() {
     ] {
         assert!(!display.contains(secret));
         assert!(!debug.contains(secret));
+    }
+}
+
+fn materialize_recorded_take_fixture(root: &Path) -> (PathBuf, ExternalRecorderFiles) {
+    let fixture_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/contract/recorded-take-v1.json");
+    let raw = fs::read_to_string(&fixture_path).expect("read recorded-take-v1.json");
+    let map: BTreeMap<String, String> = serde_json::from_str(&raw).expect("parse fixture");
+
+    let root = fs::canonicalize(root).expect("canonicalize root");
+    let export_dir = root.join("export");
+    let rec_dir = root.join("rec");
+    fs::create_dir_all(&export_dir).expect("create export dir");
+    fs::create_dir_all(&rec_dir).expect("create rec dir");
+    for name in PROOF_FILES {
+        fs::write(export_dir.join(name), map[name].as_bytes()).expect("write proof file");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&export_dir, fs::Permissions::from_mode(0o700)).expect("chmod dir");
+        for name in PROOF_FILES {
+            fs::set_permissions(export_dir.join(name), fs::Permissions::from_mode(0o600))
+                .expect("chmod proof file");
+        }
+    }
+    let media = rec_dir.join("take.mp4");
+    let capture = rec_dir.join("take.capture.json");
+    let frames = rec_dir.join("take.frames.json");
+    fs::write(&media, map["take.mp4"].as_bytes()).expect("write media");
+    fs::write(&capture, map["take.capture.json"].as_bytes()).expect("write capture");
+    fs::write(&frames, map["take.frames.json"].as_bytes()).expect("write frames");
+
+    (
+        export_dir,
+        ExternalRecorderFiles {
+            media,
+            capture,
+            frames,
+        },
+    )
+}
+
+#[test]
+fn start_session_done_and_discover_lifecycle() {
+    // ClientConfig::discover / from_env_or_path builds a valid config without std::fs.
+    let discovered = ClientConfig::discover();
+    assert!(!discovered.executable.as_os_str().is_empty());
+    let _discovered_client = FootworkClient::discover().expect("discover client");
+
+    let tmp = TempDir::new("start_done");
+    let (script, log) = write_mock_cli(tmp.path(), FULL_MOCK_CLI);
+    let client = FootworkClient::new(mock_config(&script, &log)).expect("client");
+
+    // 1. Native filmed start verifies capabilities first and returns attached SessionHandle.
+    let req = StartSessionRequest::app("Compute 6*7", "Calculator", tmp.path().join("sess-native"))
+        .with_mode(StartMode::ExclusiveDesktop)
+        .with_filmed(true)
+        .with_performance_profile("natural")
+        .with_timeline(true);
+    let (started, handle) = client.start_session(req).expect("start native session");
+    assert_eq!(started.mode, "native");
+    assert_eq!(started.app, "Calculator");
+    assert_eq!(started.posture, "exclusive_desktop");
+    assert_eq!(started.snapshot_id(), Some("snap-start-0"));
+    assert_eq!(
+        started.filmed.as_ref().and_then(|f| f.profile.as_deref()),
+        Some("natural")
+    );
+    assert!(!handle.binding().durable);
+    assert_eq!(
+        handle.binding().expected_session_ref.as_deref(),
+        Some("sess-ord-1")
+    );
+
+    let invs = read_invocations(&log);
+    assert!(invs.len() >= 2);
+    assert_eq!(invs[0], vec!["--json", "schema", "do"]);
+    let start_argv = &invs[1];
+    assert_eq!(start_argv[0], "--json");
+    assert_eq!(start_argv[1], "start");
+    assert!(start_argv.windows(2).any(|w| w == ["--app", "Calculator"]));
+    assert!(
+        start_argv
+            .windows(2)
+            .any(|w| w == ["--mode", "exclusive_desktop"])
+    );
+    assert!(
+        start_argv
+            .windows(2)
+            .any(|w| w == ["--pointer-motion", "filmed"])
+    );
+    assert!(
+        start_argv
+            .windows(2)
+            .any(|w| w == ["--performance-profile", "natural"])
+    );
+    assert!(start_argv.iter().any(|a| a == "--timeline"));
+    assert!(start_argv.windows(2).any(|w| w == ["--", "Compute 6*7"]));
+
+    // 2. Close with done --no-judge and judged done.
+    let done_u = handle
+        .done(DoneRequest::no_judge().with_answer("42"))
+        .expect("done --no-judge");
+    assert!(done_u.closed);
+    assert!(done_u.judge_skipped);
+    assert_eq!(done_u.answer.as_deref(), Some("42"));
+    assert_eq!(done_u.effect_verification, "not_asserted");
+
+    let done_j = handle.done(DoneRequest::new()).expect("judged done");
+    assert!(done_j.closed);
+    assert!(!done_j.judge_skipped);
+    assert_eq!(done_j.band.as_deref(), Some("accept"));
+
+    // 3. Browser + durable start.
+    let (browser_started, _) = client
+        .start_session(
+            StartSessionRequest::browser("Inspect page", tmp.path().join("sess-browser"))
+                .with_url("https://example.test/page"),
+        )
+        .expect("browser start");
+    assert_eq!(browser_started.mode, "browser");
+    assert_eq!(
+        browser_started.url.as_deref(),
+        Some("https://example.test/page")
+    );
+
+    let (dur_started, dur_handle) = client
+        .start_session(
+            StartSessionRequest::app("Durable task", "Calculator", tmp.path().join("sess-dur"))
+                .with_authority(tmp.path().join("authority.sqlite")),
+        )
+        .expect("durable start");
+    assert!(dur_started.is_durable());
+    assert!(dur_handle.binding().durable);
+    assert_eq!(
+        dur_handle.binding().expected_session_ref.as_deref(),
+        Some("sess-dur-started")
+    );
+}
+
+#[test]
+fn multi_op_actions_capability_gating_secret_redaction_and_proof_verify() {
+    let tmp = TempDir::new("multi_op");
+    let (script, log) = write_mock_cli(tmp.path(), FULL_MOCK_CLI);
+    let client = FootworkClient::new(mock_config(&script, &log)).expect("client");
+    let handle = client
+        .attach(
+            SessionBinding::ordinary(tmp.path().join("sess"))
+                .with_expected_session_ref("sess-ord-1"),
+        )
+        .expect("attach");
+    assert_eq!(
+        handle.capabilities().supported_action_result_ops().len(),
+        11
+    );
+
+    // Exercise all 11 qualified ops through typed methods + unified submit.
+    let secret_pw = "SUPER_SECRET_PW_999";
+    let type_req = ActionRequest::type_text(
+        "req-type",
+        "snap-100",
+        ActionTarget::ElementId(10),
+        secret_pw,
+    )
+    .with_no_judge(true);
+    // Redacted Debug on ActionRequest/ActionPayload never leaks typed text!
+    assert!(!format!("{type_req:?}").contains(secret_pw));
+
+    let res_type = handle.submit_type(type_req).expect("submit_type");
+    assert_eq!(res_type.action().op(), ActionOp::Type);
+    assert_eq!(res_type.phase(), Phase::Resolved);
+    assert!(!format!("{res_type:?}").contains(secret_pw));
+
+    let res_append = handle
+        .submit_append(ActionRequest::append_text(
+            "req-append",
+            "snap-100",
+            ActionTarget::Label("Notes".to_owned()),
+            " line 2",
+        ))
+        .expect("submit_append");
+    assert_eq!(res_append.action().op(), ActionOp::Append);
+
+    let res_enter = handle
+        .submit_enter(ActionRequest::enter(
+            "req-enter",
+            "snap-100",
+            ActionTarget::ElementId(10),
+        ))
+        .expect("submit_enter");
+    assert_eq!(res_enter.action().op(), ActionOp::Enter);
+
+    let res_scroll_dir = handle
+        .submit_scroll(ActionRequest::scroll_direction(
+            "req-scroll-1",
+            "snap-100",
+            ScrollDirection::Down,
+        ))
+        .expect("submit_scroll direction");
+    assert_eq!(res_scroll_dir.action().op(), ActionOp::Scroll);
+
+    let res_scroll_both = handle
+        .submit_scroll(ActionRequest::scroll(
+            "req-scroll-2",
+            "snap-100",
+            Some(ScrollDirection::Up),
+            Some(ActionTarget::ElementId(39)),
+        ))
+        .expect("submit_scroll direction+target");
+    assert_eq!(res_scroll_both.action().op(), ActionOp::Scroll);
+
+    // Target label named "down" is disambiguated with `label:down` so parse_do doesn't treat it as direction.
+    let _res_scroll_label = handle
+        .submit_scroll(ActionRequest::scroll_target(
+            "req-scroll-3",
+            "snap-100",
+            ActionTarget::Label("down".to_owned()),
+        ))
+        .expect("submit_scroll label:down");
+    let invs = read_invocations(&log);
+    assert!(
+        invs.last()
+            .expect("last argv")
+            .windows(3)
+            .any(|w| w == ["--", "scroll", "label:down"])
+    );
+
+    let res_hover = handle
+        .submit_hover(ActionRequest::hover(
+            "req-hover",
+            "snap-100",
+            ActionTarget::Label("Help".to_owned()),
+        ))
+        .expect("submit_hover");
+    assert_eq!(res_hover.action().op(), ActionOp::Hover);
+
+    let res_drag = handle
+        .submit_drag(ActionRequest::drag(
+            "req-drag",
+            "snap-100",
+            ActionTarget::ElementId(12),
+            ActionTarget::Label("Done".to_owned()),
+        ))
+        .expect("submit_drag");
+    assert_eq!(res_drag.action().op(), ActionOp::Drag);
+
+    let res_key = handle
+        .submit_key(ActionRequest::key("req-key", "snap-100", ["Down"]))
+        .expect("submit_key");
+    assert_eq!(res_key.action().op(), ActionOp::Key);
+
+    let res_hotkey = handle
+        .submit_hotkey(ActionRequest::hotkey(
+            "req-hotkey",
+            "snap-100",
+            ["cmd", "s"],
+        ))
+        .expect("submit_hotkey");
+    assert_eq!(res_hotkey.action().op(), ActionOp::Hotkey);
+
+    let res_menu = handle
+        .submit_menu(ActionRequest::menu(
+            "req-menu",
+            "snap-100",
+            ["File", "Save"],
+        ))
+        .expect("submit_menu");
+    assert_eq!(res_menu.action().op(), ActionOp::Menu);
+    assert!(
+        read_invocations(&log)
+            .last()
+            .expect("menu argv")
+            .windows(3)
+            .any(|w| w == ["--", "menu", "File > Save"])
+    );
+
+    let res_nav = handle
+        .submit_navigate(ActionRequest::navigate(
+            "req-nav",
+            "snap-100",
+            "https://example.test/next",
+        ))
+        .expect("submit_navigate");
+    assert_eq!(res_nav.action().op(), ActionOp::Navigate);
+
+    let res_unified = handle
+        .submit(ActionRequest::click(
+            "req-unified-click",
+            "snap-100",
+            ActionTarget::ElementId(7),
+        ))
+        .expect("unified submit click");
+    assert_eq!(res_unified.action().op(), ActionOp::Click);
+
+    // Mismatched typed method refuses BEFORE spawning.
+    let before = read_invocations(&log).len();
+    let wrong_method = handle
+        .submit_type(ActionRequest::click(
+            "req-wrong",
+            "snap-100",
+            ActionTarget::ElementId(7),
+        ))
+        .expect_err("submit_type must reject Click payload");
+    assert!(matches!(wrong_method, ClientError::InvalidRequest(_)));
+    assert_eq!(read_invocations(&log).len(), before);
+
+    // Older CLI advertising ONLY `do click` allows click but refuses `type`/`drag`/`scroll` BEFORE spawn!
+    let old_client =
+        FootworkClient::new(mock_config(&script, &log).with_env("MOCK_MODE", "click_only"))
+            .expect("click_only client");
+    let old_handle = old_client
+        .attach(
+            SessionBinding::ordinary(tmp.path().join("sess"))
+                .with_expected_session_ref("sess-ord-1"),
+        )
+        .expect("attach click_only");
+    assert!(old_handle.capabilities().supports_action_result_click());
+    assert!(
+        !old_handle
+            .capabilities()
+            .supports_action_result_op(ActionOp::Type)
+    );
+    let _click_ok = old_handle
+        .submit_click(ClickRequest::new(
+            "req-old-click",
+            "snap-100",
+            ClickTarget::ElementId(7),
+        ))
+        .expect("click works on click-only CLI");
+
+    let before_refuse = read_invocations(&log).len();
+    for unsupported_req in [
+        ActionRequest::type_text("r-t", "snap-100", ActionTarget::ElementId(1), secret_pw),
+        ActionRequest::scroll_direction("r-s", "snap-100", ScrollDirection::Down),
+        ActionRequest::drag(
+            "r-d",
+            "snap-100",
+            ActionTarget::ElementId(1),
+            ActionTarget::ElementId(2),
+        ),
+        ActionRequest::key("r-k", "snap-100", ["Return"]),
+        ActionRequest::hotkey("r-hk", "snap-100", ["cmd", "c"]),
+        ActionRequest::enter("r-e", "snap-100", ActionTarget::ElementId(1)),
+    ] {
+        let err = old_handle
+            .submit(unsupported_req)
+            .expect_err("click-only CLI must refuse non-click op before spawn");
+        assert!(matches!(err, ClientError::UnsupportedCapability { .. }));
+        assert!(!err.may_have_dispatched());
+        assert!(!format!("{err}").contains(secret_pw));
+        assert!(!format!("{err:?}").contains(secret_pw));
+    }
+    assert_eq!(
+        read_invocations(&log).len(),
+        before_refuse,
+        "refused multi-op actions on click-only CLI must spawn ZERO subprocesses"
+    );
+
+    // Rogue CLI returning mismatched `op` latches reconciliation.
+    let rogue_client =
+        FootworkClient::new(mock_config(&script, &log).with_env("MOCK_MODE", "op_mismatch"))
+            .expect("rogue client");
+    let rogue_handle = rogue_client
+        .attach(
+            SessionBinding::ordinary(tmp.path().join("sess"))
+                .with_expected_session_ref("sess-ord-1"),
+        )
+        .expect("attach rogue");
+    let mismatch_err = rogue_handle
+        .submit_type(ActionRequest::type_text(
+            "r-mm",
+            "snap-100",
+            ActionTarget::ElementId(1),
+            secret_pw,
+        ))
+        .expect_err("op mismatch must fail");
+    assert!(matches!(
+        mismatch_err,
+        ClientError::PostSpawn {
+            cause: PostSpawnCause::InvalidReply {
+                kind: "action_op_mismatch"
+            },
+            may_have_dispatched: true,
+            ..
+        }
+    ));
+    assert!(rogue_handle.reconciliation_required());
+    assert!(!format!("{mismatch_err}").contains(secret_pw));
+
+    // verify_take_proof_via_cli (valid exit 0 and invalid exit 4) + direct re-exported verify_take_proof.
+    let verdict_ok = client
+        .verify_take_proof_via_cli(
+            &VerifyTakeProofRequest::new(tmp.path().join("export"))
+                .with_backend(VerifyBackend::Pure)
+                .with_allow_non_private(true),
+        )
+        .expect("cli verify valid");
+    assert!(verdict_ok.valid);
+    assert!(verdict_ok.structural_only);
+    assert_eq!(verdict_ok.backend.as_deref(), Some("pure"));
+
+    let bad_verify_client =
+        FootworkClient::new(mock_config(&script, &log).with_env("MOCK_MODE", "proof_invalid"))
+            .expect("bad verify client");
+    let verdict_bad = bad_verify_client
+        .verify_take_proof_via_cli(&VerifyTakeProofRequest::new(tmp.path().join("export")))
+        .expect("cli verify invalid returns Ok(ProofVerdict)");
+    assert!(!verdict_bad.valid);
+    assert!(verdict_bad.structural_only);
+    assert_eq!(verdict_bad.error_kind.as_deref(), Some("hash_mismatch"));
+
+    // Direct offline verify_take_proof re-exported from footwork-client.
+    let (export_dir, ext) = materialize_recorded_take_fixture(tmp.path());
+    let direct_verified = verify_take_proof(
+        &export_dir,
+        &ProofVerifyOptions {
+            require_private_permissions: true,
+            external_recorder: Some(ext),
+        },
+    )
+    .expect("re-exported verify_take_proof");
+    assert!(direct_verified.structural_only);
+    assert!(direct_verified.external_recorder_verified);
+}
+
+#[test]
+fn footwork_ctl_binary_end_to_end() {
+    let ctl = env!("CARGO_BIN_EXE_footwork-ctl");
+    let tmp = TempDir::new("ctl_bin");
+    let (script, log) = write_mock_cli(tmp.path(), FULL_MOCK_CLI);
+    let sess_dir = tmp.path().join("sess");
+
+    // --help, --version, and bad args.
+    assert_eq!(
+        Command::new(ctl)
+            .arg("--help")
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        Command::new(ctl)
+            .arg("--version")
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(Command::new(ctl).output().unwrap().status.code(), Some(2));
+
+    let run_ctl = |extra_args: &[&str]| {
+        Command::new(ctl)
+            .env("MOCK_LOG", &log)
+            .arg("--footwork")
+            .arg("python3")
+            .arg("--prefix-arg")
+            .arg(&script)
+            .arg("--session")
+            .arg(&sess_dir)
+            .args(extra_args)
+            .output()
+            .expect("run footwork-ctl")
+    };
+
+    // capabilities
+    let out = run_ctl(&["capabilities"]);
+    assert_eq!(out.status.code(), Some(0));
+    let caps_val: Value = serde_json::from_slice(&out.stdout).expect("caps json");
+    assert_eq!(caps_val["supports_action_result_click"], true);
+    assert_eq!(caps_val["supported_ops"].as_array().map(Vec::len), Some(11));
+
+    // start
+    let out = run_ctl(&[
+        "start",
+        "Demo task",
+        "--app",
+        "Calculator",
+        "--mode",
+        "exclusive_desktop",
+        "--film",
+        "--profile",
+        "natural",
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let start_val: Value = serde_json::from_slice(&out.stdout).expect("start json");
+    assert_eq!(start_val["app"], "Calculator");
+    assert_eq!(start_val["filmed"]["profile"], "natural");
+
+    // look
+    let out = run_ctl(&["look"]);
+    assert_eq!(out.status.code(), Some(0));
+    let look_val: Value = serde_json::from_slice(&out.stdout).expect("look json");
+    assert_eq!(look_val["snapshot_id"], "snap-100");
+
+    // preflight ready (exit 0) and blocked (exit 4)
+    let out_ready = run_ctl(&[
+        "preflight",
+        "--plan",
+        tmp.path().join("ready.json").to_str().unwrap(),
+    ]);
+    assert_eq!(out_ready.status.code(), Some(0));
+    let out_blocked = run_ctl(&[
+        "preflight",
+        "--plan",
+        tmp.path().join("blocked.json").to_str().unwrap(),
+    ]);
+    assert_eq!(out_blocked.status.code(), Some(4));
+
+    // multi-op actions: click, type, scroll, enter, drag, key, hotkey
+    for (sub_args, expected_op) in [
+        (
+            vec![
+                "click",
+                "7",
+                "--snapshot-id",
+                "snap-100",
+                "--request-id",
+                "r1",
+                "--no-judge",
+            ],
+            "click",
+        ),
+        (
+            vec![
+                "type",
+                "10",
+                "CTL_SECRET_999",
+                "--snapshot-id",
+                "snap-100",
+                "--request-id",
+                "r2",
+                "--no-judge",
+            ],
+            "type",
+        ),
+        (
+            vec![
+                "scroll",
+                "down",
+                "--target",
+                "39",
+                "--snapshot-id",
+                "snap-100",
+                "--request-id",
+                "r3",
+            ],
+            "scroll",
+        ),
+        (
+            vec![
+                "enter",
+                "10",
+                "--snapshot-id",
+                "snap-100",
+                "--request-id",
+                "r4",
+                "--no-judge",
+            ],
+            "enter",
+        ),
+        (
+            vec![
+                "drag",
+                "12",
+                "Done",
+                "--snapshot-id",
+                "snap-100",
+                "--request-id",
+                "r5",
+            ],
+            "drag",
+        ),
+        (
+            vec![
+                "key",
+                "Down",
+                "--snapshot-id",
+                "snap-100",
+                "--request-id",
+                "r6",
+                "--no-judge",
+            ],
+            "key",
+        ),
+        (
+            vec![
+                "hotkey",
+                "cmd",
+                "s",
+                "--snapshot-id",
+                "snap-100",
+                "--request-id",
+                "r7",
+                "--no-judge",
+            ],
+            "hotkey",
+        ),
+    ] {
+        let out = run_ctl(&sub_args);
+        assert_eq!(out.status.code(), Some(0), "failed for {expected_op}");
+        let val: Value = serde_json::from_slice(&out.stdout).expect("action json");
+        assert_eq!(val["op"], expected_op);
+        assert_eq!(val["phase"], "resolved");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("CTL_SECRET_999"));
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("CTL_SECRET_999"));
+    }
+
+    // status, stop, done, control-status, take-begin, take-end, take-export
+    assert_eq!(run_ctl(&["status"]).status.code(), Some(0));
+    assert_eq!(run_ctl(&["stop"]).status.code(), Some(0));
+    let done_out = run_ctl(&["done", "42", "--no-judge"]);
+    assert_eq!(done_out.status.code(), Some(0));
+    let done_val: Value = serde_json::from_slice(&done_out.stdout).expect("done json");
+    assert_eq!(done_val["judge_skipped"], true);
+    assert_eq!(run_ctl(&["control-status"]).status.code(), Some(0));
+    assert_eq!(run_ctl(&["take-begin"]).status.code(), Some(0));
+    assert_eq!(run_ctl(&["take-end"]).status.code(), Some(0));
+    let exp_out = run_ctl(&[
+        "take-export",
+        "--media",
+        tmp.path().join("m.mp4").to_str().unwrap(),
+        "--capture",
+        tmp.path().join("c.json").to_str().unwrap(),
+        "--frames",
+        tmp.path().join("f.json").to_str().unwrap(),
+        "--output",
+        tmp.path().join("out").to_str().unwrap(),
+    ]);
+    assert_eq!(exp_out.status.code(), Some(0));
+
+    // Offline take-verify requires NO --session (valid=0, tampered=4).
+    let (export_dir, ext) = materialize_recorded_take_fixture(tmp.path());
+    let verify_ok = Command::new(ctl)
+        .arg("take-verify")
+        .arg(&export_dir)
+        .arg("--media")
+        .arg(&ext.media)
+        .arg("--capture")
+        .arg(&ext.capture)
+        .arg("--frames")
+        .arg(&ext.frames)
+        .output()
+        .expect("ctl take-verify ok");
+    assert_eq!(verify_ok.status.code(), Some(0));
+    let v_ok: Value = serde_json::from_slice(&verify_ok.stdout).expect("verify ok json");
+    assert_eq!(v_ok["schema"], PROOF_VERDICT_SCHEMA_V1);
+    assert_eq!(v_ok["valid"], true);
+    assert_eq!(v_ok["structural_only"], true);
+    assert_eq!(v_ok["external_recorder_verified"], true);
+
+    let events_path = export_dir.join("take-events.jsonl");
+    let mut bytes = fs::read(&events_path).expect("read events");
+    bytes.push(b' ');
+    fs::write(&events_path, &bytes).expect("tamper events");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&events_path, fs::Permissions::from_mode(0o600)).expect("chmod");
+    }
+    let verify_bad = Command::new(ctl)
+        .arg("take-verify")
+        .arg(&export_dir)
+        .output()
+        .expect("ctl take-verify tampered");
+    assert_eq!(verify_bad.status.code(), Some(4));
+    let v_bad: Value = serde_json::from_slice(&verify_bad.stdout).expect("verify bad json");
+    assert_eq!(v_bad["valid"], false);
+    assert_eq!(v_bad["error_kind"], "hash_mismatch");
+
+    // Refused action exits 4.
+    let refused_out = Command::new(ctl)
+        .env("MOCK_LOG", &log)
+        .env("MOCK_MODE", "refused_stale")
+        .arg("--footwork")
+        .arg("python3")
+        .arg("--prefix-arg")
+        .arg(&script)
+        .arg("--session")
+        .arg(&sess_dir)
+        .args([
+            "click",
+            "7",
+            "--snapshot-id",
+            "stale",
+            "--request-id",
+            "r-ref",
+        ])
+        .output()
+        .expect("ctl refused click");
+    assert_eq!(refused_out.status.code(), Some(4));
+
+    // FOOTWORK_BIN env discovery works when --footwork is omitted.
+    let env_discover = Command::new(ctl)
+        .env("FOOTWORK_BIN", "python3")
+        .env("MOCK_LOG", &log)
+        .arg("--prefix-arg")
+        .arg(&script)
+        .arg("capabilities")
+        .output()
+        .expect("ctl FOOTWORK_BIN discovery");
+    assert_eq!(env_discover.status.code(), Some(0));
+
+    // Bad-args error on `type` never echoes secret text.
+    let secret_bad_args = Command::new(ctl)
+        .args(["type", "10", "BAD_ARGS_SECRET_777"])
+        .output()
+        .expect("ctl type missing snapshot-id");
+    assert_eq!(secret_bad_args.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&secret_bad_args.stdout).contains("BAD_ARGS_SECRET_777"));
+    assert!(!String::from_utf8_lossy(&secret_bad_args.stderr).contains("BAD_ARGS_SECRET_777"));
+}
+
+#[test]
+fn footwork_client_lib_has_zero_std_fs() {
+    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for name in [
+        "lib.rs",
+        "client.rs",
+        "error.rs",
+        "runner.rs",
+        "types.rs",
+        "bin/footwork-ctl.rs",
+    ] {
+        let content = fs::read_to_string(src_dir.join(name)).expect("read src file");
+        assert!(
+            !content.contains("std::fs"),
+            "footwork-client source file {name} must not use std::fs"
+        );
     }
 }

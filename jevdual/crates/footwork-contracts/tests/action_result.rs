@@ -806,7 +806,7 @@ fn rejects_unsupported_versions_ops_phases_and_envelope_inconsistencies() {
         json!({
             "action": {
                 "schema": "footwork.action/1",
-                "op": "type",
+                "op": "move",
                 "phase": "resolved",
                 "dispatched": true,
                 "effect": "confirmed"
@@ -815,7 +815,7 @@ fn rejects_unsupported_versions_ops_phases_and_envelope_inconsistencies() {
     );
     assert_eq!(
         decode_action(&bad_op),
-        Err(DecodeError::UnsupportedOperation("type".to_owned()))
+        Err(DecodeError::UnsupportedOperation("move".to_owned()))
     );
 
     let bad_phase = wrap_v1_envelope(
@@ -971,6 +971,131 @@ fn rejects_malformed_duplicate_known_fields_empty_strings_and_wrong_shapes() {
         assert_eq!(
             decode_action(&bytes),
             Err(DecodeError::InvalidShape(expected_field))
+        );
+    }
+}
+
+#[test]
+fn all_eleven_action_ops_parse_display_and_decode_strictly() {
+    let expected = [
+        (ActionOp::Click, "click", "do click"),
+        (ActionOp::Type, "type", "do type"),
+        (ActionOp::Append, "append", "do append"),
+        (ActionOp::Enter, "enter", "do enter"),
+        (ActionOp::Scroll, "scroll", "do scroll"),
+        (ActionOp::Hover, "hover", "do hover"),
+        (ActionOp::Drag, "drag", "do drag"),
+        (ActionOp::Key, "key", "do key"),
+        (ActionOp::Hotkey, "hotkey", "do hotkey"),
+        (ActionOp::Menu, "menu", "do menu"),
+        (ActionOp::Navigate, "navigate", "do navigate"),
+    ];
+    assert_eq!(ActionOp::ALL.len(), expected.len());
+
+    for (idx, (op, name, cmd_name)) in expected.into_iter().enumerate() {
+        assert_eq!(ActionOp::ALL[idx], op);
+        assert_eq!(op.as_str(), name);
+        assert_eq!(op.to_string(), name);
+        assert_eq!(op.do_command_name(), cmd_name);
+        assert_eq!(ActionOp::parse(name), Some(op));
+
+        // Resolved
+        let resolved_bytes = wrap_v1_envelope(
+            0,
+            json!({
+                "action": {
+                    "schema": ACTION_SCHEMA_V1,
+                    "op": name,
+                    "phase": "resolved",
+                    "dispatched": true,
+                    "effect": "confirmed",
+                    "snapshot_id": "snap-1",
+                    "readback_snapshot_id": "snap-2"
+                }
+            }),
+        );
+        let resolved = decode_ok_some(&resolved_bytes);
+        assert_eq!(resolved.op(), op);
+        assert_eq!(resolved.phase(), Phase::Resolved);
+        assert_eq!(resolved.dispatched(), Some(true));
+        assert_eq!(resolved.effect(), Some(&Effect::Confirmed));
+
+        // Refused
+        let refused_bytes = wrap_v1_envelope(
+            4,
+            json!({
+                "dispatched": false,
+                "effect": "refused",
+                "action": {
+                    "schema": ACTION_SCHEMA_V1,
+                    "op": name,
+                    "phase": "refused",
+                    "dispatched": false,
+                    "effect": "refused",
+                    "code": "stale_ref"
+                }
+            }),
+        );
+        let refused = decode_ok_some(&refused_bytes);
+        assert_eq!(refused.op(), op);
+        assert_eq!(refused.phase(), Phase::Refused);
+        assert!(!refused.may_have_dispatched());
+
+        // Pending
+        let pending_bytes = wrap_v1_envelope(
+            6,
+            json!({
+                "action": {
+                    "schema": ACTION_SCHEMA_V1,
+                    "op": name,
+                    "phase": "pending",
+                    "dispatched": null,
+                    "code": "post_action_observation_unavailable"
+                }
+            }),
+        );
+        let pending = decode_ok_some(&pending_bytes);
+        assert_eq!(pending.op(), op);
+        assert_eq!(pending.phase(), Phase::Pending);
+        assert!(pending.may_have_dispatched());
+
+        // Replayed
+        let replayed_bytes = wrap_v1_envelope(
+            0,
+            json!({
+                "operation_id": "op-9",
+                "action": {
+                    "schema": ACTION_SCHEMA_V1,
+                    "op": name,
+                    "phase": "replayed",
+                    "dispatched": true,
+                    "operation_id": "op-9"
+                }
+            }),
+        );
+        let replayed = decode_ok_some(&replayed_bytes);
+        assert_eq!(replayed.op(), op);
+        assert_eq!(replayed.phase(), Phase::Replayed);
+        assert_eq!(replayed.operation_id(), Some("op-9"));
+    }
+
+    for unsupported in ["move", "look", "invoke", "status", "CLICK", ""] {
+        assert_eq!(ActionOp::parse(unsupported), None);
+        let bad = wrap_v1_envelope(
+            0,
+            json!({
+                "action": {
+                    "schema": ACTION_SCHEMA_V1,
+                    "op": unsupported,
+                    "phase": "resolved",
+                    "dispatched": true,
+                    "effect": "confirmed"
+                }
+            }),
+        );
+        assert_eq!(
+            decode_action(&bad),
+            Err(DecodeError::UnsupportedOperation(unsupported.to_owned()))
         );
     }
 }

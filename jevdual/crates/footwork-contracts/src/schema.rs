@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::action::ACTION_SCHEMA_V1;
+use crate::action::{ACTION_SCHEMA_V1, ActionOp};
 use crate::envelope::{
     ContractError, JsonObjectOnly, decode_envelope, validate_nonempty, validate_vec_nonempty,
 };
@@ -40,10 +40,26 @@ pub struct Capabilities {
 
 impl Capabilities {
     /// Returns `true` when the CLI advertises `footwork.action/1` with the expected
+    /// `["--json", "--action-result"]` prefix for `do <op>`.
+    #[must_use]
+    pub fn supports_action_result_op(&self, op: ActionOp) -> bool {
+        self.supports_action_result_command(op.do_command_name())
+    }
+
+    /// Returns all [`ActionOp`] variants currently advertised for `footwork.action/1`.
+    #[must_use]
+    pub fn supported_action_result_ops(&self) -> Vec<ActionOp> {
+        ActionOp::ALL
+            .into_iter()
+            .filter(|&op| self.supports_action_result_op(op))
+            .collect()
+    }
+
+    /// Returns `true` when the CLI advertises `footwork.action/1` with the expected
     /// `["--json", "--action-result"]` prefix for `"do click"`.
     #[must_use]
     pub fn supports_action_result_click(&self) -> bool {
-        self.supports_action_result_command("do click")
+        self.supports_action_result_op(ActionOp::Click)
     }
 
     /// Returns `true` when the CLI advertises `footwork.action/1` with the expected
@@ -100,11 +116,16 @@ pub fn decode_capabilities(bytes: &[u8]) -> Result<Capabilities, ContractError> 
 
     let action_result = match raw.action_result {
         None => None,
-        Some(JsonObjectOnly(cap)) => Some(ActionResultCapability {
-            schema: validate_nonempty(cap.schema, "data.action_result.schema")?,
-            prefix: validate_vec_nonempty(cap.prefix, "data.action_result.prefix")?,
-            commands: validate_vec_nonempty(cap.commands, "data.action_result.commands")?,
-        }),
+        Some(JsonObjectOnly(cap)) => {
+            if let Some(ops) = cap.ops {
+                validate_vec_nonempty(ops, "data.action_result.ops")?;
+            }
+            Some(ActionResultCapability {
+                schema: validate_nonempty(cap.schema, "data.action_result.schema")?,
+                prefix: validate_vec_nonempty(cap.prefix, "data.action_result.prefix")?,
+                commands: validate_vec_nonempty(cap.commands, "data.action_result.commands")?,
+            })
+        }
     };
 
     let stop = match raw.stop {
@@ -139,6 +160,8 @@ struct RawActionResultCapability {
     schema: String,
     prefix: Vec<String>,
     commands: Vec<String>,
+    #[serde(default)]
+    ops: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
