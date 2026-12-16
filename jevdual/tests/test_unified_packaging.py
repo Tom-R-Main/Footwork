@@ -293,7 +293,7 @@ def test_uv_route_never_downloads_python_or_builds_dependencies(tmp_path, monkey
     assert calls[1][:3] == ['/existing/uv', 'pip', 'install']
     assert calls[1][calls[1].index('--only-binary') + 1] == ':all:'
     assert '--offline' in calls[1]
-    assert any(value.endswith('.whl[desktop,agent,tools]') for value in calls[1])
+    assert any(value.endswith('.whl[desktop,agent,tools,jev]') for value in calls[1])
 
 
 def test_light_installer_works_offline_without_cua_or_uv(tmp_path, monkeypatch):
