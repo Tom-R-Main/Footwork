@@ -45,3 +45,33 @@ Script: `jevdual/scripts/w6_profile_study.py` (fixed seed, deterministic synthet
 - Never weaken or remove any proof validation rule, secret check, permission check, or action guard to improve latency.
 - Keep `crates/footwork-contracts` free of Python/PyO3 linkage; any Python-callable native acceleration lives in `crates/jevdual-core` (wrapping flat bytes) with a pure-Python twin registered in `python/jevdual/_native.py` per `docs/rust-boundary.md`.
 - Redact run artifacts with `scripts/redact_results.py` before committing under `results/w6-rust-boundary-v1-20261216/`. Never commit `traces/` or `run.log`.
+
+## Result
+
+Run 2026-12-16 (`results/w6-rust-boundary-v1-20261216/summary.json`, `results/w6-rust-boundary-v1-20261216/report.md`, redacted via `scripts/redact_results.py`, macOS arm64, Python 3.12.16, fixed seed `20261216`, 2 warmup + 12 ABBA-paired repetitions).
+
+**Decision: Promote ONE Rust boundary — offline recording-proof verification (`take_proof`: `jevdual._core.verify_take_proof_flat` wrapping `footwork_contracts::verify_take_proof_bytes` with flat `&[u8]` inputs inside `py.detach`, keeping `crates/footwork-contracts` Python-free and preserving `jevdual._pure.take_proof` selectable via `backend="pure"|"native"|None` and `JEVDUAL_PURE_PY=1`). Keep `motion_study` pure Python.**
+
+### Measured evidence
+
+1. **Command-path span breakdown (`look -> do click -> status`, cold vs warm):**
+   - Pure CLI cold startup reference (`python -m jevdual.cli --json schema`): p50 `66.62 ms`, p95 `71.37 ms`.
+   - Cold subprocess sequence p50 `696.01 ms` (`look` `256.68 ms`, `do_click` `288.49 ms`, `status` `150.85 ms`; cold peak RSS `61.5–78.2 MiB`) vs warm in-process sequence p50 `64.63 ms` (`look` `16.47 ms`, `do_click` `37.27 ms`, `status` `10.89 ms`; warm peak RSS `77.9 MiB`) — `10.8x` faster warm, confirming `90.7%` of cold CLI wall time is process launch and lazy Python import overhead (`42.0%` pre-dispatch launch+teardown).
+   - Warm `do_click` exclusive spans (`phase_evidence` discipline, p50): `observe` `7.62 ms`, `confirmation` `6.88 ms`, `dispatch` `6.13 ms`, `targeting` `1.38 ms`, `log` `0.71 ms`, `bind` `0.04 ms`, `targeting.authorize` `0.02 ms`, `settle` `0.02 ms`, `release` `0.003 ms`, `unattributed` `13.16 ms`.
+2. **Offline recording-proof boundary (`jevdual.proof_reader`, ABBA 12 reps + 2 warmup):**
+   - `baseline_tiny` (1 action, 1 gesture, 5 events, 1 sample, 3.6 KiB): pure p50 `0.860 ms` / p95 `0.939 ms` vs native p50 `0.671 ms` / p95 `0.760 ms` (`ratio = 0.8098`, `1.23x` p95; standalone Rust CLI p95 `4.18 ms`; RSS `51.3` vs `51.7 MiB`, `1.008x`).
+   - `medium_take` (50 actions, 50 gestures, 350 events, 2,500 samples, 407.1 KiB): pure p50 `10.959 ms` / p95 `12.587 ms` vs native p50 `3.891 ms` / p95 `4.348 ms` (**`ratio = 0.3454`**, **`2.90x`** p95 speedup; `2.82x` p50; standalone Rust CLI p95 `12.92 ms` / p50 `7.83 ms`; RSS `54.2` vs `55.8 MiB`, **`1.031x`**).
+   - `high_density_take` (200 actions, 200 gestures, 1,400 events, 12,000 samples, 1,825.5 KiB): pure p50 `45.499 ms` / p95 `48.885 ms` vs native p50 `14.601 ms` / p95 `15.045 ms` (**`ratio = 0.3078`**, **`3.25x`** p95 speedup; `3.12x` p50; standalone Rust CLI p95 `19.85 ms` / p50 `19.37 ms`; RSS `66.8` vs `68.2 MiB`, **`1.022x`**).
+   - Verdict equality: `100%` identical accept/reject verdicts across all 3 clean workloads and all 5 pre-registered negative fixtures (`one_byte_tamper`, `swapped_sidecar`, `wrong_window`, `discontinuous_clock`, `secret_block`) across pure Python, native PyO3, and standalone Rust CLI.
+3. **Pure motion planning probe (`motion_study.plan_trajectory` + `filmed.first_crossing`):**
+   - `100` samples (101 points, 5 arcs tried): `plan_trajectory` p50 `0.472 ms` / p95 `0.523 ms`; `first_crossing` p50 `0.055 ms` / p95 `0.061 ms`.
+   - `1,000` samples (1,001 points): `plan_trajectory` p50 `2.293 ms` / p95 `2.388 ms`; `first_crossing` p50 `0.552 ms` / p95 `0.586 ms`.
+   - `10,000` samples (10,001 points): `plan_trajectory` p50 `21.201 ms` / p95 `21.817 ms`; `first_crossing` p50 `5.659 ms` / p95 `5.866 ms`.
+   - Typical single-move planning (`0.5–2.4 ms` p95) is negligible relative to cold CLI startup (`696.0 ms`) and high-density proof verification (`48.9 ms` pure); `motion_study` remains pure Python.
+
+### Promotion criteria check
+
+1. Complete-workflow wall-time p95 ratio `<= 0.50` (`>= 2.0x`) on both `medium_take` (`0.3454`, `2.90x`) and `high_density_take` (`0.3078`, `3.25x`): **PASS**.
+2. Peak RSS `<= 1.25x` pure baseline (`1.031x` on `medium_take`, `1.022x` on `high_density_take`): **PASS**.
+3. Equality suite (`tests/equality/test_take_proof.py` + `tests/equality/test_dispatch.py`) passes `100%` in both `JEVDUAL_PURE_PY=1` and native modes over `tests/contract/recorded-take-v1.json`, real `take_export.export_take` output, synthetic clean takes, and all negative fixtures: **PASS**.
+4. Pure-Python twin (`jevdual._pure.take_proof`) intact and selectable between sessions via `jevdual.proof_reader.verify_take_proof(..., backend=...)` and `JEVDUAL_PURE_PY=1`: **PASS**.

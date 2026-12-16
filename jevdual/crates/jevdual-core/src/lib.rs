@@ -12,6 +12,7 @@ pub mod evidence;
 pub mod hashes;
 pub mod paint_order;
 pub mod snapshot;
+pub mod take_proof;
 
 /// Pure-Rust body of `ping`, kept out of the Python module so benches and unit
 /// tests can call it without an interpreter.
@@ -33,6 +34,8 @@ mod _core {
     use crate::paint_order::paint_order_flat;
     #[pymodule_export]
     use crate::snapshot::snapshot_lookup_flat;
+    #[pymodule_export]
+    use crate::take_proof::verify_take_proof_flat;
 
     /// Crate version; the Python shim logs it once so a trace records which backend ran.
     #[pyfunction]
