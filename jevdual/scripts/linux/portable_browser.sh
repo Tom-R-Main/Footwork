@@ -7,7 +7,7 @@ test "$(wc -l </proc/net/route)" = 1 || exit 2
 case "$1" in
   cdp-filmed|cdp-control|motion|cua-filmed) runner=portable_browser.py ;;
   panel_filter|multi_field|panel_row|caption_check|journey_harbor|journey_folio) runner=portable_input.py ;;
-  capture_probe|capture_harbor|capture_folio|capture_warm_harbor|capture_warm_folio|capture_paced_harbor|capture_paced_folio|capture_flow_harbor|capture_flow_folio|capture_pflow_harbor|capture_pflow_folio|capture_pmixed_harbor|capture_pmixed_folio|capture_once_harbor|capture_once_folio|capture_filter_harbor|capture_filter_folio|capture_dwell_harbor|capture_dwell_folio) runner=portable_input.py ;;
+  capture_probe|capture_harbor|capture_folio|capture_warm_harbor|capture_warm_folio|capture_paced_harbor|capture_paced_folio|capture_flow_harbor|capture_flow_folio|capture_pflow_harbor|capture_pflow_folio|capture_pmixed_harbor|capture_pmixed_folio|capture_pkeystroke_harbor|capture_pkeystroke_folio|capture_once_harbor|capture_once_folio|capture_filter_harbor|capture_filter_folio|capture_dwell_harbor|capture_dwell_folio) runner=portable_input.py ;;
   *) exit 2 ;;
 esac
 test -x "$3" || exit 2
@@ -19,10 +19,10 @@ if [ "$#" = 4 ] && [ "$4" = --measure-scene ] && [ "$1" = caption_check ]; then
 elif [ "$#" = 4 ] && [ "$4" = --compare-owners ] && [ "$1" = caption_check ]; then
   measure_scene=2
 elif [ "$#" = 4 ] && [ "$4" = --measure-phases ]; then
-  case "$1" in capture_flow_harbor|capture_flow_folio|capture_pflow_harbor|capture_pflow_folio|capture_pmixed_harbor|capture_pmixed_folio) measure_phases=1 ;; *) exit 2 ;; esac
+  case "$1" in capture_flow_harbor|capture_flow_folio|capture_pflow_harbor|capture_pflow_folio|capture_pmixed_harbor|capture_pmixed_folio|capture_pkeystroke_harbor|capture_pkeystroke_folio) measure_phases=1 ;; *) exit 2 ;; esac
 elif [ "$#" != 3 ]; then
   test "$#" = 4 && test "$4" = --measure-checks || exit 2
-  case "$1" in capture_warm_harbor|capture_warm_folio|capture_paced_harbor|capture_paced_folio|capture_flow_harbor|capture_flow_folio|capture_pflow_harbor|capture_pflow_folio|capture_pmixed_harbor|capture_pmixed_folio|capture_once_harbor|capture_once_folio) measure_checks=1 ;; *) exit 2 ;; esac
+  case "$1" in capture_warm_harbor|capture_warm_folio|capture_paced_harbor|capture_paced_folio|capture_flow_harbor|capture_flow_folio|capture_pflow_harbor|capture_pflow_folio|capture_pmixed_harbor|capture_pmixed_folio|capture_pkeystroke_harbor|capture_pkeystroke_folio|capture_once_harbor|capture_once_folio) measure_checks=1 ;; *) exit 2 ;; esac
 fi
 umask 077
 ulimit -c 0

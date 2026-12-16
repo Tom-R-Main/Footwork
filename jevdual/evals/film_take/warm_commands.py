@@ -157,14 +157,15 @@ def verify_intervals(commands, route, take, actions, *, read, phase_mode=None):
     """
     require(isinstance(commands, list), "warm_stamps_invalid")
     phases = []
-    mixed = False
+    mixed = keystroke = False
     if phase_mode is not None:
-        from scripts.linux.portable_supervisor import FLOW_MODES, PMIXED_MODES
+        from scripts.linux.portable_supervisor import FLOW_MODES, PKEYSTROKE_MODES, PMIXED_MODES
 
         from .phase_evidence import summarize
 
         require(route == "journey" and phase_mode in FLOW_MODES, "wrong_phase_mode")
         mixed = phase_mode in PMIXED_MODES
+        keystroke = phase_mode in PKEYSTROKE_MODES
     entries = iter(commands)
     last = 1
 
@@ -216,7 +217,7 @@ def verify_intervals(commands, route, take, actions, *, read, phase_mode=None):
                         "warm_stamps_invalid")
         row = read_row(name, warm=True, code=0 if ready else 4)
         if phase_mode is not None:
-            phases.append(summarize(row, shot=shot, mixed=mixed))
+            phases.append(summarize(row, shot=shot, mixed=mixed, keystroke=keystroke))
         if name == "preflight" and read is not None:
             require(row["preflight_sha256"] == hashlib.sha256(raw).hexdigest(), "warm_stamps_invalid")
         if name == "do":

@@ -142,10 +142,11 @@ def _unique(pairs):
     return obj
 
 
-def invoke(command, args, *, phases=None, fast=False, mixed=False, scene_session=None):
+def invoke(command, args, *, phases=None, fast=False, mixed=False, cadence=None, scene_session=None):
     """Exactly one JSON router call. Its stdin ends at the request, never at the next frame."""
     from jevdual import cli
 
+    effective_cadence = cadence if cadence is not None else ("natural" if mixed else None)
     payload = json.dumps({"command": command, "args": args})
     require(len(payload) <= 65536, "warm_request_oversize")
     stdin, root = sys.stdin, logging.getLogger()
@@ -155,7 +156,7 @@ def invoke(command, args, *, phases=None, fast=False, mixed=False, scene_session
     try:
         with io.StringIO(payload) as source, io.StringIO() as output, contextlib.redirect_stdout(output):
             sys.stdin = source
-            if phases is None and not fast and not mixed and scene_session is None:
+            if phases is None and not fast and effective_cadence is None and scene_session is None:
                 code = contextvars.Context().run(cli.main, ["invoke"])
             else:
                 def run():
@@ -166,10 +167,10 @@ def invoke(command, args, *, phases=None, fast=False, mixed=False, scene_session
                             from jevdual.browser_driver import fast_pacing
 
                             stack.enter_context(fast_pacing())
-                        if mixed:
+                        if effective_cadence is not None:
                             from jevdual.typed_input import typing_cadence
 
-                            stack.enter_context(typing_cadence("natural"))
+                            stack.enter_context(typing_cadence(effective_cadence))
                         if phases is None:
                             return cli.main(["invoke"])
                         from jevdual.action_timing import collect
@@ -231,9 +232,10 @@ def _check_held(state, *, x11_mode=None):
 class Worker:
     """Retain the route position and pins only. Reload session state for each invocation."""
 
-    def __init__(self, *, fast=False, mixed=False, scene_session=None):
+    def __init__(self, *, fast=False, mixed=False, cadence=None, scene_session=None):
         self.fast = fast
         self.mixed = mixed
+        self.cadence = cadence if cadence is not None else ("natural" if mixed else None)
         self.scene_session = scene_session
         self.identity = self.take = self.snapshot = self.prepared = None
         self.count = 0
@@ -271,7 +273,7 @@ class Worker:
         args += ["--session", str(session)]
         require(request["digest"] == digest([name, args]), "warm_command_mismatch")
         self.count += 1
-        if self.fast or self.mixed or self.scene_session is not None:
+        if self.fast or self.cadence is not None or self.scene_session is not None:
             require(request["route"] == "journey", "warm_route_invalid")
         phases = None
         if mode and os.environ.get("FOOTWORK_X11_PHASES") == "1":
@@ -280,9 +282,9 @@ class Worker:
             if mode in FLOW_MODES:
                 phases = []
         started = uptime_raw_ns()
-        if self.fast or self.mixed or self.scene_session is not None:
+        if self.fast or self.cadence is not None or self.scene_session is not None:
             code, reply = invoke(
-                name, args, phases=phases, fast=self.fast, mixed=self.mixed, scene_session=self.scene_session,
+                name, args, phases=phases, fast=self.fast, cadence=self.cadence, scene_session=self.scene_session,
             )
         elif phases is None:
             code, reply = invoke(name, args)
@@ -337,12 +339,17 @@ def main():
     mode = os.environ.get("FOOTWORK_X11_WARM_CAPTURE")
     if mode:
         from scripts.linux.portable_capture import geometry_reader
-        from scripts.linux.portable_supervisor import PERSISTENT_MODES, PMIXED_MODES
+        from scripts.linux.portable_supervisor import PERSISTENT_MODES, PKEYSTROKE_MODES, PMIXED_MODES
 
+        cadence = (
+            "keystroke" if mode in PKEYSTROKE_MODES
+            else "natural" if mode in PMIXED_MODES
+            else None
+        )
         with geometry_reader(mode) as scene_session:
             serve(Worker(
                 fast=mode in PERSISTENT_MODES,
-                mixed=mode in PMIXED_MODES,
+                cadence=cadence,
                 scene_session=scene_session,
             ))
     else:
