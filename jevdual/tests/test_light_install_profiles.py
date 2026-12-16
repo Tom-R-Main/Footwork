@@ -43,9 +43,10 @@ def test_built_wheel_has_light_base_and_platform_scoped_full_extras(tmp_path):
     wheel = script("build_capability_wheel").build(ROOT, tmp_path / "wheel")
     metadata, requirements = wheel_requirements(wheel)
     base = selected(requirements)
-    assert {"mcp", "typesafe-sdk", "orjson", "psutil", "websockets", "packaging"} <= base
-    assert not {"cua-driver", "browser-use", "jeepney", "pyobjc-framework-cocoa"} & base
-    assert {"desktop", "agent", "tools"} <= set(metadata.get_all("Provides-Extra", []))
+    assert {"mcp", "orjson", "psutil", "websockets", "packaging"} <= base
+    assert not {"typesafe-sdk", "cua-driver", "browser-use", "jeepney", "pyobjc-framework-cocoa"} & base
+    assert {"jev", "desktop", "agent", "tools"} <= set(metadata.get_all("Provides-Extra", []))
+    assert "typesafe-sdk" in selected(requirements, extra="jev")
     desktop_linux = selected(requirements, extra="desktop")
     desktop_mac = selected(requirements, extra="desktop", platform="darwin")
     assert "cua-driver" in desktop_linux and "jeepney" in desktop_linux

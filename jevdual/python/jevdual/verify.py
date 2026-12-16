@@ -23,25 +23,25 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Literal
-
-from typesafe_sdk import (
-    Choice,
-    Noul,
-    RetryPolicy,
-    SystemOneResponse,
-    TypeSafeAPIConnectionError,
-    TypeSafeAPIError,
-    TypeSafeAPITimeoutError,
-    TypeSafeError,
-    TypeSafeRateLimitError,
-)
+from typing import TYPE_CHECKING, Any, Literal
 
 from jevdual import prompts
 from jevdual._native import native_or_pure
 from jevdual.ledger import Ledger, trajectory_from_agent
 from jevdual.menu import Menu
-from jevdual.policy import DEFAULT_RETRY, JEV_MODEL, PolicyError, SystemOneClient, jev_purpose
+from jevdual.policy import (
+    _DEFAULT_RETRY,
+    JEV_MODEL,
+    PolicyError,
+    SystemOneClient,
+    _reraise_typesafe_error,
+    default_retry,
+    jev_purpose,
+    require_typesafe_sdk,
+)
+
+if TYPE_CHECKING:
+    from typesafe_sdk import RetryPolicy, SystemOneResponse
 
 log = logging.getLogger("jevdual.verify")
 
@@ -358,24 +358,19 @@ async def _call_client(
     questions: dict[str, Any],
     *,
     model: str,
-    retry: RetryPolicy | None,
+    retry: RetryPolicy | None | object,
     purpose: str = "verify",
 ) -> SystemOneResponse:
     """One ``system_one`` call with SDK errors mapped to ``PolicyError`` (mirrors ``JevPolicy._call``)."""
     kwargs: dict[str, Any] = {"model": model}
-    if retry is not None:
-        kwargs["retry"] = retry
+    resolved_retry = default_retry() if retry is _DEFAULT_RETRY else retry
+    if resolved_retry is not None:
+        kwargs["retry"] = resolved_retry
     try:
         with jev_purpose(purpose):
             return await client.system_one(state, questions, **kwargs)
-    except TypeSafeRateLimitError as exc:
-        raise PolicyError(f"rate limited: {exc}", retryable=True) from exc
-    except (TypeSafeAPITimeoutError, TypeSafeAPIConnectionError) as exc:
-        raise PolicyError(f"connection: {exc}", retryable=True) from exc
-    except TypeSafeAPIError as exc:
-        raise PolicyError(f"api error: {exc}", retryable=exc.status >= 500) from exc
-    except TypeSafeError as exc:
-        raise PolicyError(f"sdk error: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - re-raises non-TypeSafe exceptions unchanged
+        _reraise_typesafe_error(exc)
 
 
 class Verifier:
@@ -385,7 +380,7 @@ class Verifier:
         *,
         model: str = JEV_MODEL,
         policy: VerifyPolicy | None = None,
-        retry: RetryPolicy | None = DEFAULT_RETRY,
+        retry: RetryPolicy | None | object = _DEFAULT_RETRY,
     ):
         self.client = client
         self.model = model
@@ -393,6 +388,9 @@ class Verifier:
         self.retry = retry
 
     def build_questions(self, requirements: tuple[str, ...], *, ask_kinds: bool = False) -> dict[str, Any]:
+        sdk = require_typesafe_sdk("TypeSafe Jev verifier")
+        Choice = sdk.Choice
+        Noul = sdk.Noul
         questions: dict[str, Any] = {
             "complete": Noul(
                 instructions=prompts.VERIFY_COMPLETE["instructions"],
@@ -449,6 +447,8 @@ class Verifier:
         """
         if not targets:
             return []
+        sdk = require_typesafe_sdk("TypeSafe destructive-action judge")
+        Noul = sdk.Noul
         state = {
             "task": task,
             "page": {"url": url, "title": title},
@@ -622,6 +622,8 @@ class Verifier:
         trajectory: list[dict[str, Any]] | None = None,
     ) -> tuple[float, str]:
         """Observed support for a delegated subgoal: one Noul over the page and the trajectory."""
+        sdk = require_typesafe_sdk("TypeSafe Jev verifier")
+        Noul = sdk.Noul
         questions = {
             "subgoal_met": Noul(
                 instructions=prompts.VERIFY_SUBGOAL["instructions"],

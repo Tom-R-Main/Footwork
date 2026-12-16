@@ -539,7 +539,14 @@ async def cmd_run(args: argparse.Namespace) -> int:
     from jevdual.effectors import desktop_effector, require_available
 
     require_available("desktop")
-    from typesafe_sdk import AsyncTypeSafeClient
+    from jevdual.policy import JevExtraMissingError, JevPolicy, require_typesafe_sdk
+
+    arm = run_arm(args)
+    try:
+        AsyncTypeSafeClient = require_typesafe_sdk(f"footwork run (--arm {arm})").AsyncTypeSafeClient
+    except JevExtraMissingError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     from jevdual.arbiter import Arbiter, ArbiterPolicy
     from jevdual.authorize import Authorizer
@@ -547,12 +554,10 @@ async def cmd_run(args: argparse.Namespace) -> int:
     from jevdual.desktop_s2 import NativeS2
     from jevdual.keys import load_keys
     from jevdual.native import NativeBridge, find_window
-    from jevdual.policy import JevPolicy
     from jevdual.providers import chat_fn, cost_basis, sanitize_llm_spec
     from jevdual.trace import TraceWriter
     from jevdual.verify import ArbiterHook, Verifier
 
-    arm = run_arm(args)
     keys = load_keys()
     if not keys.get("TYPESAFE_API_KEY"):
         print("TYPESAFE_API_KEY missing (0400 file under ~/.config/jevdual)", file=sys.stderr)

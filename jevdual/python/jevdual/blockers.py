@@ -22,12 +22,13 @@ import math
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
-
-from typesafe_sdk import Noul, RetryPolicy
+from typing import TYPE_CHECKING, Any, Literal
 
 from jevdual.menu import Menu
-from jevdual.policy import JEV_MODEL, SystemOneClient
+from jevdual.policy import JEV_MODEL, JevExtraMissingError, SystemOneClient, require_typesafe_sdk
+
+if TYPE_CHECKING:
+    from typesafe_sdk import Noul
 
 BLOCKER_PROMPTS_VERSION = "2026-10-28.1"
 
@@ -186,8 +187,9 @@ class BlockerDiagnoser:
 
     @staticmethod
     def questions() -> dict[str, Noul]:
+        sdk = require_typesafe_sdk("Jev page-blocker diagnosis")
         return {
-            name: Noul(
+            name: sdk.Noul(
                 instructions=spec["instructions"], criteria={"true": spec["true"], "false": spec["false"]}
             )
             for name, spec in BLOCKERS.items()
@@ -203,6 +205,7 @@ class BlockerDiagnoser:
 
         if not menu.page_text.strip() and not menu.candidates:
             return unavailable("empty observation: no page text and no elements")
+        sdk = require_typesafe_sdk("Jev page-blocker diagnosis")
         started = time.perf_counter()
         try:
             response = await asyncio.wait_for(
@@ -210,10 +213,12 @@ class BlockerDiagnoser:
                     state,
                     self.questions(),
                     model=self.model,
-                    retry=RetryPolicy(max_retries=0, timeout=self.deadline_s),
+                    retry=sdk.RetryPolicy(max_retries=0, timeout=self.deadline_s),
                 ),
                 timeout=self.deadline_s,
             )
+        except JevExtraMissingError:
+            raise
         except TimeoutError:
             return unavailable(
                 f"no answer within {self.deadline_s:g}s", (time.perf_counter() - started) * 1000

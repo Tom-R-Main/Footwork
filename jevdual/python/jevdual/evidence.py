@@ -19,9 +19,8 @@ from typing import Any
 
 from browser_use.agent.views import ActionResult
 from pydantic import BaseModel, Field
-from typesafe_sdk import Choice, Noul
 
-from jevdual.policy import JEV_MODEL, PolicyError
+from jevdual.policy import JEV_MODEL, PolicyError, require_typesafe_sdk
 
 log = logging.getLogger("jevdual.evidence")
 
@@ -85,6 +84,9 @@ class EvidenceSelector:
         segments = segment_text(full_text)
         if not segments:
             return {"url": url, "answer_present": 0.0, "spans": [], "note": "empty page"}
+        sdk = require_typesafe_sdk("Jev evidence selection")
+        Choice = sdk.Choice
+        Noul = sdk.Noul
         candidates = segments
         if len(segments) > MAX_OPTIONS:
             group_size = (len(segments) + MAX_OPTIONS - 1) // MAX_OPTIONS

@@ -79,11 +79,11 @@ async def authorize(config: dict, binding: dict, snapshot: dict, ref: str, reque
         # Explicit environment configuration only; do not load unrelated key files.
         if not os.environ.get("TYPESAFE_API_KEY"):
             raise GuardRefused("guard_unavailable", "configure Jev or an explicit judgment adapter")
-        from typesafe_sdk import AsyncTypeSafeClient
-
+        from jevdual.policy import require_typesafe_sdk
         from jevdual.verify import Verifier
 
-        async with AsyncTypeSafeClient() as client:
+        sdk = require_typesafe_sdk("TypeSafe browser guard judgment")
+        async with sdk.AsyncTypeSafeClient() as client:
             return await Verifier(client).judge_destructive(task, targets, url=url, title=title)
 
     authorizer = Authorizer(policy=ArbiterPolicy.from_toml(), judge=judge)
@@ -97,6 +97,9 @@ async def authorize(config: dict, binding: dict, snapshot: dict, ref: str, reque
         ) from exc
     if reason:
         if authorizer.judgments and "error" in authorizer.judgments[-1]:
+            err = str(authorizer.judgments[-1].get("error", ""))
+            if "footwork[jev]" in err:
+                raise GuardRefused("guard_unavailable", err, basis="not_configured")
             basis = "not_configured" if (command is None and not os.environ.get("TYPESAFE_API_KEY")) else "judgment_failed"
             msg = (
                 "no judgment adapter or TYPESAFE_API_KEY configured; nothing dispatched"

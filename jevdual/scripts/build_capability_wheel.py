@@ -53,6 +53,15 @@ def inventory(root: Path) -> tuple[str, dict[str, bytes]]:
             or (resource and path.suffix in {".mjs", ".json", ".xml", ".html", ".swift", ".txt", ".md"})
         ):
             files[path.relative_to(root / "python").as_posix()] = path.read_bytes()
+    footwork_source = root / "python" / "footwork"
+    if footwork_source.is_symlink():
+        raise ValueError("Package root must not be a symlink")
+    if footwork_source.is_dir():
+        for path in sorted(footwork_source.rglob("*")):
+            if path.is_symlink():
+                raise ValueError("Source symlinks cannot be packaged")
+            if path.is_file() and path.suffix == ".py":
+                files[path.relative_to(root / "python").as_posix()] = path.read_bytes()
     license_path = root.parent / "LICENSE"
     if source.is_symlink() or license_path.is_symlink():
         raise ValueError("Package roots and license must not be symlinks")
