@@ -235,7 +235,7 @@ class _SessionBus(linux_filmed._PipelinedViewportBus):
     """The pipelined, owner-bracketed viewport bus held open for one take.
 
     Each observation borrows it: the deadline and owner bracket restart, the
-    connection does not. Walks on it batch their owner checks (fast verification).
+    connection does not.
     """
 
     def __init__(self, tap: Callable[[Any], None], stats: linux_atspi_pipeline.PipelineStats) -> None:
@@ -246,7 +246,6 @@ class _SessionBus(linux_filmed._PipelinedViewportBus):
 
     def open(self) -> Self:
         self.__enter__()
-        self.fast_verify = True
         self.pipeline_stats = self._session_stats
         self.connection = _TappedConnection(self.connection, self._tap)
         return self
@@ -301,9 +300,10 @@ class _Borrow:
 class PersistentLinuxSceneSession:
     """Take-scoped persistent accessibility connection and pinned web-area leaf.
 
-    Enter once, on the thread that runs the scene checks. Only that thread, and
-    only while the session is open, uses it; any other thread or context falls
-    back to the unchanged per-check walk.
+    Serializes held-bus access with an internal lock so worker ``asyncio.to_thread``
+    scene checks and multi-thread capture observers share one open session safely.
+    Once exited, any stale reference or copied context sees ``usable() == False`` and
+    falls back to the unchanged per-check walk.
     """
 
     def __init__(self, *, x11_helper: bool = True, revalidate_every: int = DEFAULT_REVALIDATE_EVERY) -> None:
@@ -312,6 +312,7 @@ class PersistentLinuxSceneSession:
         if type(revalidate_every) is not int or revalidate_every < 1:
             raise ValueError("revalidate_every must be a positive integer")
         self.stats = SceneSessionStats()
+        self._lock = threading.Lock()
         self._x11_helper = x11_helper
         self._revalidate_every = revalidate_every
         self._pin_passes = 0
@@ -319,7 +320,6 @@ class PersistentLinuxSceneSession:
         self._pin: PinnedLeaf | None = None
         self._pending: PinnedLeaf | None = None
         self._invalid: str | None = None
-        self._thread: int | None = None
         self._token: Any = None
         self._open = False
         self._used = False
@@ -327,20 +327,34 @@ class PersistentLinuxSceneSession:
 
     @property
     def pin(self) -> PinnedLeaf | None:
-        return self._pin
+        with self._lock:
+            return self._pin
 
     @property
     def connected(self) -> bool:
-        return self._bus is not None
+        with self._lock:
+            return self._bus is not None
 
     def usable(self) -> bool:
-        return self._open and self._thread == threading.get_ident()
+        return self._open
+
+    @contextlib.contextmanager
+    def bind(self) -> Iterator[Self]:
+        """Bind this open session into the current context (e.g. a fresh worker context or observer thread)."""
+        if not self.usable():
+            raise LinuxFilmedRefusal("linux_web_area_unavailable", "the scene session is not open")
+        token = linux_filmed._SCENE_SESSION.set(self)
+        try:
+            yield self
+        finally:
+            with contextlib.suppress(ValueError):
+                linux_filmed._SCENE_SESSION.reset(token)
 
     def __enter__(self) -> Self:
-        if self._used:
-            raise RuntimeError("a scene session is entered once")
-        self._used = True
-        self._thread = threading.get_ident()
+        with self._lock:
+            if self._used:
+                raise RuntimeError("a scene session is entered once")
+            self._used = True
         try:
             if self._x11_helper and linux_ax._active_x11_helper() is None:
                 self._stack.enter_context(linux_ax.x11_window_context())
@@ -361,7 +375,8 @@ class PersistentLinuxSceneSession:
                 self._token = None
         finally:
             try:
-                self._discard_connection("session_closed")
+                with self._lock:
+                    self._discard_connection("session_closed")
             finally:
                 self._stack.close()
 
@@ -377,26 +392,30 @@ class PersistentLinuxSceneSession:
     ) -> Rect:
         """Return the fresh web-area rect for this check, or raise the walk's refusal."""
         if not self.usable():
-            raise LinuxFilmedRefusal("linux_web_area_unavailable", "the scene session is not open on this thread")
+            raise LinuxFilmedRefusal("linux_web_area_unavailable", "the scene session is not open")
         checkpoint()
-        try:
-            pin = self._pin
-            if pin is not None:
-                reason = self._invalid or self._mismatch(pin, pid, window_id, reading)
-                if reason is None and self._pin_passes >= self._revalidate_every:
-                    reason = "revalidate"
-                if reason is None:
-                    rect = self._leaf(pin, reading, url)
-                    if rect is not None:
-                        return rect
-                else:
-                    self._drop(reason)
-            return self._walk(pid, window_id, reading, url)
-        except LinuxFilmedRefusal:
-            raise
-        except BaseException:
-            self._discard_connection("interrupted")
-            raise
+        with self._lock:
+            if not self._open:
+                raise LinuxFilmedRefusal("linux_web_area_unavailable", "the scene session is not open")
+            checkpoint()
+            try:
+                pin = self._pin
+                if pin is not None:
+                    reason = self._invalid or self._mismatch(pin, pid, window_id, reading)
+                    if reason is None and self._pin_passes >= self._revalidate_every:
+                        reason = "revalidate"
+                    if reason is None:
+                        rect = self._leaf(pin, reading, url)
+                        if rect is not None:
+                            return rect
+                    else:
+                        self._drop(reason)
+                return self._walk(pid, window_id, reading, url)
+            except LinuxFilmedRefusal:
+                raise
+            except BaseException:
+                self._discard_connection("interrupted")
+                raise
 
     def _mismatch(self, pin: PinnedLeaf, pid: int, window_id: int,
                   reading: linux_filmed._WindowReading) -> str | None:

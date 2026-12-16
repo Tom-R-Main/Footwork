@@ -257,8 +257,7 @@ def world(monkeypatch, jeepney):  # noqa: F811
     monkeypatch.setattr(linux_ax._Bus, "__enter__", open_local)
     monkeypatch.setattr(linux_ax._Bus, "__exit__", close)
     monkeypatch.setattr(linux_pointer, "hyprland_socket_path", lambda env=None: None)
-    for name in (linux_filmed.ATSPI_TRANSPORT_ENV, linux_filmed.FAST_VERIFY_ENV, linux_filmed.WARM_CAPTURE_ENV,
-                 linux_scene_session.SCENE_SESSION_ENV):
+    for name in (linux_filmed.ATSPI_TRANSPORT_ENV, linux_scene_session.SCENE_SESSION_ENV):
         monkeypatch.delenv(name, raising=False)
     return desktop
 
@@ -586,22 +585,88 @@ def test_exit_closes_the_connection_and_restores_per_check_walks(world):
         scene.__enter__()
 
 
-def test_copied_context_on_another_thread_walks_on_its_own(world):
-    with session() as scene:
+async def test_asyncio_to_thread_hits_active_session(world):
+    """BrowserBridge._scene dispatches via asyncio.to_thread; it must hit the active session."""
+    with session(revalidate_every=20) as scene:
+        for index in range(10):
+            assert await asyncio.to_thread(check, world, delivered=index % 2 == 1) is None
+        stats = scene.stats
+    assert len(world.connections) == 1 and world.connections[0].closed
+    assert stats.opens == 1 and stats.full_walks == 1 and stats.leaf_passes == 9
+
+
+def test_concurrent_two_thread_checks_serialize_safely(world):
+    """Two threads sharing one session serialize bus I/O without races or extra opens."""
+    with session(revalidate_every=50) as scene:
         assert check(world) is None
+        conn = world.connections[0]
+        in_flight = 0
+        max_in_flight = 0
+        guard = threading.Lock()
+        real_send = conn.send
+
+        def checked_send(message, serial=None):
+            nonlocal in_flight, max_in_flight
+            with guard:
+                in_flight += 1
+                max_in_flight = max(max_in_flight, in_flight)
+            try:
+                return real_send(message, serial=serial)
+            finally:
+                with guard:
+                    in_flight -= 1
+
+        conn.send = checked_send
         copied = contextvars.copy_context()
-        opens, stats = len(world.connections), scene.stats.to_dict()
-        result: list[Any] = []
-        worker = threading.Thread(target=lambda: result.append(copied.run(check, world)))
-        worker.start()
-        worker.join()
-        assert result == [None]
-        assert len(world.connections) == opens + 1 and world.connections[-1].closed
-        assert scene.stats.to_dict() == stats
-    # After exit a context copied inside the session still holds it, and ignores it.
+        errors: list[BaseException] = []
+
+        def run_copied():
+            try:
+                for i in range(15):
+                    assert copied.run(check, world, delivered=i % 2 == 1) is None
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        def run_bound():
+            try:
+                with scene.bind():
+                    for i in range(15):
+                        assert check(world, delivered=i % 2 == 0) is None
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        t1 = threading.Thread(target=run_copied)
+        t2 = threading.Thread(target=run_bound)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+        assert not errors
+        assert max_in_flight == 1
+        assert len(world.connections) == 1
+        assert scene.stats.opens == 1 and scene.stats.full_walks == 1 and scene.stats.leaf_passes == 30
+
+    # After exit, copied contexts and stale references refuse / fall back to per-check walks.
     opens = len(world.connections)
     assert copied.run(check, world) is None
-    assert len(world.connections) == opens + 1
+    assert len(world.connections) == opens + 1 and world.connections[-1].closed
+    with pytest.raises(linux_filmed.LinuxFilmedRefusal):
+        with scene.bind():
+            pass
+
+
+def test_bind_shares_session_across_fresh_contexts(world):
+    """Fresh per-command contexts (as in _warm_worker.invoke) reuse one open session via bind()."""
+    with session(revalidate_every=20) as scene:
+        for i in range(5):
+            def run_command(idx=i):
+                with scene.bind():
+                    assert check(world, delivered=idx % 2 == 1) is None
+                assert linux_filmed._SCENE_SESSION.get() is None
+
+            contextvars.Context().run(run_command)
+        assert len(world.connections) == 1
+        assert scene.stats.opens == 1 and scene.stats.full_walks == 1 and scene.stats.leaf_passes == 4
 
 
 def test_explicit_readers_and_other_bases_bypass_the_session(world):

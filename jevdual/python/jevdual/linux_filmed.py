@@ -52,7 +52,7 @@ _SCENE_SESSION: ContextVar[Any] = ContextVar("footwork_linux_scene_session", def
 
 
 def _active_scene_session() -> Any:
-    """The scene session entered on this thread and still open, or None."""
+    """The open scene session bound in this context, or None."""
     session = _SCENE_SESSION.get()
     if session is None or not session.usable():
         return None
