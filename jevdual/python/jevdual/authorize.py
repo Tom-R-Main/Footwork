@@ -69,6 +69,33 @@ _READ_NAV_ROLES = frozenset({"link", "tab", "treeitem"})
 #: a drop can do what a click can (onto Trash, onto a delete zone), so a drag is judged like one
 JUDGED_ROUTES = ("click", "move", "menu", "hotkey", "key", "enter", "drag")
 
+_MODIFIER_ALIASES: dict[str, str] = {
+    "command": "cmd",
+    "meta": "cmd",
+    "super": "cmd",
+    "option": "alt",
+    "opt": "alt",
+    "control": "ctrl",
+}
+_MODIFIER_KEYS = frozenset({"cmd", "alt", "ctrl", "shift"})
+
+
+def _norm_chord(keys: tuple[str, ...]) -> str:
+    """Canonicalize modifier aliases and modifier ordering so equivalent chords hash identically."""
+    mods: set[str] = set()
+    rest: list[str] = []
+    for raw in keys:
+        tok = _norm(raw)
+        if not tok:
+            continue
+        tok = _MODIFIER_ALIASES.get(tok, tok)
+        if tok in _MODIFIER_KEYS:
+            mods.add(tok)
+        else:
+            rest.append(tok)
+    return "+".join([*sorted(mods), *rest])
+
+
 CHORD_MEANING = {
     "cmd+delete": "delete",
     "cmd+backspace": "delete",
@@ -192,7 +219,7 @@ def action_for(
     parts.append(nm.menu.page_text[:300])
     context = " ".join(p for p in parts if p)
     if route in ("key", "hotkey"):
-        chord = "+".join(k.casefold() for k in keys)
+        chord = _norm_chord(keys)
         label = CHORD_MEANING.get(chord, chord)
     elif route == "menu":
         label = " > ".join(path)
@@ -345,7 +372,7 @@ def once_only_key(
         payload = {
             "op": norm_op,
             "location": _norm_location(location),
-            "chord": "+".join(_norm(k) for k in keys),
+            "chord": _norm_chord(keys),
             "selection": sorted(_norm(s) for s in selection),
         }
     else:

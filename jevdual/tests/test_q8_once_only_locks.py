@@ -1066,3 +1066,131 @@ def test_durable_authority_fresh_grant_bypasses_stale_multi_use_grant_and_relock
     assert code == 3, (out, err)
     assert json.loads(out)["error"]["code"] == "once_only_locked"
     assert bridge.dispatches == [("click", ("Delete", None)), ("click", ("Delete", None))]
+
+
+# ---- 11. Keyboard modifier alias canonicalization & write-ahead pending lock ----
+
+
+def test_keyboard_once_only_key_canonicalizes_modifier_aliases_and_order(tmp_path, monkeypatch, capsys):
+    loc = "https://app.test/items/42"
+    # Alias equivalence: cmd/command/meta/super, alt/option/opt, ctrl/control
+    assert once_only_key(op="key", location=loc, keys=("cmd", "Return")) == once_only_key(
+        op="key", location=loc, keys=("command", "Return")
+    )
+    assert once_only_key(op="key", location=loc, keys=("cmd", "Return")) == once_only_key(
+        op="key", location=loc, keys=("meta", "Return")
+    )
+    assert once_only_key(op="key", location=loc, keys=("alt", "Return")) == once_only_key(
+        op="key", location=loc, keys=("option", "Return")
+    )
+    assert once_only_key(op="key", location=loc, keys=("ctrl", "Return")) == once_only_key(
+        op="key", location=loc, keys=("control", "Return")
+    )
+    # Modifier ordering + mixed aliases
+    assert once_only_key(op="key", location=loc, keys=("cmd", "shift", "Return")) == once_only_key(
+        op="key", location=loc, keys=("shift", "command", "Return")
+    )
+    assert once_only_key(op="hotkey", location=loc, keys=("ctrl", "alt", "Delete")) == once_only_key(
+        op="hotkey", location=loc, keys=("option", "control", "delete")
+    )
+    # action_for also reads aliased destructive chords through CHORD_MEANING
+    nm = _menu((Candidate(1, "Open", "button", ("click",)),))
+    act_cmd_del = action_for("key", nm, "s2", keys=("command", "delete"))
+    assert act_cmd_del.label == "delete"
+    assert classify_mutation(act_cmd_del, policy=ArbiterPolicy.from_toml()) == "once_only"
+    act_trash = action_for("hotkey", nm, "s2", keys=("shift", "command", "delete"))
+    assert act_trash.label == "empty trash"
+    assert classify_mutation(act_trash, policy=ArbiterPolicy.from_toml()) == "once_only"
+
+    # End-to-end CLI: cmd Return -> command Return MUST lock; shift cmd Return -> command shift Return MUST lock;
+    # option control Return -> ctrl alt Return MUST lock
+    state, bridge = _setup_session(tmp_path, monkeypatch, authorized=["Delete", "Cancel"])
+    assert _cli(capsys, state, "do", "key", "cmd", "Return", "--no-judge")[0] == 0
+    code, out, _ = _cli(capsys, state, "do", "key", "command", "Return", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked"
+
+    assert _cli(capsys, state, "do", "key", "shift", "cmd", "Return", "--no-judge")[0] == 0
+    code, out, _ = _cli(
+        capsys, state, "do", "key", "command", "shift", "Return", "--no-judge", as_json=True
+    )
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked"
+
+    assert _cli(capsys, state, "do", "key", "option", "control", "Return", "--no-judge")[0] == 0
+    code, out, _ = _cli(capsys, state, "do", "key", "ctrl", "alt", "Return", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked"
+    assert len(bridge.dispatches) == 3
+
+
+def test_write_ahead_pending_lock_persists_before_dispatch_and_clears_on_pre_dispatch_refusal(
+    tmp_path, monkeypatch, capsys
+):
+    state, bridge = _setup_session(tmp_path, monkeypatch, authorized=["Delete"])
+    session_json = state.path / "session.json"
+    session_jsonl = state.path / "session.jsonl"
+    mid_dispatch_state: dict[str, Any] = {}
+    mid_dispatch_jsonl = ""
+
+    original_act = bridge.act
+
+    async def inspect_then_act(nm: native.NativeMenu, op: str, cid: int, text: str | None = None, **kw: Any):
+        mid_dispatch_state["raw"] = session_json.read_text()
+        mid_dispatch_state["parsed"] = json.loads(mid_dispatch_state["raw"])
+        nonlocal mid_dispatch_jsonl
+        mid_dispatch_jsonl = session_jsonl.read_text() if session_jsonl.exists() else ""
+        return await original_act(nm, op, cid, text, **kw)
+
+    monkeypatch.setattr(bridge, "act", inspect_then_act)
+
+    # 1. During dispatch, session.json ALREADY holds the write-ahead uncertain once_only_key lock!
+    code, out, err = _cli(capsys, state, "do", "click", "Delete", "--no-judge")
+    assert code == 0, (out, err)
+    pending_during = mid_dispatch_state["parsed"]["pending"]
+    assert pending_during is not None
+    assert pending_during["mutation_class"] == "once_only"
+    assert pending_during["once_only_key"].startswith("click:")
+    assert pending_during["dispatched"] is None
+    assert pending_during["step"] == 1
+
+    # 2. Simulate SIGKILL mid-dispatch by restoring the exact mid-dispatch disk state (zero post-dispatch writes!)
+    session_json.write_text(mid_dispatch_state["raw"])
+    if mid_dispatch_jsonl:
+        session_jsonl.write_text(mid_dispatch_jsonl)
+    elif session_jsonl.exists():
+        session_jsonl.unlink()
+    bridge.dispatches.clear()
+
+    # Retry after simulated SIGKILL MUST refuse with once_only_locked and zero dispatch
+    code, out, err = _cli(capsys, state, "do", "click", "Delete", "--no-judge", as_json=True)
+    assert code == 3, (out, err)
+    assert json.loads(out)["error"]["code"] == "once_only_locked"
+    assert bridge.dispatches == []
+
+    # Fresh single-use grant unlocks exactly one retry
+    assert _cli(capsys, state, "grant", "click", "Delete")[0] == 0
+    assert _cli(capsys, state, "do", "click", "Delete", "--no-judge")[0] == 0
+    assert bridge.dispatches == [("click", ("Delete", None))]
+
+    # 3. Explicit pre-dispatch refusal (dispatched is False) clears write-ahead lock and never self-locks
+    refusal_dir = tmp_path / "refusal_case"
+    refusal_dir.mkdir()
+    state2, bridge2 = _setup_session(refusal_dir, monkeypatch, authorized=["Delete"])
+    bridge2.refuse_pre_dispatch = True
+    seen_pending_before_refusal: list[Any] = []
+    orig_act2 = bridge2.act
+
+    async def check_before_refusal(nm: native.NativeMenu, op: str, cid: int, text: str | None = None, **kw: Any):
+        seen_pending_before_refusal.append(json.loads((state2.path / "session.json").read_text())["pending"])
+        return await orig_act2(nm, op, cid, text, **kw)
+
+    monkeypatch.setattr(bridge2, "act", check_before_refusal)
+    code, out, err = _cli(capsys, state2, "do", "click", "Delete", "--no-judge")
+    assert code == 0 and "not dispatched" in out, (out, err)
+    assert seen_pending_before_refusal[0]["dispatched"] is None
+    assert json.loads((state2.path / "session.json").read_text())["pending"] is None
+    assert bridge2.dispatches == []
+
+    # Subsequent real dispatch is NOT locked
+    bridge2.refuse_pre_dispatch = False
+    code, out, err = _cli(capsys, state2, "do", "click", "Delete", "--no-judge")
+    assert code == 0, (out, err)
+    assert bridge2.dispatches == [("click", ("Delete", None))]

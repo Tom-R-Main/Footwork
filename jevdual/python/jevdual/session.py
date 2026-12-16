@@ -4414,11 +4414,29 @@ async def cmd_do(args: Any) -> int:
             operations.start(operation.id)
         from jevdual.native_row import intent as row_intent_for
         state.row_intent = row_intent_for(target, operation=op) if target is not None and target.native_row_control is not None else None
+        t0 = time.perf_counter()
+        started_at = time.time()
+        if operations is None and mutation_class == "once_only" and lock_key is not None:
+            # Write-ahead uncertain pending lock before driver dispatch so a SIGKILL/crash
+            # mid-dispatch still leaves a fail-closed once_only_key persisted in session.json.
+            state.pending = {
+                "step": state.step,
+                "line": line,
+                "driver_effect": "unverifiable",
+                "dispatched": None,
+                "dispatched_at": started_at,
+                "error": "input outcome unknown; dispatch in progress or interrupted",
+                "op": op,
+                "target_id": target.id if target is not None else None,
+                "target_label": target.label if target is not None else None,
+                "mode": state.mode,
+                "app": state.app,
+                "mutation_class": mutation_class,
+                "once_only_key": lock_key,
+            }
         state.save()
         phases.switch("dispatch")
         row_dispatches = getattr(bridge, "dispatches", None)
-        t0 = time.perf_counter()
-        started_at = time.time()
         ended_at = None
         bridge_returned = False
         error = None
