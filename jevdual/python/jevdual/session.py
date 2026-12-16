@@ -2698,23 +2698,31 @@ async def cmd_start(args: Any) -> int:
     except ValueError as exc:
         print(f"not starting: {exc}", file=sys.stderr)
         return 2
-    if not getattr(args, "browser", False) and not exclusion_policy.empty:
-        explicit_pid = getattr(args, "pid", None)
-        app_explicit = bool(getattr(args, "app", None)) and _CLI_APP_EXPLICIT.get()
-        precheck_app = (args.app or "") if (app_explicit or explicit_pid is None) else ""
-        try:
-            pre_identity = (
-                process_identity(
-                    explicit_pid,
-                    app_name=precheck_app,
-                    include_window_classes=bool(exclusion_policy.wm_classes or exclusion_policy.bundle_ids),
+    if not exclusion_policy.empty:
+        if getattr(args, "browser", False):
+            try:
+                exclusion_policy.require_allowed(TargetIdentity(app_name="Google Chrome"), context="start")
+            except ExcludedTargetRefusal as exc:
+                return _refuse_excluded_target(exc, prefix="not starting")
+        else:
+            explicit_pid = getattr(args, "pid", None)
+            app_explicit = bool(getattr(args, "app", None)) and _CLI_APP_EXPLICIT.get()
+            precheck_app = (args.app or "") if (app_explicit or explicit_pid is None) else ""
+            try:
+                pre_identity = (
+                    process_identity(
+                        explicit_pid,
+                        app_name=precheck_app,
+                        include_window_classes=bool(
+                            exclusion_policy.wm_classes or exclusion_policy.bundle_ids
+                        ),
+                    )
+                    if explicit_pid is not None
+                    else TargetIdentity(app_name=precheck_app)
                 )
-                if explicit_pid is not None
-                else TargetIdentity(app_name=precheck_app)
-            )
-            exclusion_policy.require_allowed(pre_identity, context="start")
-        except ExcludedTargetRefusal as exc:
-            return _refuse_excluded_target(exc, prefix="not starting")
+                exclusion_policy.require_allowed(pre_identity, context="start")
+            except ExcludedTargetRefusal as exc:
+                return _refuse_excluded_target(exc, prefix="not starting")
     directory = session_dir(args.session)
     names = ("session.json", "session.jsonl", "pointer-gestures.jsonl", "take-events.jsonl", carry.CARRIES, carry.SNAPSHOTS, grants.GRANTS)
     prior = directory / "session.json"
@@ -3178,11 +3186,12 @@ START_LAUNCH_PAGE = "about:blank"
 
 async def _start_browser(args: Any, d: Path) -> int:
     """A session on footwork's own Chrome through the Driver's browser mode (jevdual.browser_driver)."""
-    from jevdual.browser_driver import bind_footwork_chrome
+    from jevdual.browser_driver import bind_footwork_chrome, chrome_pid
     from jevdual.posture import ExecutionPolicy
     from jevdual.target_exclusion import (
         ExcludedTargetPolicyError,
         ExcludedTargetRefusal,
+        TargetIdentity,
         active_exclusion_policy,
         process_identity,
     )
@@ -3191,6 +3200,23 @@ async def _start_browser(args: Any, d: Path) -> int:
         exclusion_policy = active_exclusion_policy(args=args)
     except ExcludedTargetPolicyError as exc:
         return _refuse_exclusion_policy_error(exc, prefix="not starting")
+    if not exclusion_policy.empty:
+        try:
+            exclusion_policy.require_allowed(TargetIdentity(app_name="Google Chrome"), context="start")
+            running_chrome_pid = chrome_pid()
+            if running_chrome_pid is not None:
+                exclusion_policy.require_allowed(
+                    process_identity(
+                        running_chrome_pid,
+                        app_name="Google Chrome",
+                        include_window_classes=bool(
+                            exclusion_policy.wm_classes or exclusion_policy.bundle_ids
+                        ),
+                    ),
+                    context="start",
+                )
+        except ExcludedTargetRefusal as exc:
+            return _refuse_excluded_target(exc, prefix="not starting")
 
     posture = getattr(args, "mode", None) or "background_only"
     from jevdual import browser_session_holder as bsh
@@ -3229,9 +3255,25 @@ async def _start_browser(args: Any, d: Path) -> int:
         # holder is this start's
         print(f"browser holder pid {identity['pid']} keeps this session's driver", flush=True)
         try:
+            if not exclusion_policy.empty:
+                exclusion_policy.require_allowed(
+                    process_identity(
+                        identity["chrome_pid"],
+                        window_id=identity["window_id"],
+                        app_name="Google Chrome",
+                        include_window_classes=bool(
+                            exclusion_policy.wm_classes or exclusion_policy.bundle_ids
+                        ),
+                    ),
+                    context="start",
+                )
             if private:
                 bridge.target_pin = identity["private_pin"]
             await bridge.attach()  # the active tab of the window the holder just bound, as without one
+        except ExcludedTargetRefusal as exc:
+            with contextlib.suppress(Exception):
+                await bsh.retire_settled(runtime, expected=identity)
+            return _refuse_excluded_target(exc, prefix="not starting")
         except BaseException:
             try:
                 await bsh.retire_settled(runtime, expected=identity)
@@ -3241,8 +3283,17 @@ async def _start_browser(args: Any, d: Path) -> int:
             raise
         launch = dict(identity.get("launch_identity") or {})
     else:
-        driver, bridge = await bind_footwork_chrome(launch_url, policy=ExecutionPolicy(posture),  # type: ignore[arg-type]
-                                                    page_accessibility=filmed)
+        from jevdual.target_exclusion import scoped_exclusion_policy
+
+        try:
+            with scoped_exclusion_policy(exclusion_policy):
+                driver, bridge = await bind_footwork_chrome(
+                    launch_url,
+                    policy=ExecutionPolicy(posture),  # type: ignore[arg-type]
+                    page_accessibility=filmed,
+                )
+        except ExcludedTargetRefusal as exc:
+            return _refuse_excluded_target(exc, prefix="not starting")
         launch = dict(getattr(bridge, "launch_identity", None) or {})
     try:
         if not exclusion_policy.empty:

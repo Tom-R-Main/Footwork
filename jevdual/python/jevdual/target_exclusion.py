@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import contextvars
 import functools
 import os
 import plistlib
@@ -47,6 +48,24 @@ _MAX_PID = (1 << 31) - 1
 _TRUTHY = frozenset({"1", "true", "yes"})
 _FALSY = frozenset({"", "0", "false", "no"})
 _ANCESTOR_CACHE: dict[tuple[int, int], tuple[dict[str, Any], ...]] = {}
+_SCOPED_EXCLUSION_POLICY: contextvars.ContextVar[ExclusionPolicy | None] = contextvars.ContextVar(
+    "footwork_scoped_exclusion_policy", default=None
+)
+
+
+@contextlib.contextmanager
+def scoped_exclusion_policy(policy: ExclusionPolicy | None):
+    """Temporarily merge ``policy`` into :func:`active_exclusion_policy` for the current async/sync task."""
+    if policy is None or (policy.empty and not policy.host_detected):
+        yield
+        return
+    prev = _SCOPED_EXCLUSION_POLICY.get()
+    merged = policy if prev is None else prev.union(policy)
+    token = _SCOPED_EXCLUSION_POLICY.set(merged)
+    try:
+        yield
+    finally:
+        _SCOPED_EXCLUSION_POLICY.reset(token)
 
 
 class ExcludedTargetPolicyError(ValueError):
@@ -695,9 +714,11 @@ def active_exclusion_policy(
     env: Mapping[str, str] | None = None,
     ancestor_probe: Callable[[int], list[dict[str, Any]]] | None = None,
 ) -> ExclusionPolicy:
-    """Compute the monotonic union of session, environment, CLI, and host-detected exclusions."""
+    """Compute the monotonic union of scoped, session, environment, CLI, and host-detected exclusions."""
+    scoped = _SCOPED_EXCLUSION_POLICY.get()
     return (
-        ExclusionPolicy.from_record(session_record)
+        (scoped if scoped is not None else ExclusionPolicy())
+        | ExclusionPolicy.from_record(session_record)
         | ExclusionPolicy.from_env(env)
         | ExclusionPolicy.from_args(args)
         | detect_host_exclusions(env=env, ancestor_probe=ancestor_probe)

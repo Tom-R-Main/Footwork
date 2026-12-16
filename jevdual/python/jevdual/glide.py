@@ -313,7 +313,14 @@ async def cmd_glide(args: Any) -> int:
             args=args, session_record=getattr(trace_context, "excluded_targets", None)
         )
     except ExcludedTargetPolicyError as exc:
-        return refused("excluded_target_policy_invalid", str(exc))
+        report.update(
+            outcome="refused",
+            code="excluded_target_policy_invalid",
+            reason=str(exc),
+            stopped_by=stop["by"],
+            hint="fix FOOTWORK_EXCLUDE_* environment variables or --exclude-* flags",
+        )
+        return _say(report, 2, f"not glided: excluded_target_policy_invalid: {exc}")
     if not exclusion_policy.empty:
         session_pid = getattr(trace_context, "session_pid", None)
         try:

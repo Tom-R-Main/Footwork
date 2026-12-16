@@ -828,4 +828,63 @@ def test_durable_authority_session_preserves_exclusion_exit_codes(
     assert env["error"]["code"] == "excluded_target_policy_invalid"
 
 
+def test_browser_start_refuses_excluded_chrome_before_launch_or_attach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from jevdual import browser_driver, browser_session_holder
+
+    launched: list[str] = []
+
+    def _forbid_launch(*_args: Any, **_kwargs: Any) -> Any:
+        launched.append("launch")
+        raise AssertionError("Chrome launch/attach should not run for an excluded target")
+
+    monkeypatch.setattr("jevdual.effectors.require_available", lambda _surface: None)
+    monkeypatch.setattr(target_exclusion, "detect_host_exclusions", lambda **_kw: ExclusionPolicy())
+    monkeypatch.setattr(browser_driver, "_begin_chrome", _forbid_launch)
+    monkeypatch.setattr(browser_session_holder, "spawn_owned", _forbid_launch)
+    monkeypatch.setattr(browser_driver, "chrome_pid", lambda: None)
+
+    # 1. Excluded by app name before launch/holder
+    monkeypatch.setenv(ENV_APPS, "Google Chrome")
+    s1 = tmp_path / "b1"
+    code1, env1 = _run_json(capsys, ["start", "browse", "--browser", "--session", str(s1)])
+    assert code1 == 4
+    assert env1["error"]["code"] == REFUSAL_CODE
+    assert env1["data"]["dispatched"] is False
+    assert launched == []
+
+    # 2. Excluded by running Chrome PID before attach or window recovery
+    monkeypatch.delenv(ENV_APPS, raising=False)
+    monkeypatch.setenv(ENV_PIDS, "7777")
+    monkeypatch.setattr(browser_driver, "chrome_pid", lambda: 7777)
+    s2 = tmp_path / "b2"
+    code2, env2 = _run_json(capsys, ["start", "browse", "--browser", "--session", str(s2)])
+    assert code2 == 4
+    assert env2["error"]["code"] == REFUSAL_CODE
+    assert launched == []
+
+
+@pytest.mark.asyncio
+async def test_pointer_commands_return_exit_2_on_malformed_exclusion_policy(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(point_drag, "display_bounds", lambda: [(0.0, 0.0, 1920.0, 1080.0)])
+    monkeypatch.setattr(target_exclusion, "detect_host_exclusions", lambda **_kw: ExclusionPolicy())
+    monkeypatch.setenv(ENV_PIDS, "bad-pid")
+
+    d_args = point_drag.arguments("100", "100", "300", "300", "--mode", "exclusive_desktop", "--app", "Safari")
+    rc_d = await point_drag.cmd_drag_points(d_args)
+    rep_d = json.loads(capsys.readouterr().out)
+    assert rc_d == 2
+    assert rep_d["code"] == "excluded_target_policy_invalid"
+
+    g_args = glide.arguments("100", "100", "300", "300", "--mode", "exclusive_desktop", "--app", "Safari")
+    rc_g = await glide.cmd_glide(g_args)
+    rep_g = json.loads(capsys.readouterr().out)
+    assert rc_g == 2
+    assert rep_g["code"] == "excluded_target_policy_invalid"
+
+
+
 
