@@ -650,9 +650,8 @@ def test_concurrent_two_thread_checks_serialize_safely(world):
     opens = len(world.connections)
     assert copied.run(check, world) is None
     assert len(world.connections) == opens + 1 and world.connections[-1].closed
-    with pytest.raises(linux_filmed.LinuxFilmedRefusal):
-        with scene.bind():
-            pass
+    with pytest.raises(linux_filmed.LinuxFilmedRefusal), scene.bind():
+        pass
 
 
 def test_bind_shares_session_across_fresh_contexts(world):
