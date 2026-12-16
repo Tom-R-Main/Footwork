@@ -499,9 +499,81 @@ def _invocation(args: list[str]) -> list[str]:
     return [cmd, *cmd_args]
 
 
+ACTION_RESULT_FLAG = "--action-result"
+ACTION_RESULT = {
+    "schema": "footwork.action/1",
+    "prefix": ["--json", ACTION_RESULT_FLAG],
+    "commands": ["do click", "status"],
+}
+_ACTION_PHASES = ("resolved", "refused", "pending", "replayed")
+_ACTION_EFFECTS = {
+    "resolved": ("confirmed", "partial", "unverifiable", "suspected_noop"),
+    "refused": ("refused",),
+}
+_ACTION_STRINGS = (
+    "code", "delivery", "session_ref", "operation_id", "action_id", "take_id", "snapshot_id", "readback_snapshot_id",
+)
+
+
+def _action_result_command(args: list[str]) -> None:
+    """Admit ``--action-result`` only for a bare ``do click`` or ``status``, judged by the parsed command."""
+    from .cli import build_parser
+
+    refused = RoutingError(
+        "--action-result supports only `do click` and `status`",
+        code="action_result_unsupported",
+        hint="footwork --json schema do",
+    )
+    if not args or args[0] not in ("do", "status") or any(a in ("-h", "--help") for a in args):
+        raise refused
+    forwarded, _ = _extract_cli_extensions(args)
+    parsed = build_parser().parse_args(forwarded)
+    if parsed.cmd != args[0]:
+        raise refused
+    if parsed.cmd == "do":
+        words = list(getattr(parsed, "words", None) or [])
+        if not words or words[0] != "click":
+            raise refused
+
+
+def _action_projection(raw: Any) -> dict[str, Any] | None:
+    """Re-check the owner's projection; anything outside the allowlist is dropped, never repaired."""
+    if not isinstance(raw, dict) or raw.get("schema") != ACTION_RESULT["schema"] or raw.get("op") != "click":
+        return None
+    phase, dispatched = raw.get("phase"), raw.get("dispatched")
+    if phase not in _ACTION_PHASES or not (dispatched is True or dispatched is False or dispatched is None):
+        return None
+    if phase == "refused" and dispatched is not False:
+        return None
+    out: dict[str, Any] = {"schema": raw["schema"], "op": "click", "phase": phase, "dispatched": dispatched}
+    effect = raw.get("effect")
+    if phase == "resolved" and (dispatched is False or (effect == "confirmed" and dispatched is not True)):
+        return None
+    if phase in _ACTION_EFFECTS:
+        if effect not in _ACTION_EFFECTS[phase]:
+            return None
+        out["effect"] = effect
+    elif effect is not None:
+        return None
+    for key in _ACTION_STRINGS:
+        value = raw.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        if key == "delivery":
+            if value == "delivered" and dispatched is False:
+                return None
+            if value != "delivered" or dispatched is not True:
+                continue
+        out[key] = value
+    if phase == "replayed" and "operation_id" not in out:
+        return None
+    return out
+
+
 def _schema(args: list[str]) -> dict:
     if not args:
         return {
+            "action_result": ACTION_RESULT,
             "catalog": brief_catalog(catalog()),
             "envelope": {
                 "schema_version": "1",
@@ -608,6 +680,7 @@ def _schema(args: list[str]) -> dict:
             result["operations"] = grant_ops
         else:
             result["operations"] = DO_OPERATIONS
+            result["action_result"] = ACTION_RESULT
     return result
 
 
@@ -1199,17 +1272,25 @@ def _classify_error(
 def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     json_mode = bool(args and args[0] == "--json")
+    action_result = False
     if json_mode:
         args = args[1:]
+        # Opt-in only in exactly this position; later tokens belong to the command and its payload.
+        if args and args[0] == ACTION_RESULT_FLAG:
+            action_result, args = True, args[1:]
     json_mode = json_mode or bool(args and args[0] == "invoke")
     output, diagnostics = io.StringIO(), io.StringIO()
     caught: BaseException | None = None
     result_hook: dict[str, Any] | None = {} if json_mode else None
+    if action_result and result_hook is not None:
+        result_hook["action_result"] = True
     with contextlib.ExitStack() as stack:
         if json_mode:
             stack.enter_context(contextlib.redirect_stdout(output))
             stack.enter_context(contextlib.redirect_stderr(diagnostics))
         try:
+            if action_result:
+                _action_result_command(args)
             if args and args[0] == "invoke":
                 args = _invocation(args[1:])
             code = _dispatch(args, legacy, json_mode, result_hook)
@@ -1258,6 +1339,11 @@ def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
             error_obj = _classify_error(code, stderr, caught, args, stdout=stdout, data=data)
         if error_obj is not None:
             error_obj = {k: _redact_arguments(str(v), args) for k, v in error_obj.items()}
+        if action_result and result_hook and (data is None or isinstance(data, dict)):
+            # Added after legacy capture and classification, so neither depends on the projection.
+            projection = _action_projection(result_hook.get("action"))
+            if projection is not None and (data is None or "action" not in data):
+                data = {**(data or {}), "action": _redact_value(projection, args)}
         _emit(
             {
                 "schema_version": "1",

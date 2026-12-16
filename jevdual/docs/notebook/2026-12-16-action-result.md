@@ -17,3 +17,27 @@ Test: Compare a simulated press with and without an acknowledged count, keeping 
 Predicts: Before correction, the first click lacks delivery despite the SDK count, and the older operation's status carries the newer pending ID. After correction only the counted click reports delivery and only the pending operation carries the pending projection.
 Against: The SDK does not preserve the count up to the owner, the existing output already differentiates the counts, or the selected operation already excludes unrelated pending evidence.
 Refs: tests/fixtures/native_world.py, python/jevdual/native.py, python/jevdual/session.py, tests/contract/test_action_result.py
+
+## FAR4 · update · 2026-12-16 15:30
+Observed: The simulated SDK returned one acknowledged press with sdk_delivery_count. The projection omitted delivery both with and without that count. Status selected the older completed operation in operations but returned the newer pending click in action.
+Inferred: The SDK count survives up to the owner. The projection needs both a qualified delivery source and an operation filter, not a change to execution or the journal.
+Next: Report delivery only for a positive qualified count. Restrict pending evidence to the selected operation and repeat both controls.
+Refs: a6599c38, tests/contract/test_action_result.py, python/jevdual/native.py
+
+## FAR5 · update · 2026-12-16 15:36
+Resolves: FAR1 = held
+Observed: The ordinary legacy click logged a confirmed receipt and returned null data. The opt-in reply matched the receipt. Stale selection caused no press, an interrupted once-only retry stayed blocked, and durable replay used the original operation with no extra press. The Rust reader rejected a false confirmation and accepted the pending wait after the FAR2 correction.
+Next: Keep the original envelope and opt-in click projection. Do not infer results from console text.
+Refs: aa2a91c7, tests/test_session_scenarios.py, tests/contract/test_action_result.py, crates/footwork-contracts/tests/action_result.rs
+
+## FAR6 · update · 2026-12-16 15:36
+Resolves: FAR3 = held
+Observed: The counted press now reports delivery alongside suspected_noop. The same press without a qualified count omits delivery. The selected pending operation returns its own ID, while the older completed operation has no pending projection. Neither status call added a press.
+Next: Keep the qualified count and operation filter. Do not promote a route name to evidence of delivery.
+Refs: a6599c38, tests/contract/test_action_result.py
+
+## FAR7 · summary · 2026-12-16 15:36
+Established: The JSON router and the standalone Rust reader agree on the tested click, pending status, refusal and legacy replies against the simulated Calculator. Discovery advertises the opt-in prefix. Existing session code still owns input, receipts and the journal.
+Uncertain: These checks do not qualify a live desktop, recorded take, other action families, cooperative stop or a client transport. A missing projection after submission still requires reconciliation.
+Decision: Keep the first slice limited to click and pending status. Qualify other operations separately before extending discovery.
+Refs: docs/action-result.md, tests/fixtures/action_result_v1.json, tests/test_agent_cli.py, tests/test_session_scenarios.py, tests/contract/test_action_result.py, crates/footwork-contracts/src/action.rs

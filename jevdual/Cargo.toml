@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/jevdual-core"]
+members = ["crates/jevdual-core", "crates/footwork-contracts"]
 resolver = "3"
 
 [workspace.package]
