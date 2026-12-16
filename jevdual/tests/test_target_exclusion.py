@@ -484,6 +484,9 @@ async def test_native_bridge_direct_methods_refuse_excluded_target(monkeypatch: 
     with pytest.raises(ExcludedTargetRefusal):
         await guarded.drag(nm, nm.menu.candidates[0].id, nm.menu.candidates[1].id)
 
+    with pytest.raises(ExcludedTargetRefusal):
+        await guarded.verify([])
+
     assert world.state_calls == []
     assert world.action_calls == []
 

@@ -4807,6 +4807,7 @@ class NativeBridge:
     async def verify(self, predicates: list[Any], *, timeout_ms: int | None = None) -> tuple[str, str]:
         """Run the Driver's ``verify_state`` and return ``(status, text)`` with status one of
         satisfied / unsatisfied / unknown. ``unknown`` never means success."""
+        await self._require_target_allowed(context="verify")
         from jevdual.effectors.cua import verify_state_input
 
         res = await self.driver.verify_state(
