@@ -26,6 +26,7 @@ from jevdual.linux_pointer import (
 _X_LOCK = threading.Lock()
 
 # X11 mask constants
+MODIFIER_MASK = 0xFF    # Shift..Mod5 modifier bits returned by XQueryPointer
 BUTTON1_MASK = 1 << 8   # 0x100
 BUTTON2_MASK = 1 << 9   # 0x200
 BUTTON3_MASK = 1 << 10  # 0x400
@@ -111,6 +112,24 @@ class _CtypesXTestBackend:
                 raise LinuxPointerUnavailable(f"XTestFakeMotionEvent({x}, {y}) failed")
             self._x11.XSync(dpy, 0)
 
+    def motion_and_query_pointer(self, x: int, y: int) -> tuple[float, float, int]:
+        """Post XTest motion and read back pointer + mask in one X11 round-trip."""
+        with _X_LOCK:
+            dpy = self._require_open()
+            if not self._xtst.XTestFakeMotionEvent(dpy, -1, int(x), int(y), 0):
+                raise LinuxPointerUnavailable(f"XTestFakeMotionEvent({x}, {y}) failed")
+            root_ret, child_ret = ctypes.c_ulong(), ctypes.c_ulong()
+            rx, ry, wx, wy = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+            mask = ctypes.c_uint()
+            ok = self._x11.XQueryPointer(
+                dpy, self._root, ctypes.byref(root_ret), ctypes.byref(child_ret),
+                ctypes.byref(rx), ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy),
+                ctypes.byref(mask),
+            )
+            if not ok:
+                raise LinuxPointerUnavailable("XQueryPointer failed")
+            return (float(rx.value), float(ry.value), int(mask.value))
+
     def button(self, button: int, pressed: bool) -> None:
         with _X_LOCK:
             dpy = self._require_open()
@@ -160,6 +179,7 @@ class XTestPoster:
     """Real-pointer poster over X11 ``XTest`` implementing ``drag.Poster``."""
 
     posted_basis = "XTestFakeMotionEvent/XTestFakeButtonEvent; not X11 delivery"
+    _fences_own_post = True
 
     def __init__(
         self,
@@ -174,6 +194,9 @@ class XTestPoster:
         self._owned_left_down = False
         self._closed = False
         self._base_keymap = self._backend.query_keymap()
+        _rx, _ry, base_mask = self._backend.query_pointer()
+        self._base_mod_mask = int(base_mask) & MODIFIER_MASK
+        self._last_motion_pointer: tuple[float, float, int] | None = None
 
     def record_posts(self, trace: Any) -> None:
         self._pointer_trace = trace
@@ -190,12 +213,33 @@ class XTestPoster:
         else:
             self._pointer_trace.post(event_name, x, y, fn)
 
+    def _post_motion(self, ix: int, iy: int) -> None:
+        self._last_motion_pointer = None
+        combined = getattr(self._backend, "motion_and_query_pointer", None)
+        if callable(combined):
+            self._last_motion_pointer = combined(ix, iy)
+        else:
+            self._backend.motion(ix, iy)
+
+    def _foreign_from_mask(self, mask: int) -> str | None:
+        if mask & BUTTON3_MASK:
+            return "right_down"
+        if mask & BUTTON2_MASK:
+            return "other_down"
+        if not self._owned_left_down and (mask & BUTTON1_MASK):
+            return "left_down"
+        if (mask & MODIFIER_MASK) & ~self._base_mod_mask:
+            return "key_down"
+        return None
+
     def move(self, x: float, y: float) -> None:
+        self._last_motion_pointer = None
         checkpoint()
         ix, iy = self._validate(x, y)
-        self._run_traced("move", x, y, lambda: self._backend.motion(ix, iy))
+        self._run_traced("move", x, y, lambda: self._post_motion(ix, iy))
 
     def down(self, x: float, y: float) -> None:
+        self._last_motion_pointer = None
         checkpoint()
         ix, iy = self._validate(x, y)
 
@@ -207,11 +251,13 @@ class XTestPoster:
         self._owned_left_down = True
 
     def drag(self, x: float, y: float) -> None:
+        self._last_motion_pointer = None
         checkpoint()
         ix, iy = self._validate(x, y)
-        self._run_traced("drag", x, y, lambda: self._backend.motion(ix, iy))
+        self._run_traced("drag", x, y, lambda: self._post_motion(ix, iy))
 
     def up(self, x: float, y: float) -> None:
+        self._last_motion_pointer = None
         ix, iy = self._validate(x, y)
 
         def send() -> None:
@@ -222,10 +268,12 @@ class XTestPoster:
         self._owned_left_down = False
 
     def escape(self) -> None:
+        self._last_motion_pointer = None
         if not self._closed:
             self._backend.escape()
 
     def location(self) -> tuple[float, float]:
+        self._last_motion_pointer = None
         rx, ry, _mask = self._backend.query_pointer()
         return (rx, ry)
 
@@ -233,23 +281,36 @@ class XTestPoster:
         return abs(loc[0] - expected[0]) <= 1.0 and abs(loc[1] - expected[1]) <= 1.0
 
     def left_button_down(self) -> bool:
+        self._last_motion_pointer = None
         _rx, _ry, mask = self._backend.query_pointer()
         return bool(mask & BUTTON1_MASK)
 
+    def inspect_pointer(
+        self,
+        *,
+        check_keymap: bool = True,
+        consume_post_snapshot: bool = False,
+    ) -> tuple[tuple[float, float], str | None]:
+        """Return ``((x, y), foreign_cause)`` in one pointer read plus optional keymap check."""
+        if consume_post_snapshot and self._last_motion_pointer is not None:
+            rx, ry, mask = self._last_motion_pointer
+            self._last_motion_pointer = None
+        else:
+            self._last_motion_pointer = None
+            rx, ry, mask = self._backend.query_pointer()
+        cause = self._foreign_from_mask(mask)
+        if cause is None and check_keymap:
+            keymap = self._backend.query_keymap()
+            if any((cur & ~base) for cur, base in zip(keymap, self._base_keymap, strict=False)):
+                cause = "key_down"
+        return ((rx, ry), cause)
+
     def foreign_input(self) -> str | None:
-        _rx, _ry, mask = self._backend.query_pointer()
-        if mask & BUTTON3_MASK:
-            return "right_down"
-        if mask & BUTTON2_MASK:
-            return "other_down"
-        if not self._owned_left_down and (mask & BUTTON1_MASK):
-            return "left_down"
-        keymap = self._backend.query_keymap()
-        if any((cur & ~base) for cur, base in zip(keymap, self._base_keymap, strict=False)):
-            return "key_down"
-        return None
+        _loc, cause = self.inspect_pointer(check_keymap=True, consume_post_snapshot=False)
+        return cause
 
     def close(self) -> None:
+        self._last_motion_pointer = None
         if self._closed:
             return
         try:

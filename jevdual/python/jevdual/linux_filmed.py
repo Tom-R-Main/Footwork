@@ -14,6 +14,7 @@ import math
 import os
 import time
 from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,16 @@ _UNSUPPORTED_DOCUMENT_ERRORS = (
 )
 # Selects the default isolated X11 browser walk: "serial" (default) or "pipelined".
 ATSPI_TRANSPORT_ENV = "FOOTWORK_ATSPI_TRANSPORT"
+# The take-scoped scene session entered by ``linux_scene_session``; None outside one.
+_SCENE_SESSION: ContextVar[Any] = ContextVar("footwork_linux_scene_session", default=None)
+
+
+def _active_scene_session() -> Any:
+    """The open scene session bound in this context, or None."""
+    session = _SCENE_SESSION.get()
+    if session is None or not session.usable():
+        return None
+    return session
 
 
 class LinuxFilmedRefusal(ValueError):
@@ -857,6 +868,17 @@ def _read_web_area_atspi(
     return _web_area_identity(pid, reading, bus_factory=bus_factory, url=url)[1]
 
 
+@dataclass(frozen=True)
+class _WebAreaObservation:
+    """One validated walk: the matched top-level frame, the unique visible web area and its DocURL."""
+
+    frame_ref: tuple[str, str]
+    web_ref: tuple[str, str]
+    web_rect: Rect
+    bus_identity: str | None
+    doc_url: str | None
+
+
 def _web_area_identity(
     pid: int,
     reading: _WindowReading,
@@ -865,6 +887,18 @@ def _web_area_identity(
     url: str | None = None,
 ) -> tuple[tuple[str, str], Rect]:
     """Locate the unique visible AT-SPI web area contained in ``reading.window``."""
+    found = _web_area_observation(pid, reading, bus_factory=bus_factory, url=url)
+    return found.web_ref, found.web_rect
+
+
+def _web_area_observation(
+    pid: int,
+    reading: _WindowReading,
+    *,
+    bus_factory: Callable[[], Any] | None = None,
+    url: str | None = None,
+) -> _WebAreaObservation:
+    """The walk behind ``_web_area_identity``, also naming the frame it matched."""
     checkpoint()
     factory = bus_factory
     if factory is None:
@@ -925,6 +959,7 @@ def _web_area_identity(
                     f"browser window exposes {len(web_hits)} visible AT-SPI web areas; cannot determine unique viewport",
                 )
             web_ref, web_rect = web_hits[0]
+            doc_url: str | None = None
             if url:
                 doc_url = _read_web_area_doc_url(bus, web_ref)
                 if doc_url is not None and doc_url.split("#", 1)[0] != url.split("#", 1)[0]:
@@ -934,7 +969,13 @@ def _web_area_identity(
                     )
             if isinstance(bus, _ViewportBus):
                 bus.confirm_owners()
-            return web_ref, web_rect
+            return _WebAreaObservation(
+                frame_ref=win_ref,
+                web_ref=web_ref,
+                web_rect=web_rect,
+                bus_identity=getattr(bus, "identity", None),
+                doc_url=doc_url,
+            )
     except LinuxFilmedRefusal:
         raise
     except AXError as exc:
@@ -1307,17 +1348,23 @@ def linux_filmed_scene_change(
         )
 
     if mode == "browser":
+        session = (
+            _active_scene_session()
+            if web_area_fn is None and bus_factory is None and reading.basis == "x11_isolated"
+            else None
+        )
         try:
-            web_rect = (
-                web_area_fn(pid, reading)
-                if web_area_fn is not None
-                else _read_web_area_atspi(
+            if web_area_fn is not None:
+                web_rect = web_area_fn(pid, reading)
+            elif session is not None:
+                web_rect = session.web_area(pid, window_id, reading, url=None if delivered else url)
+            else:
+                web_rect = _read_web_area_atspi(
                     pid,
                     reading,
                     bus_factory=bus_factory,
                     url=None if delivered else url,
                 )
-            )
         except LinuxFilmedRefusal as exc:
             return str(exc)
         if not _rects_close(web_rect, tuple(filmed.content)):

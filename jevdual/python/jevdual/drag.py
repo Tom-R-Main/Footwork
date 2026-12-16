@@ -25,7 +25,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from jevdual.coordination import CoordinationError, checkpoint
+from jevdual.coordination import CoordinationError, checkpoint, readonly_glide_checks
 from jevdual.coordination import cancelled as ownership_cancelled
 
 #: tags every event this module posts (kCGEventSourceUserData), so a tap or a log can tell them apart
@@ -282,22 +282,45 @@ class _Abort(Exception):
         self.cause = cause
 
 
-def _check_pointer(poster: Poster, expected: tuple[float, float], tolerance: float,
-                   cancelled: Callable[[], bool]) -> tuple[float, float]:
-    if cancelled() or ownership_cancelled():
+def _check_pointer(
+    poster: Poster,
+    expected: tuple[float, float],
+    tolerance: float,
+    cancelled: Callable[[], bool],
+    *,
+    check_ownership: bool = True,
+    check_keymap: bool = True,
+    consume_post_snapshot: bool = False,
+) -> tuple[float, float]:
+    if cancelled() or (check_ownership and ownership_cancelled()):
         raise _Abort("cancelled")
-    cause = poster.foreign_input()
-    if cause is not None:
-        raise _Abort(f"pointer_contended:{cause}")
-    loc = poster.location()
+    inspect = getattr(poster, "inspect_pointer", None)
+    if callable(inspect):
+        loc, cause = inspect(check_keymap=check_keymap, consume_post_snapshot=consume_post_snapshot)
+        if cause is not None:
+            raise _Abort(f"pointer_contended:{cause}")
+    else:
+        cause = poster.foreign_input()
+        if cause is not None:
+            raise _Abort(f"pointer_contended:{cause}")
+        loc = poster.location()
     if math.dist(loc, expected) > tolerance:
         raise _Abort(f"pointer_contended:pointer_moved {loc[0]:.1f},{loc[1]:.1f}")
     return loc
 
 
-def _acknowledge(poster: Poster, clock: Clock, expected: tuple[float, float], tolerance: float,
-                 posted_at: float, settings: DragSettings, result: DragResult,
-                 cancelled: Callable[[], bool]) -> None:
+def _acknowledge(
+    poster: Poster,
+    clock: Clock,
+    expected: tuple[float, float],
+    tolerance: float,
+    posted_at: float,
+    settings: DragSettings,
+    result: DragResult,
+    cancelled: Callable[[], bool],
+    *,
+    is_last: bool = False,
+) -> None:
     """Do not queue another post while WindowServer's pointer still trails this one.
 
     Quartz posting inserts into an event stream, without acknowledging delivery. Native
@@ -308,9 +331,19 @@ def _acknowledge(poster: Poster, clock: Clock, expected: tuple[float, float], to
     """
     started = clock.now()
     deadline = posted_at + settings.max_gap_s
+    first = True
     try:
         while True:
-            loc = _check_pointer(poster, expected, tolerance, cancelled)
+            loc = _check_pointer(
+                poster,
+                expected,
+                tolerance,
+                cancelled,
+                check_ownership=not first,
+                check_keymap=(not first) or is_last,
+                consume_post_snapshot=first,
+            )
+            first = False
             now = clock.now()
             if hasattr(poster, "location_matches"):
                 matched = bool(poster.location_matches(loc, expected))
@@ -340,24 +373,29 @@ def play_move(
     result = DragResult("aborted:unknown")
     last = plan.start
     t0 = last_post = clock.now()
+    self_fenced = bool(getattr(poster, "_fences_own_post", False))
+    total_moves = len(plan.samples) - 1
     if trace is not None:
         trace.started(t0, clock)
     try:
-        for s in plan.samples[1:]:
-            due = t0 + s.t
-            clock.sleep_until(due)
-            _check_pointer(poster, last, tolerance, cancelled)
-            now = clock.now()
-            if now - last_post > settings.max_gap_s:
-                result.stall_gap_s = now - last_post
-                raise _Abort("playback_stall")
-            poster.move(s.x, s.y)
-            result.max_post_s = max(result.max_post_s, clock.now() - now)
-            result.lateness_s.append(now - due)
-            result.max_gap_s = max(result.max_gap_s, now - last_post)
-            result.posted_drags += 1
-            last, last_post = (s.x, s.y), now
-            _acknowledge(poster, clock, last, tolerance, now, settings, result, cancelled)
+        with readonly_glide_checks():
+            for idx, s in enumerate(plan.samples[1:], 1):
+                due = t0 + s.t
+                clock.sleep_until(due)
+                _check_pointer(poster, last, tolerance, cancelled, check_ownership=not self_fenced)
+                now = clock.now()
+                if now - last_post > settings.max_gap_s:
+                    result.stall_gap_s = now - last_post
+                    raise _Abort("playback_stall")
+                poster.move(s.x, s.y)
+                result.max_post_s = max(result.max_post_s, clock.now() - now)
+                result.lateness_s.append(now - due)
+                result.max_gap_s = max(result.max_gap_s, now - last_post)
+                result.posted_drags += 1
+                last, last_post = (s.x, s.y), now
+                _acknowledge(
+                    poster, clock, last, tolerance, now, settings, result, cancelled, is_last=(idx == total_moves)
+                )
         result.outcome = "arrived"
     except (_Abort, CoordinationError) as abort:
         result.outcome = f"aborted:{getattr(abort, 'cause', 'cancelled')}"
@@ -436,11 +474,13 @@ def play_drag(
         if trace is not None:
             trace.started(t0, clock)
         clock.sleep_until(t0)
+        self_fenced = bool(getattr(poster, "_fences_own_post", False))
+        total_drags = len(plan.samples) - 1
         last_post = clock.now()
-        for s in plan.samples[1:]:
+        for idx, s in enumerate(plan.samples[1:], 1):
             due = t0 + s.t
             clock.sleep_until(due)
-            check()
+            _check_pointer(poster, last, tolerance, cancelled, check_ownership=not self_fenced)
             now = clock.now()
             if now - last_post > settings.max_gap_s:
                 result.stall_gap_s = now - last_post
@@ -451,7 +491,9 @@ def play_drag(
             result.max_gap_s = max(result.max_gap_s, now - last_post)
             result.posted_drags += 1
             last, last_post, last_drag = (s.x, s.y), now, now
-            _acknowledge(poster, clock, last, tolerance, now, settings, result, cancelled)
+            _acknowledge(
+                poster, clock, last, tolerance, now, settings, result, cancelled, is_last=(idx == total_drags)
+            )
         clock.sleep_until(clock.now() + settings.settle_s)
         check()
         release(plan.end)

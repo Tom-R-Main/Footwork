@@ -1884,7 +1884,13 @@ def _attach_filmed(state: SessionState, bridge: Any) -> None:
     if state.filmed:
         from jevdual.filmed import Filmed
 
-        bridge.filmed = Filmed.from_record(state.filmed)
+        film_type = Filmed
+        if state.mode == "browser" and state.filmed.get("profile", "legacy") != "legacy":
+            from jevdual.browser_driver import PacedFilmed, fast_pacing_enabled
+
+            if fast_pacing_enabled() and not state.browser_target.get("private_grant"):
+                film_type = PacedFilmed
+        bridge.filmed = film_type.from_record(state.filmed)
         bridge.filmed.trace_path = str(state.path / "pointer-gestures.jsonl")
         if state.mode == "browser":
             import functools
@@ -4570,14 +4576,19 @@ async def cmd_do(args: Any) -> int:
                 with span("confirmation"):
                     # Only the live command can join the negative pre-click focus reads to a
                     # new observation. Never reconstruct a focus transition from pending JSON.
-                    focus_changed = False
+                    focus_changed = fast_focus = False
                     if (
                         state.mode == "browser" and profiled and bool(state.take) and op == "click"
                         and condition == "focused" and target is not None and not filmed_note
                         and not secret_used and not state.secret_names and not state.authority
                     ):
+                        from jevdual.browser_driver import fast_pacing_enabled
+
                         with span("confirmation.focus"):
                             focus_changed = target_wait.field_focus_changed(nm, waited, until, target.id, eff)
+                        fast_focus = (focus_changed and fast_pacing_enabled()
+                                      and not state.browser_target.get("private_grant")
+                                      and getattr(args, "hold_ms", None) is None)
                     nm, receipt = finish_observation(
                         state, waited.observation, secret_value=text if secret_used else None, focus_changed=focus_changed
                     )
@@ -4608,7 +4619,14 @@ async def cmd_do(args: Any) -> int:
             return 6
         if waited is not None:
             with span("hold"):
-                await waited.hold(args, getattr(bridge, "filmed", None))
+                if fast_focus and receipt and receipt.get("code") == "field_focus_changed":
+                    # Preserve the measured hold interval in the ledger. Yield once
+                    # after confirmed focus without imposing a reading delay.
+                    waited.hold_start_ns = target_wait.uptime_raw_ns()
+                    await asyncio.sleep(0)
+                    waited.hold_end_ns = target_wait.uptime_raw_ns()
+                else:
+                    await waited.hold(args, getattr(bridge, "filmed", None))
             with span("log"):
                 if state.take:
                     from jevdual.take_events import active

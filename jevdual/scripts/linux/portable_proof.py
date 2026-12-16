@@ -19,6 +19,7 @@ from scripts.linux.portable_supervisor import (
     MODES,
     ONCE_MODES,
     PACED_MODES,
+    PMIXED_MODES,
     RATED_MODES,
     WARM_MODES,
 )
@@ -237,7 +238,7 @@ def _filter_receipts(session, receipts, ids, events, gestures, *, framed=False):
                 and rows[-1]["status"] == "returned" and _count(rows[-1]["exit_code"]) == 0, "ledger_mismatch")
 
 
-def _actions(session, events, gestures, binding, focus, *, panel=False, framed=False):
+def _actions(session, events, gestures, binding, focus, *, panel=False, framed=False, mixed=False):
     starts = [e for e in events if e["what"] == "action_start"]
     ids = [e["action_id"] for e in starts]
     receipts = [r for r in session if r["kind"] == "receipt"]
@@ -256,6 +257,7 @@ def _actions(session, events, gestures, binding, focus, *, panel=False, framed=F
     require([e["action_id"] for e in events if e["what"] == "pointer_arrived"] ==
             [ids[i] for i in [0, 1, 2, 3, 4, 6, 8]]
             and [e["action_id"] for e in events if e["what"] == "typed"] == [ids[5], ids[7]]
+            and (not mixed or all(e.get("bursts") == 2 for e in events if e["what"] == "typed"))
             and [e["action_id"] for e in events if e["what"] == "scrolled"] == [ids[1]]
             and [e["action_id"] for e in events if e["what"] == "held"] == ids, "ledger_mismatch")
     return _time_spans(events, gestures)
@@ -371,7 +373,10 @@ def reconcile(base: Path, receipt: Path, assessment: Path, reopen: Path, *, gaps
     binding = tx._json(raw["take-binding"], "binding")
     focus = summary.get("focus_transitions", 0)
     panel = guest["record_mode"] in FILTER_MODES
-    timing = _actions(session, events, gestures, binding, focus, panel=panel, framed=guest["record_mode"] in RATED_MODES)
+    timing = _actions(
+        session, events, gestures, binding, focus,
+        panel=panel, framed=guest["record_mode"] in RATED_MODES, mixed=guest["record_mode"] in PMIXED_MODES,
+    )
     if "observer" in evidence:
         summary["observer"] = _observer(evidence["observer"], timing["take_ns"])
     if stamps := _command_stamps(base, guest, events, gaps=gaps):

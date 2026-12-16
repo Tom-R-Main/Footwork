@@ -28,14 +28,17 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from jevdual.action_timing import span
 from jevdual.effectors.base import BrowserBinding, BrowserOperations, BrowserReply
 from jevdual.effectors.cdp.launch import BACKGROUND_FLAGS, is_snap_browser
+from jevdual.filmed import Filmed
 from jevdual.menu import Candidate, Menu, _tri, control_state, peer_position
 
 log = logging.getLogger("jevdual.browser")
@@ -840,6 +843,59 @@ def _with_text(reply: BrowserReply) -> dict[str, Any]:
     return out
 
 
+@dataclass
+class _PacingScope:
+    active: bool = True
+
+
+_FAST_PACING: ContextVar[_PacingScope | None] = ContextVar("filmed_fast_pacing", default=None)
+
+
+@contextmanager
+def fast_pacing() -> Iterator[None]:
+    """Opt one filmed browser command into shorter focus and typing waits."""
+    scope = _PacingScope()
+    token = _FAST_PACING.set(scope)
+    try:
+        yield
+    finally:
+        scope.active = False  # Also retire copies inherited by callbacks.
+        _FAST_PACING.reset(token)
+
+
+def fast_pacing_enabled() -> bool:
+    scope = _FAST_PACING.get()
+    return scope is not None and scope.active
+
+
+class _MotionRequired(Exception):
+    pass
+
+
+class PacedFilmed(Filmed):
+    """Allow a zero-post attempt using the normal admission, trace and continuity checks."""
+
+    _stationary_only: ClassVar[ContextVar[bool]] = ContextVar("stationary_only", default=False)
+
+    def stationary(self, here, end, *, target=None):
+        stationary = super().stationary(here, end, target=target)
+        # Decide inside _move, at the actual pointer read. A preliminary pointer
+        # sample could race motion within the take's continuity tolerance.
+        if self._stationary_only.get() and not stationary:
+            raise _MotionRequired
+        return stationary
+
+    async def try_stationary(self, frame, label) -> bool:
+        token = self._stationary_only.set(True)
+        try:
+            await self.approach(frame, label)
+            return True
+        except _MotionRequired:
+            return False
+        finally:
+            self._stationary_only.reset(token)
+
+
 class BrowserBridge:
     """One bound tab of footwork's Chrome. ``attach`` once per Driver process (each command)."""
 
@@ -1571,6 +1627,7 @@ class BrowserBridge:
     async def _filmed_approach(
         self, operation: str, id: int, c: Candidate, ref: str, url: str | None, *,
         route: str | None = None, replacing: bool = False, focus_reads: list[Rect] | None = None,
+        paced_typing: bool = False,
     ) -> tuple[BrowserEffect | None, bool, tuple[float, float] | None]:
         """In a filmed take, put the real pointer on the target before the page action.
 
@@ -1582,6 +1639,9 @@ class BrowserBridge:
         posted pointer events, and the screen point the pointer was verified at. Any refusal withholds
         the page action; when events had been posted, the refusal says so instead of claiming nothing
         happened.
+
+        Paced typing can defer the first scene check until motion is required.
+        A stationary approach still needs the full scene check at the hit-tested point.
 
         These checks decide whether to send. The proof that the pointer is on the target at delivery
         is the driver's: the caller passes the verified point with the action (``_filmed_point``), and
@@ -1617,10 +1677,16 @@ class BrowserBridge:
                     "replace_unfilmed",
                     f"{c.label!r} holds text, and replacing it selects that text first, after the pointer "
                     "was verified; a filmed take types only into an empty field")
-            with span("dispatch.scene"):
-                await self._scene(url)
+            deferred = typing and paced_typing and isinstance(self.filmed, PacedFilmed) and fast_pacing_enabled()
+            if not deferred:
+                with span("dispatch.scene"):
+                    await self._scene(url)
             with span("dispatch.locate"):
                 rect, why, block = await self._locate(ref)
+            if deferred and (rect is None or unfocused(block)):
+                # Preserve a scene refusal ahead of a concurrent locate/focus failure.
+                with span("dispatch.scene"):
+                    await self._scene(url)
             if rect is None:
                 raise FilmedRefusal("target_unlocated", f"{c.label!r}: {why}")
             if typing and (gap := unfocused(block)):
@@ -1638,8 +1704,17 @@ class BrowserBridge:
                 destination["at"] = self.filmed.viewport(*inset)
                 with span("dispatch.scene"):
                     await self._scene(url, destination["at"])
-            with span("dispatch.motion"):
-                await self.filmed.approach((x, y, rect[2], rect[3]), c.label, **destination)
+            frame = (x, y, rect[2], rect[3])
+            stationary = False
+            if deferred and inset is None:
+                with span("dispatch.motion"):
+                    stationary = await self.filmed.try_stationary(frame, c.label)
+                if not stationary:
+                    with span("dispatch.scene"):
+                        await self._scene(url)
+            if not stationary:
+                with span("dispatch.motion"):
+                    await self.filmed.approach(frame, c.label, **destination)
             # Read the pointer itself, including the no-movement path.
             with span("dispatch.pointer"):
                 here = await self.filmed.pointer()

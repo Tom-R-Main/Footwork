@@ -527,6 +527,29 @@ def _native_scene(state, film, point):
     )
 
 
+async def _browser_aim(bridge, nm, step, cand):
+    from .browser_driver import unfocused
+
+    film = bridge.filmed
+    with span("preflight.locate"):
+        rect, _, locate = await bridge._locate(nm.refs[cand.id])
+    if not _usable_frame(rect):
+        raise Issue("target_unlocated")
+    if step.op in ("type", "append") and unfocused(locate):
+        raise Issue("target_unfocused")
+    frame = (*film.viewport(*rect[:2]), *rect[2:])
+    if not _usable_frame(frame) or cand.offscreen:
+        raise Issue("target_unlocated")
+    if step.op == "click":
+        from .caption import aim
+
+        with span("preflight.caption"):
+            inset = await aim(bridge, step.op, cand, nm.refs[cand.id], nm.menu.url, rect)
+        if inset is not None:
+            return frame, film.viewport(*inset)
+    return frame, (frame[0] + frame[2] / 2, frame[1] + frame[3] / 2)
+
+
 async def _film(state, bridge, nm, step, cand):
     from .filmed import FilmedRefusal
 
@@ -548,32 +571,28 @@ async def _film(state, bridge, nm, step, cand):
             outcome = await preflight_scroll(bridge, nm, cand.id if cand else -1, step.direction)
         if outcome.effect != "ready" or outcome.dispatched is not False:
             raise Issue(outcome.error_code if outcome.error_code in HINTS else "wheel_unavailable")
-    if state.mode == "browser" and cand is None:
-        frame = film.content
-    elif state.mode == "browser":
-        from .browser_driver import unfocused
+    if state.mode == "browser" and cand is not None:
+        from .browser_driver import fast_pacing_enabled
 
-        with span("preflight.scene"):
-            await bridge._scene(nm.menu.url)
-        with span("preflight.locate"):
-            rect, _, locate = await bridge._locate(nm.refs[cand.id])
-        if not _usable_frame(rect):
-            raise Issue("target_unlocated")
-        if step.op in ("type", "append") and unfocused(locate):
-            raise Issue("target_unfocused")
-        frame = (*film.viewport(*rect[:2]), *rect[2:])
+        deferred = (fast_pacing_enabled() and getattr(film, "profile", "legacy") != "legacy"
+                    and not state.browser_target.get("private_grant"))
+        if not deferred:
+            with span("preflight.scene"):
+                await bridge._scene(nm.menu.url)
+        try:
+            frame, at = await _browser_aim(bridge, nm, step, cand)
+        except Exception:
+            # No point check will follow. Preserve scene_changed precedence
+            # over an unavailable, unfocused or otherwise unusable target.
+            if deferred:
+                with span("preflight.scene"):
+                    await bridge._scene(nm.menu.url)
+            raise
     else:
-        frame = nm.frames.get(cand.id)
-    if not _usable_frame(frame) or (cand and cand.offscreen):
-        raise Issue("target_unlocated")
-    at = (frame[0] + frame[2] / 2, frame[1] + frame[3] / 2)
-    if state.mode == "browser" and cand is not None and step.op == "click":
-        from .caption import aim
-
-        with span("preflight.caption"):
-            inset = await aim(bridge, step.op, cand, nm.refs[cand.id], nm.menu.url, rect)
-        if inset is not None:
-            at = film.viewport(*inset)
+        frame = film.content if state.mode == "browser" else nm.frames.get(cand.id)
+        if not _usable_frame(frame) or (cand and cand.offscreen):
+            raise Issue("target_unlocated")
+        at = (frame[0] + frame[2] / 2, frame[1] + frame[3] / 2)
     if step.op == "scroll":
         frame = (at[0] - 0.5, at[1] - 0.5, 1, 1)
     with span("preflight.scene"):
