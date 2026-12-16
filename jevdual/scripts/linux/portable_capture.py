@@ -33,6 +33,7 @@ from scripts.linux.portable_supervisor import (
     MODES,
     ONCE_MODES,
     PACED_MODES,
+    PERSISTENT_MODES,
     RATED_MODES,
     WARM_MODES,
     capture_profile,
@@ -75,13 +76,22 @@ def warm_scratch(state, mode):
     return scratch, _display()
 
 
+@contextlib.contextmanager
 def geometry_reader(mode):
     """Each process owns its reader. Only the interpreter and library are reused."""
     if mode not in FLOW_MODES:
-        return contextlib.nullcontext()
+        yield None
+        return
     from jevdual.linux_x11_helper import x11_window_context
 
-    return x11_window_context()
+    if mode in PERSISTENT_MODES:
+        from jevdual.linux_scene_session import linux_scene_session
+
+        with x11_window_context(), linux_scene_session(enabled=True, x11_helper=False) as scene_session:
+            yield scene_session
+        return
+    with x11_window_context():
+        yield None
 
 
 @contextlib.contextmanager
@@ -151,6 +161,11 @@ class _Window:
         self.port, self.token = int(match[1]), match[2]
         self.assets = scope._revision()
         self.pin, self.seen = None, 0
+        self.scene_session = None
+        if self.mode in PERSISTENT_MODES:
+            from jevdual.linux_scene_session import active_scene_session
+
+            self.scene_session = active_scene_session()
 
     def check(self, *, opening=False):
         try:
@@ -207,7 +222,13 @@ class _Window:
         film = Filmed.from_record(state.filmed)
         if timing:
             timing.mark("fixture")
-        scene_guard(state.pid, state.window_id, film, self.url, None)
+        scene_ctx = (
+            self.scene_session.bind()
+            if self.scene_session is not None and self.scene_session.usable()
+            else contextlib.nullcontext()
+        )
+        with scene_ctx:
+            scene_guard(state.pid, state.window_id, film, self.url, None)
         if timing:
             timing.mark("scene")
         name = _client_window(state.pid, state.window_id, film)

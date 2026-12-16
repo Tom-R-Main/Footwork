@@ -5,7 +5,7 @@ from collections import Counter
 from . import require
 
 
-def summarize(row, *, shot=None):
+def summarize(row, *, shot=None, mixed=False):
     from jevdual.action_timing import LABELS
 
     start, end = row["started_ns"], row["ended_ns"]
@@ -43,8 +43,8 @@ def summarize(row, *, shot=None):
     require(top == expected, "missing_phase")
     if action == "do":
         require(counts["targeting.authorize"] == 1 and counts["wait.observe"] >= 1, "missing_phase")
-    bursts = 1 if shot and shot.op == "type" and row["command"] == "do" else 0
-    require(counts["typing.send"] == bursts and counts["typing.pause"] == 0,
+    bursts = (2 if mixed else 1) if shot and shot.op == "type" and row["command"] == "do" else 0
+    require(counts["typing.send"] == bursts and counts["typing.pause"] == max(0, bursts - 1),
             "cadence_mismatch")
     times["unattributed"] = end - start - sum(times.values())
     require(min(times.values()) >= 0, "phase_overlap")

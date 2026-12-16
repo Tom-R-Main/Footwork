@@ -142,7 +142,7 @@ def _unique(pairs):
     return obj
 
 
-def invoke(command, args, *, phases=None, fast=False):
+def invoke(command, args, *, phases=None, fast=False, mixed=False, scene_session=None):
     """Exactly one JSON router call. Its stdin ends at the request, never at the next frame."""
     from jevdual import cli
 
@@ -155,15 +155,21 @@ def invoke(command, args, *, phases=None, fast=False):
     try:
         with io.StringIO(payload) as source, io.StringIO() as output, contextlib.redirect_stdout(output):
             sys.stdin = source
-            if phases is None and not fast:
+            if phases is None and not fast and not mixed and scene_session is None:
                 code = contextvars.Context().run(cli.main, ["invoke"])
             else:
                 def run():
                     with contextlib.ExitStack() as stack:
+                        if scene_session is not None:
+                            stack.enter_context(scene_session.bind())
                         if fast:
                             from jevdual.browser_driver import fast_pacing
 
                             stack.enter_context(fast_pacing())
+                        if mixed:
+                            from jevdual.typed_input import typing_cadence
+
+                            stack.enter_context(typing_cadence("natural"))
                         if phases is None:
                             return cli.main(["invoke"])
                         from jevdual.action_timing import collect
@@ -225,8 +231,10 @@ def _check_held(state, *, x11_mode=None):
 class Worker:
     """Retain the route position and pins only. Reload session state for each invocation."""
 
-    def __init__(self, *, fast=False):
+    def __init__(self, *, fast=False, mixed=False, scene_session=None):
         self.fast = fast
+        self.mixed = mixed
+        self.scene_session = scene_session
         self.identity = self.take = self.snapshot = self.prepared = None
         self.count = 0
 
@@ -263,7 +271,7 @@ class Worker:
         args += ["--session", str(session)]
         require(request["digest"] == digest([name, args]), "warm_command_mismatch")
         self.count += 1
-        if self.fast:
+        if self.fast or self.mixed or self.scene_session is not None:
             require(request["route"] == "journey", "warm_route_invalid")
         phases = None
         if mode and os.environ.get("FOOTWORK_X11_PHASES") == "1":
@@ -272,8 +280,10 @@ class Worker:
             if mode in FLOW_MODES:
                 phases = []
         started = uptime_raw_ns()
-        if self.fast:
-            code, reply = invoke(name, args, phases=phases, fast=True)
+        if self.fast or self.mixed or self.scene_session is not None:
+            code, reply = invoke(
+                name, args, phases=phases, fast=self.fast, mixed=self.mixed, scene_session=self.scene_session,
+            )
         elif phases is None:
             code, reply = invoke(name, args)
         else:
@@ -327,9 +337,14 @@ def main():
     mode = os.environ.get("FOOTWORK_X11_WARM_CAPTURE")
     if mode:
         from scripts.linux.portable_capture import geometry_reader
+        from scripts.linux.portable_supervisor import PERSISTENT_MODES, PMIXED_MODES
 
-        with geometry_reader(mode):
-            serve(Worker())
+        with geometry_reader(mode) as scene_session:
+            serve(Worker(
+                fast=mode in PERSISTENT_MODES,
+                mixed=mode in PMIXED_MODES,
+                scene_session=scene_session,
+            ))
     else:
         serve(Worker())
 
