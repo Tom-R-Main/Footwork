@@ -202,7 +202,7 @@ def main() -> int:
         + (["--offline", "--no-index"] if args.offline else ["--default-index", "https://pypi.org/simple"])
         + (["--find-links", str(wheelhouse)] if wheelhouse else [])
         + [
-            str(wheel) + ("[desktop,agent]" if args.profile == "full" else ""),
+            str(wheel) + ("[desktop,agent,jev]" if args.profile == "full" else ""),
         ]
         + [str(path) for path in cua_wheels],
     ):
@@ -253,12 +253,12 @@ def main() -> int:
     receipt["inventory"] = json.loads((root / "inventory.stdout.log").read_text())
     installed_names = {item["name"].lower().replace("_", "-") for item in receipt["inventory"]}
     if args.profile == "light" and not require(
-        not {"cua-driver", "browser-use", "jeepney"}.intersection(installed_names)
+        not {"typesafe-sdk", "cua-driver", "browser-use", "jeepney"}.intersection(installed_names)
         and not any(name.startswith("pyobjc") for name in installed_names), "light_dependency_closure"
     ):
         return 1
     if args.profile == "full" and not require(
-        {"cua-driver", "browser-use"}.issubset(installed_names), "full_dependency_closure"
+        {"typesafe-sdk", "cua-driver", "browser-use"}.issubset(installed_names), "full_dependency_closure"
     ):
         return 1
     tag_probe = 'import json,importlib.metadata;print(json.dumps([{"name":d.metadata["Name"],"version":d.version,"tags":[l[5:] for l in (d.read_text("WHEEL") or "").splitlines() if l.startswith("Tag: ")]} for d in importlib.metadata.distributions()]))'

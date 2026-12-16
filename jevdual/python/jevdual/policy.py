@@ -19,25 +19,16 @@ import dataclasses
 import json
 import logging
 import math
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
-from typesafe_sdk import (
-    Choice,
-    ChoiceAnswer,
-    Noul,
-    RetryPolicy,
-    SystemOneResponse,
-    TypeSafeAPIConnectionError,
-    TypeSafeAPIError,
-    TypeSafeAPITimeoutError,
-    TypeSafeError,
-    TypeSafeRateLimitError,
-)
+if TYPE_CHECKING:
+    from typesafe_sdk import Choice, ChoiceAnswer, Noul, RetryPolicy, SystemOneResponse
 
 from jevdual import menu as menu_mod
 from jevdual import prompts
@@ -93,9 +84,63 @@ JEV_MODEL = "jev-1.13.0"
 NON_TARGETED: tuple[str, ...] = ("scroll_page", "back", "wait", "done", "blocked")
 
 #: Honor retry-after on 429/5xx; the SDK retries connection and timeout errors by default.
-DEFAULT_RETRY = RetryPolicy(max_retries=2, respect_retry_after=True, timeout=30.0)
+_DEFAULT_RETRY = object()
 
 PROBABILITY_SUM_TOLERANCE = 0.02
+
+
+class JevExtraMissingError(ModuleNotFoundError):
+    """Raised when a Jev System 1 or TypeSafe judgment path runs without ``jevdual[jev]``."""
+
+    code = "jev_extra_missing"
+
+    def __init__(self, feature: str = "Jev System 1 / TypeSafe judgment"):
+        self.feature = feature
+        super().__init__(
+            f"{feature} requires the optional `jev` extra (`typesafe-sdk`, distribution `jevdual[jev]`). "
+            "Install with `uv pip install 'jevdual[jev]'` or `pip install 'jevdual[jev]'` "
+            "(or `uv sync --extra jev`), or pass `--no-judge` / configure a custom guard adapter "
+            "for offline guard paths.",
+            name="typesafe_sdk",
+        )
+
+
+def require_typesafe_sdk(feature: str = "Jev System 1 / TypeSafe judgment") -> Any:
+    """Import ``typesafe_sdk`` lazily, raising an actionable ``jevdual[jev]`` error if absent."""
+    try:
+        import typesafe_sdk
+    except ModuleNotFoundError as exc:
+        if exc.name == "typesafe_sdk" or (exc.name or "").startswith("typesafe_sdk."):
+            raise JevExtraMissingError(feature) from exc
+        raise
+    return typesafe_sdk
+
+
+def default_retry() -> RetryPolicy:
+    """Default ``typesafe_sdk.RetryPolicy`` constructed lazily when a Jev call runs."""
+    sdk = require_typesafe_sdk("Jev System 1 policy")
+    return sdk.RetryPolicy(max_retries=2, respect_retry_after=True, timeout=30.0)
+
+
+def _reraise_typesafe_error(exc: BaseException) -> NoReturn:
+    """Map loaded ``typesafe_sdk`` exceptions to ``PolicyError`` without eagerly importing the SDK."""
+    sdk = sys.modules.get("typesafe_sdk")
+    if sdk is not None:
+        if isinstance(exc, sdk.TypeSafeRateLimitError):
+            raise PolicyError(f"rate limited: {exc}", retryable=True) from exc
+        if isinstance(exc, (sdk.TypeSafeAPITimeoutError, sdk.TypeSafeAPIConnectionError)):
+            raise PolicyError(f"connection: {exc}", retryable=True) from exc
+        if isinstance(exc, sdk.TypeSafeAPIError):
+            raise PolicyError(f"api error: {exc}", retryable=exc.status >= 500) from exc
+        if isinstance(exc, sdk.TypeSafeError):
+            raise PolicyError(f"sdk error: {exc}") from exc
+    raise exc
+
+
+def __getattr__(name: str) -> Any:
+    if name == "DEFAULT_RETRY":
+        return default_retry()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class PolicyError(Exception):
@@ -230,7 +275,7 @@ class JevPolicy:
         *,
         model: str = JEV_MODEL,
         budget: MenuBudget | None = None,
-        retry: RetryPolicy | None = DEFAULT_RETRY,
+        retry: RetryPolicy | None | object = _DEFAULT_RETRY,
     ):
         self.client = client
         self.model = model
@@ -269,6 +314,9 @@ class JevPolicy:
         return targeted + NON_TARGETED
 
     def build_request(self, menu: Menu, ctx: StepContext) -> Request:
+        sdk = require_typesafe_sdk("Jev System 1 policy")
+        Choice = sdk.Choice
+        Noul = sdk.Noul
         b = self.budget
         state = self.build_state(menu, ctx)
         offered = self.offered_operations(menu, ctx)
@@ -320,7 +368,8 @@ class JevPolicy:
     def _target_question(self, ctx: StepContext, op: str, cands: tuple[Candidate, ...]) -> Choice:
         # Attributes go in the criteria, not only in state: fastbrowse measured that a criterion the
         # model has to look up elsewhere is a worse criterion, and the request was never the slow part.
-        return Choice(
+        sdk = require_typesafe_sdk("Jev System 1 policy")
+        return sdk.Choice(
             instructions=prompts.target_instructions(ctx.task, op, ctx.subgoal),
             criteria={str(c.id): c.to_state() for c in cands},
         )
@@ -341,20 +390,15 @@ class JevPolicy:
         self, state: dict[str, Any], questions: dict[str, Choice | Noul], *, purpose: str = "menu"
     ) -> tuple[SystemOneResponse, float]:
         kwargs: dict[str, Any] = {"model": self.model}
-        if self.retry is not None:
-            kwargs["retry"] = self.retry
+        retry = default_retry() if self.retry is _DEFAULT_RETRY else self.retry
+        if retry is not None:
+            kwargs["retry"] = retry
         started = time.perf_counter()
         try:
             with jev_purpose(purpose):
                 response = await self.client.system_one(state, questions, **kwargs)
-        except TypeSafeRateLimitError as exc:
-            raise PolicyError(f"rate limited: {exc}", retryable=True) from exc
-        except (TypeSafeAPITimeoutError, TypeSafeAPIConnectionError) as exc:
-            raise PolicyError(f"connection: {exc}", retryable=True) from exc
-        except TypeSafeAPIError as exc:
-            raise PolicyError(f"api error: {exc}", retryable=exc.status >= 500) from exc
-        except TypeSafeError as exc:
-            raise PolicyError(f"sdk error: {exc}") from exc
+        except Exception as exc:  # noqa: BLE001 - re-raises non-TypeSafe exceptions unchanged
+            _reraise_typesafe_error(exc)
         return response, (time.perf_counter() - started) * 1000
 
     async def decide(self, menu: Menu, ctx: StepContext) -> Decision:

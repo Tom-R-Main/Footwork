@@ -43,9 +43,10 @@ def test_built_wheel_has_light_base_and_platform_scoped_full_extras(tmp_path):
     wheel = script("build_capability_wheel").build(ROOT, tmp_path / "wheel")
     metadata, requirements = wheel_requirements(wheel)
     base = selected(requirements)
-    assert {"mcp", "typesafe-sdk", "orjson", "psutil", "websockets", "packaging"} <= base
-    assert not {"cua-driver", "browser-use", "jeepney", "pyobjc-framework-cocoa"} & base
-    assert {"desktop", "agent", "tools"} <= set(metadata.get_all("Provides-Extra", []))
+    assert {"mcp", "orjson", "psutil", "websockets", "packaging"} <= base
+    assert not {"typesafe-sdk", "cua-driver", "browser-use", "jeepney", "pyobjc-framework-cocoa"} & base
+    assert {"jev", "desktop", "agent", "tools"} <= set(metadata.get_all("Provides-Extra", []))
+    assert "typesafe-sdk" in selected(requirements, extra="jev")
     desktop_linux = selected(requirements, extra="desktop")
     desktop_mac = selected(requirements, extra="desktop", platform="darwin")
     assert "cua-driver" in desktop_linux and "jeepney" in desktop_linux
@@ -102,3 +103,16 @@ def test_report_observes_installed_profile_without_importing_backends(monkeypatc
     result = install_profile.installation()
     assert result["profile"] == expected
     assert result["runtime_qualification"] == "not_checked"
+
+
+def test_full_installers_request_jev_extra_while_light_stays_sdk_free(tmp_path):
+    output = tmp_path / "bundle"
+    script("build_agent_bundle").build_bundle(output, profile="light")
+    installer_src = (output / "install.py").read_text(encoding="utf-8")
+    assert 'extras = ["desktop", "agent"] if profile == "full" else []' in installer_src
+    assert 'if profile == "full":\n        extras.append("jev")' in installer_src
+
+    clean_install_src = (ROOT / "scripts/capability_clean_install.py").read_text(encoding="utf-8")
+    assert '"[desktop,agent,jev]" if args.profile == "full" else ""' in clean_install_src
+    assert '{"typesafe-sdk", "cua-driver", "browser-use", "jeepney"}' in clean_install_src
+    assert '{"typesafe-sdk", "cua-driver", "browser-use"}.issubset(installed_names)' in clean_install_src

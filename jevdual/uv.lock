@@ -1271,7 +1271,6 @@ dependencies = [
     { name = "orjson" },
     { name = "packaging" },
     { name = "psutil" },
-    { name = "typesafe-sdk" },
     { name = "wcwidth" },
     { name = "websockets" },
 ]
@@ -1286,6 +1285,9 @@ desktop = [
     { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'" },
     { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'" },
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
+]
+jev = [
+    { name = "typesafe-sdk" },
 ]
 tools = [
     { name = "mujoco" },
@@ -1302,6 +1304,7 @@ dev = [
     { name = "pytest-timeout" },
     { name = "pyyaml" },
     { name = "ruff" },
+    { name = "typesafe-sdk" },
 ]
 
 [package.metadata]
@@ -1317,11 +1320,11 @@ requires-dist = [
     { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin' and extra == 'desktop'", specifier = ">=12" },
     { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin' and extra == 'desktop'", specifier = ">=12" },
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin' and extra == 'desktop'", specifier = ">=12" },
-    { name = "typesafe-sdk", specifier = ">=0.7,<1" },
+    { name = "typesafe-sdk", marker = "extra == 'jev'", specifier = ">=0.7,<1" },
     { name = "wcwidth", specifier = "==0.8.4" },
     { name = "websockets", specifier = "==15.0.1" },
 ]
-provides-extras = ["desktop", "agent", "tools"]
+provides-extras = ["jev", "desktop", "agent", "tools"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1334,6 +1337,7 @@ dev = [
     { name = "pytest-timeout", specifier = ">=2.4" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "ruff", specifier = ">=0.6" },
+    { name = "typesafe-sdk", specifier = ">=0.7,<1" },
 ]
 
 [[package]]
