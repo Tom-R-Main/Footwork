@@ -2007,6 +2007,10 @@ def _attach_filmed(state: SessionState, bridge: Any) -> None:
                 film_type = PacedFilmed
         bridge.filmed = film_type.from_record(state.filmed)
         bridge.filmed.trace_path = str(state.path / "pointer-gestures.jsonl")
+        if state.excluded_targets:
+            from jevdual.target_exclusion import ExclusionPolicy
+
+            bridge.filmed._exclusion_policy = ExclusionPolicy.from_record(state.excluded_targets)
         if state.mode == "browser":
             import functools
 
@@ -2467,6 +2471,10 @@ async def cmd_point(args: Any) -> int:
         return 2
     filmed = Filmed.from_record(state.filmed)
     filmed.trace_path = str(state.path / "pointer-gestures.jsonl")
+    if state.excluded_targets:
+        from jevdual.target_exclusion import ExclusionPolicy
+
+        filmed._exclusion_policy = ExclusionPolicy.from_record(state.excluded_targets)
     if sys.platform == "linux":
         from jevdual.linux_point import cmd_point as linux_point
 
@@ -2506,6 +2514,10 @@ async def cmd_point(args: Any) -> int:
     safe_name = _scrub_or_withhold(state, name)
     try:
         record = await filmed.approach((frame.x, frame.y, frame.w, frame.h), safe_name)
+    except ExcludedTargetRefusal as exc:
+        if fmt == "json":
+            print(json.dumps({"outcome": "refused", **exc.to_data()}, sort_keys=True))
+        return _refuse_excluded_target(exc, prefix="point refused")
     except FilmedRefusal as refusal:
         safe_reason = _scrub_or_withhold(state, refusal.reason)
         state.filmed = filmed.to_record()
@@ -2620,6 +2632,10 @@ async def cmd_park(args: Any) -> int:
         return 2
     filmed = Filmed.from_record(state.filmed)
     filmed.trace_path = str(state.path / "pointer-gestures.jsonl")
+    if state.excluded_targets:
+        from jevdual.target_exclusion import ExclusionPolicy
+
+        filmed._exclusion_policy = ExclusionPolicy.from_record(state.excluded_targets)
     point = filmed.viewport(args.x, args.y) if args.x is not None else None
     try:
         if getattr(args, "reveal", None) is not None:
@@ -2644,6 +2660,10 @@ async def cmd_park(args: Any) -> int:
             print("--hover-dependent requires --reveal", file=sys.stderr)
             return 2
         record = filmed.place(point) if getattr(args, "place", False) else await filmed.park(point)
+    except ExcludedTargetRefusal as exc:
+        if fmt == "json":
+            print(json.dumps({"outcome": "refused", **exc.to_data()}, sort_keys=True))
+        return _refuse_excluded_target(exc, prefix="park refused")
     except FilmedRefusal as refusal:
         safe_reason = _scrub_or_withhold(state, refusal.reason)
         state.filmed = filmed.to_record()

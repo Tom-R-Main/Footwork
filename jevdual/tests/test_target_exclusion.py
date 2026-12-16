@@ -889,5 +889,83 @@ async def test_pointer_commands_return_exit_2_on_malformed_exclusion_policy(
     assert rep_g["code"] == "excluded_target_policy_invalid"
 
 
+@pytest.mark.asyncio
+async def test_park_refuses_when_excluded_window_covers_destination_on_allowed_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from jevdual import drag
+
+    world = _MultiAppWorld(
+        [{"name": "Calculator", "pid": 77, "window_id": 40335, "bundle_id": "com.apple.calculator"}]
+    )
+    _patch_world(monkeypatch, world)
+    monkeypatch.setattr(target_exclusion, "detect_host_exclusions", lambda **_kw: ExclusionPolicy())
+    monkeypatch.setenv(ENV_BUNDLE_IDS, DEMOGEEK_BUNDLE_ID)
+
+    moves: list[tuple[float, float]] = []
+
+    class _FakePoster:
+        def location(self) -> tuple[float, float]:
+            return (100.0, 100.0)
+
+        def move(self, x: float, y: float) -> None:
+            moves.append((x, y))
+
+    monkeypatch.setattr(drag, "default_poster", lambda: _FakePoster())
+    monkeypatch.setattr(
+        point_drag,
+        "app_identity_at",
+        lambda _pt: TargetIdentity(pid=99, app_name="DemoGeek", bundle_id=DEMOGEEK_BUNDLE_ID),
+    )
+
+    sdir = tmp_path / "allowed_filmed"
+    sdir.mkdir()
+    state = session.SessionState(
+        dir=str(sdir),
+        app="Calculator",
+        pid=77,
+        window_id=40335,
+        task="filmed",
+        posture="exclusive_desktop",
+        filmed={
+            "window": [0.0, 0.0, 800.0, 600.0],
+            "content": [0.0, 0.0, 800.0, 600.0],
+            "rest": [50.0, 50.0],
+            "last_pointer": [100.0, 100.0],
+        },
+    )
+    state.save()
+
+    # 1. Ordinary `park` refuses when DemoGeek covers the rest position
+    pk1 = cli.build_parser().parse_args(["park", "--format", "json", "--session", str(sdir)])
+    rc1 = await session.cmd_park(pk1)
+    out1 = json.loads(capsys.readouterr().out)
+    assert rc1 == 4
+    assert out1["code"] == REFUSAL_CODE
+    assert out1["dispatched"] is False
+    assert moves == []
+
+    # 2. `park --place` refuses when DemoGeek covers the target coordinates
+    pk2 = cli.build_parser().parse_args(["park", "200", "200", "--place", "--format", "json", "--session", str(sdir)])
+    rc2 = await session.cmd_park(pk2)
+    out2 = json.loads(capsys.readouterr().out)
+    assert rc2 == 4
+    assert out2["code"] == REFUSAL_CODE
+    assert out2["dispatched"] is False
+    assert moves == []
+
+    # 3. `park --reveal` rejects rest candidates covered by DemoGeek and never moves
+    pk3 = cli.build_parser().parse_args(
+        ["park", "--reveal", "90,90,40,40", "--format", "json", "--session", str(sdir)]
+    )
+    rc3 = await session.cmd_park(pk3)
+    out3 = json.loads(capsys.readouterr().out)
+    assert rc3 == 4
+    assert out3["moved"] is False
+    assert out3["rejected"] == [{"to": [50.0, 50.0], "why": REFUSAL_CODE}]
+    assert moves == []
+
+
+
 
 
