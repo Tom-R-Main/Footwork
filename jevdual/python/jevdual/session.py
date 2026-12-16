@@ -703,6 +703,7 @@ def _operation_request(args: Any) -> dict[str, Any]:
             if (getattr(args, "snapshot_id", None) or _CLI_SNAPSHOT_ID.get())
             else {}
         ),
+        **({"once_only": True} if getattr(args, "once_only", False) else {}),
     }
     for key in ("ready", "until", "condition", "timeout", "hold_ms"):
         value = getattr(args, key, None)
@@ -1092,6 +1093,8 @@ def receipt_for(
         eff,
         url_after=nm.menu.url,
         error=state.pending.get("error"),
+        mutation_class=state.pending.get("mutation_class"),
+        once_only_key=state.pending.get("once_only_key"),
     )
     r = _field_receipt(r, state.pending, nm, prev=prev, secret_value=secret_value)
     r = _save_receipt(r, state.pending)
@@ -1133,6 +1136,10 @@ def receipt_for(
         out["code"] = "field_focus_changed"
     if "dispatched" in state.pending:
         out["dispatched"] = state.pending["dispatched"]
+    if r.mutation_class:
+        out["mutation_class"] = r.mutation_class
+    if r.once_only_key:
+        out["once_only_key"] = r.once_only_key
     if state.authority and state.pending.get("operation_id"):
         out["structured_evidence"] = _safe_operation_value(
             state, _structured_receipt(state, state.pending, nm), secret_value
@@ -3413,8 +3420,16 @@ DO_OPERATIONS: dict[str, dict[str, Any]] = {
 _ROUTES = tuple(DO_OPERATIONS)
 
 
+def extract_once_only(words: list[str]) -> tuple[list[str], bool]:
+    """Strip standalone ``--once-only`` opt-in markers from ``do`` words."""
+    if "--once-only" not in words:
+        return list(words), False
+    return [w for w in words if w != "--once-only"], True
+
+
 def parse_do(words: list[str]) -> tuple[str, int | None, str | None, tuple[str, ...], tuple[str, ...]]:
     """``(operation, id, text, keys, path)`` from the command words."""
+    words, _ = extract_once_only(list(words))
     if not words or words[0] not in _ROUTES:
         raise SystemExit(f"do takes one of {', '.join(_ROUTES)}")
     op = words[0]
@@ -3568,9 +3583,45 @@ def resolve_secrets(text: str | None) -> tuple[str | None, bool]:
     return re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", sub, text), used
 
 
+def _consume_fresh_once_only_grant(
+    session_dir: Path, proposal: grants.Proposal, *, prior_step: int, prior_t: float
+) -> tuple[grants.Grant | None, list[str]]:
+    """Consume one use of a fresh grant issued after the prior once-only dispatch."""
+    from jevdual.authorize import is_fresh_once_only_grant
+
+    loaded = grants.load(session_dir)
+    reasons: list[str] = []
+    for idx, grant in enumerate(loaded):
+        why = grants.why_not(grant, proposal)
+        if why is not None:
+            reasons.append(f"grant {grant.id} ({grant.describe()}): {why}")
+            continue
+        if not is_fresh_once_only_grant(grant, prior_step=prior_step, prior_t=prior_t):
+            reasons.append(
+                f"grant {grant.id} ({grant.describe()}): issued before prior once-only dispatch at step {prior_step}"
+            )
+            continue
+        first_matching = next(
+            (i for i, item in enumerate(loaded) if grants.why_not(item, proposal) is None),
+            None,
+        )
+        if first_matching == idx:
+            return grants.consume(session_dir, proposal)
+        grant.uses_left -= 1
+        grants.save(session_dir, loaded)
+        return grant, []
+    return None, reasons
+
+
 async def cmd_do(args: Any) -> int:
     from jevdual.arbiter import ArbiterPolicy
-    from jevdual.authorize import Authorizer, action_for
+    from jevdual.authorize import (
+        Authorizer,
+        action_for,
+        classify_mutation,
+        is_fresh_once_only_grant,
+        once_only_key,
+    )
     from jevdual.native import NativeBridgeError
 
     state = SessionState.load(session_dir(args.session))
@@ -3605,7 +3656,9 @@ async def cmd_do(args: Any) -> int:
     elif token is not None:
         print("--token requires a durable session started with --authority", file=sys.stderr)
         return 2
-    op, cid, raw_text, keys, path = parse_do(args.words)
+    clean_words, words_once_only = extract_once_only(list(args.words))
+    explicit_once_only = bool(getattr(args, "once_only", False)) or words_once_only
+    op, cid, raw_text, keys, path = parse_do(clean_words)
     if ready and (cid is None or str(cid).startswith("file:")):
         print("do: --ready requires a control target", file=sys.stderr)
         return 2
@@ -3684,7 +3737,7 @@ async def cmd_do(args: Any) -> int:
         except NativeBridgeError as exc:
             print(f"foreground web text unavailable: {exc}", file=sys.stderr)
             return 2
-    if state.mode == "native" and op == "enter" and len(args.words) > 2:
+    if state.mode == "native" and op == "enter" and len(clean_words) > 2:
         print(
             "native enter sends Return only and does not accept text. Use do type TARGET TEXT, "
             "then reobserve and verify the field, then do enter TARGET.",
@@ -4039,12 +4092,12 @@ async def cmd_do(args: Any) -> int:
         if target is not None and target.native_row_control is not None:
             if selected_row is None:
                 return targeting_refused("target_changed", "qualified row must first be selected from an observed look")
-            if (op != "click" or len(args.words) != 2 or getattr(args, "route", None)
+            if (op != "click" or len(clean_words) != 2 or getattr(args, "route", None)
                     or web_text_delivery or click_delivery or web_text_range is not None):
                 return targeting_refused("row_operator_only", "row controls require ordinary do click without delivery overrides")
         if target is not None and (target.native_window_control is not None or target.native_infobar_control is not None):
             selector = str(requested_selector).strip().casefold()
-            if (op != "click" or len(args.words) != 2
+            if (op != "click" or len(clean_words) != 2
                     or selector not in {str(target.id), target.label.casefold(), "button:" + target.label.casefold()}):
                 return targeting_refused("fullscreen_operator_only", "native fixed control requires do click with its exact label or observed ID")
             previous = [c for c in chosen_cands if c.get("label") == target.label and (c.get("native_window_control") or c.get("native_infobar_control"))]
@@ -4144,17 +4197,61 @@ async def cmd_do(args: Any) -> int:
             line += f" text={shown_text[:60]!r}"
         if operations is not None:
             line = _safe_operation_value(state, line, text if secret_used else None)
+        selection = (
+            tuple(sorted(c.label for c in nm.menu.candidates if c.selected))
+            if target is None
+            else ()
+        )
+        file_ref_str = (
+            json.dumps(file_target.binding.to_record(), sort_keys=True)
+            if file_target is not None
+            else _element_ref(nm, target)
+        )
+        mutation_class = classify_mutation(
+            action,
+            policy=authorizer.policy,
+            op=op,
+            url=text if op == "navigate" else None,
+            once_only=explicit_once_only,
+        )
+        candidate_key = once_only_key(
+            op=op,
+            location=_location(state, nm),
+            target=target,
+            text=text if op in ("navigate", "drag", "move") else None,
+            keys=keys,
+            path=path,
+            selection=selection,
+            element_ref=file_ref_str,
+        )
+        from jevdual.completion import _records, once_only_dispatch, repeat_of
+
+        prior_records = _records(state.path)
+        once_only_prior = once_only_dispatch(
+            prior_records, candidate_key, pending=state.pending, pending_step=state.step
+        )
+        if once_only_prior is not None:
+            mutation_class = "once_only"
+        lock_key = candidate_key if mutation_class == "once_only" else None
         with span("targeting.authorize"):
             hit = await authorizer.check(nm, action, task=state.task)
         if operations is not None and hit:
             hit = _safe_operation_value(state, hit, text if secret_used else None)
-        if not hit and op in ("navigate", "click"):
+        once_only_locked = False
+        if once_only_prior is not None:
+            once_only_locked = True
+            hit = (
+                f"once_only_locked: {op} {action.label!r} was already dispatched "
+                f"at step {once_only_prior.step} ({once_only_prior.effect}); "
+                "issue a fresh single-use grant to retry"
+            )
+            if operations is not None:
+                hit = _safe_operation_value(state, hit, text if secret_used else None)
+        elif not hit and op in ("navigate", "click"):
             # U52: a repeat of a submission this session already recorded pauses like any gated effect,
             # whatever the label authorization says; a grant for exactly this action clears it
-            from jevdual.completion import _records, repeat_of
-
             hit = repeat_of(
-                _records(state.path),
+                prior_records,
                 op,
                 url=text or "" if op == "navigate" else "",
                 label=target.label if target else "",
@@ -4190,6 +4287,24 @@ async def cmd_do(args: Any) -> int:
                 granted, why = operations.matching_grant(
                     state.session_id, proposal, resource=binding(state.native_binding)
                 )
+                if (
+                    granted is not None
+                    and once_only_prior is not None
+                    and not is_fresh_once_only_grant(
+                        granted, prior_step=once_only_prior.step, prior_t=once_only_prior.t
+                    )
+                ):
+                    why = list(why) + [
+                        (
+                            f"grant {granted.id} ({granted.describe()}): "
+                            f"issued before prior once-only dispatch at step {once_only_prior.step}"
+                        )
+                    ]
+                    granted = None
+            elif once_only_prior is not None:
+                granted, why = _consume_fresh_once_only_grant(
+                    state.path, proposal, prior_step=once_only_prior.step, prior_t=once_only_prior.t
+                )
             else:
                 granted, why = grants.consume(state.path, proposal)
             if granted is not None:
@@ -4198,23 +4313,45 @@ async def cmd_do(args: Any) -> int:
                     state.log({"kind": "grant_used", "grant": granted.id, "reason": hit})
                 authorization_basis = f"exact_grant: {hit}"
                 hit = None
+                once_only_locked = False
             else:
                 for w in why:
                     print(f"  not cleared by {w}")
         if hit:
+            error_code = "once_only_locked" if once_only_locked else "authorization_required"
             state.memory.append(f"step {state.step + 1}: {line} -> paused before dispatch ({hit[:80]})")
-            state.log({"kind": "paused", "line": line, "reason": hit})
+            pause_rec: dict[str, Any] = {
+                "kind": "paused",
+                "code": error_code,
+                "line": line,
+                "reason": hit,
+                "mutation_class": mutation_class,
+            }
+            if lock_key is not None:
+                pause_rec["once_only_key"] = lock_key
+            state.log(pause_rec)
             state.save()
             label = action.label
+            grant_cmd = f"footwork grant {' '.join(clean_words)}"
             print(f"paused before dispatch: {hit}")
-            print(
-                f"to allow exactly this, once: footwork grant {' '.join(args.words)}   "
-                f"(broad: --authorize {label!r}, any {label!r} anywhere)"
-            )
+            if once_only_locked:
+                print(f"to retry this once-only action exactly once: {grant_cmd}")
+            else:
+                print(
+                    f"to allow exactly this, once: {grant_cmd}   "
+                    f"(broad: --authorize {label!r}, any {label!r} anywhere)"
+                )
             _record_cli_error(
-                "authorization_required",
+                error_code,
                 hit,
-                hint=f"footwork grant {' '.join(args.words)}",
+                hint=grant_cmd,
+                data={
+                    "effect": "refused",
+                    "dispatched": False,
+                    "code": error_code,
+                    "mutation_class": mutation_class,
+                    **({"once_only_key": lock_key} if lock_key is not None else {}),
+                },
             )
             return 3
         state.step += 1
@@ -4228,6 +4365,7 @@ async def cmd_do(args: Any) -> int:
                 "line": line,
                 "driver_effect": "unverifiable",
                 "dispatched": None,
+                "dispatched_at": time.time(),
                 "error": "input outcome unknown; admitted operation has no retained result",
                 "op": op,
                 "target_id": target.id if target is not None else None,
@@ -4239,6 +4377,8 @@ async def cmd_do(args: Any) -> int:
                 "mode": state.mode,
                 "app": state.app,
                 "native_scope": dict(state.native_scope),
+                "mutation_class": mutation_class,
+                **({"once_only_key": lock_key} if lock_key is not None else {}),
             }
             prepared = _safe_operation_value(state, prepared, text if secret_used else None)
             prepared["binding"] = dict(state.native_binding)
@@ -4247,7 +4387,7 @@ async def cmd_do(args: Any) -> int:
                 from jevdual.ticket_evidence import prepare as prepare_ticket
 
                 if (
-                    args.words != ["click", "button:Register asset"]
+                    clean_words != ["click", "button:Register asset"]
                     or target is None
                     or target.label != "Register asset"
                 ):
@@ -4406,12 +4546,29 @@ async def cmd_do(args: Any) -> int:
                 interrupted = getattr(bridge, "interrupted_typing", None)
                 if operations is None:
                     state.pending = {
+                        "step": state.step,
                         "line": f"{op} (interrupted)", "op": op, "driver_effect": "unverifiable",
-                        "error": "input interrupted", "dispatched": None, "mode": state.mode,
+                        "error": "input interrupted", "dispatched": None, "dispatched_at": started_at,
+                        "mode": state.mode,
                         "target_id": target.id if target else None,
+                        "mutation_class": mutation_class,
+                        **({"once_only_key": lock_key} if lock_key is not None else {}),
                         **({"typing": interrupted, "typing_profile": film.profile} if paced else {}),
                     }
                     state.log({"kind": "do_interrupted", **state.pending})
+                state.save()
+            elif operations is None and mutation_class == "once_only":
+                state.pending = {
+                    "step": state.step,
+                    "line": f"{line} (interrupted)", "op": op, "driver_effect": "unverifiable",
+                    "error": "input interrupted", "dispatched": None, "dispatched_at": started_at,
+                    "mode": state.mode,
+                    "target_id": target.id if target else None,
+                    "target_label": target.label if target is not None else None,
+                    "mutation_class": mutation_class,
+                    **({"once_only_key": lock_key} if lock_key is not None else {}),
+                }
+                state.log({"kind": "do_interrupted", **state.pending})
                 state.save()
             if operations is not None and operation is not None:
                 operations.finish(
@@ -4430,7 +4587,10 @@ async def cmd_do(args: Any) -> int:
             "line": line,
             "driver_effect": driver_effect,
             "dispatched": dispatched,
+            "dispatched_at": started_at,
             "error": error,
+            "mutation_class": mutation_class,
+            **({"once_only_key": lock_key} if lock_key is not None else {}),
             **({"filmed_note": filmed_note} if filmed_note else {}),
             **({"wheel_timeline": eff.wheel_timeline} if getattr(eff, "wheel_timeline", None) else {}),
             **({"typing": getattr(eff, "typing", None), "typing_profile": state.filmed["profile"]}

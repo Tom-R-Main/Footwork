@@ -25,12 +25,15 @@ Rules, in order:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from jevdual.arbiter import ArbiterPolicy, destructive_match
 from jevdual.menu import Candidate
@@ -39,6 +42,27 @@ from jevdual.native import NativeMenu
 log = logging.getLogger("jevdual.authorize")
 
 Route = Literal["click", "type", "append", "move", "enter", "key", "hotkey", "menu", "scroll", "hover", "drag"]
+MutationClass = Literal["read_nav", "repeatable_edit", "once_only"]
+MUTATION_CLASSES: tuple[MutationClass, ...] = ("read_nav", "repeatable_edit", "once_only")
+READ_NAV_ROUTES: tuple[str, ...] = ("look", "read", "scroll", "hover", "point")
+_NAV_KEYS = frozenset(
+    {
+        "up",
+        "down",
+        "left",
+        "right",
+        "pageup",
+        "pagedown",
+        "page_up",
+        "page_down",
+        "home",
+        "end",
+        "tab",
+        "escape",
+        "esc",
+    }
+)
+_READ_NAV_ROLES = frozenset({"link", "tab", "treeitem"})
 
 #: chord meanings the keyword gate can read
 #: routes System 2 proposes that get the destructive judgment (type is covered by the replace rule)
@@ -226,6 +250,113 @@ def checked_probabilities(probs: Any, n: int) -> list[float]:
 
 def _norm(s: str) -> str:
     return " ".join(s.casefold().split())
+
+
+def classify_mutation(
+    action: NativeAction | None = None,
+    *,
+    policy: ArbiterPolicy | None = None,
+    op: str | None = None,
+    url: str | None = None,
+    once_only: bool = False,
+) -> MutationClass:
+    """Deterministically classify an action as ``read_nav``, ``repeatable_edit``, or ``once_only``.
+
+    Classification is independent of broad label authorization (``--authorize``): an authorized
+    Delete is still ``once_only`` so duplicate dispatches fail closed with ``once_only_locked``.
+    """
+    if once_only:
+        return "once_only"
+    effective_op = (op or (action.route if action is not None else "")).casefold()
+    if effective_op in READ_NAV_ROUTES:
+        return "read_nav"
+    pol = policy if policy is not None else ArbiterPolicy()
+    context = action.context if action is not None else ""
+    label = action.label if action is not None else ""
+    if effective_op == "navigate":
+        target_url = url or label
+        if target_url and destructive_match(target_url, context, pol):
+            return "once_only"
+        return "read_nav"
+    if action is not None:
+        if destructive_match(action.label, action.context, pol):
+            return "once_only"
+        if action.route == "key" and len(action.keys) == 1 and action.keys[0].casefold() in _NAV_KEYS:
+            return "read_nav"
+        if action.route in ("key", "hotkey", "enter"):
+            for button in action.buttons:
+                if destructive_match(button, action.context, pol):
+                    return "once_only"
+            return "repeatable_edit"
+        if effective_op == "click" and action.target is not None and action.target.role in _READ_NAV_ROLES:
+            return "read_nav"
+    return "repeatable_edit"
+
+
+def once_only_key(
+    *,
+    op: str,
+    location: str = "",
+    target: Candidate | None = None,
+    text: str | None = None,
+    keys: tuple[str, ...] = (),
+    path: tuple[str, ...] = (),
+    selection: tuple[str, ...] = (),
+    element_ref: str = "",
+) -> str:
+    """Normalized, secret-safe, snapshot-independent lock key for a once-only mutation."""
+    norm_op = _norm(op)
+    if norm_op == "navigate":
+        parts = urlsplit((text or "").strip())
+        payload: dict[str, Any] = {
+            "op": "navigate",
+            "url": [parts.scheme.casefold(), parts.netloc.casefold(), parts.path, parts.query],
+        }
+    elif norm_op == "menu":
+        payload = {
+            "op": "menu",
+            "location": _norm(location),
+            "path": [_norm(p) for p in path],
+            "selection": sorted(_norm(s) for s in selection),
+        }
+    elif norm_op in ("key", "hotkey"):
+        payload = {
+            "op": norm_op,
+            "location": _norm(location),
+            "chord": "+".join(_norm(k) for k in keys),
+            "selection": sorted(_norm(s) for s in selection),
+        }
+    else:
+        payload = {
+            "op": norm_op,
+            "location": _norm(location),
+            "role": _norm(target.role) if target is not None else "",
+            "label": _norm(target.label) if target is not None else "",
+            "element_ref": element_ref or "",
+        }
+        if norm_op in ("drag", "move") and text is not None:
+            payload["destination"] = _norm(text)
+    digest = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return f"{norm_op}:{digest[:24]}"
+
+
+def is_fresh_once_only_grant(grant: Any, *, prior_step: int, prior_t: float = 0.0) -> bool:
+    """Return True only when ``grant`` has uses left and was issued after the prior dispatch."""
+    if getattr(grant, "uses_left", 0) < 1:
+        return False
+    issued_step = int(getattr(grant, "issued_step", 0) or 0)
+    issued_at = float(getattr(grant, "issued_at", 0.0) or 0.0)
+    if prior_step > 0 and issued_step > 0:
+        if issued_step < prior_step:
+            return False
+        if issued_step > prior_step:
+            return True
+        return prior_t <= 0.0 or issued_at >= prior_t
+    if prior_t > 0.0:
+        return issued_at > prior_t
+    return issued_step >= prior_step
 
 
 @dataclass
