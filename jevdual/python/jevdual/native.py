@@ -120,6 +120,11 @@ FOREGROUND_CONNECTED_CUA_VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.hel
 FOREGROUND_LOCATE_CUA_VERSION = FOREGROUND_CONNECTED_CUA_VERSION + ".locate10"
 FOREGROUND_EDGE_CUA_VERSION = FOREGROUND_LOCATE_CUA_VERSION + ".row4.trace2.parent1.edge1"
 BACKGROUND_WEB_TEXT_CUA_VERSION = FOREGROUND_EDGE_CUA_VERSION + ".focus2"
+BACKGROUND_WEB_TEXT_FOCUS3_CUA_VERSION = FOREGROUND_EDGE_CUA_VERSION + ".focus3"
+BACKGROUND_WEB_TEXT_CUA_VERSIONS = frozenset({
+    BACKGROUND_WEB_TEXT_CUA_VERSION,
+    BACKGROUND_WEB_TEXT_FOCUS3_CUA_VERSION,
+})
 FOREGROUND_WEB_TEXT_CUA_VERSIONS = frozenset({
     FOREGROUND_WEB_TEXT_CUA_VERSION,
     FOREGROUND_HELPTAG_CUA_VERSION,
@@ -127,6 +132,7 @@ FOREGROUND_WEB_TEXT_CUA_VERSIONS = frozenset({
     FOREGROUND_LOCATE_CUA_VERSION,
     FOREGROUND_EDGE_CUA_VERSION,
     BACKGROUND_WEB_TEXT_CUA_VERSION,
+    BACKGROUND_WEB_TEXT_FOCUS3_CUA_VERSION,
 })
 _PRE_DISPATCH_REFUSAL_CODES = frozenset({
     "select_menu_would_raise_window",
@@ -2670,7 +2676,7 @@ class NativeBridge:
         label = cand.label
         # Older builds may synthesize input into a different web frame after
         # an acknowledged focus request. Check the pin before even Select All.
-        if sys.platform == "darwin" and _foreground_web_text_version() != BACKGROUND_WEB_TEXT_CUA_VERSION:
+        if sys.platform == "darwin" and _foreground_web_text_version() not in BACKGROUND_WEB_TEXT_CUA_VERSIONS:
             return self._not_sent(
                 "type", id, label, "background_web_text_runtime_unqualified",
                 "background web text requires the pinned driver with exact focus checks", "background",
@@ -2818,7 +2824,7 @@ class NativeBridge:
                 if not selection_matches:
                     raise NativeBridgeError("selection_unqualified", "the exact selected range/text does not match the request")
             elif before:
-                if _foreground_web_text_version() != BACKGROUND_WEB_TEXT_CUA_VERSION:
+                if _foreground_web_text_version() not in BACKGROUND_WEB_TEXT_CUA_VERSIONS:
                     return self._not_sent("type", id, cand.label, "foreground_selection_runtime_unqualified",
                                           "Replacing web text requires the pinned focus2 driver before Select All.",
                                           "foreground")

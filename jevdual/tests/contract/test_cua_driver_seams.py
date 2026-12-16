@@ -17,7 +17,7 @@ import pytest
 
 cd = pytest.importorskip("cua_driver")
 
-PINNED_VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus2"
+PINNED_VERSION = "0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus3"
 
 
 def _params(cls) -> set[str]:
@@ -33,7 +33,11 @@ def _members(e: type[enum.Enum]) -> set[str]:
 
 def test_cua_driver_version_is_pinned():
     # every native module: the effect vocabulary and refusal codes below are this version's
+    from jevdual import native
+
     assert importlib.metadata.version("cua-driver") == PINNED_VERSION
+    assert PINNED_VERSION in native.FOREGROUND_WEB_TEXT_CUA_VERSIONS
+    assert PINNED_VERSION in native.BACKGROUND_WEB_TEXT_CUA_VERSIONS
 
 
 # --------------------------------------------------------------------------- names imported
