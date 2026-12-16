@@ -495,7 +495,11 @@ def _linux_process_info(
                 from jevdual import linux_x11
 
                 scene = linux_x11.query_scene_state(pid, window_id)
-                wm_val = scene.get("wm_class") if isinstance(scene, dict) else None
+                wm_val = (
+                    (scene.get("app_class") or scene.get("wm_class"))
+                    if isinstance(scene, dict)
+                    else None
+                )
                 if isinstance(wm_val, str) and wm_val.strip():
                     wm_classes.append(wm_val.strip())
     if wm_classes:

@@ -644,3 +644,95 @@ async def test_point_and_park_refuse_excluded_filmed_session(
     assert out_pk["code"] == REFUSAL_CODE
     assert out_pk["dispatched"] is False
 
+
+def test_linux_x11_app_class_key_and_topmost_hyprland_client_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from jevdual import linux_guards, linux_pointer, linux_x11
+
+    monkeypatch.setattr(target_exclusion.sys, "platform", "linux")
+    monkeypatch.setattr(point_drag.sys, "platform", "linux")
+    monkeypatch.setenv("DISPLAY", ":99")
+
+    # 1. X11 query_scene_state returns `app_class`, not `wm_class`
+    monkeypatch.setattr(linux_pointer, "hyprland_socket_path", lambda: None)
+    monkeypatch.setattr(
+        linux_x11,
+        "query_scene_state",
+        lambda pid, wid: {"schema_version": 1, "viewable": True, "app_class": "SpecialExcludedClass"},
+    )
+    monkeypatch.setattr(target_exclusion.os, "readlink", lambda _p: "/usr/bin/generic-host")
+    ident = target_exclusion.process_identity(
+        555, window_id=1234, app_name="Generic Host", include_window_classes=True
+    )
+    assert "SpecialExcludedClass" in ident.wm_classes
+    pol = ExclusionPolicy(wm_classes=("specialexcludedclass",))
+    assert pol.match(ident) == ("wm_class", "SpecialExcludedClass")
+
+    # 2. X11 point_drag.app_identity_at reads `app_class` from x11_window_at()
+    monkeypatch.setattr(
+        linux_guards,
+        "x11_window_at",
+        lambda _pt: {"window_id": 1234, "pid": 555, "app_class": "SpecialExcludedClass", "override_redirect": False},
+    )
+    hit_x11 = point_drag.app_identity_at((150.0, 150.0))
+    assert hit_x11.pid == 555
+    assert "SpecialExcludedClass" in hit_x11.wm_classes
+    assert pol.match(hit_x11) == ("wm_class", "SpecialExcludedClass")
+
+    # 3. Overlapping Hyprland windows sharing the same app_class: topmost client's PID wins
+    fake_sock = tmp_path / ".socket.sock"
+    fake_sock.write_text("")
+    monkeypatch.setattr(linux_pointer, "hyprland_socket_path", lambda: fake_sock)
+    clients_payload = json.dumps(
+        [
+            {
+                "address": "0x1",
+                "mapped": True,
+                "hidden": False,
+                "at": [0, 0],
+                "size": [800, 600],
+                "workspace": {"id": 1},
+                "monitor": 0,
+                "floating": False,
+                "fullscreen": 0,
+                "focusHistoryID": 5,
+                "pid": 101,
+                "class": "SharedApp",
+                "initialClass": "SharedApp",
+            },
+            {
+                "address": "0x2",
+                "mapped": True,
+                "hidden": False,
+                "at": [0, 0],
+                "size": [800, 600],
+                "workspace": {"id": 1},
+                "monitor": 0,
+                "floating": True,
+                "fullscreen": 0,
+                "focusHistoryID": 0,
+                "pid": 202,
+                "class": "SharedApp",
+                "initialClass": "SharedApp",
+            },
+        ]
+    )
+    monitors_payload = json.dumps([{"id": 0, "activeWorkspace": {"id": 1}}])
+
+    def _ipc(cmd: str, **_kw: Any) -> str:
+        if cmd == "j/clients":
+            return clients_payload
+        if cmd == "j/monitors":
+            return monitors_payload
+        if cmd == "j/layers":
+            return "{}"
+        raise AssertionError(cmd)
+
+    monkeypatch.setattr(linux_pointer, "hyprland_ipc_query", _ipc)
+    hit_hypr = point_drag.app_identity_at((150.0, 150.0))
+    assert hit_hypr.pid == 202
+    pid_pol = ExclusionPolicy(pids=(202,))
+    assert pid_pol.match(hit_hypr) == ("pid", "202")
+
+

@@ -123,12 +123,14 @@ def app_identity_at(point: Point) -> Any:
         return TargetIdentity(app_name=app_at(point))
     if sys.platform == "linux":
         from jevdual.linux_guards import (
+            HyprClient,
+            HyprLayerSurface,
             active_workspace_ids_by_monitor,
             normalize_linux_app_name,
             parse_hyprland_clients,
             parse_hyprland_overlay_layers,
-            resolve_hyprland_app_at,
             resolve_hyprland_app_identity,
+            resolve_hyprland_hit_at,
             x11_window_at,
         )
         from jevdual.linux_pointer import hyprland_ipc_query, hyprland_socket_path
@@ -145,37 +147,45 @@ def app_identity_at(point: Point) -> Any:
                 overlays = parse_hyprland_overlay_layers(hyprland_ipc_query("j/layers", socket_path=sock))
             except Exception:  # noqa: BLE001
                 overlays = []
-            found = resolve_hyprland_app_at(point, clients, active_workspaces=active_ws, overlay_layers=overlays)
-            px, py = point
-            for client in clients:
-                if not client.mapped or client.hidden:
-                    continue
-                if active_ws and client.workspace_id is not None and active_ws.get(client.monitor) != client.workspace_id:
-                    continue
-                cx, cy, cw, ch = client.bounds
-                if cx <= px < cx + cw and cy <= py < cy + ch:
-                    ident = resolve_hyprland_app_identity(
-                        client.app_class, initial_class=getattr(client, "initial_class", "")
-                    )
-                    if same_app(ident.get("name") or client.app_class, found):
-                        wms = tuple(
-                            tok for tok in (client.app_class, getattr(client, "initial_class", "")) if tok
-                        )
-                        return process_identity(
-                            client.pid,
-                            app_name=found,
-                            bundle_id=str(ident.get("bundle_id") or ""),
-                            wm_classes=wms,
-                        )
-            return TargetIdentity(app_name=found)
+            kind, target = resolve_hyprland_hit_at(
+                point, clients, active_workspaces=active_ws, overlay_layers=overlays
+            )
+            if kind == "overlay":
+                assert isinstance(target, HyprLayerSurface)
+                return TargetIdentity(app_name=f"overlay:{target.namespace}")
+            assert isinstance(target, HyprClient)
+            if not target.app_class:
+                raise LookupError(
+                    f"topmost Hyprland window {target.address} at {point[0]:g},{point[1]:g} has no application class"
+                )
+            found = normalize_linux_app_name(target.app_class)
+            ident = resolve_hyprland_app_identity(
+                target.app_class, initial_class=getattr(target, "initial_class", "")
+            )
+            wms = tuple(
+                tok
+                for tok in (
+                    target.app_class,
+                    getattr(target, "initial_class", ""),
+                    *(ident.get("aliases") or ()),
+                )
+                if isinstance(tok, str) and tok.strip()
+            )
+            return process_identity(
+                target.pid,
+                app_name=found,
+                bundle_id=str(ident.get("bundle_id") or ""),
+                wm_classes=wms,
+            )
         if os.environ.get("DISPLAY"):
             hit = x11_window_at(point)
-            raw_wm = str(hit.get("wm_class") or "").strip()
+            raw_wm = str(hit.get("app_class") or hit.get("wm_class") or "").strip()
             pid = hit.get("pid") if isinstance(hit.get("pid"), int) and hit.get("pid", 0) > 0 else None
+            wid = hit.get("window_id") if isinstance(hit.get("window_id"), int) and hit.get("window_id", 0) > 0 else None
             name = normalize_linux_app_name(raw_wm) if raw_wm else ""
             if not name:
                 name = app_at(point)
-            return process_identity(pid, app_name=name, wm_classes=(raw_wm,) if raw_wm else ())
+            return process_identity(pid, window_id=wid, app_name=name, wm_classes=(raw_wm,) if raw_wm else ())
         raise LookupError(f"no Hyprland IPC or X11 display available for hit test at {point[0]:g},{point[1]:g}")
     if sys.platform != "darwin":
         raise LookupError(f"recipient hit test unavailable on platform {sys.platform!r}")
