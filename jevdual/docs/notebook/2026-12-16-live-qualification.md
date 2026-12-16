@@ -6,3 +6,16 @@ Test: Launch disposable macOS Calculator.app, drive (1) ordinary footwork-ctl se
 Predicts: Real Calculator.app observes controls, confirms the guarded click in fresh look, refuses stale snapshot and post-stop clicks with 0 display change, records a valid filmed pointer-gestures.jsonl + take-events.jsonl that exports and verifies identically across native CLI, pure CLI, and standalone footwork-verify (and rejects 1-byte tamper with exit 4), and live browser tests pass with 0 leaked Chrome processes.
 Against: Any real live macOS command fails unexpectedly, footwork-ctl fails to decode a live macOS envelope, a refused stale/stopped click mutates Calculator, the filmed export fails take verify, or any real bug surfaces needing code fixes.
 Refs: 22f7416d, crates/footwork-client/src/bin/footwork-ctl.rs, crates/footwork-contracts/src/bin/footwork-verify.rs, python/jevdual/session.py, python/jevdual/take_events.py
+
+## LIVE1U1 · update · 2026-12-16 18:57
+Resolves: LIVE1 = inconclusive
+Observed: On this macOS arm64 host, posture.screen_locked() returned True because the physical display is currently locked. Running compiled target/release/footwork-ctl --footwork .venv/bin/footwork capabilities exited 0 with all 11 footwork.action/1 ops and footwork.stop/1; running footwork-ctl start --app Calculator --mode exclusive_desktop refused cleanly with exit 7 (screen_locked, may_have_dispatched=false). Because the display remained locked, unlocked Calculator clicks and live Quartz filmed gestures could not execute without violating Footwork's locked-screen safety guard. Live headless owned Chromium tests (desktop_required=false) ran cleanly: test_productized_practice.py passed 5/5 (including real Chrome CDP Count: 0 -> Increment -> Count: 1 with 0 leaked processes) and the full -m browser suite passed 226 passed, 6 skipped, 0 failed in 279.50s.
+Inferred: Locked-screen desktop refusal and live headless owned Chromium execution are verified end-to-end on this host; interactive unlocked macOS Calculator GUI and live Quartz capture require an unlocked GUI session.
+Next: Keep live physical macOS GUI explicitly scoped as requiring an unlocked display, harden Rust/CI workflows, reconcile onto origin/main, and open the PR.
+Refs: f3a4b4f8, tests/contract/test_productized_practice.py, python/jevdual/posture.py
+
+## LIVE1S1 · summary · 2026-12-16 18:57
+Established: Live headless owned Chromium passed 226/226 tests plus 5/5 productized practice checks (0 leaked Chrome processes), and real footwork-ctl cleanly surfaced macOS screen_locked refusal (exit 7, may_have_dispatched=false) on the locked display.
+Uncertain: Unlocked physical macOS Calculator GUI clicks and live Quartz screen-recorded takes remain untested while the host display is locked.
+Decision: Record LIVE1 as inconclusive for unlocked physical GUI rather than bypassing screen_locked; proceed to Rust/CI hardening and PR merge with honest qualification scope.
+Refs: f3a4b4f8, tests/contract/test_productized_practice.py
