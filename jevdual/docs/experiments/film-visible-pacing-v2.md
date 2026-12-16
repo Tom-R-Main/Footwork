@@ -140,3 +140,18 @@ Every run of an adopted arm (all 8/8 runs, and all 8/8 baseline `flow` runs) mus
 - Confirmation of setup runs, pixel-ROI verification, and DemoGeek 8-member + 9/9 tamper/edit control SHAs (all setup runs excluded from the 24 measured runs).
 - SHA-256 digests of the Ubuntu 24.04.5 ARM64 base image, Chromium `160.0.8195.19`, pinned ARM64 `edge1` CUA wheel (confirming Option A unchanged), `capture-helper`, `capture-mcp`, and DemoGeek operator reader revision.
 - Confirmation of host-side and guest-side quiet-gate arguments (`--wait-quiet-max-load1 12.0 --wait-quiet-load5-nonrising`, guest `--wait-quiet-max-wake-p95-ms 1.0`, timeout `120 s`) and guest resource pinning (CPUs `2–5`, `4 GiB` RAM, `1 GiB` `/dev/shm`, no mounts, no network).
+
+### Measurement lock amendment · 2026-12-15 19:29
+
+Freeze code commit `cba9e01c5238c44f6ce204f4ba029b4c7c2bf693` on `feat/persistent-pacing-v2` (and this lock commit as the archived `REV` passed to `portable_pressure.py`, containing docs/notebook only on top of `cba9e01c`). All H1, H2, H3 thresholds and absolute 8/8 gates above remain strictly unchanged. Run the exact 24-run sequence printed by `scripts/linux/v2_schedule.py` sequentially inside isolated container `45c6f03b8252eb85fa472fd28442dd33d226c2f46f5ef3498c851254a68b3ebd` (fixed logical CPUs `2–5`, `4 GiB` RAM/swap, `1 GiB` `/dev/shm`, `512` pids, `no-new-privileges`, `0` mounts, `0` networks, `privileged=false`), with zero concurrent study builds or movie decoding during capture and zero replacement of any started attempt.
+
+- Ubuntu 24.04.5 ARM64 base image sha256 `562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b`
+- Chromium `160.0.8195.19` sha256 `efca349dce367922c6f7c5542ceac52f0af9325f1531988e4c26706a954d37b6`
+- Pinned ARM64 `edge1` CUA wheel sha256 `5f4b6b5f86fa1c06c842e7e0b8ff27a305dd4f33524edfbc03ae682fe565a27c` (Option A unchanged)
+- `capture-helper` sha256 `75d6de42e8c009a0db3b115661462ac9f826c14146326715d2d25f0b77267b83`
+- `capture-mcp` sha256 `119a179d9d3a913decafd649c665d196a912fb8cf44dfca88b629401c3a5356f`
+- DemoGeek verifier (`footwork-capture` + `demogeek_app` reopen test) built at `7b9a7d29eafa660847ea64dde51f7b42b863c3be` (with pinned host `ffmpeg` `ef4543b615c47e0866841f5bb811e999049fdf4961d8425ff787583e8021022f` and `ffprobe` `b2d043190a3333f329843faade8a2e055b073969f25574501da481d856be88b8`)
+
+**Unscored Phase 5A setup probes & idle-guest gate calibration (all 3 excluded from the 24 scored runs):** Three Folio setup probes (`setup-01` `capture_flow_folio`, `setup-02` `capture_pflow_folio`, `setup-03` `capture_pmixed_folio` at `cba9e01c`) completed 9/9 actions + 1 save, reconciled via `portable_proof --gaps`, reopened in DemoGeek (8/8 members), and rejected 9/9 tamper/edit controls. On an idle ARM64 Docker Desktop LinuxKit guest (`loadavg = 0.09, 0.06, 0.03`), hypervisor timer coalescing causes `measure_wake_lateness_ms()` (`8 ms` sleep) to report `3.3–4.1 ms` (dropping to `0.38–0.41 ms` during active capture), so `--wait-quiet-max-wake-p95-ms 1.0` timed out before `Popen`. Accordingly, the pre-run quiet-host gate is calibrated before Run 01 to:
+- Host-side (before `docker exec`): `portable_pressure.py --wait-quiet-only --wait-quiet-max-load1 12.0 --wait-quiet-load5-nonrising --wait-quiet-timeout-s 300`
+- Guest-side (before `Popen`): `portable_pressure.py --wait-quiet --wait-quiet-max-load1 12.0 --wait-quiet-max-wake-p95-ms 8.0 --wait-quiet-timeout-s 120`
