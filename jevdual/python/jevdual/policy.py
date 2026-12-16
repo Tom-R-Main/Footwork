@@ -90,22 +90,23 @@ PROBABILITY_SUM_TOLERANCE = 0.02
 
 
 class JevExtraMissingError(ModuleNotFoundError):
-    """Raised when a Jev System 1 or TypeSafe judgment path runs without ``footwork[jev]``."""
+    """Raised when a Jev System 1 or TypeSafe judgment path runs without ``jevdual[jev]``."""
 
     code = "jev_extra_missing"
 
     def __init__(self, feature: str = "Jev System 1 / TypeSafe judgment"):
         self.feature = feature
         super().__init__(
-            f"{feature} requires the optional `footwork[jev]` extra (`typesafe-sdk`). "
-            "Install with `pip install 'footwork[jev]'` (or `uv sync --extra jev`), "
-            "or pass `--no-judge` / configure a custom guard adapter for offline guard paths.",
+            f"{feature} requires the optional `jev` extra (`typesafe-sdk`, distribution `jevdual[jev]`). "
+            "Install with `uv pip install 'jevdual[jev]'` or `pip install 'jevdual[jev]'` "
+            "(or `uv sync --extra jev`), or pass `--no-judge` / configure a custom guard adapter "
+            "for offline guard paths.",
             name="typesafe_sdk",
         )
 
 
 def require_typesafe_sdk(feature: str = "Jev System 1 / TypeSafe judgment") -> Any:
-    """Import ``typesafe_sdk`` lazily, raising an actionable ``footwork[jev]`` error if absent."""
+    """Import ``typesafe_sdk`` lazily, raising an actionable ``jevdual[jev]`` error if absent."""
     try:
         import typesafe_sdk
     except ModuleNotFoundError as exc:

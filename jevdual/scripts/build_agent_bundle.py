@@ -129,6 +129,8 @@ def main():
     extras = ["desktop", "agent"] if profile == "full" else []
     if profile == "full" and not args.core_only:
         extras.append("tools")
+    if profile == "full":
+        extras.append("jev")
     if extras:
         product += "[" + ",".join(extras) + "]"
     if uv:

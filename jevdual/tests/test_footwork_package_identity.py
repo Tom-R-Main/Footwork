@@ -192,7 +192,7 @@ print(json.dumps({{"ok": True}}))
     assert json.loads(proc.stdout)["ok"] is True
 
 
-def test_jev_paths_raise_clear_footwork_jev_error_when_sdk_missing():
+def test_jev_paths_raise_clear_jevdual_jev_error_when_sdk_missing():
     code = """
 import asyncio, io, json, os, sys
 from contextlib import redirect_stderr
@@ -210,7 +210,8 @@ def assert_jev_error(fn, label):
         fn()
     except policy.JevExtraMissingError as exc:
         msg = str(exc)
-        assert "footwork[jev]" in msg, f"{label}: missing footwork[jev] in {msg!r}"
+        assert "jevdual[jev]" in msg, f"{label}: missing jevdual[jev] in {msg!r}"
+        assert "footwork[jev]" not in msg, f"{label}: non-installable footwork[jev] in {msg!r}"
         assert exc.code == "jev_extra_missing"
     else:
         raise AssertionError(f"{label}: expected JevExtraMissingError")
@@ -253,17 +254,17 @@ try:
 except browser_guard.GuardRefused as exc:
     assert exc.code == "guard_unavailable"
     assert exc.basis == "not_configured"
-    assert "footwork[jev]" in str(exc)
+    assert "jevdual[jev]" in str(exc)
 else:
-    raise AssertionError("browser_guard: expected GuardRefused mentioning footwork[jev]")
+    raise AssertionError("browser_guard: expected GuardRefused mentioning jevdual[jev]")
 
-# cli.py: footwork run --arm dual reports footwork[jev] cleanly with exit 2
+# cli.py: footwork run --arm dual reports jevdual[jev] cleanly with exit 2
 err = io.StringIO()
 args = SimpleNamespace(arm="dual", no_s2=False)
 with patch("jevdual.effectors.require_available", return_value=None), redirect_stderr(err):
     rc = asyncio.run(cli.cmd_run(args))
 assert rc == 2
-assert "footwork[jev]" in err.getvalue()
+assert "jevdual[jev]" in err.getvalue()
 
 print(json.dumps({"ok": True}))
 """

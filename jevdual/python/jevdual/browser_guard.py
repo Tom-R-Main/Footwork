@@ -98,7 +98,7 @@ async def authorize(config: dict, binding: dict, snapshot: dict, ref: str, reque
     if reason:
         if authorizer.judgments and "error" in authorizer.judgments[-1]:
             err = str(authorizer.judgments[-1].get("error", ""))
-            if "footwork[jev]" in err:
+            if "jevdual[jev]" in err:
                 raise GuardRefused("guard_unavailable", err, basis="not_configured")
             basis = "not_configured" if (command is None and not os.environ.get("TYPESAFE_API_KEY")) else "judgment_failed"
             msg = (

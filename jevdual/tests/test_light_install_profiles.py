@@ -103,3 +103,16 @@ def test_report_observes_installed_profile_without_importing_backends(monkeypatc
     result = install_profile.installation()
     assert result["profile"] == expected
     assert result["runtime_qualification"] == "not_checked"
+
+
+def test_full_installers_request_jev_extra_while_light_stays_sdk_free(tmp_path):
+    output = tmp_path / "bundle"
+    script("build_agent_bundle").build_bundle(output, profile="light")
+    installer_src = (output / "install.py").read_text(encoding="utf-8")
+    assert 'extras = ["desktop", "agent"] if profile == "full" else []' in installer_src
+    assert 'if profile == "full":\n        extras.append("jev")' in installer_src
+
+    clean_install_src = (ROOT / "scripts/capability_clean_install.py").read_text(encoding="utf-8")
+    assert '"[desktop,agent,jev]" if args.profile == "full" else ""' in clean_install_src
+    assert '{"typesafe-sdk", "cua-driver", "browser-use", "jeepney"}' in clean_install_src
+    assert '{"typesafe-sdk", "cua-driver", "browser-use"}.issubset(installed_names)' in clean_install_src
