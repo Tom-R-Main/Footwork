@@ -293,8 +293,8 @@ def _norm(s: str) -> str:
 
 
 def _norm_selection(selection: tuple[str, ...]) -> list[str]:
-    """Trim and collapse whitespace on selected resource names while preserving case sensitivity."""
-    return sorted({" ".join(s.split()) for s in selection if s.strip()})
+    """Deduplicate and sort selected resource names while preserving exact case and whitespace."""
+    return sorted({s for s in selection if s and s.strip()})
 
 
 def _norm_location(location: str) -> str:
@@ -412,7 +412,7 @@ def once_only_key(
         if chord == "return" and (target is not None or element_ref):
             payload["recipient"] = {
                 "role": _norm(target.role) if target is not None else "",
-                "label": " ".join(target.label.split()) if target is not None else "",
+                "label": target.label if target is not None else "",
                 "element_ref": element_ref or "",
             }
     else:

@@ -1349,33 +1349,43 @@ def test_targeted_delete_click_scopes_once_only_lock_to_current_selection(tmp_pa
     assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
     assert len(bridge.dispatches) == 2
 
-    # 4. Case-sensitive selection names (a.txt vs A.txt) remain distinct across click, menu, key/enter
+    # 4. Case-sensitive and exact-whitespace selection names ("a.txt" vs "A.txt", "a  b.txt" vs "a b.txt")
+    # remain distinct across click, menu, key/enter while duplicates deduplicate cleanly
     del_btn = Candidate(3, "Delete", "button", ("click",))
     loc = "file:///tmp/workspace"
-    for kwargs_lower, kwargs_upper, kwargs_ws in (
+    for kwargs_lower, kwargs_upper, kwargs_single_sp, kwargs_double_sp, kwargs_dup in (
         (
             {"op": "click", "location": loc, "target": del_btn, "selection": ("a.txt",)},
             {"op": "click", "location": loc, "target": del_btn, "selection": ("A.txt",)},
-            {"op": "click", "location": loc, "target": del_btn, "selection": ("  a.txt  ", "a.txt")},
+            {"op": "click", "location": loc, "target": del_btn, "selection": ("a b.txt",)},
+            {"op": "click", "location": loc, "target": del_btn, "selection": ("a  b.txt",)},
+            {"op": "click", "location": loc, "target": del_btn, "selection": ("a b.txt", "a b.txt")},
         ),
         (
             {"op": "menu", "location": loc, "path": ("File", "Move to Trash"), "selection": ("a.txt",)},
             {"op": "menu", "location": loc, "path": ("File", "Move to Trash"), "selection": ("A.txt",)},
-            {"op": "menu", "location": loc, "path": ("File", "Move to Trash"), "selection": ("  a.txt ",)},
+            {"op": "menu", "location": loc, "path": ("File", "Move to Trash"), "selection": ("a b.txt",)},
+            {"op": "menu", "location": loc, "path": ("File", "Move to Trash"), "selection": ("a  b.txt",)},
+            {"op": "menu", "location": loc, "path": ("File", "Move to Trash"), "selection": ("a b.txt", "a b.txt")},
         ),
         (
             {"op": "key", "location": loc, "keys": ("cmd", "delete"), "selection": ("a.txt",)},
             {"op": "key", "location": loc, "keys": ("cmd", "delete"), "selection": ("A.txt",)},
-            {"op": "key", "location": loc, "keys": ("cmd", "delete"), "selection": (" a.txt ",)},
+            {"op": "key", "location": loc, "keys": ("cmd", "delete"), "selection": ("a b.txt",)},
+            {"op": "key", "location": loc, "keys": ("cmd", "delete"), "selection": ("a  b.txt",)},
+            {"op": "key", "location": loc, "keys": ("cmd", "delete"), "selection": ("a b.txt", "a b.txt")},
         ),
         (
             {"op": "enter", "location": loc, "selection": ("a.txt",)},
             {"op": "enter", "location": loc, "selection": ("A.txt",)},
-            {"op": "key", "location": loc, "keys": ("Return",), "selection": ("  a.txt",)},
+            {"op": "enter", "location": loc, "selection": ("a b.txt",)},
+            {"op": "enter", "location": loc, "selection": ("a  b.txt",)},
+            {"op": "key", "location": loc, "keys": ("Return",), "selection": ("a b.txt", "a b.txt")},
         ),
     ):
         assert once_only_key(**kwargs_lower) != once_only_key(**kwargs_upper)
-        assert once_only_key(**kwargs_lower) == once_only_key(**kwargs_ws)
+        assert once_only_key(**kwargs_single_sp) != once_only_key(**kwargs_double_sp)
+        assert once_only_key(**kwargs_single_sp) == once_only_key(**kwargs_dup)
 
     # End-to-end: deleting a.txt does NOT lock deleting A.txt!
     bridge.candidates = [
