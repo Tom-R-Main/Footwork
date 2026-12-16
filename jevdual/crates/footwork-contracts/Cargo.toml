@@ -4,6 +4,8 @@ version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "Plain Rust value types and strict decoders for Footwork CLI contracts."
 
 [features]

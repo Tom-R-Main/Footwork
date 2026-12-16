@@ -17,14 +17,13 @@ jobs:
           submodules: true
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.95.0
+          toolchain: 1.97.1
           components: rustfmt, clippy
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
       - name: Install CUA source-build prerequisites
         run: |
-          rustup toolchain install 1.97.1 --profile minimal
           sudo apt-get update
           sudo apt-get install -y clang pkg-config libdbus-1-dev libx11-dev libxi-dev libxtst-dev libxext-dev libwayland-dev libxkbcommon-dev
       - name: Install (builds the PyO3 crate)
@@ -40,9 +39,19 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy -p footwork-contracts --no-default-features --all-targets --locked -- -D warnings
           cargo test --workspace --locked
+          cargo test -p footwork-contracts --no-default-features --locked
+          cargo test -p footwork-contracts --no-default-features --features annotations --locked
+          cargo test -p footwork-contracts --no-default-features --features sync --locked
+          cargo build --locked --bin footwork-verify --bin footwork-ctl
       - name: Unit and equality tests (no keys, no browser)
         run: uv run --no-sync pytest -q -m "not browser"
+      - name: Cross-language Rust contract and E2E tests (no browser)
+        env:
+          FOOTWORK_LIVE: "0"
+          FOOTWORK_RUST_CONTRACTS: "1"
+        run: uv run --no-sync pytest -q -m "not browser" tests/contract/test_action_result.py tests/contract/test_take_proof.py tests/contract/test_r1_r2_e2e.py tests/contract/test_productized_practice.py
       - name: Camera, desk inbox and workbench conformance (synthetic inputs)
         run: |
           uv run --no-sync ruff check ../tools/camera-capture-experiment ../tools/desk-inbox-experiment ../tools/workbench-notes ../tools/physical-workcell

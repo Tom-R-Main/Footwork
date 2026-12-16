@@ -4,6 +4,8 @@ version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "Native hot paths for jevdual (paint-order occlusion, DOMSnapshot lookup, element hashing, evidence matching)."
 
 [lib]

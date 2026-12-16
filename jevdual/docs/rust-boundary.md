@@ -68,3 +68,24 @@ contract for adding a port. PyO3 references are to the 0.29 guide (https://pyo3.
    in `_native.py` that flattens the twin's inputs. `maturin develop --release`.
 4. **Prove it.** `uv run pytest tests/equality -q` green on every fixture in both modes,
    then record the before/after numbers in `results/<task>-<name>.md`.
+
+## Workspace crates and toolchains
+
+`jevdual/Cargo.toml` defines one Cargo workspace (`edition = "2024"`, `resolver = "3"`,
+library MSRV `rust-version = "1.85"`) with three crates and a strict PyO3 boundary:
+
+| Crate | Purpose | PyO3 linkage | Binaries / artifacts |
+| --- | --- | --- | --- |
+| `crates/jevdual-core` | Optional PyO3 extension (`jevdual._core`) for measured hot paths (`paint_order`, `snapshot_lookup`, `element_hashes`, `evidence_match`, `take_proof`). | Yes (`abi3-py311`) | Built into the accelerated Python wheel via `maturin`. |
+| `crates/footwork-contracts` | Plain Rust CLI envelope/action/observation/preflight/status/stop/take decoders, standalone 4-file offline proof verifier, and additive optional features (`annotations`, `sync`; withdrawable via `--no-default-features`). | None | `footwork-verify` standalone binary. |
+| `crates/footwork-client` | Single-authority local Rust client over the installed `footwork` CLI (`#![forbid(unsafe_code)]`, zero `std::fs` session inspection, single-in-flight and reconciliation guards). | None | `footwork-ctl` standalone binary. |
+
+- **Unified CI toolchain (`1.97.1`):** CI (`ci.yml`, `capability-package.yml`) and the
+  vendored CUA reference build (`vendor/cua-driver`) standardize on Rust `1.97.1`, while
+  keeping workspace library MSRV at `1.85` (all non-dev dependencies satisfy `<= 1.85`;
+  `criterion` benchmark dev-dependency uses `1.86`).
+- **Portable Python vs standalone Rust:** `scripts/build_capability_wheel.py` and the light
+  bundle ship a pure-Python wheel requiring no Rust compiler (`JEVDUAL_PURE_PY=1` and
+  extension-absent installs stay tested). Rust hosts can embed `footwork-client` or
+  `footwork-contracts` via Cargo path/git dependency without Python linkage, or install
+  `footwork-ctl` and `footwork-verify` via `cargo build --release --locked --bin footwork-verify --bin footwork-ctl`.

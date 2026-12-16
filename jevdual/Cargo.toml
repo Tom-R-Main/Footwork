@@ -6,6 +6,8 @@ resolver = "3"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
+repository = "https://github.com/Tom-R-Main/Footwork"
+homepage = "https://github.com/Tom-R-Main/Footwork"
 
 [profile.release]
 codegen-units = 1

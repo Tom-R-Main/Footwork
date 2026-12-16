@@ -105,6 +105,33 @@ jobs:
           python scripts/build_agent_bundle.py --profile full --cua-wheel "$GITHUB_WORKSPACE"/output/ci-cua/*.whl --output "$GITHUB_WORKSPACE/output/ci-agent-bundle"
           python "$GITHUB_WORKSPACE/output/ci-agent-bundle/install.py" --profile full --python "$(command -v python)" --venv "$GITHUB_WORKSPACE/output/ci-agent-installed"
           python scripts/unified_cli_check.py --python "$GITHUB_WORKSPACE/output/ci-agent-installed/bin/python" --tools
+      - name: Build standalone release Rust CLI binaries
+        if: matrix.python == '3.12'
+        run: |
+          cargo build --release --locked --bin footwork-verify --bin footwork-ctl
+          mkdir -p "$GITHUB_WORKSPACE/output/ci-rust-bins"
+          cp target/release/footwork-verify target/release/footwork-ctl "$GITHUB_WORKSPACE/output/ci-rust-bins/"
+          "$GITHUB_WORKSPACE/output/ci-rust-bins/footwork-verify" --version
+          "$GITHUB_WORKSPACE/output/ci-rust-bins/footwork-ctl" --version
+          python - "$GITHUB_WORKSPACE/output/ci-rust-bins" <<'PYCODE'
+          import hashlib, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          lines = [
+              f"{hashlib.sha256((root / name).read_bytes()).hexdigest()}  {name}"
+              for name in ("footwork-verify", "footwork-ctl")
+          ]
+          (root / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+          PYCODE
+      - name: Retain standalone Rust CLI binaries
+        if: matrix.python == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-binaries-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            output/ci-rust-bins/footwork-verify
+            output/ci-rust-bins/footwork-ctl
+            output/ci-rust-bins/SHA256SUMS
       - name: Retain candidate artifact and qualification receipts
         if: always()
         uses: actions/upload-artifact@v4

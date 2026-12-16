@@ -4,6 +4,8 @@ version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "Local typed Rust client for the Footwork CLI without introducing a second execution authority."
 
 [[bin]]
