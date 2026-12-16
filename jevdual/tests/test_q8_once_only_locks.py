@@ -402,11 +402,55 @@ def test_once_only_key_is_normalized_snapshot_independent_and_secret_safe():
     assert k1 != k_other_page
     assert k1.startswith("click:")
 
-    # Navigate key is independent of source location and fragment, case-insensitive on host
-    n1 = once_only_key(op="navigate", location="https://app.test/a", text="HTTPS://APP.TEST/delete?id=1#top")
+    # Navigate key is independent of source location, case-insensitive on scheme/host,
+    # and preserves path, query, and fragment case
+    n1 = once_only_key(op="navigate", location="https://app.test/a", text="HTTPS://APP.TEST/delete?id=1")
     n2 = once_only_key(op="navigate", location="https://app.test/done", text="https://app.test/delete?id=1")
     n3 = once_only_key(op="navigate", location="https://app.test/a", text="https://app.test/delete?id=2")
     assert n1 == n2 and n1 != n3
+
+    # Case-sensitive URL paths/queries/fragments remain distinct across click, menu, key, type, navigate,
+    # while scheme and hostname are normalized case-insensitively
+    upper_url = "https://app.test/items/ABC"
+    lower_url = "https://app.test/items/abc"
+    caps_host_url = "HTTPS://APP.TEST/items/ABC"
+    for kwargs_upper, kwargs_lower, kwargs_caps_host in (
+        (
+            {"op": "click", "location": upper_url, "target": c1},
+            {"op": "click", "location": lower_url, "target": c1},
+            {"op": "click", "location": caps_host_url, "target": c1},
+        ),
+        (
+            {"op": "menu", "location": upper_url, "path": ("File", "Move to Trash")},
+            {"op": "menu", "location": lower_url, "path": ("File", "Move to Trash")},
+            {"op": "menu", "location": caps_host_url, "path": ("File", "Move to Trash")},
+        ),
+        (
+            {"op": "key", "location": upper_url, "keys": ("Return",)},
+            {"op": "key", "location": lower_url, "keys": ("Return",)},
+            {"op": "key", "location": caps_host_url, "keys": ("Return",)},
+        ),
+        (
+            {"op": "type", "location": upper_url, "target": Candidate(3, "Wire memo", "textbox", ("type",))},
+            {"op": "type", "location": lower_url, "target": Candidate(3, "Wire memo", "textbox", ("type",))},
+            {"op": "type", "location": caps_host_url, "target": Candidate(3, "Wire memo", "textbox", ("type",))},
+        ),
+        (
+            {"op": "navigate", "location": "https://app.test/a", "text": upper_url},
+            {"op": "navigate", "location": "https://app.test/a", "text": lower_url},
+            {"op": "navigate", "location": "https://app.test/b", "text": caps_host_url},
+        ),
+    ):
+        assert once_only_key(**kwargs_upper) != once_only_key(**kwargs_lower)
+        assert once_only_key(**kwargs_upper) == once_only_key(**kwargs_caps_host)
+
+    # Fragment case is also preserved (e.g. SPA hash routes)
+    assert once_only_key(op="click", location="https://app.test/#/items/ABC", target=c1) != once_only_key(
+        op="click", location="https://app.test/#/items/abc", target=c1
+    )
+    assert once_only_key(op="click", location="HTTPS://APP.TEST/#/items/ABC", target=c1) == once_only_key(
+        op="click", location="https://app.test/#/items/ABC", target=c1
+    )
 
     # Secret text never appears in key
     secret = "SUPER_SECRET_TOKEN_999"
@@ -894,6 +938,33 @@ def test_once_only_lock_is_scoped_by_location_and_section(tmp_path, monkeypatch,
     bridge.url = "https://app.test/list/page-2"
     assert _cli(capsys, state, "do", "click", "section:Row 1::Delete", "--no-judge")[0] == 0
     assert len(bridge.dispatches) == 3
+
+
+def test_once_only_lock_distinguishes_case_sensitive_url_paths_end_to_end(tmp_path, monkeypatch, capsys):
+    state, bridge = _setup_session(
+        tmp_path,
+        monkeypatch,
+        mode="browser",
+        app="Google Chrome",
+        authorized=["Delete"],
+        url="https://app.test/items/ABC",
+    )
+
+    # Deleting /items/ABC succeeds and locks /items/ABC (and HTTPS://APP.TEST/items/ABC)
+    assert _cli(capsys, state, "do", "click", "Delete", "--no-judge")[0] == 0
+    bridge.url = "HTTPS://APP.TEST/items/ABC"
+    code, out, _ = _cli(capsys, state, "do", "click", "Delete", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked"
+
+    # Navigating to case-distinct /items/abc is NOT locked by /items/ABC!
+    bridge.url = "https://app.test/items/abc"
+    assert _cli(capsys, state, "do", "click", "Delete", "--no-judge")[0] == 0
+    assert len(bridge.dispatches) == 2
+
+    # Repeating on /items/abc now locks /items/abc
+    code, out, _ = _cli(capsys, state, "do", "click", "Delete", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked"
+    assert len(bridge.dispatches) == 2
 
 
 def test_preflight_surfaces_once_only_lock_for_explicit_type_step(tmp_path, monkeypatch, capsys):

@@ -33,7 +33,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from jevdual.arbiter import ArbiterPolicy, destructive_match
 from jevdual.menu import Candidate
@@ -252,6 +252,29 @@ def _norm(s: str) -> str:
     return " ".join(s.casefold().split())
 
 
+def _norm_location(location: str) -> str:
+    """Normalize a resource location while preserving case-sensitive URL paths, queries, and fragments."""
+    raw = location.strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        head, sep, tail = raw.partition(" ")
+        parts = urlsplit(head)
+        if parts.scheme:
+            if "@" in parts.netloc:
+                userinfo, hostport = parts.netloc.rsplit("@", 1)
+                netloc = f"{userinfo}@{hostport.casefold()}"
+            else:
+                netloc = parts.netloc.casefold()
+            norm_url = urlunsplit(
+                (parts.scheme.casefold(), netloc, parts.path, parts.query, parts.fragment)
+            )
+            if sep:
+                return f"{norm_url} {_norm(tail)}"
+            return norm_url
+    return _norm(raw)
+
+
 def classify_mutation(
     action: NativeAction | None = None,
     *,
@@ -307,29 +330,28 @@ def once_only_key(
     """Normalized, secret-safe, snapshot-independent lock key for a once-only mutation."""
     norm_op = _norm(op)
     if norm_op == "navigate":
-        parts = urlsplit((text or "").strip())
         payload: dict[str, Any] = {
             "op": "navigate",
-            "url": [parts.scheme.casefold(), parts.netloc.casefold(), parts.path, parts.query],
+            "url": _norm_location(text or ""),
         }
     elif norm_op == "menu":
         payload = {
             "op": "menu",
-            "location": _norm(location),
+            "location": _norm_location(location),
             "path": [_norm(p) for p in path],
             "selection": sorted(_norm(s) for s in selection),
         }
     elif norm_op in ("key", "hotkey"):
         payload = {
             "op": norm_op,
-            "location": _norm(location),
+            "location": _norm_location(location),
             "chord": "+".join(_norm(k) for k in keys),
             "selection": sorted(_norm(s) for s in selection),
         }
     else:
         payload = {
             "op": norm_op,
-            "location": _norm(location),
+            "location": _norm_location(location),
             "role": _norm(target.role) if target is not None else "",
             "label": _norm(target.label) if target is not None else "",
             "element_ref": element_ref or "",
