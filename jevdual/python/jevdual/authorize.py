@@ -78,10 +78,23 @@ _MODIFIER_ALIASES: dict[str, str] = {
     "control": "ctrl",
 }
 _MODIFIER_KEYS = frozenset({"cmd", "alt", "ctrl", "shift"})
+_KEY_ALIASES: dict[str, str] = {
+    "enter": "return",
+    "kp_enter": "return",
+    "numpadenter": "return",
+    "esc": "escape",
+    "del": "delete",
+    "bs": "backspace",
+    "pgup": "pageup",
+    "page_up": "pageup",
+    "pgdn": "pagedown",
+    "page_down": "pagedown",
+    "spacebar": "space",
+}
 
 
 def _norm_chord(keys: tuple[str, ...]) -> str:
-    """Canonicalize modifier aliases and modifier ordering so equivalent chords hash identically."""
+    """Canonicalize modifier/key aliases and modifier ordering so equivalent chords hash identically."""
     mods: set[str] = set()
     rest: list[str] = []
     for raw in keys:
@@ -92,7 +105,7 @@ def _norm_chord(keys: tuple[str, ...]) -> str:
         if tok in _MODIFIER_KEYS:
             mods.add(tok)
         else:
-            rest.append(tok)
+            rest.append(_KEY_ALIASES.get(tok, tok))
     return "+".join([*sorted(mods), *rest])
 
 
@@ -356,7 +369,7 @@ def once_only_key(
 ) -> str:
     """Normalized, secret-safe, snapshot-independent lock key for a once-only mutation."""
     norm_op = _norm(op)
-    key_op = "key" if norm_op in ("key", "hotkey") else norm_op
+    key_op = "key" if norm_op in ("key", "hotkey", "enter") else norm_op
     if norm_op == "navigate":
         payload: dict[str, Any] = {
             "op": "navigate",
@@ -369,11 +382,11 @@ def once_only_key(
             "path": [_norm(p) for p in path],
             "selection": sorted(_norm(s) for s in selection),
         }
-    elif norm_op in ("key", "hotkey"):
+    elif norm_op in ("key", "hotkey", "enter"):
         payload = {
             "op": "key",
             "location": _norm_location(location),
-            "chord": _norm_chord(keys),
+            "chord": "return" if norm_op == "enter" else _norm_chord(keys),
             "selection": sorted(_norm(s) for s in selection),
         }
     else:

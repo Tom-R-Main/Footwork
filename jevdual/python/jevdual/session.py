@@ -4190,7 +4190,7 @@ async def cmd_do(args: Any) -> int:
             line = _safe_operation_value(state, line, text if secret_used else None)
         selection = (
             tuple(sorted(c.label for c in nm.menu.candidates if c.selected))
-            if target is None
+            if (target is None or op == "enter")
             else ()
         )
         file_ref_str = (

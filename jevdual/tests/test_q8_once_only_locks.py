@@ -1155,6 +1155,69 @@ def test_key_and_hotkey_share_once_only_key_and_cross_lock(tmp_path, monkeypatch
     assert bridge2.dispatches == [("hotkey", "cmd+delete")]
 
 
+def test_enter_and_return_key_aliases_share_once_only_key_and_cross_lock(tmp_path, monkeypatch, capsys):
+    loc = "https://app.test/items/42"
+    memo = Candidate(3, "Wire memo", "textbox", ("type", "enter"), value="", input_type="text")
+    k_enter_target = once_only_key(op="enter", location=loc, target=memo)
+    k_key_return = once_only_key(op="key", location=loc, keys=("Return",))
+    k_key_enter = once_only_key(op="key", location=loc, keys=("Enter",))
+    k_key_kp_enter = once_only_key(op="key", location=loc, keys=("KP_Enter",))
+    k_hotkey_return = once_only_key(op="hotkey", location=loc, keys=("return",))
+    assert k_enter_target == k_key_return == k_key_enter == k_key_kp_enter == k_hotkey_return
+    assert k_enter_target.startswith("key:")
+    # Other key-name aliases canonicalize too
+    assert once_only_key(op="key", location=loc, keys=("esc",)) == once_only_key(
+        op="key", location=loc, keys=("escape",)
+    )
+    assert once_only_key(op="key", location=loc, keys=("cmd", "del")) == once_only_key(
+        op="key", location=loc, keys=("command", "Delete")
+    )
+
+    cands = [
+        Candidate(1, "Selected row", "option", ("click",), selected=True),
+        Candidate(2, "Delete", "button", ("click",)),
+        memo,
+    ]
+    # 1. `do enter "Wire memo"` -> `do key Return`, `do key Enter`, `do hotkey Return` all lock
+    state, bridge = _setup_session(tmp_path, monkeypatch, authorized=["Delete"], candidates=cands)
+    assert _cli(capsys, state, "do", "enter", "Wire memo", "--no-judge")[0] == 0
+    assert bridge.dispatches == [("enter", ("Wire memo", None))]
+
+    for argv in (
+        ("do", "key", "Return", "--no-judge"),
+        ("do", "key", "Enter", "--no-judge"),
+        ("do", "hotkey", "Return", "--no-judge"),
+    ):
+        code, out, err = _cli(capsys, state, *argv, as_json=True)
+        assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (argv, out, err)
+    assert len(bridge.dispatches) == 1
+
+    # Fresh grant unlocks exactly one retry, then re-locks across routes
+    assert _cli(capsys, state, "grant", "key", "Return")[0] == 0
+    assert _cli(capsys, state, "do", "key", "Return", "--no-judge")[0] == 0
+    assert len(bridge.dispatches) == 2
+    code, out, err = _cli(capsys, state, "do", "enter", "Wire memo", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
+    assert len(bridge.dispatches) == 2
+
+    # 2. Reverse: `do key Return` locks `do enter "Wire memo"` (and preflight surfaces once_only_locked!)
+    rev_dir = tmp_path / "reverse_enter"
+    rev_dir.mkdir()
+    state2, bridge2 = _setup_session(rev_dir, monkeypatch, authorized=["Delete"], candidates=cands)
+    assert _cli(capsys, state2, "do", "key", "Return", "--no-judge")[0] == 0
+    code, out, err = _cli(capsys, state2, "do", "enter", "Wire memo", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
+    assert bridge2.dispatches == [("key", "Return")]
+
+    plan_path = rev_dir / "shot-enter.json"
+    plan_path.write_text(json.dumps({"schema": "shot/1", "steps": [{"op": "enter", "target": "Wire memo"}], "film": False}))
+    code, out, err = _cli(capsys, state2, "preflight", "--plan", str(plan_path), as_json=True)
+    assert code == 4, (out, err)
+    report = json.loads(out)["data"]
+    assert report["steps"][0]["once_only_locked"] is True
+    assert report["first_blocker"]["code"] == "once_only_locked"
+
+
 def test_write_ahead_pending_lock_persists_before_dispatch_and_clears_on_pre_dispatch_refusal(
     tmp_path, monkeypatch, capsys
 ):
