@@ -51,6 +51,7 @@ HINTS = {
     "human_active": "Wait for the foreground to become idle and check again.",
     "platform_posture_unavailable": "Choose an execution posture supported on this host.",
     "authorization_required": "Review the proposed effect and any existing exact grant before dispatch.",
+    "once_only_locked": "This once-only mutation was already dispatched; issue a fresh single-use footwork grant to retry.",
     "future_screen": "Check again after the previous action and a fresh observation.",
     "target_changed": "Reobserve the intended app, window or page and confirm its identity.",
     "stale_ref": "Use a current snapshot and matching target from a fresh observation.",
@@ -105,6 +106,7 @@ class Step:
     direction: str = "down"
     ref: str | None = None
     verify: str = "receipt"
+    once_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -140,7 +142,8 @@ def _step(raw: Any, snapshot: str | None) -> Step:
     _valid(isinstance(raw, dict) and (("op" in raw) != ("action" in raw)))
     op = raw.get("op", raw.get("action"))
     _valid(isinstance(op, str) and op in ACTIONS)
-    keys = {"op", "action"}
+    keys = {"op", "action", "once_only"}
+    _valid(type(raw.get("once_only", False)) is bool)
     if op not in ("look", "point"):
         keys.add("verify")
     target = destination = None
@@ -163,7 +166,13 @@ def _step(raw: Any, snapshot: str | None) -> Step:
         raw.keys() <= keys and raw.get("verify", "receipt") in ("receipt", "field", "checked", "completion")
     )
     return Step(
-        op, target, destination, raw.get("direction", "down"), raw.get("ref"), raw.get("verify", "receipt")
+        op,
+        target,
+        destination,
+        raw.get("direction", "down"),
+        raw.get("ref"),
+        raw.get("verify", "receipt"),
+        raw.get("once_only", False),
     )
 
 
@@ -201,6 +210,8 @@ def _row(index: int, step: Step, *, film: bool) -> dict:
         "step": index,
         "action": step.op,
         "permission": "unknown",
+        "mutation_class": "once_only" if step.once_only else ("read_nav" if step.op in READS else "unknown"),
+        "once_only_locked": False,
         "judgment_at_dispatch": step.op in (*JUDGED_ROUTES, "navigate"),
         "required": required,
         **dict.fromkeys(AXES, UNKNOWN),
@@ -343,7 +354,62 @@ def _choose(state, nm, value, op):
     return nm.menu.candidate(cid)
 
 
-async def _check_policy(state, nm, step, target):
+def _classify_step(state, nm, step, target, destination=None):
+    """Deterministically classify a step and inspect once-only lock state without spending grants."""
+    from . import grants
+    from .arbiter import ArbiterPolicy
+    from .authorize import (
+        action_for,
+        classify_mutation,
+        focused_candidate,
+        is_fresh_once_only_grant,
+        once_only_key,
+    )
+    from .completion import _records, once_only_dispatch
+
+    if step.op in READS or step.op == "point":
+        return ("once_only" if step.once_only else "read_nav"), False, None
+    pol = ArbiterPolicy.from_toml()
+    dest_text = destination.label if destination is not None else (
+        str(step.destination) if step.destination is not None else None
+    )
+    route = "click" if step.op == "navigate" else step.op
+    action = action_for(
+        route,
+        nm,
+        "s2",
+        target=target,
+        text=dest_text if step.op == "drag" else (step.direction if step.op == "scroll" else None),
+    )
+    mclass = classify_mutation(action, policy=pol, op=step.op, once_only=step.once_only)
+    selection = tuple(sorted(c.label for c in nm.menu.candidates if c.selected))
+    key_target = target if target is not None else (focused_candidate(nm) if step.op in ("key", "hotkey") else None)
+    key = once_only_key(
+        op=step.op,
+        location=session._location(state, nm),
+        target=key_target,
+        text=dest_text if step.op in ("drag", "move") else None,
+        selection=selection,
+        element_ref=session._element_ref(nm, key_target),
+    )
+    prior = once_only_dispatch(_records(state.path), key, pending=state.pending, pending_step=state.step)
+    if prior is not None:
+        mclass = "once_only"
+        has_fresh = False
+        if step.op not in ("type", "append"):
+            proposal = session._proposal(
+                state, nm, step.op, target, dest_text if step.op == "drag" else None, (), ()
+            )
+            has_fresh = any(
+                grants.why_not(grant, proposal) is None
+                and is_fresh_once_only_grant(grant, prior_step=prior.step, prior_t=prior.t)
+                for grant in grants.load(state.path)
+            )
+        return mclass, (not has_fresh), prior
+    return mclass, False, None
+
+
+async def _check_policy(state, nm, step, target, *, destination=None, once_only_locked=False, prior=None):
     """Run deterministic policy without model calls, plaintext substitutions or grant consumption."""
     from . import grants
     from .arbiter import ArbiterPolicy
@@ -352,8 +418,15 @@ async def _check_policy(state, nm, step, target):
 
     if step.op in READS or step.op == "point":
         return
+    if once_only_locked:
+        raise Issue("once_only_locked")
+    if prior is not None:
+        # Cleared by an unspent fresh single-use grant issued after the prior dispatch.
+        return
     authorizer = Authorizer(policy=ArbiterPolicy.from_toml(), authorized_actions=state.authorized)
-    text = str(step.destination) if step.destination is not None else None
+    text = destination.label if destination is not None else (
+        str(step.destination) if step.destination is not None else None
+    )
     action = action_for(step.op, nm, "s2", target=target, text=text)
     paused = await authorizer.check(nm, action, task=state.task)
     if not paused and step.op == "click":
@@ -640,6 +713,9 @@ async def _current(row, state, bridge, nm, step):
         "foreground": "foreground_permitted",
         "desktop": "exclusive_desktop",
     }[delivery]
+    mclass, locked, prior = _classify_step(state, nm, step, cand, dest)
+    row["mutation_class"] = mclass
+    row["once_only_locked"] = locked
     if step.op in READS:
         if step.op == "read":
             _verification(row, step, cand, browser=browser, filmed=False)
@@ -652,7 +728,9 @@ async def _current(row, state, bridge, nm, step):
             with span("preflight.clients"):
                 await asyncio.to_thread(_clients, state)
         with span("preflight.policy"):
-            await _check_policy(state, nm, step, cand)
+            await _check_policy(
+                state, nm, step, cand, destination=dest, once_only_locked=locked, prior=prior
+            )
     except Issue as issue:
         _unresolved(row, issue)
         return

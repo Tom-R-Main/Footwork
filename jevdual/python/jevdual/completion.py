@@ -391,3 +391,94 @@ def repeat_of(records: list[dict[str, Any]], op: str, *, url: str = "", label: s
                 "pressing it again may submit again or repeat an effect"
             )
     return None
+
+
+@dataclass(frozen=True)
+class OnceOnlyDispatch:
+    """Most recent dispatched (or uncertain/interrupted) record for a once-only lock key."""
+
+    step: int
+    t: float
+    effect: str
+    kind: str
+    key: str
+    op: str = ""
+    line: str = ""
+
+
+def _record_dispatched(record: dict[str, Any], action: dict[str, Any] | None = None) -> bool:
+    """Fail-closed dispatch check: False only on explicit non-dispatch."""
+    if action is not None and "dispatched" in action:
+        return action.get("dispatched") is not False
+    if "dispatched" in record:
+        return record.get("dispatched") is not False
+    driver_effect = (action or record).get("driver_effect")
+    return driver_effect not in _NOT_SENT
+
+
+def once_only_dispatch(
+    records: list[dict[str, Any]],
+    key: str,
+    *,
+    pending: dict[str, Any] | None = None,
+    pending_step: int = 0,
+) -> OnceOnlyDispatch | None:
+    """Return the latest dispatched (or uncertain/interrupted) once-only attempt matching ``key``.
+
+    Checks ``receipt``, ``do``, and ``do_interrupted`` records in ``session.jsonl`` as well as any
+    unreconciled ``state.pending`` entry. Explicit pre-dispatch refusals (``dispatched is False``)
+    never lock the key.
+    """
+    if not key:
+        return None
+    latest: OnceOnlyDispatch | None = None
+    for record in records:
+        kind = record.get("kind")
+        if kind == "receipt":
+            action = record.get("action") or {}
+            if not _record_dispatched(record, action):
+                continue
+            rec_key = record.get("once_only_key") or action.get("once_only_key")
+            if rec_key != key:
+                continue
+            step = int(record.get("step") or action.get("step") or 0)
+            t = float(action.get("dispatched_at") or record.get("t") or 0.0)
+            latest = OnceOnlyDispatch(
+                step=step,
+                t=t,
+                effect=str(record.get("effect") or action.get("driver_effect") or "unverifiable"),
+                kind="receipt",
+                key=key,
+                op=str(action.get("op") or ""),
+                line=str(action.get("line") or ""),
+            )
+        elif kind in ("do", "do_interrupted"):
+            if not _record_dispatched(record):
+                continue
+            if record.get("once_only_key") != key:
+                continue
+            step = int(record.get("step") or 0)
+            t = float(record.get("dispatched_at") or record.get("t") or 0.0)
+            latest = OnceOnlyDispatch(
+                step=step,
+                t=t,
+                effect=str(record.get("driver_effect") or "unverifiable"),
+                kind=str(kind),
+                key=key,
+                op=str(record.get("op") or ""),
+                line=str(record.get("line") or ""),
+            )
+    if isinstance(pending, dict) and pending.get("once_only_key") == key and _record_dispatched(pending):
+        p_step = int(pending.get("step") or pending_step or 0)
+        p_t = float(pending.get("dispatched_at") or pending.get("t") or 0.0)
+        if latest is None or p_step >= latest.step:
+            latest = OnceOnlyDispatch(
+                step=p_step or (latest.step if latest else 0),
+                t=p_t or (latest.t if latest else 0.0),
+                effect=str(pending.get("driver_effect") or "pending"),
+                kind="pending",
+                key=key,
+                op=str(pending.get("op") or ""),
+                line=str(pending.get("line") or ""),
+            )
+    return latest

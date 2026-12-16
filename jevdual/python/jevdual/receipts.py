@@ -55,6 +55,10 @@ class Receipt:
     delivery: str = "unknown"
     #: package D: scrolling, focus, a navigation between steps
     observed: tuple[str, ...] = ()
+    #: Q8: deterministic mutation class (read_nav | repeatable_edit | once_only)
+    mutation_class: str | None = None
+    #: Q8: normalized once-only lock key when mutation_class == "once_only"
+    once_only_key: str | None = None
 
     @property
     def no_effect(self) -> bool:
@@ -76,6 +80,8 @@ def receipt_from_effect(
     error: str | None = None,
     delivery: Delivery | None = None,
     between: str | None = None,
+    mutation_class: str | None = None,
+    once_only_key: str | None = None,
 ) -> Receipt:
     """Read an :class:`Effect` (the diff between the menu before the step and the state after it),
     with the page probe's :class:`Delivery` when there is one and ``between``, the URL the page moved
@@ -104,6 +110,8 @@ def receipt_from_effect(
             text_ratio=effect.text_ratio,
             delivery=delivered,
             observed=observed,
+            mutation_class=mutation_class,
+            once_only_key=once_only_key,
         )
     if effect.inconclusive:
         # a state seen on one side only is neither progress nor a proven no-op
@@ -155,10 +163,18 @@ def receipt_from_effect(
         error=error,
         delivery=delivered,
         observed=observed,
+        mutation_class=mutation_class,
+        once_only_key=once_only_key,
     )
 
 
-def receipt_from_native(step: int, native: Any) -> Receipt:
+def receipt_from_native(
+    step: int,
+    native: Any,
+    *,
+    mutation_class: str | None = None,
+    once_only_key: str | None = None,
+) -> Receipt:
     """Wrap a ``jevdual.native.NativeEffect`` (the Driver's words, verbatim) in the shared shape."""
     word = native.effect if native.effect in EFFECT_WORDS else "unverifiable"
     evidence = native.summary or (", ".join(native.evidence) if native.evidence else word)
@@ -168,6 +184,8 @@ def receipt_from_native(step: int, native: Any) -> Receipt:
         effect=word,
         evidence=evidence,
         error=native.error_code,
+        mutation_class=mutation_class,
+        once_only_key=once_only_key,
     )
 
 

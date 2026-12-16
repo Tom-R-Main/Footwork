@@ -12,6 +12,7 @@ import hashlib
 import json
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Self
@@ -171,13 +172,23 @@ class SessionOperations(Journal):
             )
 
     def matching_grant(
-        self, session_id: str, proposal: grants.Proposal, *, resource: str
+        self,
+        session_id: str,
+        proposal: grants.Proposal,
+        *,
+        resource: str,
+        grant_filter: Callable[[grants.Grant], str | None] | None = None,
     ) -> tuple[grants.Grant | None, list[str]]:
-        return self._matching(self._db, session_id, proposal, resource)
+        return self._matching(self._db, session_id, proposal, resource, grant_filter=grant_filter)
 
     @staticmethod
     def _matching(
-        db: Any, session_id: str, proposal: grants.Proposal, resource: str
+        db: Any,
+        session_id: str,
+        proposal: grants.Proposal,
+        resource: str,
+        *,
+        grant_filter: Callable[[grants.Grant], str | None] | None = None,
     ) -> tuple[grants.Grant | None, list[str]]:
         reasons = []
         for row in db.execute("SELECT * FROM operator_grants WHERE session=? ORDER BY rowid", (session_id,)):
@@ -187,6 +198,8 @@ class SessionOperations(Journal):
             why = (
                 "resource binding changed" if row["resource"] != resource else grants.why_not(grant, proposal)
             )
+            if why is None and grant_filter is not None:
+                why = grant_filter(grant)
             if why is None:
                 return grant, []
             reasons.append(f"grant {grant.id}: {why}")
@@ -206,6 +219,7 @@ class SessionOperations(Journal):
         authorization_basis: str,
         projection: dict[str, Any],
         grant_resource: str | None = None,
+        grant_filter: Callable[[grants.Grant], str | None] | None = None,
     ) -> Operation:
         digest = _digest(session_id, request)
         raw_request, raw_projection = _json(request), _json(projection)
@@ -225,7 +239,9 @@ class SessionOperations(Journal):
                 raise Busy(blocking[0])
             grant = None
             if proposal is not None:
-                grant, reasons = self._matching(db, session_id, proposal, grant_resource or resource)
+                grant, reasons = self._matching(
+                    db, session_id, proposal, grant_resource or resource, grant_filter=grant_filter
+                )
                 if grant is None:
                     raise GrantRequired("; ".join(reasons) or "no matching grant")
             now, op_id = time.time(), "op_" + uuid.uuid4().hex[:12]
