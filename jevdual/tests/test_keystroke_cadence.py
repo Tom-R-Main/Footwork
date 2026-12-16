@@ -251,24 +251,18 @@ async def test_keystroke_sleep_wakeup_fault_refuses_before_next_char(
 
 async def test_private_and_password_fields_stay_unpaced_under_keystroke(field: Field, monkeypatch: pytest.MonkeyPatch) -> None:
     # 1. secret=True and role="password" bypass type_filmed/plan_typing completely.
-    for role, secret in (("textbox", True), ("password", False)):
-        field.sent.clear()
-        field.probes.clear()
-        bridge = make_bridge(field, profile="efficient", role=role)
-        monkeypatch.setattr(typed_input, "plan_typing", lambda *a: pytest.fail("private input must stay unpaced"))
-        async with owned_take():
-            with fast_pacing(), typed_input.typing_cadence("keystroke"):
-                await bridge.act(bridge.last, "type", 1, "Secret123", secret=secret)
-        assert not field.probes and [a["text"] for a in field.sent] == ["Secret123"]
+    with monkeypatch.context() as mp:
+        mp.setattr(typed_input, "plan_typing", lambda *a: pytest.fail("private input must stay unpaced"))
+        for role, secret in (("textbox", True), ("password", False)):
+            field.sent.clear()
+            field.probes.clear()
+            bridge = make_bridge(field, profile="efficient", role=role)
+            async with owned_take():
+                with fast_pacing(), typed_input.typing_cadence("keystroke"):
+                    await bridge.act(bridge.last, "type", 1, "Secret123", secret=secret)
+            assert not field.probes and [a["text"] for a in field.sent] == ["Secret123"]
 
     # 2. private_grant tab ignores scoped keystroke cadence and keeps efficient 1-burst typing.
-    monkeypatch.undo()
-    monkeypatch.setattr(
-        browser_target,
-        "_catalog",
-        lambda pid: ({k: v for k, v in PIN.items() if k != "target"}, [{"id": PIN["target"], "url": URL}]),
-    )
-    monkeypatch.setattr(typed_input, "asyncio", SimpleNamespace(sleep=field.sleep, CancelledError=asyncio.CancelledError))
     field.sent.clear()
     field.value = ""
     bridge = make_bridge(field, profile="efficient")
