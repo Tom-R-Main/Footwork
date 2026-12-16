@@ -21,7 +21,7 @@ from typing import Any
 from .base import BrowserRefusal, BrowserReply, EffectorUnavailable
 
 log = logging.getLogger("jevdual.browser")
-_INSTALL_HINT = "Install the matching full Footwork bundle with its pinned cua-driver wheel."
+_INSTALL_HINT = "Install the matching full Footwork bundle (footwork[desktop] extra) with its pinned desktop driver wheel."
 
 
 def _sdk(kind: str = "desktop") -> Any:
