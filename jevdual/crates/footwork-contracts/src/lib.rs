@@ -6,16 +6,28 @@
 //! rejecting contradictory or tampered evidence.
 
 mod action;
+#[cfg(feature = "annotations")]
+mod annotations;
 mod envelope;
 mod observation;
 mod preflight;
 mod proof;
 mod schema;
 mod status;
+#[cfg(feature = "sync")]
+mod sync;
 
 pub use crate::action::{
     ACTION_SCHEMA_V1, ActionOp, ActionResult, DecodeError, ENVELOPE_SCHEMA_V1, Effect, Phase,
     decode_action,
+};
+#[cfg(feature = "annotations")]
+pub use crate::annotations::{
+    ANNOTATION_SCHEMA_V1, AnnotationCanvas, AnnotationError, AnnotationItem, AnnotationKind,
+    AnnotationOp, ArcGeometry, CanvasScope, FillStyle, HostShortcutRegistry, InkPhase, InkStroke,
+    MAX_ANNOTATION_COORDINATE, MAX_INK_POINTS, OverlayRenderReceipt, OverlayRenderer, Point2D,
+    Rect2D, RgbaColor, ScopedItemId, ShortcutAction, ShortcutBinding, ShortcutWithdrawalReceipt,
+    StrokeStyle, TextEmphasis, TextStyle, TextStyleVariant, decode_annotation_op,
 };
 pub use crate::envelope::{
     CliError, ContractError, EFFECT_VERIFICATION_NOT_ASSERTED, EmptyData, Envelope, decode_envelope,
@@ -43,4 +55,12 @@ pub use crate::status::{
     PendingOperation, SessionStatus, SessionStatusKind, StopAck, StopSettlement,
     TakeBindingSummary, TakeBoundary, TakeBoundaryKind, TakeExportOutput, decode_control_status,
     decode_session_status, decode_stop_ack, decode_take_boundary, decode_take_export,
+};
+#[cfg(feature = "sync")]
+pub use crate::sync::{
+    ChannelClosureReceipt, ControlReply, ControlReplyStatus, MAX_CHUNK_BYTES_LIMIT,
+    MAX_PREVIEW_FRAME_BYTES, MAX_TOTAL_STATE_BYTES, MAX_UPDATE_CHUNKS, PREVIEW_SCHEMA_V1,
+    PreviewControlChannel, PreviewFrame, PreviewReader, RestartReceipt, SYNC_SCHEMA_V1, StateChunk,
+    StateTransferStager, SyncCommitReceipt, SyncError, UpdateHeader, compute_state_sha256,
+    decode_update_header,
 };
