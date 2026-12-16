@@ -349,7 +349,7 @@ def classify_mutation(
     if action is not None:
         if destructive_match(action.label, action.context, pol):
             return "once_only"
-        if action.route == "key" and len(action.keys) == 1 and action.keys[0].casefold() in _NAV_KEYS:
+        if action.route in ("key", "hotkey") and _norm_chord(action.keys) in _NAV_KEYS:
             return "read_nav"
         if action.route in ("key", "hotkey", "enter"):
             for button in action.buttons:

@@ -353,6 +353,10 @@ def test_classify_mutation_read_nav_repeatable_edit_and_once_only():
     assert classify_mutation(action_for("click", cart_nm, "s2", target=cands[1]), policy=pol) == "read_nav"
     assert classify_mutation(action_for("key", cart_nm, "s2", keys=("Down",)), policy=pol) == "read_nav"
     assert classify_mutation(action_for("key", cart_nm, "s2", keys=("Tab",)), policy=pol) == "read_nav"
+    assert classify_mutation(action_for("hotkey", cart_nm, "s2", keys=("Tab",)), policy=pol) == "read_nav"
+    assert classify_mutation(action_for("hotkey", cart_nm, "s2", keys=("esc",)), policy=pol) == "read_nav"
+    assert classify_mutation(action_for("hotkey", cart_nm, "s2", keys=("pgup",)), policy=pol) == "read_nav"
+    assert classify_mutation(action_for("hotkey", cart_nm, "s2", keys=("pgdn",)), policy=pol) == "read_nav"
     assert (
         classify_mutation(
             action_for("click", cart_nm, "s2"),
@@ -1150,6 +1154,20 @@ def test_keyboard_once_only_key_canonicalizes_modifier_aliases_and_order(tmp_pat
     code, out, _ = _cli(capsys, state, "do", "key", "ctrl", "alt", "Return", "--no-judge", as_json=True)
     assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked"
     assert len(bridge.dispatches) == 3
+
+    # Unmodified navigation keys on hotkey (Tab, esc) classify as read_nav even with Delete visible
+    # and repeat freely without locking hotkey or key
+    nav_dir = tmp_path / "nav_hotkey"
+    nav_dir.mkdir()
+    nav_state, nav_bridge = _setup_session(nav_dir, monkeypatch, authorized=["Delete", "Cancel"])
+    assert _cli(capsys, nav_state, "do", "hotkey", "Tab", "--no-judge")[0] == 0
+    assert _cli(capsys, nav_state, "do", "hotkey", "Tab", "--no-judge")[0] == 0
+    assert _cli(capsys, nav_state, "do", "key", "Tab", "--no-judge")[0] == 0
+    assert _cli(capsys, nav_state, "do", "hotkey", "esc", "--no-judge")[0] == 0
+    assert _cli(capsys, nav_state, "do", "hotkey", "Escape", "--no-judge")[0] == 0
+    assert len(nav_bridge.dispatches) == 5
+    nav_receipts = [r for r in _jsonl(nav_state) if r["kind"] == "receipt"]
+    assert all(r["mutation_class"] == "read_nav" and "once_only_key" not in r for r in nav_receipts)
 
 
 def test_key_and_hotkey_share_once_only_key_and_cross_lock(tmp_path, monkeypatch, capsys):
