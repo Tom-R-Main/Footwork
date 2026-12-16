@@ -10,8 +10,8 @@ while the `footwork` namespace transitions.
 [Research & eval record](../docs/research.md) ·
 [Optional & experimental lanes](../docs/extras.md)
 
-- **Use it:** [CLI & install profiles](docs/unified-cli.md), [owned headless CDP](docs/owned-cdp.md), [Linux guide](docs/linux-support.md)
-- **Connect an agent:** [scoped MCP packaging](docs/capability-packaging.md), [agent-host recipe](docs/installed-agent-host.md)
+- **Use it:** [CLI & install profiles](docs/unified-cli.md), [action, stop & proof contracts](docs/action-result.md), [owned headless CDP](docs/owned-cdp.md), [Linux guide](docs/linux-support.md)
+- **Connect an agent or host:** [scoped MCP packaging](docs/capability-packaging.md), [agent-host recipe](docs/installed-agent-host.md), [Rust client & binaries](docs/rust-client.md)
 - **Film a walkthrough:** [portable workflows](docs/portable-workflows.md), [DemoGeek handoff](docs/demogeek-handoff.md)
 - **Work on it:** [contributing](../CONTRIBUTING.md), [source setup](#run-it), [module layout](#how-it-works)
 
@@ -54,11 +54,22 @@ citations in [`docs/research.md`](../docs/research.md). Every cited figure maps 
   durable operation admission; `native.py`, `desktop.py`, `desktop_s2.py`, `ax.py`, `posture.py`,
   and `coexist.py` implement macOS/Linux native observation, exact readback, and `background_only`
   coexistence.
-- **CLI & MCP:** `cli.py`, `agent_cli.py`, `session.py`, and `capability/` expose the stepwise JSON
-  CLI and scoped MCP server.
-- **Rust hot paths:** `crates/jevdual-core/` provides PyO3 ports for paint-order occlusion, snapshot
-  lookup, element hashes, and evidence matching. Every port keeps a pure-Python twin under
-  `python/jevdual/_pure/`; set `JEVDUAL_PURE_PY=1` to force the Python twins (CI tests both).
+- **Public Python API (`footwork`):** `python/footwork/` exposes `footwork.guard`,
+  `footwork.receipts`, `footwork.drivers`, `footwork.cli`, [`footwork.proof`](python/footwork/proof.py)
+  (offline take-proof verification), [`footwork.recorder`](python/footwork/recorder.py) (recorder
+  lifecycle & capture health), and [`footwork.motion`](python/footwork/motion.py) (offline motion
+  planning & transforms).
+- **CLI & MCP:** `cli.py`, `agent_cli.py`, `session.py`, `take_events.py`, and `capability/` expose
+  the stepwise JSON CLI (including `footwork stop` and offline `footwork take verify`) and scoped MCP
+  server.
+- **Rust hot paths & SDK:** `crates/jevdual-core/` provides PyO3 ports for paint-order occlusion,
+  snapshot lookup, element hashes, evidence matching, and `take_proof` (`2.90x`–`3.25x` faster p95 on
+  medium and high-density takes in
+  [`results/w6-rust-boundary-v1-20261216/report.md`](results/w6-rust-boundary-v1-20261216/report.md)).
+  Every port keeps a pure-Python twin under `python/jevdual/_pure/`; set `JEVDUAL_PURE_PY=1` to force
+  the Python twins (CI tests both). `crates/footwork-contracts/` (`footwork-verify`) and
+  `crates/footwork-client/` (`footwork-ctl`) provide the zero-Python contract crate and typed Rust
+  CLI adapter ([`docs/rust-client.md`](docs/rust-client.md)).
 
 ## Run it
 
