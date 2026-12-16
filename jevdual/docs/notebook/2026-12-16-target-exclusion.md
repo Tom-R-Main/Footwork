@@ -23,3 +23,32 @@ Alternatives: Relying only on `FOOTWORK_EXCLUDE_*` env vars leaves DemoGeek `mai
 Test: Hermetic ancestry tests in `tests/test_target_exclusion.py` injecting macOS `.app` bundle ancestor, Linux `demogeek-shell` ancestor, multi-hop sub-CLI grandchild (`DemoGeek -> codex -> footwork`), and unrelated shell ancestor (`Terminal -> zsh -> footwork`).
 Predicts: All three DemoGeek ancestry shapes activate `excluded_target` protection for DemoGeek's bundle ID, ancestor PID, and Linux `WM_CLASS`; the unrelated shell ancestor produces an empty host exclusion policy.
 Against: Grandchild processes fail to detect DemoGeek, or unrelated host shells falsely exclude targets.
+
+## TEXU1 · update · 2026-12-16 15:54
+Resolves: TEX1 = held
+Observed: Commit `dc63f86d` adds `jevdual/target_exclusion.py` (re-exported via `footwork.guard`) and wires monotonic exclusion checks into `session.py`, `native.py`, `cli.py`, `preflight.py`, and `agent_cli.py`. `tests/test_target_exclusion.py` (31 tests) passed, plus 1,127/1,127 tests across `test_session_scenarios.py`, `test_session.py`, `test_drag_points.py`, `test_drag.py`, `test_preflight.py`, `test_agent_cli.py`, `test_cli.py`, `test_native.py`, `test_linux_native.py`, `test_footwork_package_identity.py`, `test_q8_once_only_locks.py`, `test_driver_boundary_decoupling.py`, `test_notebook.py`, and `tests/contract/`, plus 78 passed / 30 skipped across `test_filmed_session.py`, `test_linux_session.py`, `test_linux_pointer_seam.py`, and `test_visual_native.py`. `ruff check python evals tests scripts` passed with 0 errors. During testing, an initial regression in `test_session.py` caught a monkeypatched `_native_bridge` positional-only lambda; moving `exclusion_policy` attachment onto `_filmed()` preserved backwards compatibility while keeping `NativeBridge` protected. Auditing `SessionState.load` also surfaced `cmd_point` and `cmd_park` bypassing `bind()` on macOS, so both now call `_require_session_target_allowed()` before AX or pointer motion.
+Inferred: Monotonic union of session-persisted, env, CLI, and host-ancestry exclusions enforces pre-dispatch `excluded_target` (exit 4) across bind, observe, session actions, direct `NativeBridge`, `menu`, `run`, `preflight`, `point`, and `park` without affecting non-excluded targets or existing tests.
+Changes: `jevdual/python/jevdual/target_exclusion.py`, `jevdual/python/footwork/guard.py`, `jevdual/python/jevdual/native.py`, `jevdual/python/jevdual/session.py`, `jevdual/python/jevdual/cli.py`, `jevdual/python/jevdual/preflight.py`, `jevdual/python/jevdual/agent_cli.py`, `jevdual/tests/test_target_exclusion.py`.
+Next: Record TEX2 and TEX3 resolutions.
+Refs: commit 24ebde86, commit dc63f86d, tests/test_target_exclusion.py
+
+## TEXU2 · update · 2026-12-16 15:54
+Resolves: TEX2 = held
+Observed: `test_drag_points_refuses_excluded_app_and_excluded_hit_target` and `test_glide_refuses_excluded_app_and_excluded_waypoint_hit` in `tests/test_target_exclusion.py` passed (exit 4, JSON `code == "excluded_target"`, `pressed is False`, `approach_moves == 0`, `moves_posted == 0`) for both explicit `--app DemoGeek` and `--app Safari` when screen hit-testing resolves `bundle_id="com.demogeek.desktop"` or Linux `wm_class="demogeek-shell"`. All existing tests in `test_drag_points.py` and `test_drag.py` stayed green.
+Inferred: Checking `ExclusionPolicy` against both the requested app/session identity and `point_drag.app_identity_at(point)` blocks pointer delivery onto excluded windows even when `--app` names another app.
+Changes: `jevdual/python/jevdual/point_drag.py`, `jevdual/python/jevdual/glide.py`, `jevdual/tests/test_target_exclusion.py`.
+Next: Record TEX3 resolution.
+Refs: commit 24ebde86, commit dc63f86d, tests/test_target_exclusion.py
+
+## TEXU3 · update · 2026-12-16 15:54
+Resolves: TEX3 = held
+Observed: `test_detect_host_exclusions_macos_bundle_direct_and_grandchild`, `test_detect_host_exclusions_linux_demogeek_shell`, `test_detect_host_exclusions_unrelated_shell_is_empty`, `test_detect_host_exclusions_generic_exclude_host_env`, and `test_start_auto_refuses_when_launched_from_demogeek_without_env` passed in `tests/test_target_exclusion.py`.
+Inferred: Walking the parent process chain (`ppid` upward) activates DemoGeek self-window exclusion for `com.demogeek.desktop`, ancestor PIDs, and Linux `WM_CLASS` tokens even when env vars are cleared (matching DemoGeek `main` @ `487a30d6`), while leaving unrelated host shells unaffected.
+Next: Open PR on `Tom-R-Main/Footwork`, watch CI/Codex review, and report the contract to DemoGeek coordination thread.
+Refs: commit 24ebde86, commit dc63f86d, tests/test_target_exclusion.py
+
+## TEXS1 · summary · 2026-12-16 15:54
+Established: Footwork enforces a monotonic, fail-closed `ExclusionPolicy` returning exit code `4`, `error.code == "excluded_target"`, and `dispatched: False` before any driver, AX, or real-pointer dispatch. Exclusions compose strictly by union from `FOOTWORK_EXCLUDE_{BUNDLE_IDS,PIDS,WM_CLASSES,APPS,HOST}`, repeatable `--exclude-{bundle-id,pid,wm-class,app}` CLI flags, persisted `SessionState.excluded_targets`, and automatic process-ancestry detection for DemoGeek Studio (`com.demogeek.desktop`, `demogeek-shell`, `demogeek`, `demogeek-desktop`).
+Uncertain: Live macOS/Linux Desktop runs inside a packaged DemoGeek.app bundle (with real `NSRunningApplication` / X11 `WM_CLASS` / Hyprland IPC) have not yet been executed in this offline worktree; hermetic unit and scenario doubles cover all code paths. Also, no prediction failed here because the requirement was a well-specified D11 safety guard; the two real implementation catches (`_native_bridge` test-double signature and macOS `cmd_point`/`cmd_park` bypassing `bind()`) were found and closed during full regression audit.
+Decision: Ship via PR on `Tom-R-Main/Footwork` (`feat/exclude-self-window`) and notify DemoGeek's coordination thread of the exact env vars, flags, and `excluded_target` refusal contract (compatible with DemoGeek `main` @ `487a30d6`).
+Refs: commit 24ebde86, commit dc63f86d, tests/test_target_exclusion.py
