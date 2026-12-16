@@ -12,7 +12,8 @@ from pathlib import Path
 PR_SET_CHILD_SUBREAPER = 36
 PFLOW_MODES = {"capture_pflow_harbor": "harbor", "capture_pflow_folio": "folio"}
 PMIXED_MODES = {"capture_pmixed_harbor": "harbor", "capture_pmixed_folio": "folio"}
-PERSISTENT_MODES = {**PFLOW_MODES, **PMIXED_MODES}
+PKEYSTROKE_MODES = {"capture_pkeystroke_harbor": "harbor", "capture_pkeystroke_folio": "folio"}
+PERSISTENT_MODES = {**PFLOW_MODES, **PMIXED_MODES, **PKEYSTROKE_MODES}
 FLOW_MODES = {"capture_flow_harbor": "harbor", "capture_flow_folio": "folio", **PERSISTENT_MODES}
 # The new recordings combine the existing command schedule and the frame-aware profile.
 ONCE_MODES = {"capture_once_harbor": "harbor", "capture_once_folio": "folio", **FLOW_MODES}

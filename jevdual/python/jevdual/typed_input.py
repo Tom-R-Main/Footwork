@@ -35,8 +35,15 @@ class Burst:
 
 _CADENCES = {name: p.typing for name, p in performance.PROFILES.items() if p.typing is not None}
 PROFILES = frozenset(_CADENCES)
+_SCOPED_CADENCES = frozenset({"natural", "keystroke"})
 _PHRASE = frozenset(".,;:!?…—。！？、，；：؟،")
 _LINE = frozenset(("\n", "\r", "\r\n"))
+
+# Opt-in deadline-paced programmatic keystroke cadence (~100–115 WPM, organic rhythm).
+KEYSTROKE_WITHIN_MS = (105, 95, 115, 100, 120, 95, 110)
+KEYSTROKE_WORD_EXTRA_MS = 25
+KEYSTROKE_PHRASE_MS = 155
+KEYSTROKE_LINE_MS = 210
 
 
 @dataclass
@@ -49,8 +56,8 @@ _CADENCE: ContextVar[_CadenceScope | None] = ContextVar("filmed_browser_typing_c
 
 @contextmanager
 def typing_cadence(name: str) -> Iterator[None]:
-    """Use the registered natural phrase pace on efficient filmed browser journeys only."""
-    if type(name) is not str or name != "natural":
+    """Use a registered scoped cadence ('natural' or 'keystroke') on efficient filmed browser takes only."""
+    if type(name) is not str or name not in _SCOPED_CADENCES:
         raise ValueError("unknown journey typing cadence")
     scope = _CadenceScope(name)
     token = _CADENCE.set(scope)
@@ -62,13 +69,38 @@ def typing_cadence(name: str) -> Iterator[None]:
         _CADENCE.reset(token)
 
 
+def _plan_keystroke(clusters: list[str]) -> tuple[Burst, ...]:
+    """Plan deterministic 1-grapheme bursts with subtle organic human inter-keystroke targets."""
+    bursts: list[Burst] = []
+    for i, current in enumerate(clusters):
+        if i == 0:
+            boundary, pause = "start", 0
+        else:
+            previous = clusters[i - 1]
+            within = KEYSTROKE_WITHIN_MS[i % len(KEYSTROKE_WITHIN_MS)]
+            if previous in _LINE:
+                boundary, pause = "line", KEYSTROKE_LINE_MS
+            elif previous in _PHRASE or current in _LINE:
+                boundary, pause = "phrase", KEYSTROKE_PHRASE_MS
+            elif current.isspace():
+                boundary, pause = "word", max(125, within + KEYSTROKE_WORD_EXTRA_MS)
+            else:
+                boundary, pause = "within", within
+        bursts.append(Burst(current, pause, boundary))
+    return tuple(bursts)
+
+
 def plan_typing(text: str, profile: str) -> tuple[Burst, ...]:
     """Split only between Unicode extended graphemes, without rewriting any characters.
 
-    Attach ordinary separating spaces to the *next* word. Chrome otherwise inserts a nonbreaking
-    space at the temporary end of a rich editor. Newlines get their own insertion so that the
-    editing block may change at precisely that boundary. Never synthesize a correction or a key.
+    Attach ordinary separating spaces to the *next* word for registered profiles. Chrome otherwise
+    inserts a nonbreaking space at the temporary end of a rich editor. For the opt-in ``keystroke``
+    cadence, emit single-grapheme bursts (rich ``contenteditable`` hosts still attach spaces inside
+    ``_editor_bursts``). Newlines get their own insertion so that the editing block may change at
+    precisely that boundary. Never synthesize a correction or a key.
     """
+    if profile == "keystroke":
+        return _plan_keystroke(list(iter_graphemes(text)))
     if profile not in _CADENCES:
         raise ValueError("typing requires a named filmed profile")
     cadence = _CADENCES[profile]
@@ -110,7 +142,8 @@ def _editor_bursts(plan: tuple[Burst, ...]) -> tuple[Burst, ...]:
     """Open a new populated block in one edit when the preceding line has text.
 
     In a rich host an LF alone can expose an extra temporary <br> to autosave
-    listeners. Keep leading, blank, indented and terminal lines independent.
+    listeners, and an isolated trailing space can be rewritten to &nbsp;.
+    Keep leading, blank, indented and terminal lines independent.
     """
     result: list[Burst] = []
     for i, burst in enumerate(plan):
@@ -118,6 +151,10 @@ def _editor_bursts(plan: tuple[Burst, ...]) -> tuple[Burst, ...]:
                 and not burst.text[0].isspace()):
             line = result.pop()
             burst = Burst("\n" + burst.text, line.pause_ms + burst.pause_ms, "line")
+        elif (result and result[-1].text.isspace() and result[-1].text not in _LINE
+                and not burst.text[0].isspace() and burst.text not in _LINE):
+            space = result.pop()
+            burst = Burst(space.text + burst.text, space.pause_ms, space.boundary)
         result.append(burst)
     return tuple(result)
 
@@ -323,7 +360,8 @@ async def type_filmed(
         await inspect()  # Qualify the editing host and sensitivity before planning.
         # Keep profile bound to the actual take for every guard and exact-burst receipt.
         scope = _CADENCE.get()
-        cadence = scope.name if scope is not None and profile == "efficient" else None
+        cadence = (scope.name if scope is not None and profile == "efficient"
+                   and not pin.get("private_grant") else None)
         if cadence is not None:
             record["cadence"] = cadence
         plan = plan_typing(text, cadence or profile)
@@ -334,30 +372,67 @@ async def type_filmed(
         # so retain both sides of the pause for those editors.
         merged = (fast_pacing_enabled() and not pin.get("private_grant") and len(plan) > 1
                   and identity["kind"] not in ("contenteditable", "plaintext-only"))
+        deadline_paced = cadence == "keystroke" and len(plan) > 1
         record["planned"] = len(plan)
         if len(plan) > 1024:
             return result("typing_too_long")
+        prev_send_ns: int | None = None
         for i, burst in enumerate(plan):
-            if i:
-                with span("typing.pause"):
-                    await asyncio.sleep(burst.pause_ms / 1000)
-            shared = merged and i > 0
-            with span("typing.confirm") if shared else nullcontext():
-                if i:
-                    # Only the full pre-send scene (including active window and URL)
-                    # can both verify the last insertion and qualify the next one.
+            if deadline_paced and i > 0:
+                if merged:
+                    # Verify the previous insertion and qualify the next character before
+                    # computing the remaining deadline sleep so verify cost is subtracted.
+                    with span("typing.confirm"):
+                        with span("dispatch.scene"):
+                            await bridge._scene(url, at)
+                        await inspect(inserted=plan[i - 1].text)
+                        with span("dispatch.pointer"):
+                            await filmed.held(at)
+                        check()
+                        verified += 1
+                        record["events"][-1]["status"] = "verified"
+                assert prev_send_ns is not None
+                elapsed_ms = (time.monotonic_ns() - prev_send_ns) / 1e6
+                remaining_ms = burst.pause_ms - elapsed_ms
+                if remaining_ms > 0:
+                    with span("typing.pause"):
+                        await asyncio.sleep(remaining_ms / 1000)
+                    # Re-fence scene, editing host, pointer, and custody after waking from sleep.
                     with span("dispatch.scene"):
                         await bridge._scene(url, at)
-                    await inspect(inserted=plan[i - 1].text if shared else "")
-                with span("dispatch.pointer"):
-                    await filmed.held(at)
-                check()
-                if shared:
-                    verified += 1
-                    record["events"][-1]["status"] = "verified"
+                    await inspect()
+                    with span("dispatch.pointer"):
+                        await filmed.held(at)
+                    check()
+                elif not merged:
+                    with span("dispatch.scene"):
+                        await bridge._scene(url, at)
+                    await inspect()
+                    with span("dispatch.pointer"):
+                        await filmed.held(at)
+                    check()
+            else:
+                if i:
+                    with span("typing.pause"):
+                        await asyncio.sleep(burst.pause_ms / 1000)
+                shared = merged and i > 0
+                with span("typing.confirm") if shared else nullcontext():
+                    if i:
+                        # Only the full pre-send scene (including active window and URL)
+                        # can both verify the last insertion and qualify the next one.
+                        with span("dispatch.scene"):
+                            await bridge._scene(url, at)
+                        await inspect(inserted=plan[i - 1].text if shared else "")
+                    with span("dispatch.pointer"):
+                        await filmed.held(at)
+                    check()
+                    if shared:
+                        verified += 1
+                        record["events"][-1]["status"] = "verified"
             with span("typing.send"):
+                prev_send_ns = time.monotonic_ns()
                 event = {"index": i, "pause_ms": burst.pause_ms, "boundary": burst.boundary,
-                         "start_ns": time.monotonic_ns() - started, "status": "unknown"}
+                         "start_ns": prev_send_ns - started, "status": "unknown"}
                 record["events"].append(event)
                 note_burst(event["index"])
                 sending = True
