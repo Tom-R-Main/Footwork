@@ -1036,7 +1036,7 @@ def require_foreground_web_text_runtime() -> None:
     if sys.platform != "darwin" or not has_foreground_web_text_capability(ver):
         raise NativeBridgeError(
             "foreground_web_text_runtime_unqualified",
-            f"requires macOS and a qualified cua-driver build in FOREGROUND_WEB_TEXT_CUA_VERSIONS (got {ver!r}); no input sent",
+            f"requires macOS and a qualified Footwork desktop driver build (got {ver!r}); no input sent",
         )
 
 
@@ -2825,9 +2825,14 @@ class NativeBridge:
                     raise NativeBridgeError("selection_unqualified", "the exact selected range/text does not match the request")
             elif before:
                 if _foreground_web_text_version() not in BACKGROUND_WEB_TEXT_CUA_VERSIONS:
-                    return self._not_sent("type", id, cand.label, "foreground_selection_runtime_unqualified",
-                                          "Replacing web text requires the pinned focus2 driver before Select All.",
-                                          "foreground")
+                    return self._not_sent(
+                        "type",
+                        id,
+                        cand.label,
+                        "foreground_selection_runtime_unqualified",
+                        "Replacing web text requires the qualified Footwork desktop driver build with exact focus checks before Select All.",
+                        "foreground",
+                    )
                 selection_attempted = True
                 outcome = await self.driver.call_tool("press_key", json.dumps({
                     "pid": self.pid, "window_id": self.window_id, "element_token": token,
@@ -4243,7 +4248,7 @@ class NativeBridge:
                 cur_obs.label,
                 "unsupported_operation",
                 f"recovered chrome control [{id}] {cur_obs.label!r} is observation-only "
-                "(no CUA-issued element token); nothing dispatched",
+                "(no driver-issued element token); nothing dispatched",
                 "background",
             )
         cand, token = self._require_fresh(nm, id)
@@ -4342,7 +4347,7 @@ class NativeBridge:
                 cur_obs.label,
                 "unsupported_operation",
                 f"recovered chrome control [{id}] {cur_obs.label!r} is observation-only "
-                "(no CUA-issued element token); nothing dispatched",
+                "(no driver-issued element token); nothing dispatched",
                 "background",
             )
         cand, token = self._require_fresh(nm, id)

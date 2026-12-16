@@ -263,6 +263,12 @@ NON_ACTIONABLE_STATIC_ROLES = frozenset({"statictext", "static text"})
 _INTERACTIVE_HTML_TAGS = frozenset({"A", "BUTTON", "INPUT", "SELECT", "TEXTAREA", "OPTION", "SUMMARY"})
 _HEADING_TAGS = frozenset({"H1", "H2", "H3", "H4", "H5", "H6"})
 _SKIP_TEXT_TAGS = frozenset({"SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "HEAD"})
+#: Sensitive input filter matching ``effectors/cdp/snapshot.py``: static HTML ``value`` attributes
+#: on these fields must never reach a menu.
+_SENSITIVE_INPUT_TYPES = frozenset({"password", "file", "hidden"})
+_SENSITIVE_AUTOCOMPLETE_PREFIXES = ("cc-", "one-time-code")
+#: W3C DOM Level 1 ``Node.TEXT_NODE`` constant.
+_DOM_TEXT_NODE = 3
 _LABEL_CAP = 80
 _HREF_CAP = 200
 _MAX_OPTIONS = 50
@@ -433,11 +439,9 @@ def _offscreen(node: EnhancedDOMTreeNode, vp: _Viewport | None) -> bool:
 
 
 def _is_sensitive_input(tag: str, attrs: dict[str, str]) -> bool:
-    """Same rule browser-use applies to live snapshot values; static ``value`` attributes need it too."""
+    """Withhold sensitive input values (passwords, files, hidden fields, payment/OTP autocomplete)."""
     if tag != "INPUT":
         return False
-    from browser_use.dom.enhanced_snapshot import _SENSITIVE_AUTOCOMPLETE_PREFIXES, _SENSITIVE_INPUT_TYPES
-
     if attrs.get("type", "").lower() in _SENSITIVE_INPUT_TYPES:
         return True
     return attrs.get("autocomplete", "").lower().startswith(_SENSITIVE_AUTOCOMPLETE_PREFIXES)
@@ -534,14 +538,13 @@ def _page_text(root: EnhancedDOMTreeNode | None, cap: int) -> str:
     """Visible text of the page in document order, whitespace-collapsed, capped."""
     if root is None:
         return ""
-    from browser_use.dom.views import NodeType
 
     parts: list[str] = []
     total = 0
     stack: list[EnhancedDOMTreeNode] = [root]
     while stack and total < cap:
         node = stack.pop()
-        if node.node_type == NodeType.TEXT_NODE:
+        if getattr(node.node_type, "value", node.node_type) == _DOM_TEXT_NODE:
             parent = node.parent_node
             if parent is not None and parent.node_name.upper() in _SKIP_TEXT_TAGS:
                 continue

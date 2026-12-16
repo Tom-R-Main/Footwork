@@ -25,6 +25,6 @@ def installation() -> dict:
         "optional_versions": versions,
         "basis": "installed distributions; requested extras are not retained by Python",
         "light_install": "Install the light bundle, or the Footwork wheel without extras using --only-binary :all:.",
-        "full_install": "Install the matching full Footwork bundle with its pinned cua-driver wheel.",
+        "full_install": "Install the matching full Footwork bundle (footwork[desktop] extra) with its pinned desktop driver wheel.",
         "runtime_qualification": "not_checked",
     }
