@@ -7953,8 +7953,8 @@ def test_action_result_projection_carries_no_untrusted_text(world, fw, jfw):
 @pytest.mark.parametrize(
     "argv",
     [
-        ("do", "type", "5", "hello"),
-        ("do", "--authorize", "click", "key", "Return"),
+        ("do", "move", "file:item.txt", "Archive"),
+        ("do", "--authorize", "click", "move", "file:item.txt", "Archive"),
         ("look",),
         ("desktop", "do", "click", "5"),
         ("do", "click", "5", "--help"),

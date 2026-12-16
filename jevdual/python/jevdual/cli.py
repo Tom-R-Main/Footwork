@@ -859,10 +859,38 @@ def build_parser() -> argparse.ArgumentParser:
     from jevdual.take_export import add_arguments as add_export_arguments
 
     st.add_argument("--timeline", action="store_true", help="write an action ledger from filmed session start")
-    tk = sub.add_parser("take", help="bound a private action ledger to an existing filmed session")
+    tk = sub.add_parser(
+        "take",
+        help="bound, export, or offline-verify a private take ledger and proof directory",
+    )
     common(tk)
-    tk.add_argument("boundary", choices=("begin", "end", "export"))
+    tk.add_argument("boundary", choices=("begin", "end", "export", "verify"))
+    tk.add_argument(
+        "target",
+        nargs="?",
+        default=None,
+        metavar="EXPORT_DIR",
+        help="for `take verify`: path to the exported four-file take proof directory",
+    )
     add_export_arguments(tk)
+    tk.add_argument(
+        "--export-dir",
+        dest="export_dir",
+        metavar="DIR",
+        default=None,
+        help="for `take verify`: optional alias for EXPORT_DIR",
+    )
+    tk.add_argument(
+        "--backend",
+        choices=("auto", "native", "pure"),
+        default="auto",
+        help="for `take verify`: proof verifier backend (default: auto)",
+    )
+    tk.add_argument(
+        "--allow-non-private",
+        action="store_true",
+        help="for `take verify`: allow proof files with group/other permissions",
+    )
     tk.set_defaults(fn=cmd_take)
     st.add_argument("--performance-profile", choices=PROFILE_NAMES,
                     help="opt in to session motion, typing, wheel and reading pace with --pointer-motion filmed")

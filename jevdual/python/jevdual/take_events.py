@@ -281,8 +281,146 @@ def coordinate_action(trace_context, command: str):
                   getattr(trace_context, "take_scope", {}), command)
 
 
+PROOF_VERDICT_SCHEMA = "footwork.proof_verdict/1"
+
+
+def _cmd_take_verify(args) -> int:
+    import sys
+
+    from . import _native
+    from .proof_reader import ExternalRecorderFiles, ProofVerificationError, verify_take_proof
+    from .session import _record_cli_data, _record_cli_error
+
+    raw_dirs = [
+        value
+        for value in (
+            getattr(args, "target", None),
+            getattr(args, "export_dir", None),
+            getattr(args, "output", None),
+        )
+        if value is not None
+    ]
+    if not raw_dirs:
+        msg = "take verify requires an export directory path"
+        _record_cli_error("arguments_invalid", msg, hint="footwork take verify <EXPORT_DIR>")
+        print(f"take verify: {msg}", file=sys.stderr)
+        return 2
+    unique_dirs = list(dict.fromkeys(raw_dirs))
+    if len(unique_dirs) > 1:
+        msg = "take verify accepts only one export directory path"
+        _record_cli_error("arguments_invalid", msg, hint="footwork take verify <EXPORT_DIR>")
+        print(f"take verify: {msg}", file=sys.stderr)
+        return 2
+    export_dir = unique_dirs[0]
+    if not isinstance(export_dir, str) or not export_dir.strip():
+        msg = "take verify requires a non-empty export directory path"
+        _record_cli_error("arguments_invalid", msg, hint="footwork take verify <EXPORT_DIR>")
+        print(f"take verify: {msg}", file=sys.stderr)
+        return 2
+
+    media = getattr(args, "media", None)
+    capture = getattr(args, "capture", None)
+    frames = getattr(args, "frames", None)
+    ext_values = (media, capture, frames)
+    has_any_ext = any(v is not None for v in ext_values)
+    has_all_ext = all(isinstance(v, str) and bool(v.strip()) for v in ext_values)
+    if has_any_ext and not has_all_ext:
+        msg = "take verify requires --media, --capture, and --frames together"
+        _record_cli_error(
+            "arguments_invalid",
+            msg,
+            hint="pass --media, --capture, and --frames together or omit all three",
+        )
+        print(f"take verify: {msg}", file=sys.stderr)
+        return 2
+    external = (
+        ExternalRecorderFiles(media=media, capture=capture, frames=frames)
+        if has_all_ext
+        else None
+    )
+
+    requested_backend = getattr(args, "backend", "auto") or "auto"
+    if requested_backend not in ("auto", "native", "pure"):
+        msg = f"unsupported take verify backend: {requested_backend!r}"
+        _record_cli_error("arguments_invalid", msg, hint="use --backend auto|native|pure")
+        print(f"take verify: {msg}", file=sys.stderr)
+        return 2
+    backend_arg = None if requested_backend == "auto" else requested_backend
+    require_private = not bool(getattr(args, "allow_non_private", False))
+
+    try:
+        verified = verify_take_proof(
+            export_dir,
+            external_recorder=external,
+            require_private_permissions=require_private,
+            backend=backend_arg,
+        )
+    except ProofVerificationError as exc:
+        verdict = {
+            "schema": PROOF_VERDICT_SCHEMA,
+            "valid": False,
+            "structural_only": True,
+            "error_kind": exc.kind,
+        }
+        _record_cli_error("take_proof_invalid", f"take proof verification failed ({exc.kind})")
+        _record_cli_data(verdict)
+        print(f"take proof invalid: {exc.kind}", file=sys.stderr)
+        return 4
+    except RuntimeError:
+        if requested_backend == "native":
+            msg = "native take_proof backend is not available"
+            _record_cli_error("backend_unavailable", msg, hint="use --backend auto or --backend pure")
+            print(f"take verify: {msg}", file=sys.stderr)
+            return 2
+        raise
+
+    used_backend = (
+        ("native" if _native.native("take_proof") is not None else "pure")
+        if requested_backend == "auto"
+        else requested_backend
+    )
+    verdict = {
+        "schema": PROOF_VERDICT_SCHEMA,
+        "valid": True,
+        "structural_only": True,
+        "backend": used_backend,
+        "take_id": verified["take_id"],
+        "clock": verified["clock"],
+        "window_id": verified["window_id"],
+        "take_start_ns": verified["take_start_ns"],
+        "take_end_ns": verified["take_end_ns"],
+        "action_count": verified["action_count"],
+        "interrupted_action_count": verified["interrupted_action_count"],
+        "gesture_count": verified["gesture_count"],
+        "unassessed_gesture_count": verified["unassessed_gesture_count"],
+        "session_line_count": verified["session_line_count"],
+        "event_line_count": verified["event_line_count"],
+        "external_recorder_verified": bool(verified["external_recorder_verified"]),
+        "hashes": dict(verified["hashes"]),
+    }
+    _record_cli_data(verdict)
+    print(json.dumps(verdict))
+    return 0
+
+
 async def cmd_take(args) -> int:
-    from .session import SessionState, _record_cli_data, session_dir
+    if args.boundary == "verify":
+        return _cmd_take_verify(args)
+
+    from .session import SessionState, _record_cli_data, _record_cli_error, session_dir
+
+    if (
+        getattr(args, "target", None) is not None
+        or getattr(args, "export_dir", None) is not None
+        or getattr(args, "allow_non_private", False)
+        or getattr(args, "backend", "auto") != "auto"
+    ):
+        import sys
+
+        msg = "verify options are accepted only by take verify"
+        _record_cli_error("arguments_invalid", msg, hint="footwork --json schema take")
+        print(f"take: {msg}", file=sys.stderr)
+        return 2
 
     state = SessionState.load(session_dir(args.session))
     if args.boundary == "export":
@@ -292,8 +430,6 @@ async def cmd_take(args) -> int:
             result = export_take(state, args)
         except ExportRefused as exc:
             import sys
-
-            from .session import _record_cli_error
 
             _record_cli_error("take_export_refused", exc.reason)
             print(f"take export refused: {exc.reason}", file=sys.stderr)

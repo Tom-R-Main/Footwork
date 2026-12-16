@@ -363,9 +363,9 @@ def test_action_result_absent_without_opt_in(capsys):
 @pytest.mark.parametrize(
     "argv",
     [
-        ["do", "type", "5", "hello"],
-        ["do", "--authorize", "click", "key", "Return"],
-        ["do", "key", "click"],
+        ["do", "move", "file:item.txt", "Archive"],
+        ["do", "--authorize", "click", "move", "file:item.txt", "Archive"],
+        ["do", "unknown", "5"],
         ["look"],
         ["desktop", "do", "click", "5"],
         ["invoke"],
@@ -420,7 +420,8 @@ def test_action_result_never_replaces_non_object_or_existing_data(payload, capsy
         {**_ACTION, "phase": "refused", "effect": "refused", "dispatched": False, "delivery": "delivered"},
         {**_ACTION, "dispatched": "yes"},
         {**_ACTION, "schema": "footwork.action/2"},
-        {**_ACTION, "op": "type"},
+        {**_ACTION, "op": "move"},
+        {**_ACTION, "op": "unknown"},
         "confirmed",
     ],
 )
@@ -440,8 +441,14 @@ def test_action_result_keeps_only_allowlisted_identity_strings(capsys):
 
 
 def test_action_result_is_advertised_by_schema(capsys):
-    advertised = {"schema": "footwork.action/1", "prefix": ["--json", "--action-result"],
-                  "commands": ["do click", "status"]}
+    from jevdual.agent_cli import ACTION_OPS
+
+    advertised = {
+        "schema": "footwork.action/1",
+        "prefix": ["--json", "--action-result"],
+        "ops": list(ACTION_OPS),
+        "commands": [*[f"do {op}" for op in ACTION_OPS], "status"],
+    }
     for argv in (["--json", "schema"], ["--json", "schema", "do"]):
         assert route(argv, lambda args: 0) == 0
         assert json.loads(capsys.readouterr().out)["data"]["action_result"] == advertised

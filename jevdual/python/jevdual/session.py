@@ -110,6 +110,20 @@ def _record_cli_error(
 
 
 ACTION_RESULT_SCHEMA = "footwork.action/1"
+ACTION_RESULT_OPS = (
+    "click",
+    "type",
+    "append",
+    "enter",
+    "scroll",
+    "hover",
+    "drag",
+    "key",
+    "hotkey",
+    "menu",
+    "navigate",
+)
+_ACTION_RESULT_OP_SET = frozenset(ACTION_RESULT_OPS)
 STOP_REQUEST_SCHEMA = "footwork.stop/1"
 STOP_REQUEST_FILE = "stop-request.json"
 _ACTION_RESOLVED_EFFECTS = frozenset({"confirmed", "partial", "unverifiable", "suspected_noop"})
@@ -180,11 +194,17 @@ def _action_code_for(raw_code: Any) -> str | None:
     return normalized if normalized in _ACTION_RESULT_CODES else None
 
 
-def _is_click_command(args: Any) -> bool:
+def _action_command_op(args: Any) -> str | None:
     if getattr(args, "cmd", None) != "do":
-        return False
+        return None
     words = getattr(args, "words", None)
-    return bool(isinstance(words, (list, tuple)) and words and words[0] == "click")
+    if isinstance(words, (list, tuple)) and words and isinstance(words[0], str) and words[0] in _ACTION_RESULT_OP_SET:
+        return words[0]
+    return None
+
+
+def _is_click_command(args: Any) -> bool:
+    return _action_command_op(args) == "click"
 
 
 def _coordination_action_code(exc: BaseException, *, in_bind: bool = False) -> str:
@@ -210,11 +230,12 @@ def _record_action_result(
     phase: str,
     dispatched: Any,
     *,
+    op: str = "click",
     effect: Any = None,
     code: Any = None,
     **ids: Any,
 ) -> None:
-    """Opt-in ``footwork.action/1`` projection of one click, kept apart from legacy CLI data.
+    """Opt-in ``footwork.action/1`` projection of one qualified action, kept apart from legacy CLI data.
 
     Every value comes from the command owner's own records at the point it is decided. Missing
     information stays absent: an unknown dispatch is ``None``, never ``False``.
@@ -222,11 +243,13 @@ def _record_action_result(
     hook = _CLI_RESULT_HOOK.get()
     if hook is None or hook.get("action_result") is not True:
         return
+    if not isinstance(op, str) or op not in _ACTION_RESULT_OP_SET:
+        return
     sent = dispatched if dispatched is True or dispatched is False else None
     if phase == "refused" and sent is not False:
         return  # a refusal needs explicit evidence that nothing was sent
     record: dict[str, Any] = {
-        "schema": ACTION_RESULT_SCHEMA, "op": "click", "phase": phase, "dispatched": sent,
+        "schema": ACTION_RESULT_SCHEMA, "op": op, "phase": phase, "dispatched": sent,
     }
     if phase == "refused":
         record["effect"] = "refused"
@@ -759,8 +782,8 @@ def _refuse_release_uncertain_state(state: SessionState, *, op: str) -> int:
             "reason": msg,
         }
     )
-    if op == "click":
-        _record_action_result("refused", False, code="release_uncertain", **_action_ids(state))
+    if op in _ACTION_RESULT_OP_SET:
+        _record_action_result("refused", False, op=op, code="release_uncertain", **_action_ids(state))
     _record_cli_error(
         "release_uncertain",
         msg,
@@ -804,10 +827,11 @@ def _refuse_stop_requested(
             **({"operation_id": operation_id} if operation_id else {}),
         }
     )
-    if op == "click":
+    if op in _ACTION_RESULT_OP_SET:
         _record_action_result(
             "refused",
             False,
+            op=op,
             code="stop_requested",
             **_action_ids(state, operation_id=operation_id, snapshot_id=snapshot_id),
         )
@@ -834,6 +858,9 @@ async def run_command(args: Any) -> int:
 
     # Cooperative stop must never wait on a session, app, or desktop claim held by an active command.
     if args.cmd == "stop":
+        return await args.fn(args)
+    # Offline take-proof verification needs no session, app, or desktop claim.
+    if args.cmd == "take" and getattr(args, "boundary", None) == "verify":
         return await args.fn(args)
     # cmd_start normally runs inside both the session and desktop claims. Resolve any
     # declared recording rate before requesting either resource, even on a busy desktop.
@@ -867,14 +894,14 @@ async def run_command(args: Any) -> int:
         session_cm = registry.claim(owner, ["session/" + quote(owner, safe="")])
         await session_cm.__aenter__()
     except CoordinationError as exc:
-        if _is_click_command(args):
+        if (req_op := _action_command_op(args)) is not None:
             meta_path = directory / "session.json"
             sref = None
             if meta_path.exists():
                 with contextlib.suppress(OSError, ValueError):
                     sref = json.loads(meta_path.read_text()).get("session_id") or None
             _record_action_result(
-                "refused", False, code=_coordination_action_code(exc), session_ref=sref
+                "refused", False, op=req_op, code=_coordination_action_code(exc), session_ref=sref
             )
         from jevdual.cli import _stopped
 
@@ -992,10 +1019,15 @@ async def run_command(args: Any) -> int:
         except Exception as exc:  # noqa: BLE001 - record failures while still owning session state
             if getattr(args, "_created_reservation", ""):
                 registry.revoke(args._created_reservation)
-            if not entered_handler and isinstance(exc, CoordinationError) and _is_click_command(args):
+            if (
+                not entered_handler
+                and isinstance(exc, CoordinationError)
+                and (req_op := _action_command_op(args)) is not None
+            ):
                 _record_action_result(
                     "refused",
                     False,
+                    op=req_op,
                     code=_coordination_action_code(exc),
                     session_ref=raw.get("session_id") or None,
                 )
@@ -1068,10 +1100,14 @@ async def _run_authority_command(args: Any) -> int:
     except JournalError as exc:
         from jevdual.capability.journal import Busy, JournalLocked, TokenConflict
 
-        if isinstance(exc, (TokenConflict, Busy, JournalLocked)) and _is_click_command(args):
+        if (
+            isinstance(exc, (TokenConflict, Busy, JournalLocked))
+            and (req_op := _action_command_op(args)) is not None
+        ):
             _record_action_result(
                 "refused",
                 False,
+                op=req_op,
                 code="token_conflict" if isinstance(exc, TokenConflict) else "session_busy",
                 session_ref=raw.get("session_id") or None,
                 operation_id=getattr(exc, "op_id", None),
@@ -4074,25 +4110,28 @@ async def cmd_do(args: Any) -> int:
     condition = getattr(args, "condition", None) or "appeared"
     wait_timeout = getattr(args, "timeout", None) or 10.0
     request = _operation_request(args)
-    is_click_req = _is_click_command(args)
+    req_op = _action_command_op(args)
     if operations is not None:
         token = token or uuid.uuid4().hex
         try:
             prior = operations.by_request(state.session_id, token, request)
         except TokenConflict as exc:
-            if is_click_req:
+            if req_op is not None:
                 _record_action_result(
-                    "refused", False, code="token_conflict", **_action_ids(state, operation_id=exc.op_id)
+                    "refused", False, op=req_op, code="token_conflict", **_action_ids(state, operation_id=exc.op_id)
                 )
             raise
         if prior is not None:
             _project_operation(state, operations, prior)
             replayed = operations.receipt(prior)
             original = replayed.get("projection") if isinstance(replayed.get("projection"), dict) else {}
-            if original.get("op") == "click":
+            replayed_op = original.get("op")
+            if isinstance(replayed_op, str) and replayed_op in _ACTION_RESULT_OP_SET:
                 # The original operation's own dispatch evidence; no effect is inferred on replay.
                 _record_action_result(
-                    "replayed", original.get("dispatched"),
+                    "replayed",
+                    original.get("dispatched"),
+                    op=replayed_op,
                     **_action_ids(
                         state,
                         operation_id=prior.id,
@@ -4106,16 +4145,16 @@ async def cmd_do(args: Any) -> int:
         try:
             operations.assert_available()
         except Busy as exc:
-            if is_click_req:
+            if req_op is not None:
                 _record_action_result(
-                    "refused", False, code="session_busy", **_action_ids(state, operation_id=exc.op_id)
+                    "refused", False, op=req_op, code="session_busy", **_action_ids(state, operation_id=exc.op_id)
                 )
             raise
         try:
             _check_native_binding(state)
         except NativeBridgeError as exc:
-            if is_click_req and getattr(exc, "dispatched", False) is False:
-                _record_action_result("refused", False, code=exc.reason, **_action_ids(state))
+            if req_op is not None and getattr(exc, "dispatched", False) is False:
+                _record_action_result("refused", False, op=req_op, code=exc.reason, **_action_ids(state))
             raise
         print(f"operation token: {token}")
     elif token is not None:
@@ -4123,6 +4162,7 @@ async def cmd_do(args: Any) -> int:
         return 2
     explicit_once_only = bool(getattr(args, "once_only", False))
     op, cid, raw_text, keys, path = parse_do(args.words)
+    action_op = op if op in _ACTION_RESULT_OP_SET else None
     if isinstance(state.pending, dict) and state.pending.get("release_uncertain") is True:
         return _refuse_release_uncertain_state(state, op=op)
     if ready and (cid is None or str(cid).startswith("file:")):
@@ -4148,8 +4188,8 @@ async def cmd_do(args: Any) -> int:
                 "previous_observation": state.last_snapshot,
             }
         )
-        if op == "click":
-            _record_action_result("refused", False, code="stale_ref", **_action_ids(state))
+        if action_op is not None:
+            _record_action_result("refused", False, op=action_op, code="stale_ref", **_action_ids(state))
         _record_cli_error(
             "stale_ref",
             msg,
@@ -4220,6 +4260,8 @@ async def cmd_do(args: Any) -> int:
         try:
             carried = carry.load(src, ref)
         except carry.CarryError as exc:
+            if action_op is not None:
+                _record_action_result("refused", False, op=action_op, code="action_refused", **_action_ids(state))
             print(str(exc), file=sys.stderr)
             return 4
         raw_text = carried.text
@@ -4230,8 +4272,8 @@ async def cmd_do(args: Any) -> int:
     if (profiled or getattr(state, "take", None) or condition == "changed") and (secret_used or state.secret_names):
         message = "Private entry must finish off camera before the recorded session starts."
         print(message, file=sys.stderr)
-        if op == "click":
-            _record_action_result("refused", False, code="private_input_off_camera", **_action_ids(state))
+        if action_op is not None:
+            _record_action_result("refused", False, op=action_op, code="private_input_off_camera", **_action_ids(state))
         _record_cli_error("private_input_off_camera", message, data={"dispatched": False})
         return 4
     if secret_used:
@@ -4258,17 +4300,25 @@ async def cmd_do(args: Any) -> int:
         try:
             driver, bridge = await bind(state)
         except NativeBridgeError as exc:
-            if op == "click" and getattr(exc, "dispatched", False) is False:
-                _record_action_result("refused", False, code=exc.reason, **_action_ids(state))
+            if action_op is not None and getattr(exc, "dispatched", False) is False:
+                _record_action_result("refused", False, op=action_op, code=exc.reason, **_action_ids(state))
             raise
         except CoordinationError as exc:
-            if op == "click":
+            if action_op is not None:
                 _record_action_result(
-                    "refused", False, code=_coordination_action_code(exc, in_bind=True), **_action_ids(state)
+                    "refused",
+                    False,
+                    op=action_op,
+                    code=_coordination_action_code(exc, in_bind=True),
+                    **_action_ids(state),
                 )
             raise
     try:
         if op == "navigate" and not callable(getattr(bridge, "navigate", None)):
+            if action_op is not None:
+                _record_action_result(
+                    "refused", False, op=action_op, code="navigate_unsupported_on_native", **_action_ids(state)
+                )
             if operations is not None:
                 print("not admitted: this native adapter does not support navigate", file=sys.stderr)
                 _record_cli_error(
@@ -4324,8 +4374,10 @@ async def cmd_do(args: Any) -> int:
                     if not readiness.satisfied:
                         message = f"readiness_timeout: {readiness.reason}. No input sent."
                         print(message, file=sys.stderr)
-                        if op == "click":
-                            _record_action_result("refused", False, code="readiness_timeout", **_action_ids(state))
+                        if action_op is not None:
+                            _record_action_result(
+                                "refused", False, op=action_op, code="readiness_timeout", **_action_ids(state)
+                            )
                         _record_cli_error("readiness_timeout", message,
                                           data={"dispatched": False, "wait": readiness.record()})
                         return 6
@@ -4334,17 +4386,19 @@ async def cmd_do(args: Any) -> int:
                 with span("observe"):
                     nm, receipt = await observe(state, bridge)
         except NativeBridgeError as exc:
-            if op == "click" and getattr(exc, "dispatched", False) is False:
-                _record_action_result("refused", False, code=exc.reason, **_action_ids(state))
+            if action_op is not None and getattr(exc, "dispatched", False) is False:
+                _record_action_result("refused", False, op=action_op, code=exc.reason, **_action_ids(state))
             raise
         phases.switch("targeting")
         if until is not None:
             prior_reason = target_wait.baseline_refusal(nm, until, condition)
             if prior_reason:
                 print(f"{prior_reason}: no input sent", file=sys.stderr)
-                if op == "click":
-                    _record_action_result("refused", False, code=prior_reason,
-                                          **_action_ids(state, snapshot_id=nm.snapshot_id))
+                if action_op is not None:
+                    _record_action_result(
+                        "refused", False, op=action_op, code=prior_reason,
+                        **_action_ids(state, snapshot_id=nm.snapshot_id),
+                    )
                 _record_cli_error(prior_reason, "the requested result cannot establish a new observation",
                                   data={"dispatched": False, "code": prior_reason})
                 return 4
@@ -4377,9 +4431,11 @@ async def cmd_do(args: Any) -> int:
                 record["requested_destination"] = destination
             safe_record = _safe_operation_value(state, record, text if secret_used else None)
             state.log(safe_record)
-            if op == "click":
-                _record_action_result("refused", False, code=code,
-                                      **_action_ids(state, snapshot_id=nm.snapshot_id))
+            if action_op is not None:
+                _record_action_result(
+                    "refused", False, op=action_op, code=code,
+                    **_action_ids(state, snapshot_id=nm.snapshot_id),
+                )
             _record_cli_error(
                 code,
                 str(safe_record.get("reason") or reason),
@@ -4617,6 +4673,14 @@ async def cmd_do(args: Any) -> int:
 
         if op == "drag":
             if state.mode != "native" or not callable(getattr(bridge, "drag", None)):
+                if action_op is not None:
+                    _record_action_result(
+                        "refused",
+                        False,
+                        op=action_op,
+                        code="unsupported_operation",
+                        **_action_ids(state, snapshot_id=nm.snapshot_id),
+                    )
                 print("not admitted: drag is a native route (footwork start --app ...)", file=sys.stderr)
                 return 2
             destination, why = resolve_destination(nm, text or "")
@@ -4680,9 +4744,11 @@ async def cmd_do(args: Any) -> int:
                 state.log({"kind": "paused", "code": "judgment_unavailable", "op": op, "reason": reason})
                 state.save()
                 print(f"paused before dispatch: {reason}")
-                if op == "click":
-                    _record_action_result("refused", False, code="judgment_unavailable",
-                                          **_action_ids(state, snapshot_id=nm.snapshot_id))
+                if action_op is not None:
+                    _record_action_result(
+                        "refused", False, op=action_op, code="judgment_unavailable",
+                        **_action_ids(state, snapshot_id=nm.snapshot_id),
+                    )
                 _record_cli_error(
                     "judgment_unavailable",
                     reason,
@@ -4868,9 +4934,11 @@ async def cmd_do(args: Any) -> int:
                     f"to allow exactly this, once: {grant_cmd}   "
                     f"(broad: --authorize {label!r}, any {label!r} anywhere)"
                 )
-            if op == "click":
-                _record_action_result("refused", False, code=error_code,
-                                      **_action_ids(state, snapshot_id=nm.snapshot_id))
+            if action_op is not None:
+                _record_action_result(
+                    "refused", False, op=action_op, code=error_code,
+                    **_action_ids(state, snapshot_id=nm.snapshot_id),
+                )
             _record_cli_error(
                 error_code,
                 hit,
@@ -4904,8 +4972,8 @@ async def cmd_do(args: Any) -> int:
             try:
                 _check_native_binding(state)
             except NativeBridgeError as exc:
-                if op == "click" and getattr(exc, "dispatched", False) is False:
-                    _record_action_result("refused", False, code=exc.reason, **_action_ids(state))
+                if action_op is not None and getattr(exc, "dispatched", False) is False:
+                    _record_action_result("refused", False, op=action_op, code=exc.reason, **_action_ids(state))
                 raise
             prepared = {
                 "step": state.step,
@@ -4968,10 +5036,11 @@ async def cmd_do(args: Any) -> int:
                     projection=prepared,
                 )
             except (TokenConflict, Busy) as exc:
-                if op == "click":
+                if action_op is not None:
                     _record_action_result(
                         "refused",
                         False,
+                        op=action_op,
                         code="token_conflict" if isinstance(exc, TokenConflict) else "session_busy",
                         **_action_ids(state, operation_id=exc.op_id, snapshot_id=nm.snapshot_id),
                     )
@@ -5137,10 +5206,11 @@ async def cmd_do(args: Any) -> int:
                     "application outcome remains unconfirmed"
                 )
                 print(f"stopped: stop_interrupted: {msg}", file=sys.stderr)
-                if op == "click":
+                if action_op is not None:
                     _record_action_result(
                         "pending",
                         eff_dispatched,
+                        op=action_op,
                         code="stop_interrupted",
                         **_action_ids(
                             state,
@@ -5256,10 +5326,11 @@ async def cmd_do(args: Any) -> int:
                 )
             print(f"dispatched {line}: driver says unverifiable ({err_code}: {detail})")
             print(f"stopped: {err_code}: {detail}", file=sys.stderr)
-            if op == "click":
+            if action_op is not None:
                 _record_action_result(
                     "pending",
                     True,
+                    op=action_op,
                     code=err_code,
                     **_action_ids(
                         state,
@@ -5475,7 +5546,7 @@ async def cmd_do(args: Any) -> int:
         state.log({"kind": "do", **state.pending})
         state.save()
         # This action's own saved record and decision observation, for the opt-in projection only.
-        if op == "click" and (_CLI_RESULT_HOOK.get() or {}).get("action_result"):
+        if action_op is not None and (_CLI_RESULT_HOOK.get() or {}).get("action_result"):
             action_sent = state.pending.get("dispatched")
             action_fields = _action_ids(
                 state,
@@ -5515,8 +5586,10 @@ async def cmd_do(args: Any) -> int:
                     # Keep pending for explicit reconciliation. A late response must
                     # never trigger an automatic second submission.
                     message = f"result_unconfirmed: {waited.reason}. Input sent. Inspect before retrying."
-                    if action_fields is not None:
-                        _record_action_result("pending", action_sent, code="result_unconfirmed", **action_fields)
+                    if action_fields is not None and action_op is not None:
+                        _record_action_result(
+                            "pending", action_sent, op=action_op, code="result_unconfirmed", **action_fields
+                        )
                     _record_cli_error("result_unconfirmed", message, data={
                         "dispatched": True, "effect": "unverifiable", "wait": waited.record(),
                     })
@@ -5553,9 +5626,13 @@ async def cmd_do(args: Any) -> int:
                 "dispatched": state.pending.get("dispatched"),
                 "operation_id": state.pending.get("operation_id"),
             })
-            if action_fields is not None:
+            if action_fields is not None and action_op is not None:
                 _record_action_result(
-                    "pending", action_sent, code="post_action_observation_unavailable", **action_fields
+                    "pending",
+                    action_sent,
+                    op=action_op,
+                    code="post_action_observation_unavailable",
+                    **action_fields,
                 )
             print("post-action observation unavailable; application outcome remains unverified.")
             print(f"pending action retained (dispatched={state.pending.get('dispatched')!r}); "
@@ -5592,8 +5669,10 @@ async def cmd_do(args: Any) -> int:
                     state.log({"kind": "reading_hold", **waited.record()})
                 _record_cli_data({"wait": waited.record(), "receipt": receipt, "snapshot_id": nm.snapshot_id})
         elif until is not None and dispatched is not False:
-            if action_fields is not None:
-                _record_action_result("pending", action_sent, code="result_unconfirmed", **action_fields)
+            if action_fields is not None and action_op is not None:
+                _record_action_result(
+                    "pending", action_sent, op=action_op, code="result_unconfirmed", **action_fields
+                )
             _record_cli_error("result_unconfirmed", "input delivery uncertain, no verified result",
                               data={"dispatched": dispatched, "effect": "unverifiable"})
             return 6
@@ -5605,14 +5684,18 @@ async def cmd_do(args: Any) -> int:
     was_pre_dispatch_refusal = dispatched is False or (
         receipt is not None and receipt.get("effect") == "refused" and receipt.get("dispatched") is False
     )
-    if action_fields is not None:
+    if action_fields is not None and action_op is not None:
         if own_readback:
             action_fields.update(_action_ids(state, readback_snapshot_id=nm.snapshot_id))
         if not own_readback:
-            _record_action_result("pending", action_sent, **action_fields)
+            _record_action_result("pending", action_sent, op=action_op, **action_fields)
         elif not was_pre_dispatch_refusal:
             _record_action_result(
-                "resolved", receipt.get("dispatched", action_sent), effect=receipt.get("effect"), **action_fields
+                "resolved",
+                receipt.get("dispatched", action_sent),
+                op=action_op,
+                effect=receipt.get("effect"),
+                **action_fields,
             )
     if was_pre_dispatch_refusal:
         refusal_code = _infer_refusal_code(
@@ -5622,8 +5705,8 @@ async def cmd_do(args: Any) -> int:
         if profiled or _CLI_JSON_MODE.get() or refusal_code in _ALWAYS_NONZERO_REFUSAL_CODES:
             reason_msg = error or (receipt.get("evidence") if receipt else "") or "action refused before dispatch"
             print(f"not applied: {refusal_code}: {reason_msg}", file=sys.stderr)
-            if action_fields is not None:
-                _record_action_result("refused", False, code=refusal_code, **action_fields)
+            if action_fields is not None and action_op is not None:
+                _record_action_result("refused", False, op=action_op, code=refusal_code, **action_fields)
             _record_cli_error(
                 refusal_code,
                 reason_msg,
@@ -5642,7 +5725,12 @@ async def cmd_do(args: Any) -> int:
     ):
         code = "typing_unverified" if paced else "scroll_unverified"
         reason = "Input may have landed. Inspect the bound application before acting again."
-        _record_cli_error(code, reason, data={"dispatched": dispatched, "effect": "unverifiable", "receipt": receipt})
+        err_data: dict[str, Any] = {"dispatched": dispatched, "receipt": receipt}
+        if isinstance(receipt, dict) and isinstance(receipt.get("effect"), str):
+            err_data["effect"] = receipt["effect"]
+        elif action_fields is None:
+            err_data["effect"] = "unverifiable"
+        _record_cli_error(code, reason, data=err_data)
         print(f"{code}: {reason}", file=sys.stderr)
         return 5
     return 0
@@ -6055,26 +6143,32 @@ def _pending_code_from_log(state: SessionState) -> str | None:
     return None
 
 
-def _record_pending_click(state: SessionState) -> None:
-    """Expose a retained click as pending from the saved record alone; no effect is inferred."""
+def _record_pending_action(state: SessionState) -> None:
+    """Expose a retained qualified action as pending from the saved record alone; no effect is inferred."""
     pending = state.pending
-    if isinstance(pending, dict) and pending.get("op") == "click":
-        code = pending.get("code")
-        if not code and pending.get("release_uncertain") is True:
-            code = "release_uncertain"
-        if not code:
-            code = _pending_code_from_log(state)
-        _record_action_result(
-            "pending",
-            pending.get("dispatched"),
-            code=code if isinstance(code, str) else None,
-            **_action_ids(
-                state,
-                operation_id=pending.get("operation_id"),
-                action_id=pending.get("action_id"),
-                snapshot_id=pending.get("observation"),
-            ),
-        )
+    if isinstance(pending, dict):
+        pending_op = pending.get("op")
+        if isinstance(pending_op, str) and pending_op in _ACTION_RESULT_OP_SET:
+            code = pending.get("code")
+            if not code and pending.get("release_uncertain") is True:
+                code = "release_uncertain"
+            if not code:
+                code = _pending_code_from_log(state)
+            _record_action_result(
+                "pending",
+                pending.get("dispatched"),
+                op=pending_op,
+                code=code if isinstance(code, str) else None,
+                **_action_ids(
+                    state,
+                    operation_id=pending.get("operation_id"),
+                    action_id=pending.get("action_id"),
+                    snapshot_id=pending.get("observation"),
+                ),
+            )
+
+
+_record_pending_click = _record_pending_action
 
 
 def _orphaned_desktop_token(state: SessionState) -> str | None:
@@ -6167,7 +6261,7 @@ async def cmd_status(args: Any) -> int:
             )
         )
         if not selected or (state.pending or {}).get("operation_id") == selected:
-            _record_pending_click(state)
+            _record_pending_action(state)
         return 0
     if getattr(args, "reconcile", False) or getattr(args, "operation", None):
         if (
@@ -6228,7 +6322,7 @@ async def cmd_status(args: Any) -> int:
             ),
         }
         _record_cli_data(_safe_operation_value(state, status_payload), clear_output=True)
-    _record_pending_click(state)
+    _record_pending_action(state)
     print(
         f"{state.status}: {state.app} window {state.window_id} ({state.posture}), step {state.step}, "
         f"task {state.task!r}"
