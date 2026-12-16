@@ -447,3 +447,40 @@ def test_action_result_is_advertised_by_schema(capsys):
         assert json.loads(capsys.readouterr().out)["data"]["action_result"] == advertised
     route(["--json", "schema", "look"], lambda args: 0)
     assert "action_result" not in json.loads(capsys.readouterr().out)["data"]
+
+
+def test_cooperative_stop_capability_is_advertised_and_routed(capsys):
+    expected_stop = {
+        "schema": "footwork.stop/1",
+        "command": "stop",
+        "cooperative_pre_dispatch": True,
+        "cancellable_gestures": ["move", "drag"],
+    }
+    for argv in (["--json", "schema"], ["--json", "schema", "do"]):
+        assert route(argv, lambda args: 0) == 0
+        data = json.loads(capsys.readouterr().out)["data"]
+        assert data["stop"] == expected_stop
+    assert route(["--json", "schema", "look"], lambda args: 0) == 0
+    assert "stop" not in json.loads(capsys.readouterr().out)["data"]
+
+    assert route(["--json", "schema", "stop"], lambda args: 99) == 0
+    stop_schema = json.loads(capsys.readouterr().out)["data"]
+    assert stop_schema["command"] == ["stop"]
+    arg_names = {row["name"] for row in stop_schema["arguments"]}
+    assert {"session", "operation"} <= arg_names
+
+    assert route(["--json", "tools"], lambda args: 99) == 0
+    tools = json.loads(capsys.readouterr().out)["data"]
+    assert "stop" in tools["commands"]
+    assert "stop" in tools["surfaces"]["desktop"]["commands"]
+    assert "stop" in tools["surfaces"]["browser"]["commands"]
+
+    seen = []
+    assert route(["desktop", "stop", "--session", "/nonexistent/session"], lambda args: seen.append(args) or 0) == 0
+    assert seen == [["stop", "--session", "/nonexistent/session"]]
+
+    seen.clear()
+    assert route(["--json", "--action-result", "stop", "--session", "/nonexistent/session"], lambda args: seen.append(args) or 0) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert seen == [] and result["data"] is None
+    assert result["error"]["code"] == "action_result_unsupported"

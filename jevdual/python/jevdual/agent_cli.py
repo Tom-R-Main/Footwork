@@ -43,6 +43,7 @@ LEGACY = (
     "grant",
     "snapshot-file",
     "status",
+    "stop",
     "drag-points",
     "glide",
     "llm",
@@ -62,6 +63,7 @@ SESSION = {
     "snapshot-file",
     "check-file",
     "status",
+    "stop",
 }
 
 
@@ -505,6 +507,12 @@ ACTION_RESULT = {
     "prefix": ["--json", ACTION_RESULT_FLAG],
     "commands": ["do click", "status"],
 }
+STOP_CAPABILITY = {
+    "schema": "footwork.stop/1",
+    "command": "stop",
+    "cooperative_pre_dispatch": True,
+    "cancellable_gestures": ["move", "drag"],
+}
 _ACTION_PHASES = ("resolved", "refused", "pending", "replayed")
 _ACTION_EFFECTS = {
     "resolved": ("confirmed", "partial", "unverifiable", "suspected_noop"),
@@ -574,6 +582,7 @@ def _schema(args: list[str]) -> dict:
     if not args:
         return {
             "action_result": ACTION_RESULT,
+            "stop": STOP_CAPABILITY,
             "catalog": brief_catalog(catalog()),
             "envelope": {
                 "schema_version": "1",
@@ -681,6 +690,7 @@ def _schema(args: list[str]) -> dict:
         else:
             result["operations"] = DO_OPERATIONS
             result["action_result"] = ACTION_RESULT
+            result["stop"] = STOP_CAPABILITY
     return result
 
 

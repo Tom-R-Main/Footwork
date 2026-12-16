@@ -16,13 +16,18 @@ it when P1b lands.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import itertools
+import json
 import math
+import os
 import struct
 import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 from jevdual.coordination import CoordinationError, checkpoint, readonly_glide_checks
@@ -31,6 +36,52 @@ from jevdual.coordination import cancelled as ownership_cancelled
 #: tags every event this module posts (kCGEventSourceUserData), so a tap or a log can tell them apart
 TAG = 0x46574447  # "FWDG"
 ESCAPE_KEYCODE = 53
+STOP_REQUEST_SCHEMA = "footwork.stop/1"
+STOP_REQUEST_FILE = "stop-request.json"
+_STOP_CONTEXT: contextvars.ContextVar[tuple[Path, str | None] | None] = contextvars.ContextVar(
+    "footwork_drag_stop_context", default=None
+)
+
+
+@contextlib.contextmanager
+def stop_latch_context(session_dir: Path | str, operation_id: str | None = None):
+    """Bind cooperative stop-request polling to ``session_dir`` across ``owned_thread`` copies."""
+    token = _STOP_CONTEXT.set((Path(session_dir), operation_id))
+    try:
+        yield
+    finally:
+        _STOP_CONTEXT.reset(token)
+
+
+def read_stop_request(
+    session_dir: Path | None = None,
+    operation_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Return the active matching cooperative stop latch for this session/context, or ``None``."""
+    if session_dir is None:
+        ctx = _STOP_CONTEXT.get()
+        if ctx is None:
+            return None
+        session_dir, ctx_op = ctx
+        if operation_id is None:
+            operation_id = ctx_op
+    stop_path = session_dir / STOP_REQUEST_FILE
+    if stop_path.is_symlink():
+        return {"schema": STOP_REQUEST_SCHEMA, "stop_id": "malformed", "operation_id": None}
+    if not os.path.exists(stop_path):
+        return None
+    try:
+        raw = json.loads(stop_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError):
+        return {"schema": STOP_REQUEST_SCHEMA, "stop_id": "malformed", "operation_id": None}
+    if not isinstance(raw, dict) or raw.get("schema") != STOP_REQUEST_SCHEMA:
+        return {"schema": STOP_REQUEST_SCHEMA, "stop_id": "malformed", "operation_id": None}
+    req_op = raw.get("operation_id")
+    if req_op is not None and (not isinstance(req_op, str) or req_op != operation_id):
+        return None
+    return raw
 
 
 @dataclass(frozen=True)
@@ -291,7 +342,11 @@ def _check_pointer(
     check_ownership: bool = True,
     check_keymap: bool = True,
     consume_post_snapshot: bool = False,
+    stop_dir: Path | None = None,
+    operation_id: str | None = None,
 ) -> tuple[float, float]:
+    if read_stop_request(stop_dir, operation_id) is not None:
+        raise _Abort("stop_requested")
     if cancelled() or (check_ownership and ownership_cancelled()):
         raise _Abort("cancelled")
     inspect = getattr(poster, "inspect_pointer", None)
@@ -320,6 +375,8 @@ def _acknowledge(
     cancelled: Callable[[], bool],
     *,
     is_last: bool = False,
+    stop_dir: Path | None = None,
+    operation_id: str | None = None,
 ) -> None:
     """Do not queue another post while WindowServer's pointer still trails this one.
 
@@ -342,6 +399,8 @@ def _acknowledge(
                 check_ownership=not first,
                 check_keymap=(not first) or is_last,
                 consume_post_snapshot=first,
+                stop_dir=stop_dir,
+                operation_id=operation_id,
             )
             first = False
             now = clock.now()
@@ -367,6 +426,8 @@ def play_move(
     *,
     cancelled: Callable[[], bool] = lambda: False,
     trace: Any = None,
+    stop_dir: Path | None = None,
+    operation_id: str | None = None,
 ) -> DragResult:
     """Move the pointer along ``plan`` with no button, as an approach before a press."""
     tolerance = 1.5 * plan.max_step_pt + 2.0
@@ -378,11 +439,21 @@ def play_move(
     if trace is not None:
         trace.started(t0, clock)
     try:
+        if read_stop_request(stop_dir, operation_id) is not None:
+            raise _Abort("stop_requested")
         with readonly_glide_checks():
             for idx, s in enumerate(plan.samples[1:], 1):
                 due = t0 + s.t
                 clock.sleep_until(due)
-                _check_pointer(poster, last, tolerance, cancelled, check_ownership=not self_fenced)
+                _check_pointer(
+                    poster,
+                    last,
+                    tolerance,
+                    cancelled,
+                    check_ownership=not self_fenced,
+                    stop_dir=stop_dir,
+                    operation_id=operation_id,
+                )
                 now = clock.now()
                 if now - last_post > settings.max_gap_s:
                     result.stall_gap_s = now - last_post
@@ -394,12 +465,25 @@ def play_move(
                 result.posted_drags += 1
                 last, last_post = (s.x, s.y), now
                 _acknowledge(
-                    poster, clock, last, tolerance, now, settings, result, cancelled, is_last=(idx == total_moves)
+                    poster,
+                    clock,
+                    last,
+                    tolerance,
+                    now,
+                    settings,
+                    result,
+                    cancelled,
+                    is_last=(idx == total_moves),
+                    stop_dir=stop_dir,
+                    operation_id=operation_id,
                 )
         result.outcome = "arrived"
     except (_Abort, CoordinationError) as abort:
-        result.outcome = f"aborted:{getattr(abort, 'cause', 'cancelled')}"
-        result.causes.append(getattr(abort, "cause", "cancelled"))
+        cause = getattr(abort, "cause", "cancelled")
+        if isinstance(abort, CoordinationError) and read_stop_request(stop_dir, operation_id) is not None:
+            cause = "stop_requested"
+        result.outcome = f"aborted:{cause}"
+        result.causes.append(cause)
     return result
 
 
@@ -411,6 +495,8 @@ def play_drag(
     *,
     cancelled: Callable[[], bool] = lambda: False,
     trace: Any = None,
+    stop_dir: Path | None = None,
+    operation_id: str | None = None,
 ) -> DragResult:
     """Press at the start, play the samples, release. Every exit after the press releases exactly once.
 
@@ -454,8 +540,12 @@ def play_drag(
             raise pending_interrupt
 
     def check() -> None:
-        _check_pointer(poster, last, tolerance, cancelled)
+        _check_pointer(poster, last, tolerance, cancelled, stop_dir=stop_dir, operation_id=operation_id)
 
+    if read_stop_request(stop_dir, operation_id) is not None:
+        result.outcome = "aborted:stop_requested"
+        result.causes.append("stop_requested")
+        return result
     checkpoint()
     if cancelled():
         result.outcome = "aborted:cancelled"
@@ -480,7 +570,15 @@ def play_drag(
         for idx, s in enumerate(plan.samples[1:], 1):
             due = t0 + s.t
             clock.sleep_until(due)
-            _check_pointer(poster, last, tolerance, cancelled, check_ownership=not self_fenced)
+            _check_pointer(
+                poster,
+                last,
+                tolerance,
+                cancelled,
+                check_ownership=not self_fenced,
+                stop_dir=stop_dir,
+                operation_id=operation_id,
+            )
             now = clock.now()
             if now - last_post > settings.max_gap_s:
                 result.stall_gap_s = now - last_post
@@ -492,15 +590,28 @@ def play_drag(
             result.posted_drags += 1
             last, last_post, last_drag = (s.x, s.y), now, now
             _acknowledge(
-                poster, clock, last, tolerance, now, settings, result, cancelled, is_last=(idx == total_drags)
+                poster,
+                clock,
+                last,
+                tolerance,
+                now,
+                settings,
+                result,
+                cancelled,
+                is_last=(idx == total_drags),
+                stop_dir=stop_dir,
+                operation_id=operation_id,
             )
         clock.sleep_until(clock.now() + settings.settle_s)
         check()
         release(plan.end)
         result.outcome = "dropped"
     except (_Abort, CoordinationError) as abort:
-        result.outcome = f"aborted:{getattr(abort, 'cause', 'cancelled')}"
-        result.causes.append(getattr(abort, "cause", "cancelled"))
+        cause = getattr(abort, "cause", "cancelled")
+        if isinstance(abort, CoordinationError) and read_stop_request(stop_dir, operation_id) is not None:
+            cause = "stop_requested"
+        result.outcome = f"aborted:{cause}"
+        result.causes.append(cause)
         if settings.cancel_with_escape and result.press_attempted:
             poster.escape()
             result.escape_sent = True

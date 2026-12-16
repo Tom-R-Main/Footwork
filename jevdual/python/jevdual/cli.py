@@ -1057,6 +1057,10 @@ def build_parser() -> argparse.ArgumentParser:
     stt.add_argument("--operation", help="select one operation owned by this session")
     common(stt)
     stt.set_defaults(fn=S.cmd_status)
+    stp = sub.add_parser("stop", help="cooperatively signal an active or pending session command to stop")
+    stp.add_argument("--session", help="session directory (default $FOOTWORK_SESSION or runs/session)")
+    stp.add_argument("--operation", help="optional operation ID to target")
+    stp.set_defaults(fn=S.cmd_stop)
     from jevdual import linux_dev_qualify
     from jevdual.coordination_cli import add_parser
     from jevdual.glide import add_parser as add_glide
