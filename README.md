@@ -56,7 +56,8 @@ SNAP=$(footwork --json look --session "$SESSION" | jq -r '.data.snapshot_id')
 footwork --json do click 14 --snapshot-id "$SNAP" --session "$SESSION"
 # -> dispatched: true, receipt.effect: "confirmed" (logged to session.jsonl with observed diff)
 
-# 4. Inject secrets at dispatch without leaking values to stdout, logs, receipts, or screenshots
+# 4. Re-observe after the click, then inject a secret without leaking it to stdout, logs, receipts, or screenshots
+SNAP=$(footwork --json look --session "$SESSION" | jq -r '.data.snapshot_id')
 export FOOTWORK_SECRET_API_TOKEN="demo-token-value"
 footwork do type 9 "{API_TOKEN}" --snapshot-id "$SNAP" --session "$SESSION"
 ```
@@ -111,10 +112,13 @@ cd Footwork/jevdual
 
 # Light profile: exact file checks, discovery, and direct headless CDP (no Rust build needed)
 python3 scripts/build_agent_bundle.py --profile light --output ../output/footwork-light-bundle
+python3 ../output/footwork-light-bundle/install.py --profile light --venv "$HOME/.local/share/footwork/venv"
+export PATH="$HOME/.local/share/footwork/venv/bin:$PATH"
 
 # Or full development environment (adds native desktop + browser-use agent):
 rustup toolchain install 1.97.1 --profile minimal  # pinned CUA native source build
 uv sync --extra desktop --extra agent
+export PATH="$PWD/.venv/bin:$PATH"                 # or prefix commands with `uv run --no-sync`
 uv run --no-sync pytest                            # offline unit & equality tests, no keys needed
 ```
 
