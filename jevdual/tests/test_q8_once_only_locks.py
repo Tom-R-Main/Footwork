@@ -1285,6 +1285,45 @@ def test_targeted_delete_click_scopes_once_only_lock_to_current_selection(tmp_pa
     assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
     assert len(bridge.dispatches) == 2
 
+    # 4. Case-sensitive selection names (a.txt vs A.txt) remain distinct across click, menu, key/enter
+    del_btn = Candidate(3, "Delete", "button", ("click",))
+    loc = "file:///tmp/workspace"
+    for kwargs_lower, kwargs_upper, kwargs_ws in (
+        (
+            {"op": "click", "location": loc, "target": del_btn, "selection": ("a.txt",)},
+            {"op": "click", "location": loc, "target": del_btn, "selection": ("A.txt",)},
+            {"op": "click", "location": loc, "target": del_btn, "selection": ("  a.txt  ", "a.txt")},
+        ),
+        (
+            {"op": "menu", "location": loc, "path": ("File", "Move to Trash"), "selection": ("a.txt",)},
+            {"op": "menu", "location": loc, "path": ("File", "Move to Trash"), "selection": ("A.txt",)},
+            {"op": "menu", "location": loc, "path": ("File", "Move to Trash"), "selection": ("  a.txt ",)},
+        ),
+        (
+            {"op": "key", "location": loc, "keys": ("cmd", "delete"), "selection": ("a.txt",)},
+            {"op": "key", "location": loc, "keys": ("cmd", "delete"), "selection": ("A.txt",)},
+            {"op": "key", "location": loc, "keys": ("cmd", "delete"), "selection": (" a.txt ",)},
+        ),
+        (
+            {"op": "enter", "location": loc, "selection": ("a.txt",)},
+            {"op": "enter", "location": loc, "selection": ("A.txt",)},
+            {"op": "key", "location": loc, "keys": ("Return",), "selection": ("  a.txt",)},
+        ),
+    ):
+        assert once_only_key(**kwargs_lower) != once_only_key(**kwargs_upper)
+        assert once_only_key(**kwargs_lower) == once_only_key(**kwargs_ws)
+
+    # End-to-end: deleting a.txt does NOT lock deleting A.txt!
+    bridge.candidates = [
+        Candidate(1, "A.txt", "option", ("click",), selected=True),
+        Candidate(3, "Delete", "button", ("click",)),
+    ]
+    assert run_delete_plan(expected_code=0)["steps"][0]["once_only_locked"] is False
+    assert _cli(capsys, state, "do", "click", "Delete", "--no-judge")[0] == 0
+    assert len(bridge.dispatches) == 3
+    code, out, err = _cli(capsys, state, "do", "click", "Delete", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
+
 
 def test_write_ahead_pending_lock_persists_before_dispatch_and_clears_on_pre_dispatch_refusal(
     tmp_path, monkeypatch, capsys

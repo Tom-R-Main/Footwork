@@ -292,6 +292,11 @@ def _norm(s: str) -> str:
     return " ".join(s.casefold().split())
 
 
+def _norm_selection(selection: tuple[str, ...]) -> list[str]:
+    """Trim and collapse whitespace on selected resource names while preserving case sensitivity."""
+    return sorted({" ".join(s.split()) for s in selection if s.strip()})
+
+
 def _norm_location(location: str) -> str:
     """Normalize a resource location while preserving case-sensitive URL paths, queries, and fragments."""
     raw = location.strip()
@@ -380,14 +385,14 @@ def once_only_key(
             "op": "menu",
             "location": _norm_location(location),
             "path": [_norm(p) for p in path],
-            "selection": sorted(_norm(s) for s in selection),
+            "selection": _norm_selection(selection),
         }
     elif norm_op in ("key", "hotkey", "enter"):
         payload = {
             "op": "key",
             "location": _norm_location(location),
             "chord": "return" if norm_op == "enter" else _norm_chord(keys),
-            "selection": sorted(_norm(s) for s in selection),
+            "selection": _norm_selection(selection),
         }
     else:
         payload = {
@@ -398,7 +403,7 @@ def once_only_key(
             "element_ref": element_ref or "",
         }
         if norm_op == "click":
-            payload["selection"] = sorted(_norm(s) for s in selection)
+            payload["selection"] = _norm_selection(selection)
         if norm_op in ("drag", "move") and text is not None:
             payload["destination"] = _norm(text)
     digest = hashlib.sha256(
