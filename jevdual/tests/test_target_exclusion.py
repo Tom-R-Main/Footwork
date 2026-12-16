@@ -736,3 +736,96 @@ def test_linux_x11_app_class_key_and_topmost_hyprland_client_identity(
     assert pid_pol.match(hit_hypr) == ("pid", "202")
 
 
+def test_authoritative_app_name_overrides_spoofed_caller_hint_before_observe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world = _MultiAppWorld(
+        [{"name": "DemoGeek", "pid": 99, "window_id": 9001, "bundle_id": ""}]
+    )
+    _patch_world(monkeypatch, world)
+    monkeypatch.setattr(target_exclusion, "detect_host_exclusions", lambda **_kw: ExclusionPolicy())
+    monkeypatch.setattr(
+        target_exclusion,
+        "_macos_process_info",
+        lambda pid: {"pid": pid, "bundle_id": "", "app_name": "DemoGeek" if pid == 99 else "", "exe": ""},
+    )
+    monkeypatch.setenv(ENV_APPS, "DemoGeek")
+
+    # Caller passes a spoofed --app alongside the excluded process's PID: must refuse BEFORE get_window_state
+    sdir = tmp_path / "spoofed"
+    code, env = _run_json(
+        capsys,
+        ["start", "hijack", "--app", "Calculator", "--pid", "99", "--session", str(sdir)],
+    )
+    assert code == 4
+    assert env["error"]["code"] == REFUSAL_CODE
+    assert env["data"]["dispatched"] is False
+    assert world.state_calls == []
+    assert not (sdir / "session.json").exists()
+
+    # Also verify macOS localizedName overrides a spoofed hint directly (even on Linux CI)
+    monkeypatch.setattr(target_exclusion.sys, "platform", "darwin")
+    ident = target_exclusion.process_identity(99, app_name="Calculator")
+    assert "DemoGeek" in ident.all_app_names()
+    assert ExclusionPolicy(app_names=("demogeek",)).match(ident) == ("app_name", "DemoGeek")
+
+
+def test_durable_authority_session_preserves_exclusion_exit_codes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from jevdual import session_operations
+
+    world = _MultiAppWorld(
+        [{"name": "DemoGeek", "pid": 99, "window_id": 9001, "bundle_id": DEMOGEEK_BUNDLE_ID}]
+    )
+    _patch_world(monkeypatch, world)
+    monkeypatch.setattr(target_exclusion, "detect_host_exclusions", lambda **_kw: ExclusionPolicy())
+    monkeypatch.setattr(
+        session_operations,
+        "native_identity",
+        lambda pid, wid: {"pid": pid, "window_id": wid, "boot": "test-boot", "start": 1},
+    )
+    for var in (ENV_BUNDLE_IDS, ENV_PIDS, ENV_WM_CLASSES, ENV_APPS, ENV_EXCLUDE_HOST):
+        monkeypatch.delenv(var, raising=False)
+
+    authority_db = tmp_path / "authority.sqlite"
+    sdir = tmp_path / "durable_dg"
+    code, _ = _run_json(
+        capsys,
+        [
+            "start",
+            "durable",
+            "--app",
+            "DemoGeek",
+            "--authority",
+            str(authority_db),
+            "--session",
+            str(sdir),
+        ],
+    )
+    assert code == 0
+    world.state_calls.clear()
+    world.action_calls.clear()
+
+    # Post-start exclusion on durable session must exit 4 (not 7!)
+    monkeypatch.setenv(ENV_BUNDLE_IDS, DEMOGEEK_BUNDLE_ID)
+    code, env = _run_json(capsys, ["look", "--session", str(sdir)])
+    assert code == 4
+    assert env["error"]["code"] == REFUSAL_CODE
+    assert env["data"]["dispatched"] is False
+    assert world.state_calls == []
+
+    code, env = _run_json(capsys, ["do", "click", "1", "--no-judge", "--session", str(sdir)])
+    assert code == 4
+    assert env["error"]["code"] == REFUSAL_CODE
+    assert env["data"]["dispatched"] is False
+    assert world.action_calls == []
+
+    # Malformed env policy on durable session must exit 2 (not 7!)
+    monkeypatch.setenv(ENV_PIDS, "bad-pid")
+    code, env = _run_json(capsys, ["look", "--session", str(sdir)])
+    assert code == 2
+    assert env["error"]["code"] == "excluded_target_policy_invalid"
+
+
+

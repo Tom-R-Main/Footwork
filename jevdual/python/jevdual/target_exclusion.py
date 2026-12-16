@@ -215,6 +215,28 @@ class TargetIdentity:
     bundle_id: str = ""
     wm_classes: tuple[str, ...] = ()
     exe_name: str = ""
+    extra_app_names: tuple[str, ...] = ()
+    extra_bundle_ids: tuple[str, ...] = ()
+
+    def all_app_names(self) -> tuple[str, ...]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for raw in (self.app_name, *self.extra_app_names):
+            cleaned = raw.strip() if isinstance(raw, str) else ""
+            if cleaned and cleaned.casefold() not in seen:
+                seen.add(cleaned.casefold())
+                out.append(cleaned)
+        return tuple(out)
+
+    def all_bundle_ids(self) -> tuple[str, ...]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for raw in (self.bundle_id, *self.extra_bundle_ids):
+            cleaned = raw.strip() if isinstance(raw, str) else ""
+            if cleaned and cleaned.casefold() not in seen:
+                seen.add(cleaned.casefold())
+                out.append(cleaned)
+        return tuple(out)
 
     def to_record(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -222,8 +244,12 @@ class TargetIdentity:
             out["pid"] = self.pid
         if self.app_name:
             out["app_name"] = self.app_name
+        if self.extra_app_names:
+            out["extra_app_names"] = list(self.extra_app_names)
         if self.bundle_id:
             out["bundle_id"] = self.bundle_id
+        if self.extra_bundle_ids:
+            out["extra_bundle_ids"] = list(self.extra_bundle_ids)
         if self.wm_classes:
             out["wm_classes"] = list(self.wm_classes)
         if self.exe_name:
@@ -335,9 +361,10 @@ class ExclusionPolicy:
             return None
         if target.pid is not None and target.pid in self.pids:
             return ("pid", str(target.pid))
-        bundle_cf = target.bundle_id.strip().casefold() if target.bundle_id else ""
-        if bundle_cf and (bundle_cf in self.bundle_ids or bundle_cf in self.wm_classes):
-            return ("bundle_id", target.bundle_id.strip())
+        for bid in target.all_bundle_ids():
+            bundle_cf = bid.casefold()
+            if bundle_cf in self.bundle_ids or bundle_cf in self.wm_classes:
+                return ("bundle_id", bid)
         for wm in target.wm_classes:
             wm_cf = wm.strip().casefold()
             if wm_cf and (wm_cf in self.wm_classes or wm_cf in self.bundle_ids):
@@ -345,18 +372,18 @@ class ExclusionPolicy:
         exe_cf = target.exe_name.strip().casefold() if target.exe_name else ""
         if exe_cf and (exe_cf in self.wm_classes or exe_cf in self.app_names):
             return ("wm_class", target.exe_name.strip())
-        app_cf = target.app_name.strip().casefold() if target.app_name else ""
-        if app_cf:
+        for name in target.all_app_names():
+            app_cf = name.casefold()
             if app_cf in self.app_names:
-                return ("app_name", target.app_name.strip())
+                return ("app_name", name)
             if app_cf in self.bundle_ids:
-                return ("bundle_id", target.app_name.strip())
+                return ("bundle_id", name)
             if app_cf in self.wm_classes:
-                return ("wm_class", target.app_name.strip())
+                return ("wm_class", name)
             if sys.platform == "linux" and (self.app_names or self.wm_classes or self.bundle_ids):
                 from jevdual.linux_guards import linux_desktop_aliases
 
-                for alias in linux_desktop_aliases(target.app_name):
+                for alias in linux_desktop_aliases(name):
                     alias_cf = alias.strip().casefold()
                     if not alias_cf:
                         continue
@@ -693,17 +720,43 @@ def process_identity(
     resolved_bundle = (bundle_id or "").strip()
     resolved_exe = (exe_name or "").strip()
     resolved_wm = {tok.strip() for tok in wm_classes if isinstance(tok, str) and tok.strip()}
+    extra_names: list[str] = []
+    extra_bundles: list[str] = []
+
+    def _add_name(candidate: str) -> None:
+        nonlocal resolved_name
+        cleaned = candidate.strip()
+        if not cleaned:
+            return
+        if not resolved_name:
+            resolved_name = cleaned
+        elif cleaned.casefold() != resolved_name.casefold() and all(
+            cleaned.casefold() != existing.casefold() for existing in extra_names
+        ):
+            extra_names.append(cleaned)
+
+    def _add_bundle(candidate: str) -> None:
+        nonlocal resolved_bundle
+        cleaned = candidate.strip()
+        if not cleaned:
+            return
+        if not resolved_bundle:
+            resolved_bundle = cleaned
+        elif cleaned.casefold() != resolved_bundle.casefold() and all(
+            cleaned.casefold() != existing.casefold() for existing in extra_bundles
+        ):
+            extra_bundles.append(cleaned)
 
     if pid is not None and pid > 0 and apps is not None:
         for row in apps:
             if getattr(row, "pid", None) != pid:
                 continue
             r_bundle = str(getattr(row, "bundle_id", None) or "").strip()
-            if r_bundle and not resolved_bundle:
-                resolved_bundle = r_bundle
+            if r_bundle:
+                _add_bundle(r_bundle)
             r_name = str(getattr(row, "name", None) or "").strip()
-            if r_name and not resolved_name:
-                resolved_name = r_name
+            if r_name:
+                _add_name(r_name)
             r_wm = getattr(row, "wm_class", None) or getattr(row, "window_class", None)
             if isinstance(r_wm, str) and r_wm.strip():
                 resolved_wm.add(r_wm.strip())
@@ -711,10 +764,10 @@ def process_identity(
     if pid is not None and pid > 0:
         if sys.platform == "darwin":
             mac = _macos_process_info(pid)
-            if mac.get("bundle_id") and not resolved_bundle:
-                resolved_bundle = str(mac["bundle_id"])
-            if mac.get("app_name") and not resolved_name:
-                resolved_name = str(mac["app_name"])
+            if mac.get("bundle_id"):
+                _add_bundle(str(mac["bundle_id"]))
+            if mac.get("app_name"):
+                _add_name(str(mac["app_name"]))
             if mac.get("exe") and not resolved_exe:
                 resolved_exe = Path(str(mac["exe"])).name
         elif sys.platform == "linux":
@@ -725,10 +778,10 @@ def process_identity(
                 resolved_exe = Path(str(lin["exe"])).name
             if lin.get("comm"):
                 resolved_wm.add(str(lin["comm"]))
-            if lin.get("bundle_id") and not resolved_bundle:
-                resolved_bundle = str(lin["bundle_id"])
-            if lin.get("app_name") and not resolved_name:
-                resolved_name = str(lin["app_name"])
+            if lin.get("bundle_id"):
+                _add_bundle(str(lin["bundle_id"]))
+            if lin.get("app_name"):
+                _add_name(str(lin["app_name"]))
             for tok in lin.get("wm_classes") or ():
                 if isinstance(tok, str) and tok.strip():
                     resolved_wm.add(tok.strip())
@@ -739,6 +792,8 @@ def process_identity(
         bundle_id=resolved_bundle,
         wm_classes=tuple(sorted(resolved_wm, key=str.casefold)),
         exe_name=resolved_exe,
+        extra_app_names=tuple(extra_names),
+        extra_bundle_ids=tuple(extra_bundles),
     )
 
 

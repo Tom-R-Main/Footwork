@@ -696,6 +696,7 @@ async def _run_authority_command(args: Any) -> int:
     """Own a durable domain before loading or writing any participating session state."""
     from jevdual.capability.journal import JournalError
     from jevdual.session_operations import SessionOperations
+    from jevdual.target_exclusion import ExcludedTargetPolicyError, ExcludedTargetRefusal
 
     if not getattr(args, "_session_command", False):
         return await args.fn(args)
@@ -736,7 +737,7 @@ async def _run_authority_command(args: Any) -> int:
                         ):
                             _project_operation(state, operations, operation)
                     return await args.fn(args)
-                except (KeyboardInterrupt, SystemExit):
+                except (KeyboardInterrupt, SystemExit, ExcludedTargetRefusal, ExcludedTargetPolicyError):
                     raise
                 except Exception as exc:  # noqa: BLE001 - stop records remain under ownership
                     from jevdual.cli import _stopped
