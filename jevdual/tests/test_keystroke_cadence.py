@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from jevdual import browser_driver, browser_target, cli, private_browser, typed_input
+from jevdual import action_timing, browser_driver, browser_target, cli, private_browser, typed_input
 from jevdual.browser_driver import fast_pacing
 from jevdual.performance_receipt import exact_bursts
 
@@ -75,16 +75,22 @@ def test_plan_typing_keystroke_short_words_sentence_and_rhythm() -> None:
         pass
 
 
-@pytest.mark.parametrize("verify_ms,expect_sleep_ms", [
-    (80.0, 25.0),   # 105 ms target - 80 ms verify => ~25 ms sleep
-    (130.0, None),  # 130 ms verify >= 105 ms target => sleep skipped completely
+@pytest.mark.parametrize("scene_ms,inspect_ms,expect_sleep_ms,expect_interval_ms", [
+    # send(20) + scene(25) + inspect(35) = 80 ms on 105 ms target => sleep 25 ms, exact 105 ms interval
+    (25.0, 35.0, 25.0, 105.0),
+    # send(20) + scene(45) + inspect(65) = 130 ms >= 105 ms target => sleep skipped, exact 130 ms interval
+    (45.0, 65.0, None, 130.0),
 ])
 async def test_deadline_subtraction_math_sleeps_only_remainder_or_skips(
-    field: Field, monkeypatch: pytest.MonkeyPatch, verify_ms: float, expect_sleep_ms: float | None
+    field: Field,
+    monkeypatch: pytest.MonkeyPatch,
+    scene_ms: float,
+    inspect_ms: float,
+    expect_sleep_ms: float | None,
+    expect_interval_ms: float,
 ) -> None:
-    """Explicitly prove deadline subtraction: sleep max(0, target_ms - elapsed_ms) or skip."""
-    # Pick a 2-character word with burst 1 target = 105 ms cleanly via KEYSTROKE_WITHIN_MS[0] or patch index 1.
-    monkeypatch.setattr(typed_input, "KEYSTROKE_WITHIN_MS", (105, 105, 105, 105, 105, 105, 105))
+    """Prove 1-pass deadline subtraction hits the exact target without post-sleep overshoot."""
+    monkeypatch.setattr(typed_input, "KEYSTROKE_WITHIN_MS", (105,) * 7)
     clock_ns = [1_000_000_000]
     monkeypatch.setattr(typed_input.time, "monotonic_ns", lambda: clock_ns[0])
 
@@ -92,38 +98,64 @@ async def test_deadline_subtraction_math_sleeps_only_remainder_or_skips(
     orig_inspect = field.inspect_typing
 
     async def timed_type_text(**kwargs):
-        # First burst send + immediate pointer/confirm work takes 20 ms
         clock_ns[0] += 20_000_000
         return await orig_type_text(**kwargs)
 
     async def timed_inspect(**kwargs):
-        # Inter-burst inspect takes the remainder of verify_ms (verify_ms - 20 ms)
-        if kwargs.get("expected"):
-            clock_ns[0] += int((verify_ms - 20.0) * 1_000_000)
+        clock_ns[0] += int(inspect_ms * 1_000_000)
         return await orig_inspect(**kwargs)
+
+    async def timed_sleep(seconds: float) -> None:
+        clock_ns[0] += round(seconds * 1_000_000_000)
 
     field.type_text = timed_type_text
     field.inspect_typing = timed_inspect
+    field.sleep.side_effect = timed_sleep
 
     bridge = make_bridge(field, profile="efficient")
+    orig_scene = bridge._scene
+
+    async def timed_scene(*args, **kwargs):
+        clock_ns[0] += int(scene_ms * 1_000_000)
+        return await orig_scene(*args, **kwargs)
+
+    monkeypatch.setattr(bridge, "_scene", timed_scene)
+
     async with owned_take():
-        with fast_pacing(), typed_input.typing_cadence("keystroke"):
-            effect = await bridge.act(bridge.last, "type", 1, "Ab")
+        with fast_pacing(), typed_input.typing_cadence("keystroke"), action_timing.collect() as spans:
+            effect = await bridge.act(bridge.last, "type", 1, "Abc")
 
     assert effect.effect == "confirmed"
-    assert [a["text"] for a in field.sent] == ["A", "b"]
+    assert [a["text"] for a in field.sent] == ["A", "b", "c"]
     assert exact_bursts(pending(effect))
     assert effect.typing["cadence"] == "keystroke"
     assert effect.typing["profile"] == "efficient"
 
+    # Steady-state gap (burst 1 -> burst 2): guard_ms came from burst 1's full scene+inspect+pointer pass.
+    events = effect.typing["events"]
+    steady_interval_ms = (events[2]["start_ns"] - events[1]["start_ns"]) / 1e6
+    assert steady_interval_ms == pytest.approx(expect_interval_ms, abs=1e-3)
+
+    labels = [row[0] for row in spans]
+    send_idxs = [idx for idx, label in enumerate(labels) if label == "typing.send"]
+    assert len(send_idxs) == 3
+    steady_gap = labels[send_idxs[1] + 1 : send_idxs[2]]
+    # Single-pass guard: exactly 1 dispatch.scene and 1 typing.inspect right before typing.send!
+    assert steady_gap.count("dispatch.scene") == 1
+    assert steady_gap.count("typing.inspect") == 1
+
     awaited_s = [call.args[0] for call in field.sleep.await_args_list]
     if expect_sleep_ms is None:
-        # Inter-burst sleep skipped cleanly; only the final 50 ms settle sleep ran!
-        assert awaited_s == [0.05]
+        # Inter-burst steady-state sleep skipped cleanly (no typing.pause between burst 1 and burst 2).
+        assert "typing.pause" not in steady_gap
+        assert awaited_s[-1] == 0.05
     else:
-        assert len(awaited_s) == 2
-        assert awaited_s[0] == pytest.approx(expect_sleep_ms / 1000.0, abs=1e-6)
-        assert awaited_s[1] == 0.05
+        assert steady_gap == [
+            "dispatch.pointer", "typing.pause", "typing.confirm",
+            "dispatch.scene", "typing.inspect", "dispatch.pointer",
+        ]
+        assert awaited_s[-2] == pytest.approx(expect_sleep_ms / 1000.0, abs=1e-6)
+        assert awaited_s[-1] == 0.05
 
 
 @pytest.mark.parametrize("fault,code", [
@@ -180,20 +212,21 @@ async def test_keystroke_faults_fail_closed_with_exact_partial_vs_unverifiable_c
         assert effect.typing["outcome"] == "partial"
 
 
+@pytest.mark.parametrize("at_sent", [1, 2])
 @pytest.mark.parametrize("fault,code", [
     ("scene", "scene_changed"),
     ("focus", "target_unfocused"),
     ("prefix", "typing_prefix_changed"),
 ])
 async def test_keystroke_sleep_wakeup_fault_refuses_before_next_char(
-    field: Field, monkeypatch: pytest.MonkeyPatch, fault: str, code: str
+    field: Field, monkeypatch: pytest.MonkeyPatch, at_sent: int, fault: str, code: str
 ) -> None:
     """If scene, focus, or prefix changes during the short deadline sleep, the next character is never sent."""
     monkeypatch.setattr(typed_input, "KEYSTROKE_WITHIN_MS", (120,) * 7)
     bridge = make_bridge(field, profile="efficient")
 
     def inject_during_sleep(_seconds: float) -> None:
-        if len(field.sent) == 1:
+        if len(field.sent) == at_sent:
             if fault == "scene":
                 bridge.scene = lambda *_a, **_kw: "window_occluded"
             elif fault == "focus":
@@ -206,11 +239,14 @@ async def test_keystroke_sleep_wakeup_fault_refuses_before_next_char(
         with fast_pacing(), typed_input.typing_cadence("keystroke"):
             effect = await bridge.act(bridge.last, "type", 1, "Atlas")
 
-    assert [a["text"] for a in field.sent] == ["A"]
+    assert [a["text"] for a in field.sent] == list("Atlas")[:at_sent]
     assert effect.error_code == code
-    # Burst 0 was verified before the sleep, so stopping before burst 1 is cleanly partial (verified==1).
-    assert effect.typing["verified"] == 1 and effect.typing["acknowledged"] == 1
-    assert effect.effect == effect.typing["outcome"] == "partial"
+    assert effect.typing["acknowledged"] == at_sent
+    assert effect.typing["verified"] == at_sent - 1
+    if at_sent == 1:
+        assert effect.effect == "unverifiable" and effect.typing["outcome"] == "unknown"
+    else:
+        assert effect.effect == effect.typing["outcome"] == "partial"
 
 
 async def test_private_and_password_fields_stay_unpaced_under_keystroke(field: Field, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -357,7 +357,9 @@ async def type_filmed(
         if at is None:
             return result("typing_unavailable")
         base = {"target_id": target, "tab_id": tab, "ref": ref, **bridge._filmed_point(at)}
+        guard_start = time.monotonic_ns()
         await inspect()  # Qualify the editing host and sensitivity before planning.
+        guard_ms = (time.monotonic_ns() - guard_start) / 1e6
         # Keep profile bound to the actual take for every guard and exact-burst receipt.
         scope = _CADENCE.get()
         cadence = (scope.name if scope is not None and profile == "efficient"
@@ -378,57 +380,34 @@ async def type_filmed(
             return result("typing_too_long")
         prev_send_ns: int | None = None
         for i, burst in enumerate(plan):
-            if deadline_paced and i > 0:
-                if merged:
-                    # Verify the previous insertion and qualify the next character before
-                    # computing the remaining deadline sleep so verify cost is subtracted.
-                    with span("typing.confirm"):
-                        with span("dispatch.scene"):
-                            await bridge._scene(url, at)
-                        await inspect(inserted=plan[i - 1].text)
-                        with span("dispatch.pointer"):
-                            await filmed.held(at)
-                        check()
-                        verified += 1
-                        record["events"][-1]["status"] = "verified"
-                assert prev_send_ns is not None
-                elapsed_ms = (time.monotonic_ns() - prev_send_ns) / 1e6
-                remaining_ms = burst.pause_ms - elapsed_ms
-                if remaining_ms > 0:
-                    with span("typing.pause"):
-                        await asyncio.sleep(remaining_ms / 1000)
-                    # Re-fence scene, editing host, pointer, and custody after waking from sleep.
-                    with span("dispatch.scene"):
-                        await bridge._scene(url, at)
-                    await inspect()
-                    with span("dispatch.pointer"):
-                        await filmed.held(at)
-                    check()
-                elif not merged:
-                    with span("dispatch.scene"):
-                        await bridge._scene(url, at)
-                    await inspect()
-                    with span("dispatch.pointer"):
-                        await filmed.held(at)
-                    check()
-            else:
-                if i:
+            if i:
+                if deadline_paced:
+                    assert prev_send_ns is not None
+                    elapsed_ms = (time.monotonic_ns() - prev_send_ns) / 1e6
+                    remaining_ms = burst.pause_ms - elapsed_ms - guard_ms
+                    if remaining_ms > 0:
+                        with span("typing.pause"):
+                            await asyncio.sleep(remaining_ms / 1000)
+                else:
                     with span("typing.pause"):
                         await asyncio.sleep(burst.pause_ms / 1000)
-                shared = merged and i > 0
-                with span("typing.confirm") if shared else nullcontext():
-                    if i:
-                        # Only the full pre-send scene (including active window and URL)
-                        # can both verify the last insertion and qualify the next one.
-                        with span("dispatch.scene"):
-                            await bridge._scene(url, at)
-                        await inspect(inserted=plan[i - 1].text if shared else "")
-                    with span("dispatch.pointer"):
-                        await filmed.held(at)
-                    check()
-                    if shared:
-                        verified += 1
-                        record["events"][-1]["status"] = "verified"
+            shared = merged and i > 0
+            guard_start = time.monotonic_ns()
+            with span("typing.confirm") if shared else nullcontext():
+                if i:
+                    # Only the full pre-send scene (including active window and URL)
+                    # can both verify the last insertion and qualify the next one.
+                    with span("dispatch.scene"):
+                        await bridge._scene(url, at)
+                    await inspect(inserted=plan[i - 1].text if shared else "")
+                with span("dispatch.pointer"):
+                    await filmed.held(at)
+                check()
+                if shared:
+                    verified += 1
+                    record["events"][-1]["status"] = "verified"
+            if i:
+                guard_ms = (time.monotonic_ns() - guard_start) / 1e6
             with span("typing.send"):
                 prev_send_ns = time.monotonic_ns()
                 event = {"index": i, "pause_ms": burst.pause_ms, "boundary": burst.boundary,
