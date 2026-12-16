@@ -1,0 +1,6 @@
+## FAR1 · prediction · 2026-12-16 15:12
+Hypothesis: The session owner already has enough evidence to distinguish an ordinary click from a refusal and lost readback. The JSON router loses the ordinary receipt, so a client cannot make that distinction from completion alone.
+Test: Compare legacy and opt-in JSON from the real router against the simulated driver's action count, saved pending state and receipt log. Exercise a normal click, a waited click, stale snapshot, interrupted input, lost readback and durable replay. Check a Rust reader against the shared synthetic cases, a deliberately false success and router output.
+Predicts: The ordinary legacy reply lacks a structured effect despite a logged receipt. An opt-in projection can preserve that effect, leave lost readback unresolved, and replay a durable operation without new input. The reader rejects contradictory evidence and never promotes an absent result to success.
+Against: The ordinary reply already carries that receipt, a projected result conflicts with the log or driver, replay sends new input, or the reader accepts a false confirmation for a known refusal.
+Refs: cbea9276, python/jevdual/agent_cli.py, python/jevdual/session.py, tests/test_session_scenarios.py
