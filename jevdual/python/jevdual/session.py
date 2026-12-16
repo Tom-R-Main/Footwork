@@ -3420,16 +3420,8 @@ DO_OPERATIONS: dict[str, dict[str, Any]] = {
 _ROUTES = tuple(DO_OPERATIONS)
 
 
-def extract_once_only(words: list[str]) -> tuple[list[str], bool]:
-    """Strip standalone ``--once-only`` opt-in markers from ``do`` words."""
-    if "--once-only" not in words:
-        return list(words), False
-    return [w for w in words if w != "--once-only"], True
-
-
 def parse_do(words: list[str]) -> tuple[str, int | None, str | None, tuple[str, ...], tuple[str, ...]]:
     """``(operation, id, text, keys, path)`` from the command words."""
-    words, _ = extract_once_only(list(words))
     if not words or words[0] not in _ROUTES:
         raise SystemExit(f"do takes one of {', '.join(_ROUTES)}")
     op = words[0]
@@ -3656,9 +3648,8 @@ async def cmd_do(args: Any) -> int:
     elif token is not None:
         print("--token requires a durable session started with --authority", file=sys.stderr)
         return 2
-    clean_words, words_once_only = extract_once_only(list(args.words))
-    explicit_once_only = bool(getattr(args, "once_only", False)) or words_once_only
-    op, cid, raw_text, keys, path = parse_do(clean_words)
+    explicit_once_only = bool(getattr(args, "once_only", False))
+    op, cid, raw_text, keys, path = parse_do(args.words)
     if ready and (cid is None or str(cid).startswith("file:")):
         print("do: --ready requires a control target", file=sys.stderr)
         return 2
@@ -3737,7 +3728,7 @@ async def cmd_do(args: Any) -> int:
         except NativeBridgeError as exc:
             print(f"foreground web text unavailable: {exc}", file=sys.stderr)
             return 2
-    if state.mode == "native" and op == "enter" and len(clean_words) > 2:
+    if state.mode == "native" and op == "enter" and len(args.words) > 2:
         print(
             "native enter sends Return only and does not accept text. Use do type TARGET TEXT, "
             "then reobserve and verify the field, then do enter TARGET.",
@@ -4092,12 +4083,12 @@ async def cmd_do(args: Any) -> int:
         if target is not None and target.native_row_control is not None:
             if selected_row is None:
                 return targeting_refused("target_changed", "qualified row must first be selected from an observed look")
-            if (op != "click" or len(clean_words) != 2 or getattr(args, "route", None)
+            if (op != "click" or len(args.words) != 2 or getattr(args, "route", None)
                     or web_text_delivery or click_delivery or web_text_range is not None):
                 return targeting_refused("row_operator_only", "row controls require ordinary do click without delivery overrides")
         if target is not None and (target.native_window_control is not None or target.native_infobar_control is not None):
             selector = str(requested_selector).strip().casefold()
-            if (op != "click" or len(clean_words) != 2
+            if (op != "click" or len(args.words) != 2
                     or selector not in {str(target.id), target.label.casefold(), "button:" + target.label.casefold()}):
                 return targeting_refused("fullscreen_operator_only", "native fixed control requires do click with its exact label or observed ID")
             previous = [c for c in chosen_cands if c.get("label") == target.label and (c.get("native_window_control") or c.get("native_infobar_control"))]
@@ -4268,6 +4259,17 @@ async def cmd_do(args: Any) -> int:
                 else f"judgment failed: {j.get('error')}"
             )
         proposal = None
+        durable_grant_filter = (
+            (
+                lambda grant: None
+                if is_fresh_once_only_grant(
+                    grant, prior_step=once_only_prior.step, prior_t=once_only_prior.t
+                )
+                else f"issued before prior once-only dispatch at step {once_only_prior.step}"
+            )
+            if once_only_prior is not None
+            else None
+        )
         authorization_basis = "existing_policy"
         if hit:
             # package H: a grant for exactly this effect on exactly this resource clears the pause once
@@ -4285,22 +4287,11 @@ async def cmd_do(args: Any) -> int:
                 from jevdual.session_operations import native_binding as binding
 
                 granted, why = operations.matching_grant(
-                    state.session_id, proposal, resource=binding(state.native_binding)
+                    state.session_id,
+                    proposal,
+                    resource=binding(state.native_binding),
+                    grant_filter=durable_grant_filter,
                 )
-                if (
-                    granted is not None
-                    and once_only_prior is not None
-                    and not is_fresh_once_only_grant(
-                        granted, prior_step=once_only_prior.step, prior_t=once_only_prior.t
-                    )
-                ):
-                    why = list(why) + [
-                        (
-                            f"grant {granted.id} ({granted.describe()}): "
-                            f"issued before prior once-only dispatch at step {once_only_prior.step}"
-                        )
-                    ]
-                    granted = None
             elif once_only_prior is not None:
                 granted, why = _consume_fresh_once_only_grant(
                     state.path, proposal, prior_step=once_only_prior.step, prior_t=once_only_prior.t
@@ -4332,7 +4323,7 @@ async def cmd_do(args: Any) -> int:
             state.log(pause_rec)
             state.save()
             label = action.label
-            grant_cmd = f"footwork grant {' '.join(clean_words)}"
+            grant_cmd = f"footwork grant {' '.join(args.words)}"
             print(f"paused before dispatch: {hit}")
             if once_only_locked:
                 print(f"to retry this once-only action exactly once: {grant_cmd}")
@@ -4387,7 +4378,7 @@ async def cmd_do(args: Any) -> int:
                 from jevdual.ticket_evidence import prepare as prepare_ticket
 
                 if (
-                    clean_words != ["click", "button:Register asset"]
+                    args.words != ["click", "button:Register asset"]
                     or target is None
                     or target.label != "Register asset"
                 ):
@@ -4415,6 +4406,7 @@ async def cmd_do(args: Any) -> int:
                 move=op,
                 proposal=proposal,
                 grant_resource=binding(state.native_binding),
+                grant_filter=durable_grant_filter,
                 authorization_basis=authorization_basis,
                 projection=prepared,
             )

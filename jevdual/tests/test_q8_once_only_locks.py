@@ -121,6 +121,8 @@ class FakeSurfaceBridge:
             summary=f"{op} {label}",
             error_code="requires_foreground" if not dispatched else None,
             dispatched=dispatched,
+            delivered_count=1 if dispatched else 0,
+            delivery_basis="sdk_delivery_count" if dispatched else "qualified_gate",
         )
 
     async def act(self, nm: native.NativeMenu, op: str, cid: int, text: str | None = None, **kw: Any) -> Any:
@@ -412,12 +414,20 @@ def test_once_only_key_is_normalized_snapshot_independent_and_secret_safe():
     assert secret not in tk
 
 
-def test_extract_once_only_and_parse_do():
-    words, flag = session.extract_once_only(["click", "Open", "--once-only"])
-    assert flag is True and words == ["click", "Open"]
-    assert session.parse_do(["click", "Open", "--once-only"]) == ("click", "Open", None, (), ())
-    assert session.parse_do(["type", "Wire memo", "INV-42", "--once-only"]) == ("type", "Wire memo", "INV-42", (), ())
-    assert session.extract_once_only(["click", "Open"]) == (["click", "Open"], False)
+def test_parse_do_preserves_literal_once_only_tokens_and_cli_parses_flag():
+    assert session.parse_do(["type", "3", "--once-only"]) == ("type", 3, "--once-only", (), ())
+    assert session.parse_do(["type", "3", "a", "--once-only", "b"]) == (
+        "type",
+        3,
+        "a --once-only b",
+        (),
+        (),
+    )
+    parser = cli.build_parser()
+    ns_flag = parser.parse_args(["do", "--once-only", "click", "5"])
+    assert ns_flag.once_only is True and ns_flag.words == ["click", "5"]
+    ns_literal = parser.parse_args(["do", "--", "type", "3", "--once-only"])
+    assert ns_literal.once_only is False and ns_literal.words == ["type", "3", "--once-only"]
 
 
 # ---- 2. Q8 counterexample: double-click on authorized Delete with fresh observation ID ----
@@ -562,7 +572,7 @@ def test_once_only_refusal_across_click_with_explicit_flag(tmp_path, monkeypatch
     state, bridge = _setup_session(tmp_path, monkeypatch)
 
     # "Open" is normally repeatable_edit, but --once-only opts it into once_only locking
-    code, out, err = _cli(capsys, state, "do", "--no-judge", "--", "click", "Open", "--once-only")
+    code, out, err = _cli(capsys, state, "do", "--once-only", "--no-judge", "click", "Open")
     assert code == 0, (out, err)
     assert bridge.dispatches == [("click", ("Open", None))]
 
@@ -571,6 +581,28 @@ def test_once_only_refusal_across_click_with_explicit_flag(tmp_path, monkeypatch
     assert code == 3, (out, err)
     assert json.loads(out)["error"]["code"] == "once_only_locked"
     assert bridge.dispatches == [("click", ("Open", None))]
+
+
+def test_literal_once_only_payload_is_preserved_in_do_and_grant(tmp_path, monkeypatch, capsys):
+    state, bridge = _setup_session(tmp_path, monkeypatch)
+
+    # Literal "--once-only" after "--" is typed verbatim as payload, not treated as a flag
+    code, out, err = _cli(capsys, state, "do", "--no-judge", "--", "type", "Wire memo", "--once-only")
+    assert code == 0, (out, err)
+    assert bridge.dispatches == [("type", ("Wire memo", "--once-only"))]
+    receipts = [r for r in _jsonl(state) if r["kind"] == "receipt"]
+    assert receipts[-1]["mutation_class"] == "repeatable_edit"
+    assert "once_only_key" not in receipts[-1]
+
+    # Literal "a --once-only b" stays intact too
+    code, out, err = _cli(capsys, state, "do", "--no-judge", "--", "type", "Wire memo", "a", "--once-only", "b")
+    assert code == 0, (out, err)
+    assert bridge.dispatches[-1] == ("type", ("Wire memo", "a --once-only b"))
+
+    # cmd_grant preserves literal "--once-only" as the granted text argument
+    code, out, err = _cli(capsys, state, "grant", "--", "type", "Wire memo", "--once-only")
+    assert code == 0, (out, err)
+    assert grants.load(state.path)[-1].arguments_sha == grants.sha("--once-only")
 
 
 def test_once_only_refusal_across_key_return(tmp_path, monkeypatch, capsys):
@@ -590,7 +622,7 @@ def test_once_only_refusal_across_type(tmp_path, monkeypatch, capsys):
     state, bridge = _setup_session(tmp_path, monkeypatch)
 
     code, out, err = _cli(
-        capsys, state, "do", "--no-judge", "--", "type", "Wire memo", "INV-42", "--once-only"
+        capsys, state, "do", "--once-only", "--no-judge", "type", "Wire memo", "INV-42"
     )
     assert code == 0, (out, err)
     assert bridge.dispatches == [("type", ("Wire memo", "INV-42"))]
@@ -878,7 +910,7 @@ def test_preflight_surfaces_once_only_lock_for_explicit_type_step(tmp_path, monk
     assert before["steps"][0]["mutation_class"] == "once_only"
     assert before["steps"][0]["once_only_locked"] is False
 
-    assert _cli(capsys, state, "do", "--no-judge", "--", "type", "Wire memo", "INV-99", "--once-only")[0] == 0
+    assert _cli(capsys, state, "do", "--once-only", "--no-judge", "type", "Wire memo", "INV-99")[0] == 0
 
     # Locked in preflight whether or not the follow-up plan repeats once_only: true
     after_explicit = run_plan({"op": "type", "target": "Wire memo", "once_only": True}, expected_code=4)
@@ -890,3 +922,76 @@ def test_preflight_surfaces_once_only_lock_for_explicit_type_step(tmp_path, monk
     assert after_implicit["steps"][0]["mutation_class"] == "once_only"
     assert after_implicit["steps"][0]["once_only_locked"] is True
     assert after_implicit["first_blocker"]["code"] == "once_only_locked"
+
+
+# ---- 10. Durable --authority fresh grant selection and exact consumption ----
+
+
+def test_durable_authority_fresh_grant_bypasses_stale_multi_use_grant_and_relocks(
+    tmp_path, monkeypatch, capsys
+):
+    from jevdual import session_operations as ops_mod
+
+    authority = tmp_path / "authority.sqlite"
+    state, bridge = _setup_session(tmp_path, monkeypatch)
+    binding = {"boot": "test-boot", "pid": state.pid, "start": "1.0", "window_id": state.window_id}
+    state.session_id = "durable-q8-session"
+    state.authority = str(authority)
+    state.native_binding = dict(binding)
+    state.save()
+    monkeypatch.setattr(ops_mod, "native_identity", lambda pid, wid: dict(binding))
+
+    # Issue an older 2-use grant before Attempt 1
+    code, out, err = _cli(capsys, state, "grant", "click", "Delete", "--uses", "2")
+    assert code == 0, (out, err)
+    with ops_mod.SessionOperations(authority) as store:
+        rows = store._db.execute("SELECT id, available FROM operator_grants ORDER BY rowid").fetchall()
+        assert len(rows) == 1 and rows[0]["available"] == 2
+        stale_grant_id = rows[0]["id"]
+
+    # Attempt 1 dispatches using 1 use of the 2-use grant (leaving available=1 on the stale grant)
+    code, out, err = _cli(capsys, state, "do", "click", "Delete", "--no-judge", "--token", "delete-1")
+    assert code == 0, (out, err)
+    assert bridge.dispatches == [("click", ("Delete", None))]
+    with ops_mod.SessionOperations(authority) as store:
+        stale_left = store._db.execute(
+            "SELECT available FROM operator_grants WHERE id=?", (stale_grant_id,)
+        ).fetchone()["available"]
+        assert stale_left == 1
+
+    # Attempt 2: stale grant still has 1 unused use, but MUST NOT unlock the once-only lock!
+    code, out, err = _cli(
+        capsys, state, "do", "click", "Delete", "--no-judge", "--token", "delete-2", as_json=True
+    )
+    assert code == 3, (out, err)
+    assert json.loads(out)["error"]["code"] == "once_only_locked"
+    assert bridge.dispatches == [("click", ("Delete", None))]
+
+    # Issue a fresh single-use retry grant AFTER Attempt 1
+    code, out, err = _cli(capsys, state, "grant", "click", "Delete")
+    assert code == 0, (out, err)
+    with ops_mod.SessionOperations(authority) as store:
+        rows = store._db.execute("SELECT id, available FROM operator_grants ORDER BY rowid").fetchall()
+        assert len(rows) == 2
+        fresh_grant_id = rows[1]["id"]
+        assert fresh_grant_id != stale_grant_id and rows[1]["available"] == 1
+
+    # Attempt 3: MUST select and consume the FRESH grant (not shadowed by the stale 2-use grant!)
+    code, out, err = _cli(capsys, state, "do", "click", "Delete", "--no-judge", "--token", "delete-3")
+    assert code == 0 and f"cleared by grant {fresh_grant_id}" in out, (out, err)
+    assert bridge.dispatches == [("click", ("Delete", None)), ("click", ("Delete", None))]
+    with ops_mod.SessionOperations(authority) as store:
+        by_id = {
+            r["id"]: r["available"]
+            for r in store._db.execute("SELECT id, available FROM operator_grants").fetchall()
+        }
+        assert by_id[fresh_grant_id] == 0
+        assert by_id[stale_grant_id] == 1  # untouched!
+
+    # Attempt 4: re-locked again even though the stale grant still has available=1!
+    code, out, err = _cli(
+        capsys, state, "do", "click", "Delete", "--no-judge", "--token", "delete-4", as_json=True
+    )
+    assert code == 3, (out, err)
+    assert json.loads(out)["error"]["code"] == "once_only_locked"
+    assert bridge.dispatches == [("click", ("Delete", None)), ("click", ("Delete", None))]

@@ -979,6 +979,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--snapshot-id",
         help="require this snapshot_id from the latest look; refuse with stale_ref before dispatch if mismatched",
     )
+    do.add_argument(
+        "--once-only",
+        action="store_true",
+        help="classify this action as once_only so repeat attempts fail closed with once_only_locked until granted",
+    )
     common(do)
     do.set_defaults(fn=S.cmd_do)
     s1 = sub.add_parser("s1", help="System 1's proposal on the current observation")
