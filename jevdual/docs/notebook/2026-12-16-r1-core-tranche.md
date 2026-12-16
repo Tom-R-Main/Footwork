@@ -24,3 +24,27 @@ Test: Run Rust unit/integration tests over recorded-take-v1.json plus cross-lang
 Predicts: Every clean export (both CLOCK_UPTIME_RAW and CLOCK_MONOTONIC, with and without CaptureDwell) validates with matching hashes and structural_only=true; every negative mutation is rejected with a typed ProofError without modifying or adding files in the export directory.
 Against: A clean take from take_export.py fails Rust validation, a one-byte tamper or swapped sidecar or wrong window or discontinuous clock passes, or verification writes into the proof directory.
 Refs: 7d5c06d7, python/jevdual/take_export.py, tests/test_take_export.py, tests/contract/recorded-take-v1.json
+
+## R1WU1 · update · 2026-12-16 17:00
+Resolves: R1W2 = held
+Observed: Against 54c1deea, all 24 newly added W2 fault-injection tests failed before implementation (dropped data.action on bind/observe/CoordinationError/TokenConflict/Busy, missing refusal codes for posture/geometry/grant_expired/judgment_unavailable/grant_mismatch, missing display_scale_changed check, dropped state.pending on ordinary mid-dispatch CancelledError, absent stop command and drag stop latch, and uncaught failed drag release). After 7a1dc67a, ruff check passed and all 854 scenario/guard/lock/coordination tests plus 92 drag/action-result tests passed with zero extra presses on refusals, bounded release on drag stop, and claim abandonment on release_uncertain.
+Next: Verify W2 together with W3 and W5a in the cross-language R1 E2E gate.
+Refs: 7a1dc67a, python/jevdual/session.py, python/jevdual/agent_cli.py, python/jevdual/drag.py, tests/test_w2_guarded_cancellation.py
+
+## R1WU2 · update · 2026-12-16 17:00
+Resolves: R1W3 = held
+Observed: footwork-client and the expanded footwork-contracts decoders (0a6f160d) passed all 30 standalone Rust tests (14 client_lifecycle + 8 action_result + 8 contracts) with zero Python linkage, zero std::fs access, and #![forbid(unsafe_code)]. In the cross-language R1 E2E gate (9e3cf3f0), compiled Rust FootworkClient drove real Python footwork CLI subprocesses across golden click+export+proof, stale/posture refusals, post-spawn truncated-stdout and SIGKILL recovery latching without auto-retry, real multi-process Coordinator contention, and cooperative footwork.stop/1 round-trips (36 contract tests passed).
+Next: Keep session locking and input execution solely in the command owner.
+Refs: 0a6f160d, 9e3cf3f0, crates/footwork-client/src/client.rs, crates/footwork-contracts/src/status.rs, tests/contract/test_r1_r2_e2e.py
+
+## R1WU3 · update · 2026-12-16 17:00
+Resolves: R1W5A = held
+Observed: footwork_contracts::proof (df455ac8) passed 22 Rust tests (including recorded-take-v1.json and negative tamper/clock/filesystem mutations) and 69 cross-language Python-to-Rust tests over real take_export.py outputs (both CLOCK_UPTIME_RAW and CLOCK_MONOTONIC plus CaptureDwell) without modifying export directories and always reporting structural_only=true. Independent review caught one initial parity gap (missing gesture_id rejection on take_start/take_end/action_start), which was reproduced and fixed before merge.
+Next: Keep structural proof verification distinct from application receipt verdicts and live video quality.
+Refs: df455ac8, 9e3cf3f0, crates/footwork-contracts/src/proof.rs, crates/footwork-contracts/tests/take_proof.rs, tests/contract/test_take_proof.py
+
+## R1WS1 · summary · 2026-12-16 17:00
+Established: R1 is complete and verified end-to-end on the simulated Mac across W1, W2, W3, and W5a. Rust callers can discover capabilities, observe, preflight, submit one guarded click, request cooperative stop, recover across lost replies without automatic retry, contend through the existing Coordinator, export a closed take, and verify the four-file proof offline without Python linkage. All three predictions held; the discipline caught 24 real pre-fix W2 defects and one W5a boundary-row parity bug during review.
+Uncertain: Live physical macOS and Linux desktop hosts remain unqualified by these offline simulated runs.
+Decision: Ship R1 as verified on the simulated backend; require separate live-host qualification before claiming physical desktop coverage.
+Refs: 7d5c06d7, df455ac8, 0a6f160d, 7a1dc67a, 9e3cf3f0, tests/contract/test_r1_r2_e2e.py
