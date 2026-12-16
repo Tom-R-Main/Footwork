@@ -356,6 +356,7 @@ def once_only_key(
 ) -> str:
     """Normalized, secret-safe, snapshot-independent lock key for a once-only mutation."""
     norm_op = _norm(op)
+    key_op = "key" if norm_op in ("key", "hotkey") else norm_op
     if norm_op == "navigate":
         payload: dict[str, Any] = {
             "op": "navigate",
@@ -370,7 +371,7 @@ def once_only_key(
         }
     elif norm_op in ("key", "hotkey"):
         payload = {
-            "op": norm_op,
+            "op": "key",
             "location": _norm_location(location),
             "chord": _norm_chord(keys),
             "selection": sorted(_norm(s) for s in selection),
@@ -388,7 +389,7 @@ def once_only_key(
     digest = hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    return f"{norm_op}:{digest[:24]}"
+    return f"{key_op}:{digest[:24]}"
 
 
 def is_fresh_once_only_grant(grant: Any, *, prior_step: int, prior_t: float = 0.0) -> bool:

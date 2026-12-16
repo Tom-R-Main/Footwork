@@ -1121,6 +1121,40 @@ def test_keyboard_once_only_key_canonicalizes_modifier_aliases_and_order(tmp_pat
     assert len(bridge.dispatches) == 3
 
 
+def test_key_and_hotkey_share_once_only_key_and_cross_lock(tmp_path, monkeypatch, capsys):
+    loc = "https://app.test/items/42"
+    k_key = once_only_key(op="key", location=loc, keys=("cmd", "delete"))
+    k_hotkey = once_only_key(op="hotkey", location=loc, keys=("command", "Delete"))
+    assert k_key == k_hotkey and k_key.startswith("key:")
+
+    # End-to-end: `do key cmd delete` locks `do hotkey cmd delete`, and fresh grant unlocks once
+    state, bridge = _setup_session(tmp_path, monkeypatch, authorized=["Delete", "Cancel"])
+    assert _cli(capsys, state, "do", "key", "cmd", "delete", "--no-judge")[0] == 0
+    assert bridge.dispatches == [("key", "cmd+delete")]
+
+    code, out, err = _cli(capsys, state, "do", "hotkey", "cmd", "delete", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
+    assert len(bridge.dispatches) == 1
+
+    # Fresh grant for `hotkey cmd delete` unlocks exactly one retry, then re-locks both routes
+    assert _cli(capsys, state, "grant", "hotkey", "cmd", "delete")[0] == 0
+    assert _cli(capsys, state, "do", "hotkey", "cmd", "delete", "--no-judge")[0] == 0
+    assert bridge.dispatches == [("key", "cmd+delete"), ("hotkey", "cmd+delete")]
+
+    code, out, err = _cli(capsys, state, "do", "key", "cmd", "delete", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
+    assert len(bridge.dispatches) == 2
+
+    # Vice versa in a fresh session: `do hotkey cmd delete` locks `do key cmd delete`
+    rev_dir = tmp_path / "reverse"
+    rev_dir.mkdir()
+    state2, bridge2 = _setup_session(rev_dir, monkeypatch, authorized=["Delete", "Cancel"])
+    assert _cli(capsys, state2, "do", "hotkey", "cmd", "delete", "--no-judge")[0] == 0
+    code, out, err = _cli(capsys, state2, "do", "key", "cmd", "delete", "--no-judge", as_json=True)
+    assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
+    assert bridge2.dispatches == [("hotkey", "cmd+delete")]
+
+
 def test_write_ahead_pending_lock_persists_before_dispatch_and_clears_on_pre_dispatch_refusal(
     tmp_path, monkeypatch, capsys
 ):
