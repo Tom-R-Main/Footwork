@@ -455,6 +455,7 @@ class PersistentLinuxSceneSession:
             request(linux_ax._DBUS, _DBUS_IFACE, "GetId"),
             request(linux_ax._DBUS, _DBUS_IFACE, "GetNameOwner", "s", (name,)),
             request(linux_ax._DBUS, _DBUS_IFACE, "GetConnectionUnixProcessID", "s", (name,)),
+            request(frame, linux_ax._ACCESSIBLE, "GetState"),
             request(frame, linux_ax._COMPONENT, "GetExtents", "u", (0,)),
             request(web, linux_ax._ACCESSIBLE, "GetState"),
             request(web, linux_ax._ACCESSIBLE, "GetRoleName"),
@@ -515,25 +516,26 @@ class PersistentLinuxSceneSession:
                 return "owner_changed", None
             if replies[2] != (pin.pid,):
                 return "pid_changed", None
-            frame_rect = linux_filmed._frame_to_rect(linux_ax._frame(replies_for(GetExtents=replies[3]), frame))
+            linux_ax._state(replies_for(GetState=replies[3]), frame)
+            frame_rect = linux_filmed._frame_to_rect(linux_ax._frame(replies_for(GetExtents=replies[4]), frame))
             if not linux_filmed._valid_rect(frame_rect) or not (
                 close(frame_rect, reading.window, tol=2.0)
                 or close(frame_rect, reading.client, tol=2.0)
                 or (reading.decorated is not None and close(frame_rect, reading.decorated, tol=2.0))
             ):
                 return "frame_changed", None
-            state = linux_ax._state(replies_for(GetState=replies[4]), web)
+            state = linux_ax._state(replies_for(GetState=replies[5]), web)
             if state & _SHOWN != _SHOWN:
                 return "leaf_hidden", None
-            if linux_ax._role(replies_for(GetRoleName=replies[5]), web) not in linux_filmed._WEB_AREA_ROLES:
+            if linux_ax._role(replies_for(GetRoleName=replies[6]), web) not in linux_filmed._WEB_AREA_ROLES:
                 return "leaf_role", None
-            rect = linux_filmed._frame_to_rect(linux_ax._frame(replies_for(GetExtents=replies[6]), web))
+            rect = linux_filmed._frame_to_rect(linux_ax._frame(replies_for(GetExtents=replies[7]), web))
             if not linux_filmed._valid_rect(rect) or not linux_filmed._rect_contains(reading.window, rect):
                 return "leaf_outside", None
             if not close(rect, pin.web_rect):
                 return "leaf_moved", None
             if url is not None:
-                reply = replies[7]
+                reply = replies[8]
                 if (not isinstance(reply, tuple) or len(reply) != 1 or not isinstance(reply[0], str)
                         or not reply[0].strip()):
                     return "doc_url_unavailable", None

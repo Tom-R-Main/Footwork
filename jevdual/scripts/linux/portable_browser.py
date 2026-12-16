@@ -11,6 +11,9 @@ import os
 import platform
 import re
 import subprocess
+
+_CALLED_PROCESS_ERROR = subprocess.CalledProcessError
+_SUBPROCESS_ERROR = subprocess.SubprocessError
 import sys
 import time
 from contextlib import asynccontextmanager, contextmanager
@@ -276,7 +279,7 @@ def _launch_window(pid):
     except _ClientListMissing:
         # Openbox can advertise itself before the initial client list exists.
         return None
-    except subprocess.CalledProcessError as exc:
+    except _CALLED_PROCESS_ERROR as exc:
         # Openbox can advertise itself before the initial client list exists.
         if exc.cmd == ("wmctrl", "-lp") and exc.returncode == 1:
             return None
@@ -398,7 +401,7 @@ def stage(result, name):
 
 def failure_code(exc):
     if (
-        isinstance(exc, subprocess.CalledProcessError)
+        isinstance(exc, _CALLED_PROCESS_ERROR)
         and isinstance(exc.cmd, (list, tuple))
         and exc.cmd
         and exc.cmd[0] in ("wmctrl", "xprop")
@@ -530,7 +533,7 @@ def setup(result, pid, xid, url, client, outer):
                 evidence["observer"] = json.loads(
                     command(sys.executable, __file__, "--observer", str(pid), timeout=15)
                 )
-            except (OSError, subprocess.SubprocessError, ValueError) as observer_error:
+            except (OSError, _SUBPROCESS_ERROR, ValueError) as observer_error:
                 evidence["observer_error"] = code_for(observer_error)
             raise
         evidence.update(

@@ -377,6 +377,8 @@ FAULTS: dict[str, Any] = {
     "name_gone": lambda w: w.owners.pop(NAME),
     "bus_restarted": lambda w: setattr(w, "identity", "atspi-bus-2"),
     "frame_moved": lambda w: w.nodes["/win"].update(frame=(300, 80, 1200, 900)),
+    "frame_defunct": lambda w: w.nodes["/win"].update(state=SHOWN | (1 << 6)),
+    "frame_stale": lambda w: w.nodes["/win"].update(state=SHOWN | (1 << 27)),
     "persistent_error_reply": lambda w: w.errors.update({("GetState", "/web"): FAILED}),
 }
 
@@ -434,6 +436,21 @@ def test_url_change_refuses_with_the_walks_text(world):
         FAULTS["url_changed"](world)
         assert check(world) == "linux_url_mismatch: AT-SPI DocURL differs from the session page"
         assert scene.pin is None and scene.stats.dropped["doc_url_changed"] == 1
+
+
+@pytest.mark.parametrize("bit", [1 << 6, 1 << 27], ids=["defunct", "stale"])
+def test_pinned_frame_defunct_or_stale_falls_back_and_refuses_lost_identity(world, bit):
+    """If /win turns DEFUNCT or STALE after pinning, the fast leaf drops and refuses like the walk."""
+    with session() as scene:
+        assert check(world) is None and check(world) is None
+        assert scene.pin is not None and scene.stats.leaf_passes == 1
+        world.nodes["/win"]["state"] = SHOWN | bit
+        verdict = check(world)
+        expected = outside(check, world)
+        assert verdict == expected
+        assert verdict is not None and "lost_identity" in verdict
+        assert scene.pin is None
+        assert scene.stats.full_walks == 2 and scene.stats.dropped["leaf_invalid_lost_identity"] == 1
 
 
 def test_object_gone_walks_again_on_a_new_connection(world):
