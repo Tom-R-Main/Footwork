@@ -109,6 +109,9 @@ def add_parser(sub: Any) -> None:
         help=f"pause at each waypoint after arriving, in [{DWELL_MIN_S:g}, {DWELL_MAX_S:g}] s (default: 0.15)",
     )
     gl.add_argument("--record", metavar="FILE", help="append each leg's pointer_gesture/1 record to FILE")
+    from jevdual.target_exclusion import add_exclusion_arguments
+
+    add_exclusion_arguments(gl)
     gl.set_defaults(fn=cmd_glide)
 
 
@@ -297,6 +300,39 @@ async def cmd_glide(args: Any) -> int:
             "app_required",
             "name the application every waypoint is in with --app; glide moves only where a hit test finds it",
         )
+    from jevdual.target_exclusion import (
+        ExcludedTargetPolicyError,
+        ExcludedTargetRefusal,
+        TargetIdentity,
+        active_exclusion_policy,
+        process_identity,
+    )
+
+    try:
+        exclusion_policy = active_exclusion_policy(
+            args=args, session_record=getattr(trace_context, "excluded_targets", None)
+        )
+    except ExcludedTargetPolicyError as exc:
+        return refused("excluded_target_policy_invalid", str(exc))
+    if not exclusion_policy.empty:
+        session_pid = getattr(trace_context, "session_pid", None)
+        try:
+            req_identity = (
+                process_identity(
+                    session_pid,
+                    app_name=app,
+                    include_window_classes=bool(exclusion_policy.wm_classes or exclusion_policy.bundle_ids),
+                )
+                if isinstance(session_pid, int) and session_pid > 0
+                else TargetIdentity(app_name=app)
+            )
+            exclusion_policy.require_allowed(req_identity, context="glide")
+        except ExcludedTargetRefusal as exc:
+            return refused(
+                "excluded_target",
+                str(exc),
+                hint="choose a non-excluded target application or window",
+            )
     resources = app_claim_resources(app)
     report.update(app=app, requested=sorted(resources), claimed=[])
     if reservation:
@@ -314,12 +350,18 @@ async def cmd_glide(args: Any) -> int:
 
     def check_waypoint(idx: int, wp: Point) -> tuple[str, str] | None:
         try:
-            found = point_drag.app_at(wp)
+            hit = point_drag.app_identity_at(wp)
         except Exception as exc:  # noqa: BLE001
             return (
                 "recipient_unreadable",
                 f"what is at waypoint {idx} ({wp[0]:g},{wp[1]:g}) could not be read ({type(exc).__name__}: {str(exc)[:80]})",
             )
+        if not exclusion_policy.empty:
+            try:
+                exclusion_policy.require_allowed(hit, context=f"glide waypoint {idx}")
+            except ExcludedTargetRefusal as exc:
+                return ("excluded_target", str(exc))
+        found = hit.app_name
         if not point_drag.same_app(found, app):
             return (
                 "point_covered",

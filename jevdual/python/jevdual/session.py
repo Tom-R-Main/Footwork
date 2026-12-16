@@ -69,6 +69,7 @@ _PRE_DISPATCH_REFUSAL_CODES = frozenset(
         "navigate_unsupported_on_native",
         "select_menu_would_raise_window",
         "foreground_selection_runtime_unqualified",
+        "excluded_target",
     }
 )
 _ALWAYS_NONZERO_REFUSAL_CODES = frozenset(
@@ -78,6 +79,7 @@ _ALWAYS_NONZERO_REFUSAL_CODES = frozenset(
         "navigate_unsupported_on_native",
         "select_menu_would_raise_window",
         "foreground_selection_runtime_unqualified",
+        "excluded_target",
     }
 )
 _REFUSAL_SLUG_RE = re.compile(r"^[a-z][a-z0-9_:-]{1,63}$")
@@ -117,6 +119,8 @@ def _infer_refusal_code(raw_code: str | None, summary: str | None) -> str:
     low = text.casefold()
     if "stale_ref" in low:
         return "stale_ref"
+    if "excluded_target" in low:
+        return "excluded_target"
     if "navigate_unsupported_on_native" in low:
         return "navigate_unsupported_on_native"
     if "select_menu_would_raise_window" in low or "not opened:" in low:
@@ -246,8 +250,23 @@ async def cmd_menu(args: Any) -> int:
     from jevdual import ax
     from jevdual.effectors import desktop_effector
     from jevdual.native import NativeBridge, find_window
+    from jevdual.target_exclusion import (
+        ExcludedTargetPolicyError,
+        ExcludedTargetRefusal,
+        TargetIdentity,
+        active_exclusion_policy,
+        resolve_driver_target_identity,
+    )
 
     t0 = time.perf_counter()
+    try:
+        exclusion_policy = active_exclusion_policy(args=args)
+        if not exclusion_policy.empty:
+            exclusion_policy.require_allowed(TargetIdentity(app_name=args.app or ""), context="menu")
+    except ExcludedTargetPolicyError as exc:
+        return _refuse_exclusion_policy_error(exc, prefix="not inspecting")
+    except ExcludedTargetRefusal as exc:
+        return _refuse_excluded_target(exc, prefix="not inspecting")
     driver = desktop_effector()
     menus: list[str] | None = None
     try:
@@ -262,8 +281,21 @@ async def cmd_menu(args: Any) -> int:
                 _record_cli_error("no_on_screen_window", msg)
             print(f"not inspecting: {msg}", file=sys.stderr)
             return 2
+        if not exclusion_policy.empty:
+            try:
+                target = await resolve_driver_target_identity(
+                    driver, pid, window_id=wid, app_name=args.app or "", policy=exclusion_policy
+                )
+                exclusion_policy.require_allowed(target, context="menu")
+            except ExcludedTargetRefusal as exc:
+                return _refuse_excluded_target(exc, prefix="not inspecting")
         include_bar = bool(getattr(args, "menu_bar", False))
-        nm = await NativeBridge(driver, pid, wid).observe(include_menu_bar=include_bar)
+        try:
+            nm = await NativeBridge(
+                driver, pid, wid, exclusion_policy=exclusion_policy, app_name=args.app or ""
+            ).observe(include_menu_bar=include_bar)
+        except ExcludedTargetRefusal as exc:
+            return _refuse_excluded_target(exc, prefix="not inspecting")
         if include_bar:
             with contextlib.suppress(Exception):
                 menus = ax.menu_paths(pid)
@@ -396,6 +428,7 @@ class SessionState:
     take: dict[str, Any] = field(default_factory=dict)
     coordination_token: str = ""
     last_browser_fingerprints: dict[str, dict[str, Any]] = field(default_factory=dict)
+    excluded_targets: dict[str, Any] = field(default_factory=dict)
 
     @property
     def path(self) -> Path:
@@ -424,6 +457,10 @@ class SessionState:
             from jevdual.performance import CaptureDwell
 
             CaptureDwell.from_record(raw["filmed"])
+        if raw.get("excluded_targets"):
+            from jevdual.target_exclusion import ExclusionPolicy
+
+            ExclusionPolicy.from_record(raw["excluded_targets"])
         return cls(**raw)
 
     def log(self, rec: dict[str, Any]) -> None:
@@ -479,9 +516,39 @@ def session_dir(arg: str | None) -> Path:
     return Path(arg or os.environ.get("FOOTWORK_SESSION") or "runs/session")
 
 
+def _refuse_excluded_target(exc: Any, *, prefix: str = "") -> int:
+    msg = str(exc)
+    line = f"{prefix}: excluded_target: {msg}" if prefix else f"excluded_target: {msg}"
+    print(line, file=sys.stderr)
+    _record_cli_error(
+        "excluded_target",
+        msg,
+        hint="choose a non-excluded target application or window",
+        data=exc.to_data() if hasattr(exc, "to_data") else {"effect": "refused", "dispatched": False, "code": "excluded_target"},
+    )
+    return 4
+
+
+def _refuse_exclusion_policy_error(exc: Exception, *, prefix: str = "") -> int:
+    msg = str(exc)
+    line = (
+        f"{prefix}: excluded_target_policy_invalid: {msg}"
+        if prefix
+        else f"excluded_target_policy_invalid: {msg}"
+    )
+    print(line, file=sys.stderr)
+    _record_cli_error(
+        "excluded_target_policy_invalid",
+        msg,
+        hint="fix FOOTWORK_EXCLUDE_* environment variables or --exclude-* flags",
+    )
+    return 2
+
+
 async def run_command(args: Any) -> int:
     """Serialize state updates and own shared resources through readback and cleanup."""
     from jevdual.coordination import CoordinationError, Coordinator, activated, app_resource
+    from jevdual.target_exclusion import ExcludedTargetPolicyError, ExcludedTargetRefusal
 
     # cmd_start normally runs inside both the session and desktop claims. Resolve any
     # declared recording rate before requesting either resource, even on a busy desktop.
@@ -493,19 +560,24 @@ async def run_command(args: Any) -> int:
             return 2
     registry = Coordinator()
     if not getattr(args, "_session_command", False):
-        if args.cmd not in {"run", "menu"}:
-            return await args.fn(args)
-        resources = [app_resource(args.app)]
-        if args.cmd == "run" and getattr(args, "mode", "background_only") != "background_only":
-            resources.append("desktop")
-        async with registry.claim(f"legacy:{os.getpid()}", resources) as claim:
-            with activated(claim):
-                if args.cmd == "menu":
-                    from jevdual.cli import cmd_menu as _legacy_cmd_menu
-
-                    if getattr(args, "fn", None) is _legacy_cmd_menu:
-                        return await cmd_menu(args)
+        try:
+            if args.cmd not in {"run", "menu"}:
                 return await args.fn(args)
+            resources = [app_resource(args.app)]
+            if args.cmd == "run" and getattr(args, "mode", "background_only") != "background_only":
+                resources.append("desktop")
+            async with registry.claim(f"legacy:{os.getpid()}", resources) as claim:
+                with activated(claim):
+                    if args.cmd == "menu":
+                        from jevdual.cli import cmd_menu as _legacy_cmd_menu
+
+                        if getattr(args, "fn", None) is _legacy_cmd_menu:
+                            return await cmd_menu(args)
+                    return await args.fn(args)
+        except ExcludedTargetPolicyError as exc:
+            return _refuse_exclusion_policy_error(exc)
+        except ExcludedTargetRefusal as exc:
+            return _refuse_excluded_target(exc)
     directory = session_dir(args.session).resolve()
     args.session = str(directory)
     owner = str(directory)
@@ -598,6 +670,14 @@ async def run_command(args: Any) -> int:
             if getattr(args, "_created_reservation", ""):
                 registry.revoke(args._created_reservation)
             raise
+        except ExcludedTargetPolicyError as exc:
+            if getattr(args, "_created_reservation", ""):
+                registry.revoke(args._created_reservation)
+            return _refuse_exclusion_policy_error(exc)
+        except ExcludedTargetRefusal as exc:
+            if getattr(args, "_created_reservation", ""):
+                registry.revoke(args._created_reservation)
+            return _refuse_excluded_target(exc)
         except Exception as exc:  # noqa: BLE001 - record failures while still owning session state
             if getattr(args, "_created_reservation", ""):
                 registry.revoke(args._created_reservation)
@@ -1798,6 +1878,13 @@ def _withhold_observation(nm: Any) -> Any:
 
 
 async def bind(state: SessionState, *, read_only: bool = False):
+    from jevdual.target_exclusion import (
+        active_exclusion_policy,
+        process_identity,
+        resolve_driver_target_identity,
+    )
+
+    exclusion_policy = active_exclusion_policy(session_record=state.excluded_targets)
     if state.authority and state.mode == "browser":
         from jevdual.browser_driver import durable_authority_refusal
 
@@ -1811,6 +1898,14 @@ async def bind(state: SessionState, *, read_only: bool = False):
             "restore this session's secret values (>=3 characters) before a new observation or action; status and replay remain available",
         )
     if state.mode == "browser":
+        if not exclusion_policy.empty:
+            browser_target_id = process_identity(
+                state.pid,
+                window_id=state.window_id,
+                app_name=(state.app or "").removesuffix(" (footwork)").strip(),
+                include_window_classes=bool(exclusion_policy.wm_classes or exclusion_policy.bundle_ids),
+            )
+            exclusion_policy.require_allowed(browser_target_id, context="bind")
         from jevdual.browser_driver import BrowserBridge, configured_driver
 
         current_url = state.last_url or None
@@ -1858,6 +1953,15 @@ async def bind(state: SessionState, *, read_only: bool = False):
     from jevdual.effectors.cua import list_windows_input
 
     try:
+        if not exclusion_policy.empty:
+            target_identity = await resolve_driver_target_identity(
+                driver,
+                state.pid,
+                window_id=state.window_id,
+                app_name=state.app,
+                policy=exclusion_policy,
+            )
+            exclusion_policy.require_allowed(target_identity, context="bind")
         windows = await driver.list_windows(list_windows_input(pid=state.pid, on_screen_only=True))
         if not any(window.window_id == state.window_id for window in windows.windows):
             raise NativeBridgeError("target_changed", "the original native window is unavailable; nothing dispatched")
@@ -1866,22 +1970,25 @@ async def bind(state: SessionState, *, read_only: bool = False):
             await driver.shutdown()
         raise
     if state.native_scope or state.finder_scope:
-        return driver, _filmed(
-            state,
-            _native_bridge(
-                driver,
-                state.pid,
-                state.window_id,
-                state.posture,
-                native_scope=state.native_scope,
-                finder_scope=state.finder_scope,
-            ),
+        bridge = _native_bridge(
+            driver,
+            state.pid,
+            state.window_id,
+            state.posture,
+            native_scope=state.native_scope,
+            finder_scope=state.finder_scope,
         )
-    return driver, _filmed(state, _native_bridge(driver, state.pid, state.window_id, state.posture))
+    else:
+        bridge = _native_bridge(driver, state.pid, state.window_id, state.posture)
+    return driver, _filmed(state, bridge, exclusion_policy=exclusion_policy)
 
 
-def _filmed(state: SessionState, bridge: Any) -> Any:
+def _filmed(state: SessionState, bridge: Any, *, exclusion_policy: Any = None) -> Any:
     bridge.menu_budget = MenuBudget(native_menu_cap=state.native_menu_cap)
+    if exclusion_policy is not None:
+        bridge.exclusion_policy = exclusion_policy
+    if state.app and not getattr(bridge, "_app_name_hint", ""):
+        bridge._app_name_hint = state.app
     _attach_filmed(state, bridge)
     return bridge
 
@@ -1915,6 +2022,8 @@ def _native_bridge(
     *,
     native_scope: dict[str, str] | None = None,
     finder_scope: dict[str, Any] | None = None,
+    exclusion_policy: Any = None,
+    app_name: str = "",
 ) -> NativeBridge:
     """The operator's bridge: the session's posture, and a live identity check before every element
     action (the person may have changed the window since the operator looked)."""
@@ -1928,6 +2037,8 @@ def _native_bridge(
         live_check=True,
         window_controls=True,
         observation_guard=_native_scope_guard(native_scope) if native_scope else None,
+        exclusion_policy=exclusion_policy,
+        app_name=app_name,
         **({"finder_scope": finder_scope} if finder_scope else {}),
     )  # type: ignore[arg-type]
 
@@ -2293,13 +2404,60 @@ def _filmed_setup(state: SessionState, args: Any) -> str | None:
     return None
 
 
+async def _require_session_target_allowed(state: SessionState, *, context: str) -> None:
+    from jevdual.target_exclusion import (
+        active_exclusion_policy,
+        process_identity,
+        resolve_driver_target_identity,
+    )
+
+    policy = active_exclusion_policy(session_record=state.excluded_targets)
+    if policy.empty:
+        return
+    clean_app = (state.app or "").removesuffix(" (footwork)").strip()
+    target = process_identity(
+        state.pid,
+        window_id=state.window_id,
+        app_name=clean_app,
+        include_window_classes=bool(policy.wm_classes or policy.bundle_ids),
+    )
+    policy.require_allowed(target, context=context)
+    if state.mode == "native" and not target.bundle_id and (policy.bundle_ids or policy.wm_classes or policy.app_names):
+        from jevdual.effectors import desktop_effector
+
+        driver = desktop_effector()
+        try:
+            enriched = await resolve_driver_target_identity(
+                driver,
+                state.pid,
+                window_id=state.window_id,
+                app_name=clean_app,
+                policy=policy,
+            )
+            policy.require_allowed(enriched, context=context)
+        finally:
+            with contextlib.suppress(Exception):
+                await driver.shutdown()
+
+
 async def cmd_point(args: Any) -> int:
     """Filmed take: rest the pointer over the one element named LABEL. Nothing is delivered; the page's
     own hover state shows because the real pointer is there. Finds containers the Driver collapses."""
     from jevdual.filmed import Filmed, FilmedRefusal
+    from jevdual.target_exclusion import ExcludedTargetPolicyError, ExcludedTargetRefusal
 
     fmt = getattr(args, "format", "text")
     state = SessionState.load(session_dir(args.session))
+    try:
+        await _require_session_target_allowed(state, context="point")
+    except ExcludedTargetPolicyError as exc:
+        if fmt == "json":
+            print(json.dumps({"outcome": "refused", "code": exc.code, "reason": str(exc), "dispatched": False}, sort_keys=True))
+        return _refuse_exclusion_policy_error(exc, prefix="point refused")
+    except ExcludedTargetRefusal as exc:
+        if fmt == "json":
+            print(json.dumps({"outcome": "refused", **exc.to_data()}, sort_keys=True))
+        return _refuse_excluded_target(exc, prefix="point refused")
     if not state.filmed:
         msg = "point needs a filmed take (footwork start ... --pointer-motion filmed)"
         print(msg, file=sys.stderr)
@@ -2433,9 +2591,20 @@ async def cmd_keep_out(args: Any) -> int:
 async def cmd_park(args: Any) -> int:
     """Filmed take: move the pointer to the rest position, or to X Y in viewport CSS px."""
     from jevdual.filmed import Filmed, FilmedRefusal
+    from jevdual.target_exclusion import ExcludedTargetPolicyError, ExcludedTargetRefusal
 
     fmt = getattr(args, "format", "text")
     state = SessionState.load(session_dir(args.session))
+    try:
+        await _require_session_target_allowed(state, context="park")
+    except ExcludedTargetPolicyError as exc:
+        if fmt == "json":
+            print(json.dumps({"outcome": "refused", "code": exc.code, "reason": str(exc), "dispatched": False}, sort_keys=True))
+        return _refuse_exclusion_policy_error(exc, prefix="park refused")
+    except ExcludedTargetRefusal as exc:
+        if fmt == "json":
+            print(json.dumps({"outcome": "refused", **exc.to_data()}, sort_keys=True))
+        return _refuse_excluded_target(exc, prefix="park refused")
     if not state.filmed:
         msg = "park needs a filmed take (footwork start ... --pointer-motion filmed)"
         print(msg, file=sys.stderr)
@@ -2511,13 +2680,40 @@ async def cmd_park(args: Any) -> int:
 async def cmd_start(args: Any) -> int:
     """Initialize a replacement separately; a refused start must not erase the prior trail."""
     from jevdual.private_browser import validate_start
+    from jevdual.target_exclusion import (
+        ExcludedTargetPolicyError,
+        ExcludedTargetRefusal,
+        TargetIdentity,
+        active_exclusion_policy,
+        process_identity,
+    )
 
     try:
         validate_start(args)
         _start_motion_options(args)
+        exclusion_policy = active_exclusion_policy(args=args)
+    except ExcludedTargetPolicyError as exc:
+        return _refuse_exclusion_policy_error(exc, prefix="not starting")
     except ValueError as exc:
         print(f"not starting: {exc}", file=sys.stderr)
         return 2
+    if not getattr(args, "browser", False) and not exclusion_policy.empty:
+        explicit_pid = getattr(args, "pid", None)
+        app_explicit = bool(getattr(args, "app", None)) and _CLI_APP_EXPLICIT.get()
+        precheck_app = (args.app or "") if (app_explicit or explicit_pid is None) else ""
+        try:
+            pre_identity = (
+                process_identity(
+                    explicit_pid,
+                    app_name=precheck_app,
+                    include_window_classes=bool(exclusion_policy.wm_classes or exclusion_policy.bundle_ids),
+                )
+                if explicit_pid is not None
+                else TargetIdentity(app_name=precheck_app)
+            )
+            exclusion_policy.require_allowed(pre_identity, context="start")
+        except ExcludedTargetRefusal as exc:
+            return _refuse_excluded_target(exc, prefix="not starting")
     directory = session_dir(args.session)
     names = ("session.json", "session.jsonl", "pointer-gestures.jsonl", "take-events.jsonl", carry.CARRIES, carry.SNAPSHOTS, grants.GRANTS)
     prior = directory / "session.json"
@@ -2547,6 +2743,8 @@ async def cmd_start(args: Any) -> int:
         staged_args._staged_start = True
         try:
             code = await _start_new(staged_args)
+        except (ExcludedTargetRefusal, ExcludedTargetPolicyError):
+            raise
         except Exception as exc:  # noqa: BLE001 - failed replacement diagnostics belong to its staging area
             from jevdual.cli import _stopped
 
@@ -2626,6 +2824,18 @@ async def _start_new(args: Any) -> int:
         new_window,
         require_accessibility,
     )
+    from jevdual.target_exclusion import (
+        ExcludedTargetPolicyError,
+        ExcludedTargetRefusal,
+        active_exclusion_policy,
+        process_identity,
+        resolve_driver_target_identity,
+    )
+
+    try:
+        exclusion_policy = active_exclusion_policy(args=args)
+    except ExcludedTargetPolicyError as exc:
+        return _refuse_exclusion_policy_error(exc, prefix="not starting")
 
     # Refuse a missing implementation before resetting any prior session or
     # launching Chrome. Import availability does not create a native runtime.
@@ -2794,6 +3004,18 @@ async def _start_new(args: Any) -> int:
             print(f"not starting: {msg}", file=sys.stderr)
             return 2
         app_explicit = bool(getattr(args, "app", None)) and _CLI_APP_EXPLICIT.get()
+        if not exclusion_policy.empty:
+            try:
+                resolved_identity = await resolve_driver_target_identity(
+                    driver,
+                    pid,
+                    window_id=wid,
+                    app_name=(args.app or "") if (app_explicit or explicit_pid is None) else "",
+                    policy=exclusion_policy,
+                )
+                exclusion_policy.require_allowed(resolved_identity, context="start")
+            except ExcludedTargetRefusal as exc:
+                return _refuse_excluded_target(exc, prefix="not starting")
         state = SessionState(
             dir=str(d),
             app=args.app or "",
@@ -2805,6 +3027,7 @@ async def _start_new(args: Any) -> int:
             answer_expected=args.answer,
             posture=getattr(args, "mode", None) or "background_only",
             native_menu_cap=getattr(args, "native_menu_cap", 160),
+            excluded_targets=exclusion_policy.to_record(),
         )
         if getattr(args, "pointer_motion", "off") == "filmed":
             refusal = _filmed_setup(state, args)
@@ -2823,15 +3046,24 @@ async def _start_new(args: Any) -> int:
         bridge = _filmed(
             state,
             _native_bridge(
-                driver, pid, wid, state.posture, native_scope=state.native_scope, finder_scope=state.finder_scope
+                driver,
+                pid,
+                wid,
+                state.posture,
+                native_scope=state.native_scope,
+                finder_scope=state.finder_scope,
             ),
+            exclusion_policy=exclusion_policy,
         )
         initial = None
         initial_interval: tuple[float, float] | None = None
         if explicit_pid is not None:
-            initial, initial_interval = await _observe_initial(
-                bridge, state, capture_screenshot=not bool(args.url)
-            )
+            try:
+                initial, initial_interval = await _observe_initial(
+                    bridge, state, capture_screenshot=not bool(args.url)
+                )
+            except ExcludedTargetRefusal as exc:
+                return _refuse_excluded_target(exc, prefix="not starting")
             if (initial.pid, initial.window_id) != (pid, wid):
                 print(
                     "not starting: the observed process/window does not match the requested app and PID",
@@ -2846,6 +3078,21 @@ async def _start_new(args: Any) -> int:
                         file=sys.stderr,
                     )
                     return 2
+                if not exclusion_policy.empty:
+                    try:
+                        exclusion_policy.require_allowed(
+                            process_identity(
+                                pid,
+                                window_id=wid,
+                                app_name=inferred,
+                                include_window_classes=bool(
+                                    exclusion_policy.wm_classes or exclusion_policy.bundle_ids
+                                ),
+                            ),
+                            context="start",
+                        )
+                    except ExcludedTargetRefusal as exc:
+                        return _refuse_excluded_target(exc, prefix="not starting")
                 args.app = inferred
                 state.app = inferred
             elif initial.app_name != args.app:
@@ -2887,7 +3134,11 @@ async def _start_new(args: Any) -> int:
                     return 2
                 raise
             state.window_id = wid
-            bridge = _filmed(state, _native_bridge(driver, pid, wid, state.posture))
+            bridge = _filmed(
+                state,
+                _native_bridge(driver, pid, wid, state.posture),
+                exclusion_policy=exclusion_policy,
+            )
             print(f"opened a new window {wid} for the session")
             nm = await navigate_in_window(bridge, args.url)
             bar = address_bar(nm)
@@ -2905,7 +3156,10 @@ async def _start_new(args: Any) -> int:
         if initial is not None and not args.url:
             nm, _ = finish_observation(state, initial, observed_interval=initial_interval)
         else:
-            nm, _ = await observe(state, bridge)
+            try:
+                nm, _ = await observe(state, bridge)
+            except ExcludedTargetRefusal as exc:
+                return _refuse_excluded_target(exc, prefix="not starting")
         if _CLI_JSON_MODE.get():
             _record_cli_data(_start_cli_data(state, nm), clear_output=True)
         print(render_observation(nm, text_chars=args.text, receipt=None))
@@ -2925,6 +3179,17 @@ async def _start_browser(args: Any, d: Path) -> int:
     """A session on footwork's own Chrome through the Driver's browser mode (jevdual.browser_driver)."""
     from jevdual.browser_driver import bind_footwork_chrome
     from jevdual.posture import ExecutionPolicy
+    from jevdual.target_exclusion import (
+        ExcludedTargetPolicyError,
+        ExcludedTargetRefusal,
+        active_exclusion_policy,
+        process_identity,
+    )
+
+    try:
+        exclusion_policy = active_exclusion_policy(args=args)
+    except ExcludedTargetPolicyError as exc:
+        return _refuse_exclusion_policy_error(exc, prefix="not starting")
 
     posture = getattr(args, "mode", None) or "background_only"
     from jevdual import browser_session_holder as bsh
@@ -2979,6 +3244,20 @@ async def _start_browser(args: Any, d: Path) -> int:
                                                     page_accessibility=filmed)
         launch = dict(getattr(bridge, "launch_identity", None) or {})
     try:
+        if not exclusion_policy.empty:
+            try:
+                browser_identity = process_identity(
+                    bridge.pid,
+                    window_id=bridge.window_id,
+                    app_name="Google Chrome",
+                    include_window_classes=bool(exclusion_policy.wm_classes or exclusion_policy.bundle_ids),
+                )
+                exclusion_policy.require_allowed(browser_identity, context="start")
+            except ExcludedTargetRefusal as exc:
+                if holder:
+                    with contextlib.suppress(Exception):
+                        await bsh.retire_settled(Path(holder["runtime"]), expected=holder)
+                return _refuse_excluded_target(exc, prefix="not starting")
         state = SessionState(
             dir=str(d),
             app="Google Chrome (footwork)",
@@ -2994,6 +3273,7 @@ async def _start_browser(args: Any, d: Path) -> int:
             browser_holder=holder,
             browser_launch=launch,
             browser_target=dict(identity["private_pin"]) if getattr(args, "private_grant", None) else {},
+            excluded_targets=exclusion_policy.to_record(),
         )
         if launch:
             # said before anything below can refuse: a caller that cleans up after a failed start learns

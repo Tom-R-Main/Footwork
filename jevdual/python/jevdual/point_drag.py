@@ -112,6 +112,94 @@ def app_at(point: Point) -> str:
     return name
 
 
+_DEFAULT_APP_AT = app_at
+
+
+def app_identity_at(point: Point) -> Any:
+    """Return full :class:`jevdual.target_exclusion.TargetIdentity` covering screen ``point``."""
+    from jevdual.target_exclusion import TargetIdentity, process_identity
+
+    if app_at is not _DEFAULT_APP_AT:
+        return TargetIdentity(app_name=app_at(point))
+    if sys.platform == "linux":
+        from jevdual.linux_guards import (
+            active_workspace_ids_by_monitor,
+            normalize_linux_app_name,
+            parse_hyprland_clients,
+            parse_hyprland_overlay_layers,
+            resolve_hyprland_app_at,
+            resolve_hyprland_app_identity,
+            x11_window_at,
+        )
+        from jevdual.linux_pointer import hyprland_ipc_query, hyprland_socket_path
+
+        sock = hyprland_socket_path()
+        if sock is not None:
+            try:
+                clients = parse_hyprland_clients(hyprland_ipc_query("j/clients", socket_path=sock))
+                active_ws = active_workspace_ids_by_monitor(hyprland_ipc_query("j/monitors", socket_path=sock))
+            except Exception as exc:
+                raise LookupError(f"Hyprland hit-test query failed: {exc}") from exc
+            overlays = []
+            try:
+                overlays = parse_hyprland_overlay_layers(hyprland_ipc_query("j/layers", socket_path=sock))
+            except Exception:  # noqa: BLE001
+                overlays = []
+            found = resolve_hyprland_app_at(point, clients, active_workspaces=active_ws, overlay_layers=overlays)
+            px, py = point
+            for client in clients:
+                if not client.mapped or client.hidden:
+                    continue
+                if active_ws and client.workspace_id is not None and active_ws.get(client.monitor) != client.workspace_id:
+                    continue
+                cx, cy, cw, ch = client.bounds
+                if cx <= px < cx + cw and cy <= py < cy + ch:
+                    ident = resolve_hyprland_app_identity(
+                        client.app_class, initial_class=getattr(client, "initial_class", "")
+                    )
+                    if same_app(ident.get("name") or client.app_class, found):
+                        wms = tuple(
+                            tok for tok in (client.app_class, getattr(client, "initial_class", "")) if tok
+                        )
+                        return process_identity(
+                            client.pid,
+                            app_name=found,
+                            bundle_id=str(ident.get("bundle_id") or ""),
+                            wm_classes=wms,
+                        )
+            return TargetIdentity(app_name=found)
+        if os.environ.get("DISPLAY"):
+            hit = x11_window_at(point)
+            raw_wm = str(hit.get("wm_class") or "").strip()
+            pid = hit.get("pid") if isinstance(hit.get("pid"), int) and hit.get("pid", 0) > 0 else None
+            name = normalize_linux_app_name(raw_wm) if raw_wm else ""
+            if not name:
+                name = app_at(point)
+            return process_identity(pid, app_name=name, wm_classes=(raw_wm,) if raw_wm else ())
+        raise LookupError(f"no Hyprland IPC or X11 display available for hit test at {point[0]:g},{point[1]:g}")
+    if sys.platform != "darwin":
+        raise LookupError(f"recipient hit test unavailable on platform {sys.platform!r}")
+    import AppKit
+    from ApplicationServices import (
+        AXUIElementCopyElementAtPosition,
+        AXUIElementCreateSystemWide,
+        AXUIElementGetPid,
+    )
+
+    error, element = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), point[0], point[1], None)
+    if error != 0 or element is None:
+        raise LookupError(f"accessibility error {error} at {point[0]:g},{point[1]:g}")
+    error, pid = AXUIElementGetPid(element, None)
+    if error != 0:
+        raise LookupError(f"accessibility error {error} reading the owner at {point[0]:g},{point[1]:g}")
+    running = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    name = str(running.localizedName() or "") if running is not None else ""
+    bundle_id = str(running.bundleIdentifier() or "") if running is not None else ""
+    if not name:
+        raise LookupError(f"process {pid} at {point[0]:g},{point[1]:g} has no application name")
+    return process_identity(int(pid), app_name=name, bundle_id=bundle_id)
+
+
 def _default_app_aliases(named: str) -> frozenset[str]:
     """Resolve platform app aliases (fail-closed XDG ``.desktop`` aliases on Linux; empty elsewhere)."""
     if sys.platform != "linux":
@@ -180,6 +268,9 @@ def add_parser(sub: Any) -> None:
     dp.add_argument("--settle", type=float, metavar="SECONDS",
                     help="settle after last drag sample before release, in [0.05, 2.0] s (default: 0.15)")
     dp.add_argument("--record", metavar="FILE", help="append the drag's pointer_gesture/1 record to FILE")
+    from jevdual.target_exclusion import add_exclusion_arguments
+
+    add_exclusion_arguments(dp)
     dp.set_defaults(fn=cmd_drag_points)
 
 
@@ -227,6 +318,8 @@ def _trace_context_from_state(state: Any | None, explicit_record: str | None) ->
         take_scope={"take": getattr(state, "take", {}), "filmed": filmed},
         window=window,
         content=content,
+        session_pid=getattr(state, "pid", None) if state is not None else None,
+        excluded_targets=getattr(state, "excluded_targets", None) if state is not None else None,
     )
 
 
@@ -426,14 +519,28 @@ async def cmd_drag_points(args: Any) -> int:
         """A refusal code and reason when either end does not hit the named application; None when both do."""
         for name, point in (("start", start), ("end", end)):
             try:
-                found = app_at(point)
+                hit = app_identity_at(point)
             except Exception as exc:  # noqa: BLE001 - not knowing what is there is not knowing the application is
                 return "recipient_unreadable", (f"what is at the {name} point {point[0]:g},{point[1]:g} could not "
                                                 f"be read ({type(exc).__name__}: {str(exc)[:80]})")
+            if not exclusion_policy.empty:
+                try:
+                    exclusion_policy.require_allowed(hit, context=f"drag-points {name}")
+                except ExcludedTargetRefusal as exc:
+                    return "excluded_target", str(exc)
+            found = hit.app_name
             if not same_app(found, app):
                 return "point_covered", (f"the {name} point {point[0]:g},{point[1]:g} is on {found}, not {app}: "
                                          "a hit test there finds another application")
         return None
+
+    from jevdual.target_exclusion import (
+        ExcludedTargetPolicyError,
+        ExcludedTargetRefusal,
+        TargetIdentity,
+        active_exclusion_policy,
+        process_identity,
+    )
 
     if getattr(args, "mode", None) != "exclusive_desktop":
         return refused("requires_desktop", "drag-points moves the real pointer and holds its button; "
@@ -570,6 +677,31 @@ async def cmd_drag_points(args: Any) -> int:
     if not app:
         return refused("app_required", "name the application both points are in with --app; the command "
                        "presses only where a hit test finds it")
+    try:
+        exclusion_policy = active_exclusion_policy(
+            args=args, session_record=getattr(trace_context, "excluded_targets", None)
+        )
+    except ExcludedTargetPolicyError as exc:
+        return refused("excluded_target_policy_invalid", str(exc))
+    if not exclusion_policy.empty:
+        session_pid = getattr(trace_context, "session_pid", None)
+        try:
+            req_identity = (
+                process_identity(
+                    session_pid,
+                    app_name=app,
+                    include_window_classes=bool(exclusion_policy.wm_classes or exclusion_policy.bundle_ids),
+                )
+                if isinstance(session_pid, int) and session_pid > 0
+                else TargetIdentity(app_name=app)
+            )
+            exclusion_policy.require_allowed(req_identity, context="drag-points")
+        except ExcludedTargetRefusal as exc:
+            return refused(
+                "excluded_target",
+                str(exc),
+                hint="choose a non-excluded target application or window",
+            )
     resources = app_claim_resources(app)
     report.update(app=app, requested=sorted(resources), claimed=[])
     if reservation:
