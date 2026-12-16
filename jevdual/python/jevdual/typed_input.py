@@ -10,6 +10,8 @@ from typing import Any
 
 from wcwidth import iter_graphemes
 
+from jevdual.action_timing import span
+
 from . import coordination, performance
 from .browser_driver import BrowserBridge, BrowserEffect, WebMenu
 from .effectors.base import BrowserRefusal, BrowserReply
@@ -235,10 +237,11 @@ async def type_filmed(
     async def inspect(*, inserted: str = "") -> None:
         nonlocal identity
         check()
-        reply = await bridge.operations.inspect_typing(
-            **base, pin=pin, url=url, expected=prefix, units=units, multiline="\n" in final,
-            preserve=preserve,
-        )
+        with span("typing.inspect"):
+            reply = await bridge.operations.inspect_typing(
+                **base, pin=pin, url=url, expected=prefix, units=units, multiline="\n" in final,
+                preserve=preserve,
+            )
         current = reply.payload.get("identity")
         if reply.refused or reply.refusal is not None or reply.status != "ok" or not valid_identity(current):
             raise _Stopped(_reason(reply.refusal.code if reply.refusal else None))
@@ -257,7 +260,8 @@ async def type_filmed(
     try:
         check()
         try:
-            await bridge._validate_pin(url)
+            with span("dispatch.pin"):
+                await bridge._validate_pin(url)
         except coordination.CoordinationError:
             return result("target_changed")
         if not callable(getattr(bridge.operations, "inspect_typing", None)):
@@ -275,7 +279,8 @@ async def type_filmed(
         backend = (nm.fingerprints.get(cid) or {}).get("backend_node_id")
         document = (nm.fingerprints.get(cid) or {}).get("backend_document")
         identity = None
-        refused, moved, at = await bridge._filmed_approach(operation, cid, candidate, ref, url)
+        with span("dispatch.approach"):
+            refused, moved, at = await bridge._filmed_approach(operation, cid, candidate, ref, url)
         if refused is not None:
             return refused
         if at is None:
@@ -290,20 +295,24 @@ async def type_filmed(
             return result("typing_too_long")
         for i, burst in enumerate(plan):
             if i:
-                await asyncio.sleep(burst.pause_ms / 1000)
-                await bridge._scene(url, at)
+                with span("typing.pause"):
+                    await asyncio.sleep(burst.pause_ms / 1000)
+                with span("dispatch.scene"):
+                    await bridge._scene(url, at)
                 await inspect()  # Re-read after the pause, even if the preceding burst verified.
-            await filmed.held(at)
+            with span("dispatch.pointer"):
+                await filmed.held(at)
             check()
-            event = {"index": i, "pause_ms": burst.pause_ms, "boundary": burst.boundary,
-                     "start_ns": time.monotonic_ns() - started, "status": "unknown"}
-            record["events"].append(event)
-            note_burst(event["index"])
-            sending = True
-            try:
-                reply = await bridge.operations.type_text(**base, text=burst.text, replace=False)
-            finally:
-                event["end_ns"] = time.monotonic_ns() - started
+            with span("typing.send"):
+                event = {"index": i, "pause_ms": burst.pause_ms, "boundary": burst.boundary,
+                         "start_ns": time.monotonic_ns() - started, "status": "unknown"}
+                record["events"].append(event)
+                note_burst(event["index"])
+                sending = True
+                try:
+                    reply = await bridge.operations.type_text(**base, text=burst.text, replace=False)
+                finally:
+                    event["end_ns"] = time.monotonic_ns() - started
             if reply.refused and reply.dispatched is False and reply.refusal and reply.refusal.delivery == "not_sent":
                 sending = False
                 event["status"] = "not_sent"
@@ -314,17 +323,24 @@ async def type_filmed(
             sending = False
             event["status"] = "acknowledged"
             prefix += burst.text
-            await filmed.held(at)
-            await bridge._scene(url, at, delivered=True)
-            await inspect(inserted=burst.text)
+            with span("typing.confirm"):
+                with span("dispatch.pointer"):
+                    await filmed.held(at)
+                with span("dispatch.scene_after"):
+                    await bridge._scene(url, at, delivered=True)
+                await inspect(inserted=burst.text)
             verified += 1
             event["status"] = "verified"
         # A separate settled read catches deferred handlers even after the very last input event.
-        await asyncio.sleep(0.05)
-        await inspect()
-        await bridge._scene(url, at)
-        await filmed.held(at)
-        check()
+        with span("typing.settle"):
+            await asyncio.sleep(0.05)
+        with span("typing.confirm"):
+            await inspect()
+            with span("dispatch.scene"):
+                await bridge._scene(url, at)
+            with span("dispatch.pointer"):
+                await filmed.held(at)
+            check()
         if prefix != final:
             return result("typing_prefix_changed")
         bridge._last_typed = (nm, cid, text, operation)

@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from jevdual import carry, grants
+from jevdual.action_timing import Phases, span
 from jevdual.menu import (
     Candidate,
     Menu,
@@ -1811,10 +1812,12 @@ async def bind(state: SessionState, *, read_only: bool = False):
         if state.browser_target:
             from jevdual.browser_target import resolve
 
-            _, current_url = await resolve(state.pid, expected=state.browser_target)
+            with span("bind.resolve"):
+                _, current_url = await resolve(state.pid, expected=state.browser_target)
         from jevdual.posture import ExecutionPolicy
 
-        held = _held_operations(state, read_only=True) if read_only else _held_operations(state)
+        with span("bind.holder"):
+            held = _held_operations(state, read_only=True) if read_only else _held_operations(state)
         if held is None and state.browser_target.get("private_grant"):
             from jevdual.private_browser import revoke
 
@@ -1833,7 +1836,8 @@ async def bind(state: SessionState, *, read_only: bool = False):
         try:
             # Tab handles are new on every get_browser_state call, even on the holder's one driver
             # (BH2), so a session rebinds by page whether or not a holder keeps its driver.
-            await bridge.attach(expect_url=current_url)
+            with span("bind.attach"):
+                await bridge.attach(expect_url=current_url)
         except BaseException:
             with contextlib.suppress(Exception):
                 await driver.shutdown()
@@ -3062,7 +3066,8 @@ async def cmd_look(args: Any) -> int:
         print("look: --until without a persistent tab pin supports native sessions only", file=sys.stderr)
         return 2
     waited = None
-    driver, bridge = await bind(state)
+    with span("bind"):
+        driver, bridge = await bind(state)
     nm, receipt, matches = None, None, []
     timed_out = False
 
@@ -3074,13 +3079,16 @@ async def cmd_look(args: Any) -> int:
 
     try:
         if until is None:
-            nm, receipt = await read()
+            with span("observe"):
+                nm, receipt = await read()
         else:
-            waited = await target_wait.wait_for(bridge, until, condition, timeout, read=read)
+            with span("result"):
+                waited = await target_wait.wait_for(bridge, until, condition, timeout, read=read)
             nm, receipt = waited.observation, waited.receipt
             timed_out = not waited.satisfied
             matches = range(waited.matches)
-            await waited.hold(args, getattr(bridge, "filmed", None))
+            with span("hold"):
+                await waited.hold(args, getattr(bridge, "filmed", None))
             if state.take:
                 from jevdual.take_events import active
 
@@ -3096,7 +3104,8 @@ async def cmd_look(args: Any) -> int:
 
             menus = ax.menu_paths(state.pid)
     finally:
-        await driver.shutdown()
+        with span("release"):
+            await driver.shutdown()
     withheld = bool(_unscrubbable_secret_names(state))
     safe_until = None if until is None else ("{secret_withheld}" if withheld else _scrub_text(state, until))
     safe_menus = (
@@ -3712,7 +3721,9 @@ async def cmd_do(args: Any) -> int:
         args._error_redactor = lambda value: _safe_operation_value(
             state, value, text if secret_used else None
         )
-    driver, bridge = await bind(state)
+    phases = Phases()
+    with span("bind"):
+        driver, bridge = await bind(state)
     try:
         if op == "navigate" and not callable(getattr(bridge, "navigate", None)):
             if operations is not None:
@@ -3763,17 +3774,20 @@ async def cmd_do(args: Any) -> int:
         selected_browser_fp: dict[str, Any] | None = None
         requested_selector = str(cid) if cid is not None else None
         if ready:
-            readiness = await target_wait.wait_for(bridge, cid, ready, wait_timeout, action=True)
-            state.log({"kind": "wait_ready", **readiness.record()})
-            if not readiness.satisfied:
-                message = f"readiness_timeout: {readiness.reason}. No input sent."
-                print(message, file=sys.stderr)
-                _record_cli_error("readiness_timeout", message,
-                                  data={"dispatched": False, "wait": readiness.record()})
-                return 6
-            nm, receipt = finish_observation(state, readiness.observation)
+            with span("ready"):
+                readiness = await target_wait.wait_for(bridge, cid, ready, wait_timeout, action=True)
+                state.log({"kind": "wait_ready", **readiness.record()})
+                if not readiness.satisfied:
+                    message = f"readiness_timeout: {readiness.reason}. No input sent."
+                    print(message, file=sys.stderr)
+                    _record_cli_error("readiness_timeout", message,
+                                      data={"dispatched": False, "wait": readiness.record()})
+                    return 6
+                nm, receipt = finish_observation(state, readiness.observation)
         else:
-            nm, receipt = await observe(state, bridge)
+            with span("observe"):
+                nm, receipt = await observe(state, bridge)
+        phases.switch("targeting")
         if until is not None:
             prior_reason = target_wait.baseline_refusal(nm, until, condition)
             if prior_reason:
@@ -4124,7 +4138,8 @@ async def cmd_do(args: Any) -> int:
             line += f" text={shown_text[:60]!r}"
         if operations is not None:
             line = _safe_operation_value(state, line, text if secret_used else None)
-        hit = await authorizer.check(nm, action, task=state.task)
+        with span("targeting.authorize"):
+            hit = await authorizer.check(nm, action, task=state.task)
         if operations is not None and hit:
             hit = _safe_operation_value(state, hit, text if secret_used else None)
         if not hit and op in ("navigate", "click"):
@@ -4262,6 +4277,7 @@ async def cmd_do(args: Any) -> int:
         from jevdual.native_row import intent as row_intent_for
         state.row_intent = row_intent_for(target, operation=op) if target is not None and target.native_row_control is not None else None
         state.save()
+        phases.switch("dispatch")
         row_dispatches = getattr(bridge, "dispatches", None)
         t0 = time.perf_counter()
         started_at = time.time()
@@ -4401,6 +4417,7 @@ async def cmd_do(args: Any) -> int:
                 )
             raise
         exec_ms = (time.perf_counter() - t0) * 1000
+        phases.switch("log")
         if getattr(bridge, "filmed", None) is not None:
             state.filmed = bridge.filmed.to_record()
         state.pending = {
@@ -4528,15 +4545,19 @@ async def cmd_do(args: Any) -> int:
         if filmed_note:
             # the action went; the film may not show the pointer on it
             print(f"filmed take: {filmed_note}")
+        phases.close()
         waiting = dispatched is True and until is not None and not error
         if dispatched is not False and not waiting:
-            await asyncio.sleep(args.settle)
+            with span("settle"):
+                await asyncio.sleep(args.settle)
         baseline = state.last_snapshot
         waited = None
         try:
             if waiting:
-                waited = await target_wait.wait_for(bridge, until, condition, wait_timeout, baseline=nm)
-                state.log({"kind": "result_wait", **waited.record()})
+                with span("result"):
+                    waited = await target_wait.wait_for(bridge, until, condition, wait_timeout, baseline=nm)
+                with span("log"):
+                    state.log({"kind": "result_wait", **waited.record()})
                 if not waited.satisfied:
                     # Keep pending for explicit reconciliation. A late response must
                     # never trigger an automatic second submission.
@@ -4546,19 +4567,23 @@ async def cmd_do(args: Any) -> int:
                     })
                     print(message, file=sys.stderr)
                     return 6
-                # Only the live command can join the negative pre-click focus reads to a
-                # new observation. Never reconstruct a focus transition from pending JSON.
-                focus_changed = (
-                    state.mode == "browser" and profiled and bool(state.take) and op == "click"
-                    and condition == "focused" and target is not None and not filmed_note
-                    and not secret_used and not state.secret_names and not state.authority
-                    and target_wait.field_focus_changed(nm, waited, until, target.id, eff)
-                )
-                nm, receipt = finish_observation(
-                    state, waited.observation, secret_value=text if secret_used else None, focus_changed=focus_changed
-                )
+                with span("confirmation"):
+                    # Only the live command can join the negative pre-click focus reads to a
+                    # new observation. Never reconstruct a focus transition from pending JSON.
+                    focus_changed = False
+                    if (
+                        state.mode == "browser" and profiled and bool(state.take) and op == "click"
+                        and condition == "focused" and target is not None and not filmed_note
+                        and not secret_used and not state.secret_names and not state.authority
+                    ):
+                        with span("confirmation.focus"):
+                            focus_changed = target_wait.field_focus_changed(nm, waited, until, target.id, eff)
+                    nm, receipt = finish_observation(
+                        state, waited.observation, secret_value=text if secret_used else None, focus_changed=focus_changed
+                    )
             else:
-                nm, receipt = await observe(state, bridge, secret_value=text if secret_used else None)
+                with span("confirmation"):
+                    nm, receipt = await observe(state, bridge, secret_value=text if secret_used else None)
         except Exception as exc:
             if state.pending is None or state.last_snapshot != baseline:
                 raise  # a later persistence/reconciliation error is not an absent observation
@@ -4582,21 +4607,25 @@ async def cmd_do(args: Any) -> int:
                       "attachment before explicitly starting a fresh session. No replacement tab was selected.")
             return 6
         if waited is not None:
-            await waited.hold(args, getattr(bridge, "filmed", None))
-            if state.take:
-                from jevdual.take_events import active
+            with span("hold"):
+                await waited.hold(args, getattr(bridge, "filmed", None))
+            with span("log"):
+                if state.take:
+                    from jevdual.take_events import active
 
-                if current := active():
-                    current.wait(waited)
-            if waited.hold_end_ns is not None:
-                state.log({"kind": "reading_hold", **waited.record()})
-            _record_cli_data({"wait": waited.record(), "receipt": receipt, "snapshot_id": nm.snapshot_id})
+                    if current := active():
+                        current.wait(waited)
+                if waited.hold_end_ns is not None:
+                    state.log({"kind": "reading_hold", **waited.record()})
+                _record_cli_data({"wait": waited.record(), "receipt": receipt, "snapshot_id": nm.snapshot_id})
         elif until is not None and dispatched is not False:
             _record_cli_error("result_unconfirmed", "input delivery uncertain, no verified result",
                               data={"dispatched": dispatched, "effect": "unverifiable"})
             return 6
     finally:
-        await driver.shutdown()
+        phases.close()
+        with span("release"):
+            await driver.shutdown()
     print(render_observation(nm, text_chars=args.text, receipt=receipt))
     was_pre_dispatch_refusal = dispatched is False or (
         receipt is not None and receipt.get("effect") == "refused" and receipt.get("dispatched") is False

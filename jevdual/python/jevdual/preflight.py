@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import coordination, native, session
+from .action_timing import span
 from .authorize import JUDGED_ROUTES
 
 MAX_BYTES = 32_768
@@ -534,15 +535,17 @@ async def _film(state, bridge, nm, step, cand):
         raise Issue("filming_disabled")
     if step.op not in ("click", "type", "append", "scroll", "point"):
         raise Issue("unsupported_route", unknown=step.op in ("hover", "drag", "enter"))
-    if not _has_reservation(state):
-        raise Issue("reservation_unavailable")
-    film.check()
+    with span("preflight.reservation"):
+        if not _has_reservation(state):
+            raise Issue("reservation_unavailable")
+        film.check()
     if step.op == "scroll":
         if state.mode != "browser" or getattr(film, "profile", "legacy") == "legacy":
             raise Issue("filmed_scroll_unsupported")
         from .filmed_scroll import preflight_scroll
 
-        outcome = await preflight_scroll(bridge, nm, cand.id if cand else -1, step.direction)
+        with span("preflight.scroll"):
+            outcome = await preflight_scroll(bridge, nm, cand.id if cand else -1, step.direction)
         if outcome.effect != "ready" or outcome.dispatched is not False:
             raise Issue(outcome.error_code if outcome.error_code in HINTS else "wheel_unavailable")
     if state.mode == "browser" and cand is None:
@@ -550,8 +553,10 @@ async def _film(state, bridge, nm, step, cand):
     elif state.mode == "browser":
         from .browser_driver import unfocused
 
-        await bridge._scene(nm.menu.url)
-        rect, _, locate = await bridge._locate(nm.refs[cand.id])
+        with span("preflight.scene"):
+            await bridge._scene(nm.menu.url)
+        with span("preflight.locate"):
+            rect, _, locate = await bridge._locate(nm.refs[cand.id])
         if not _usable_frame(rect):
             raise Issue("target_unlocated")
         if step.op in ("type", "append") and unfocused(locate):
@@ -565,24 +570,28 @@ async def _film(state, bridge, nm, step, cand):
     if state.mode == "browser" and cand is not None and step.op == "click":
         from .caption import aim
 
-        inset = await aim(bridge, step.op, cand, nm.refs[cand.id], nm.menu.url, rect)
+        with span("preflight.caption"):
+            inset = await aim(bridge, step.op, cand, nm.refs[cand.id], nm.menu.url, rect)
         if inset is not None:
             at = film.viewport(*inset)
     if step.op == "scroll":
         frame = (at[0] - 0.5, at[1] - 0.5, 1, 1)
-    if state.mode == "browser":
-        await bridge._scene(nm.menu.url, at)
-    elif not await asyncio.to_thread(_native_scene, state, film, at):
-        raise Issue("scene_changed")
+    with span("preflight.scene"):
+        if state.mode == "browser":
+            await bridge._scene(nm.menu.url, at)
+        elif not await asyncio.to_thread(_native_scene, state, film, at):
+            raise Issue("scene_changed")
     try:
-        here = await asyncio.to_thread(_read_pointer)
+        with span("preflight.pointer"):
+            here = await asyncio.to_thread(_read_pointer)
     except Exception as exc:
         raise Issue("pointer_unavailable", unknown=True) from exc
     if film.last_pointer and math.dist(here, film.last_pointer) > film.continuity_pt:
         raise Issue("pointer_moved_idle")
     try:
-        if not film.stationary(here, at, target=frame):
-            film.admit(here, at, target=frame)
+        with span("preflight.path"):
+            if not film.stationary(here, at, target=frame):
+                film.admit(here, at, target=frame)
     except FilmedRefusal as exc:
         raise Issue("path_unavailable") from exc
 
@@ -621,15 +630,18 @@ async def _current(row, state, bridge, nm, step):
         if denied := bridge.policy.permits(delivery, why="shot preflight"):
             raise Issue(denied.code)
         if browser:
-            await asyncio.to_thread(_clients, state)
-        await _check_policy(state, nm, step, cand)
+            with span("preflight.clients"):
+                await asyncio.to_thread(_clients, state)
+        with span("preflight.policy"):
+            await _check_policy(state, nm, step, cand)
     except Issue as issue:
         _unresolved(row, issue)
         return
     row["interact"] = AVAILABLE
     _verification(row, step, cand, browser=browser, filmed=bool(bridge.filmed))
     try:
-        await _film(state, bridge, nm, step, cand)
+        with span("preflight.film"):
+            await _film(state, bridge, nm, step, cand)
     except Exception as exc:  # noqa: BLE001 - no raw scene or page errors cross the command boundary
         issue = exc if isinstance(exc, Issue) else _as_issue(exc)
         _mark(row, "film", issue.code, unknown=issue.status == UNKNOWN)
@@ -733,13 +745,16 @@ async def inspect_plan(directory: Path, plan: Plan) -> dict:
             if (directory / "session.json").exists():
                 raise Issue("session_unavailable")
             return await _headless(directory, rows, plan)
-        state = session.SessionState.load(directory)
-        rows = _rows(plan, filmed=bool(state.filmed))
-        route = {"native": "native", "browser": "owned-browser", "wayland": "wayland"}.get(state.mode, route)
-        await _guard_session(state, plan, directory)
-        driver, bridge = await session.bind(state, read_only=True)
+        with span("preflight.guard"):
+            state = session.SessionState.load(directory)
+            rows = _rows(plan, filmed=bool(state.filmed))
+            route = {"native": "native", "browser": "owned-browser", "wayland": "wayland"}.get(state.mode, route)
+            await _guard_session(state, plan, directory)
+        with span("preflight.bind"):
+            driver, bridge = await session.bind(state, read_only=True)
         try:
-            nm = await bridge.observe(screenshot_path=None, read_only=True)
+            with span("preflight.observe"):
+                nm = await bridge.observe(screenshot_path=None, read_only=True)
             if state.mode == "native":
                 from .point_drag import same_app
 
@@ -751,11 +766,13 @@ async def inspect_plan(directory: Path, plan: Plan) -> dict:
                 if row["reasons"]:
                     continue
                 try:
-                    await _current(row, state, bridge, nm, step)
+                    with span("preflight.step"):
+                        await _current(row, state, bridge, nm, step)
                 except Exception as exc:  # noqa: BLE001 - emit a fixed code for every bridge refusal
                     _unresolved(row, exc if isinstance(exc, Issue) else _as_issue(exc))
         finally:
-            await driver.shutdown()
+            with span("preflight.release"):
+                await driver.shutdown()
     except Exception as exc:  # noqa: BLE001 - preserve privacy for bind, observe and cleanup failures
         issue = exc if isinstance(exc, Issue) else _as_issue(exc)
         if issue.code == "window_native_wayland":
@@ -767,7 +784,8 @@ async def inspect_plan(directory: Path, plan: Plan) -> dict:
 async def cmd_preflight(args: Any) -> int:
     """0 qualified for the current route, 4 blocked or unknown, 2 malformed plan."""
     try:
-        plan = load_plan(Path(args.plan))
+        with span("preflight.load"):
+            plan = load_plan(Path(args.plan))
     except (OSError, ValueError, TypeError, Issue, RecursionError):
         result = {
             "schema": "shot_preflight/1",

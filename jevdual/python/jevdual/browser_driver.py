@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from jevdual.action_timing import span
 from jevdual.effectors.base import BrowserBinding, BrowserOperations, BrowserReply
 from jevdual.effectors.cdp.launch import BACKGROUND_FLAGS, is_snap_browser
 from jevdual.menu import Candidate, Menu, _tri, control_state, peer_position
@@ -1170,7 +1171,8 @@ class BrowserBridge:
             from jevdual.filmed_scroll import filmed_scroll
 
             label = c.label if c is not None else "viewport"
-            return await filmed_scroll(self, nm.menu.url, id, ref, label, self._parse_scroll(text))
+            with span("dispatch.scroll"):
+                return await filmed_scroll(self, nm.menu.url, id, ref, label, self._parse_scroll(text))
         private_type = False
         if operation in ("type", "append"):
             self.interrupted_typing = None
@@ -1182,8 +1184,10 @@ class BrowserBridge:
                     assert c is not None and ref is not None
                     private_type = secret is not False or _is_password_candidate(c)
                     if not private_type:
-                        return await type_filmed(self, nm, operation, c, ref, text or "", profile)
-        await self._validate_pin(nm.menu.url)
+                        with span("dispatch.typing"):
+                            return await type_filmed(self, nm, operation, c, ref, text or "", profile)
+        with span("dispatch.pin"):
+            await self._validate_pin(nm.menu.url)
         if operation == "scroll":
             parsed = self._parse_scroll(text)
             label = c.label if c is not None else "viewport"
@@ -1254,17 +1258,19 @@ class BrowserBridge:
             # outcome either way, and --route trusted is there for controls that ignore synthetic clicks.
             input_route = route or "dom_event"
             focus_reads: list[Rect] = []
-            refused, moved, at = await self._filmed_approach(
-                operation, id, c, ref, nm.menu.url, route=input_route, focus_reads=focus_reads,
-            )
+            with span("dispatch.approach"):
+                refused, moved, at = await self._filmed_approach(
+                    operation, id, c, ref, nm.menu.url, route=input_route, focus_reads=focus_reads,
+                )
             if refused is not None:
                 return refused
             from .take_events import active, uptime_raw_ns
 
             timeline = active()
-            started = uptime_raw_ns() if timeline is not None else 0
-            out = await self.operations.click(**base, input_route=input_route, **self._filmed_point(at))
-            returned = uptime_raw_ns() if timeline is not None else 0
+            with span("dispatch.click"):
+                started = uptime_raw_ns() if timeline is not None else 0
+                out = await self.operations.click(**base, input_route=input_route, **self._filmed_point(at))
+                returned = uptime_raw_ns() if timeline is not None else 0
             eff = self._after_approach(self._incomplete_click(self._effect(out, operation, id, c.label), out), moved)
             acknowledged = False
             if timeline is not None and at is not None and not out.refused and out.dispatched is not False:
@@ -1491,12 +1497,14 @@ class BrowserBridge:
 
         found: list[tuple[str, str]] = []
         try:
-            await self.filmed.held(at)
+            with span("dispatch.pointer"):
+                await self.filmed.held(at)
         except FilmedRefusal as refusal:
             found.append(("pointer_left_during_delivery",
                           f"the pointer was not where it was verified ({refusal.code}); the take ended"))
         try:
-            await self._scene(url, at, delivered=True)
+            with span("dispatch.scene_after"):
+                await self._scene(url, at, delivered=True)
         except FilmedRefusal as refusal:
             found.append(("scene_changed_during_delivery", refusal.reason))
         if not found:
@@ -1609,8 +1617,10 @@ class BrowserBridge:
                     "replace_unfilmed",
                     f"{c.label!r} holds text, and replacing it selects that text first, after the pointer "
                     "was verified; a filmed take types only into an empty field")
-            await self._scene(url)
-            rect, why, block = await self._locate(ref)
+            with span("dispatch.scene"):
+                await self._scene(url)
+            with span("dispatch.locate"):
+                rect, why, block = await self._locate(ref)
             if rect is None:
                 raise FilmedRefusal("target_unlocated", f"{c.label!r}: {why}")
             if typing and (gap := unfocused(block)):
@@ -1626,12 +1636,16 @@ class BrowserBridge:
             destination = {}
             if inset is not None:
                 destination["at"] = self.filmed.viewport(*inset)
-                await self._scene(url, destination["at"])
-            await self.filmed.approach((x, y, rect[2], rect[3]), c.label, **destination)
+                with span("dispatch.scene"):
+                    await self._scene(url, destination["at"])
+            with span("dispatch.motion"):
+                await self.filmed.approach((x, y, rect[2], rect[3]), c.label, **destination)
             # Read the pointer itself, including the no-movement path.
-            here = await self.filmed.pointer()
+            with span("dispatch.pointer"):
+                here = await self.filmed.pointer()
             origin = self.filmed.viewport(0.0, 0.0)
-            again, why, block = await self._locate(ref, (here[0] - origin[0], here[1] - origin[1]))
+            with span("dispatch.locate"):
+                again, why, block = await self._locate(ref, (here[0] - origin[0], here[1] - origin[1]))
             if again is None:
                 raise FilmedRefusal("target_moved", f"{c.label!r} could not be confirmed under the pointer: {why}")
             drift = math.dist((again[0] + again[2] / 2, again[1] + again[3] / 2), centre)
@@ -1644,8 +1658,10 @@ class BrowserBridge:
             if (focus_reads is not None and isinstance(block, dict) and block.get("focused") is False
                     and block.get("page_focused") is True):
                 focus_reads.append(again)
-            await self._scene(url, here)
-            await self.filmed.held(here)
+            with span("dispatch.scene"):
+                await self._scene(url, here)
+            with span("dispatch.pointer"):
+                await self.filmed.held(here)
         except FilmedRefusal as refusal:
             self.last = None
             moved = self._posted(gestures)

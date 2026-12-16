@@ -142,7 +142,7 @@ def _unique(pairs):
     return obj
 
 
-def invoke(command, args):
+def invoke(command, args, *, phases=None):
     """Exactly one JSON router call. Its stdin ends at the request, never at the next frame."""
     from jevdual import cli
 
@@ -155,7 +155,18 @@ def invoke(command, args):
     try:
         with io.StringIO(payload) as source, io.StringIO() as output, contextlib.redirect_stdout(output):
             sys.stdin = source
-            code = contextvars.Context().run(cli.main, ["invoke"])
+            if phases is None:
+                code = contextvars.Context().run(cli.main, ["invoke"])
+            else:
+                def run():
+                    from jevdual.action_timing import collect
+
+                    with collect() as spans:
+                        result = cli.main(["invoke"])
+                    phases.extend(spans)
+                    return result
+
+                code = contextvars.Context().run(run)
             reply = json.loads(output.getvalue(), object_pairs_hook=_unique)
     finally:
         sys.stdin = stdin
@@ -244,8 +255,14 @@ class Worker:
         args += ["--session", str(session)]
         require(request["digest"] == digest([name, args]), "warm_command_mismatch")
         self.count += 1
+        phases = None
+        if mode and os.environ.get("FOOTWORK_X11_PHASES") == "1":
+            from scripts.linux.portable_supervisor import FLOW_MODES
+
+            if mode in FLOW_MODES:
+                phases = []
         started = uptime_raw_ns()
-        code, reply = invoke(name, args)
+        code, reply = invoke(name, args) if phases is None else invoke(name, args, phases=phases)
         ended = uptime_raw_ns()
         data = checked_reply(code, reply)
         if name == "look" and code == 0:
@@ -259,7 +276,10 @@ class Worker:
                 self.expected = self.script.send(code == 0)
             except StopIteration:
                 self.expected = None
-        return {"code": code, "reply": reply, "started_ns": started, "ended_ns": ended}
+        answer = {"code": code, "reply": reply, "started_ns": started, "ended_ns": ended}
+        if phases is not None:
+            answer["phases"] = phases
+        return answer
 
     def _target(self, state, shot):
         field = shot.label in ("Name", "City")

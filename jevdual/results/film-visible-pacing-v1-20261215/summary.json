@@ -1,0 +1,3932 @@
+{
+  "arm_statistics": {
+    "discard": {
+      "folio": {
+        "means": {
+          "action1": 1.4673,
+          "action2": 2.4526,
+          "action3": 1.6072,
+          "action4": 2.3696,
+          "action5": 2.7978,
+          "action6": 1.019,
+          "action7": 1.5864,
+          "action8": 0.9844,
+          "action9": 1.9887,
+          "checks": 4.8814,
+          "city_finish": 1.9833,
+          "city_first": 1.9833,
+          "city_partial": 0.0,
+          "cores": 1.724,
+          "cpu_s": 53.0404,
+          "do_bind": 0.2061,
+          "do_confirmation": 0.0174,
+          "do_dispatch": 11.4808,
+          "do_log": 0.0151,
+          "do_observe": 0.6779,
+          "do_ready": 0.0067,
+          "do_release": 0.0001,
+          "do_result": 0.0004,
+          "do_targeting": 0.0139,
+          "do_typing": 0.3538,
+          "do_unattributed": 0.239,
+          "elapsed": 29.6133,
+          "finish": 2.4417,
+          "first": 2.4417,
+          "focus_tail": 1.0417,
+          "gap": 0.9833,
+          "gap1": 1.1756,
+          "gap2": 2.2201,
+          "gap3": 1.596,
+          "gap4": 3.9162,
+          "gap5": 0.8082,
+          "gap6": 1.233,
+          "gap7": 0.7812,
+          "gap8": 0.7649,
+          "gaps": 12.4952,
+          "holds": 2.1079,
+          "host": 5.0731,
+          "inside": 16.273,
+          "load": 3.125,
+          "look": 1.9205,
+          "max_gap": 3.9426,
+          "move": 3.7456,
+          "name_finish": 2.9,
+          "name_first": 2.9,
+          "name_partial": 0.0,
+          "overrun": 0.0461,
+          "p99_ms": 24.09,
+          "partial": 0.0,
+          "preflight": 5.1756,
+          "pressure_ms_per_s": 111.5066,
+          "scene": 2.8122,
+          "throttle_ms": 0.0,
+          "type_lead": 0.4167,
+          "wake_p95_ms": 1.0735
+        },
+        "n": 2,
+        "passed": 0,
+        "quartiles_s": {
+          "city_finish": [
+            1.975,
+            1.9833,
+            1.9917
+          ],
+          "city_first": [
+            1.975,
+            1.9833,
+            1.9917
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            25.7168,
+            29.6133,
+            33.5097
+          ],
+          "finish": [
+            2.1958,
+            2.4417,
+            2.6875
+          ],
+          "first": [
+            2.1958,
+            2.4417,
+            2.6875
+          ],
+          "gaps": [
+            9.9472,
+            12.4952,
+            15.0433
+          ],
+          "name_finish": [
+            2.4,
+            2.9,
+            3.4
+          ],
+          "name_first": [
+            2.4,
+            2.9,
+            3.4
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "harbor": {
+        "means": {
+          "action1": 1.4588,
+          "action2": 2.0856,
+          "action3": 1.1306,
+          "action4": 1.4171,
+          "action5": 1.7398,
+          "action6": 1.0618,
+          "action7": 1.5966,
+          "action8": 1.1145,
+          "action9": 2.0699,
+          "checks": 2.817,
+          "city_finish": 2.1667,
+          "city_first": 2.1667,
+          "city_partial": 0.0,
+          "cores": 1.5795,
+          "cpu_s": 36.5055,
+          "do_bind": 0.1842,
+          "do_confirmation": 0.0134,
+          "do_dispatch": 9.3604,
+          "do_log": 0.0148,
+          "do_observe": 0.5291,
+          "do_ready": 0.0022,
+          "do_release": 0.0,
+          "do_result": 0.0003,
+          "do_targeting": 0.0114,
+          "do_typing": 0.4033,
+          "do_unattributed": 0.2289,
+          "elapsed": 23.0364,
+          "finish": 2.1458,
+          "first": 2.1458,
+          "focus_tail": 0.7917,
+          "gap": 0.8917,
+          "gap1": 1.196,
+          "gap2": 0.7212,
+          "gap3": 1.1036,
+          "gap4": 1.3175,
+          "gap5": 0.871,
+          "gap6": 1.3479,
+          "gap7": 0.909,
+          "gap8": 0.8835,
+          "gaps": 8.3496,
+          "holds": 2.1073,
+          "host": 3.0097,
+          "inside": 13.6748,
+          "load": 2.878,
+          "look": 1.3824,
+          "max_gap": 1.4055,
+          "move": 3.1692,
+          "name_finish": 2.125,
+          "name_first": 2.125,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 13.3025,
+          "partial": 0.0,
+          "preflight": 3.687,
+          "pressure_ms_per_s": 67.9897,
+          "scene": 1.654,
+          "throttle_ms": 0.0,
+          "type_lead": 0.4625,
+          "wake_p95_ms": 0.4705
+        },
+        "n": 4,
+        "passed": 4,
+        "quartiles_s": {
+          "city_finish": [
+            1.9333,
+            1.9667,
+            2.2
+          ],
+          "city_first": [
+            1.9333,
+            1.9667,
+            2.2
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            21.6715,
+            22.4983,
+            23.8632
+          ],
+          "finish": [
+            1.9583,
+            2.0,
+            2.1875
+          ],
+          "first": [
+            1.9583,
+            2.0,
+            2.1875
+          ],
+          "gaps": [
+            7.5721,
+            7.9904,
+            8.7679
+          ],
+          "name_finish": [
+            1.9833,
+            2.0333,
+            2.175
+          ],
+          "name_first": [
+            1.9833,
+            2.0333,
+            2.175
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "pooled": {
+        "means": {
+          "action1": 1.4617,
+          "action2": 2.2079,
+          "action3": 1.2895,
+          "action4": 1.7346,
+          "action5": 2.0925,
+          "action6": 1.0475,
+          "action7": 1.5932,
+          "action8": 1.0711,
+          "action9": 2.0429,
+          "checks": 3.5051,
+          "city_finish": 2.1056,
+          "city_first": 2.1056,
+          "city_partial": 0.0,
+          "cores": 1.6277,
+          "cpu_s": 42.0171,
+          "do_bind": 0.1915,
+          "do_confirmation": 0.0147,
+          "do_dispatch": 10.0672,
+          "do_log": 0.0149,
+          "do_observe": 0.5787,
+          "do_ready": 0.0037,
+          "do_release": 0.0,
+          "do_result": 0.0004,
+          "do_targeting": 0.0123,
+          "do_typing": 0.3868,
+          "do_unattributed": 0.2323,
+          "elapsed": 25.2287,
+          "finish": 2.2444,
+          "first": 2.2444,
+          "focus_tail": 0.875,
+          "gap": 0.9222,
+          "gap1": 1.1892,
+          "gap2": 1.2208,
+          "gap3": 1.2678,
+          "gap4": 2.1837,
+          "gap5": 0.85,
+          "gap6": 1.3096,
+          "gap7": 0.8664,
+          "gap8": 0.8439,
+          "gaps": 9.7315,
+          "holds": 2.1075,
+          "host": 3.6975,
+          "inside": 14.5408,
+          "load": 2.9603,
+          "look": 1.5618,
+          "max_gap": 2.2512,
+          "move": 3.3614,
+          "name_finish": 2.3833,
+          "name_first": 2.3833,
+          "name_partial": 0.0,
+          "overrun": 0.0154,
+          "p99_ms": 16.8983,
+          "partial": 0.0,
+          "preflight": 4.1832,
+          "pressure_ms_per_s": 82.4953,
+          "scene": 2.0401,
+          "throttle_ms": 0.0,
+          "type_lead": 0.4472,
+          "wake_p95_ms": 0.6715
+        },
+        "n": 6,
+        "passed": 4,
+        "quartiles_s": {
+          "city_finish": [
+            1.9667,
+            1.9667,
+            1.9917
+          ],
+          "city_first": [
+            1.9667,
+            1.9667,
+            1.9917
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            21.8263,
+            22.4983,
+            25.2846
+          ],
+          "finish": [
+            1.9583,
+            2.0,
+            2.5292
+          ],
+          "first": [
+            1.9583,
+            2.0,
+            2.5292
+          ],
+          "gaps": [
+            7.4693,
+            7.9904,
+            9.7018
+          ],
+          "name_finish": [
+            1.95,
+            2.0333,
+            2.3917
+          ],
+          "name_first": [
+            1.95,
+            2.0333,
+            2.3917
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "early": {
+      "folio": {
+        "means": {
+          "action1": 1.6964,
+          "action2": 2.703,
+          "action3": 1.2242,
+          "action4": 1.7119,
+          "action5": 1.9164,
+          "action6": 1.0537,
+          "action7": 1.6739,
+          "action8": 1.0528,
+          "action9": 2.0275,
+          "checks": 3.3029,
+          "city_finish": 2.0333,
+          "city_first": 2.0333,
+          "city_partial": 0.0,
+          "cores": 1.5993,
+          "cpu_s": 39.9762,
+          "do_bind": 0.1854,
+          "do_confirmation": 0.015,
+          "do_dispatch": 10.6802,
+          "do_log": 0.0147,
+          "do_observe": 0.5671,
+          "do_ready": 0.0023,
+          "do_release": 0.0,
+          "do_result": 0.0004,
+          "do_targeting": 0.0128,
+          "do_typing": 0.3659,
+          "do_unattributed": 0.4364,
+          "elapsed": 24.9335,
+          "finish": 2.0042,
+          "first": 2.0042,
+          "focus_tail": 0.8125,
+          "gap": 0.7458,
+          "gap1": 1.4129,
+          "gap2": 1.1082,
+          "gap3": 1.4729,
+          "gap4": 1.3252,
+          "gap5": 0.734,
+          "gap6": 1.2527,
+          "gap7": 0.749,
+          "gap8": 0.6978,
+          "gaps": 8.7527,
+          "holds": 2.108,
+          "host": 3.4361,
+          "inside": 15.0597,
+          "load": 2.633,
+          "look": 0.9629,
+          "max_gap": 1.6849,
+          "move": 3.7334,
+          "name_finish": 1.975,
+          "name_first": 1.975,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 20.8375,
+          "partial": 0.0,
+          "preflight": 3.912,
+          "pressure_ms_per_s": 74.2669,
+          "scene": 1.8522,
+          "throttle_ms": 0.0,
+          "type_lead": 0.4458,
+          "wake_p95_ms": 0.6568
+        },
+        "n": 4,
+        "passed": 1,
+        "quartiles_s": {
+          "city_finish": [
+            1.9833,
+            2.0333,
+            2.0833
+          ],
+          "city_first": [
+            1.9833,
+            2.0333,
+            2.0833
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            23.7682,
+            24.6093,
+            25.7746
+          ],
+          "finish": [
+            1.9833,
+            2.0083,
+            2.0292
+          ],
+          "first": [
+            1.9833,
+            2.0083,
+            2.0292
+          ],
+          "gaps": [
+            7.5538,
+            8.2377,
+            9.4365
+          ],
+          "name_finish": [
+            1.9583,
+            1.9833,
+            2.0
+          ],
+          "name_first": [
+            1.9583,
+            1.9833,
+            2.0
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "harbor": {
+        "means": {
+          "action1": 1.4291,
+          "action2": 2.5463,
+          "action3": 1.3014,
+          "action4": 1.5462,
+          "action5": 1.8435,
+          "action6": 1.1396,
+          "action7": 1.8966,
+          "action8": 1.1338,
+          "action9": 2.0644,
+          "checks": 3.7956,
+          "city_finish": 2.4583,
+          "city_first": 2.4583,
+          "city_partial": 0.0,
+          "cores": 1.6451,
+          "cpu_s": 43.4844,
+          "do_bind": 0.2047,
+          "do_confirmation": 0.0148,
+          "do_dispatch": 10.2573,
+          "do_log": 0.0164,
+          "do_observe": 0.5683,
+          "do_ready": 0.0024,
+          "do_release": 0.0,
+          "do_result": 0.0004,
+          "do_targeting": 0.0124,
+          "do_typing": 0.3874,
+          "do_unattributed": 0.5153,
+          "elapsed": 25.9409,
+          "finish": 2.3458,
+          "first": 2.3458,
+          "focus_tail": 0.9042,
+          "gap": 0.9375,
+          "gap1": 1.3511,
+          "gap2": 1.1831,
+          "gap3": 1.3455,
+          "gap4": 2.0898,
+          "gap5": 0.8882,
+          "gap6": 1.4755,
+          "gap7": 0.9782,
+          "gap8": 0.7125,
+          "gaps": 10.0239,
+          "holds": 2.1085,
+          "host": 3.9345,
+          "inside": 14.9009,
+          "load": 2.2345,
+          "look": 0.9989,
+          "max_gap": 2.2276,
+          "move": 3.1718,
+          "name_finish": 2.2333,
+          "name_first": 2.2333,
+          "name_partial": 0.0,
+          "overrun": 0.0314,
+          "p99_ms": 15.515,
+          "partial": 0.0,
+          "preflight": 4.5365,
+          "pressure_ms_per_s": 80.7995,
+          "scene": 2.2282,
+          "throttle_ms": 0.0,
+          "type_lead": 0.5042,
+          "wake_p95_ms": 0.6105
+        },
+        "n": 4,
+        "passed": 2,
+        "quartiles_s": {
+          "city_finish": [
+            2.125,
+            2.3833,
+            2.7167
+          ],
+          "city_first": [
+            2.125,
+            2.3833,
+            2.7167
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            22.4669,
+            23.0754,
+            26.5494
+          ],
+          "finish": [
+            2.0583,
+            2.3417,
+            2.6292
+          ],
+          "first": [
+            2.0583,
+            2.3417,
+            2.6292
+          ],
+          "gaps": [
+            7.4759,
+            8.0232,
+            10.5712
+          ],
+          "name_finish": [
+            1.9917,
+            2.0,
+            2.2417
+          ],
+          "name_first": [
+            1.9917,
+            2.0,
+            2.2417
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "pooled": {
+        "means": {
+          "action1": 1.5627,
+          "action2": 2.6246,
+          "action3": 1.2628,
+          "action4": 1.6291,
+          "action5": 1.88,
+          "action6": 1.0966,
+          "action7": 1.7853,
+          "action8": 1.0933,
+          "action9": 2.0459,
+          "checks": 3.5492,
+          "city_finish": 2.2458,
+          "city_first": 2.2458,
+          "city_partial": 0.0,
+          "cores": 1.6222,
+          "cpu_s": 41.7303,
+          "do_bind": 0.1951,
+          "do_confirmation": 0.0149,
+          "do_dispatch": 10.4687,
+          "do_log": 0.0156,
+          "do_observe": 0.5677,
+          "do_ready": 0.0024,
+          "do_release": 0.0,
+          "do_result": 0.0004,
+          "do_targeting": 0.0126,
+          "do_typing": 0.3766,
+          "do_unattributed": 0.4758,
+          "elapsed": 25.4372,
+          "finish": 2.175,
+          "first": 2.175,
+          "focus_tail": 0.8583,
+          "gap": 0.8417,
+          "gap1": 1.382,
+          "gap2": 1.1456,
+          "gap3": 1.4092,
+          "gap4": 1.7075,
+          "gap5": 0.8111,
+          "gap6": 1.3641,
+          "gap7": 0.8636,
+          "gap8": 0.7052,
+          "gaps": 9.3883,
+          "holds": 2.1082,
+          "host": 3.6853,
+          "inside": 14.9803,
+          "load": 2.4337,
+          "look": 0.9809,
+          "max_gap": 1.9562,
+          "move": 3.4526,
+          "name_finish": 2.1042,
+          "name_first": 2.1042,
+          "name_partial": 0.0,
+          "overrun": 0.0157,
+          "p99_ms": 18.1762,
+          "partial": 0.0,
+          "preflight": 4.2242,
+          "pressure_ms_per_s": 77.5332,
+          "scene": 2.0402,
+          "throttle_ms": 0.0,
+          "type_lead": 0.475,
+          "wake_p95_ms": 0.6336
+        },
+        "n": 8,
+        "passed": 3,
+        "quartiles_s": {
+          "city_finish": [
+            1.9833,
+            2.1,
+            2.2917
+          ],
+          "city_first": [
+            1.9833,
+            2.1,
+            2.2917
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            22.7446,
+            23.7578,
+            25.7746
+          ],
+          "finish": [
+            1.9833,
+            2.0417,
+            2.2208
+          ],
+          "first": [
+            1.9833,
+            2.0417,
+            2.2208
+          ],
+          "gaps": [
+            7.5538,
+            8.0232,
+            9.4365
+          ],
+          "name_finish": [
+            1.9667,
+            2.0,
+            2.0
+          ],
+          "name_first": [
+            1.9667,
+            2.0,
+            2.0
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "flow": {
+      "folio": {
+        "means": {
+          "action1": 1.471,
+          "action2": 2.394,
+          "action3": 1.1908,
+          "action4": 1.5487,
+          "action5": 1.9369,
+          "action6": 1.1838,
+          "action7": 1.6606,
+          "action8": 1.0926,
+          "action9": 2.1815,
+          "checks": 3.0332,
+          "city_finish": 2.1583,
+          "city_first": 2.1583,
+          "city_partial": 0.0,
+          "cores": 1.5719,
+          "cpu_s": 38.3997,
+          "do_bind": 0.1998,
+          "do_confirmation": 0.0156,
+          "do_dispatch": 10.1863,
+          "do_log": 0.0155,
+          "do_observe": 0.5647,
+          "do_ready": 0.0023,
+          "do_release": 0.0,
+          "do_result": 0.0004,
+          "do_targeting": 0.012,
+          "do_typing": 0.407,
+          "do_unattributed": 0.2203,
+          "elapsed": 24.3351,
+          "finish": 2.175,
+          "first": 2.175,
+          "focus_tail": 0.8167,
+          "gap": 0.8833,
+          "gap1": 1.2361,
+          "gap2": 0.8747,
+          "gap3": 1.0424,
+          "gap4": 1.3423,
+          "gap5": 0.878,
+          "gap6": 1.4836,
+          "gap7": 0.8818,
+          "gap8": 0.9263,
+          "gaps": 8.6651,
+          "holds": 2.1045,
+          "host": 3.1758,
+          "inside": 14.6599,
+          "load": 2.4868,
+          "look": 1.4736,
+          "max_gap": 1.4948,
+          "move": 3.7355,
+          "name_finish": 2.1917,
+          "name_first": 2.1917,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 10.45,
+          "partial": 0.0,
+          "preflight": 3.7462,
+          "pressure_ms_per_s": 68.6323,
+          "scene": 1.724,
+          "throttle_ms": 0.0,
+          "type_lead": 0.475,
+          "wake_p95_ms": 0.3083
+        },
+        "n": 4,
+        "passed": 4,
+        "quartiles_s": {
+          "city_finish": [
+            1.975,
+            2.1333,
+            2.3167
+          ],
+          "city_first": [
+            1.975,
+            2.1333,
+            2.3167
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            23.0442,
+            23.9659,
+            25.2568
+          ],
+          "finish": [
+            1.9833,
+            2.1917,
+            2.3833
+          ],
+          "first": [
+            1.9833,
+            2.1917,
+            2.3833
+          ],
+          "gaps": [
+            7.7352,
+            8.3899,
+            9.3198
+          ],
+          "name_finish": [
+            1.9917,
+            2.15,
+            2.35
+          ],
+          "name_first": [
+            1.9917,
+            2.15,
+            2.35
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "harbor": {
+        "means": {
+          "action1": 1.4624,
+          "action2": 2.3783,
+          "action3": 1.2186,
+          "action4": 1.5859,
+          "action5": 1.7861,
+          "action6": 1.2196,
+          "action7": 1.711,
+          "action8": 1.0228,
+          "action9": 2.0663,
+          "checks": 3.3739,
+          "city_finish": 2.2667,
+          "city_first": 2.2667,
+          "city_partial": 0.0,
+          "cores": 1.605,
+          "cpu_s": 41.2245,
+          "do_bind": 0.1935,
+          "do_confirmation": 0.0162,
+          "do_dispatch": 10.0217,
+          "do_log": 0.0152,
+          "do_observe": 0.5405,
+          "do_ready": 0.003,
+          "do_release": 0.0,
+          "do_result": 0.0004,
+          "do_targeting": 0.0122,
+          "do_typing": 0.3962,
+          "do_unattributed": 0.4858,
+          "elapsed": 25.5931,
+          "finish": 2.4333,
+          "first": 2.4333,
+          "focus_tail": 0.8333,
+          "gap": 1.1,
+          "gap1": 1.4716,
+          "gap2": 0.8488,
+          "gap3": 1.1831,
+          "gap4": 1.6385,
+          "gap5": 1.2059,
+          "gap6": 1.7121,
+          "gap7": 1.0072,
+          "gap8": 0.9778,
+          "gaps": 10.0449,
+          "holds": 2.1035,
+          "host": 3.5334,
+          "inside": 14.451,
+          "load": 1.9777,
+          "look": 1.7748,
+          "max_gap": 1.9995,
+          "move": 3.1757,
+          "name_finish": 2.6,
+          "name_first": 2.6,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 21.8667,
+          "partial": 0.0,
+          "preflight": 4.2579,
+          "pressure_ms_per_s": 72.9764,
+          "scene": 1.9022,
+          "throttle_ms": 0.0,
+          "type_lead": 0.5,
+          "wake_p95_ms": 0.5733
+        },
+        "n": 3,
+        "passed": 1,
+        "quartiles_s": {
+          "city_finish": [
+            2.0333,
+            2.1667,
+            2.45
+          ],
+          "city_first": [
+            2.0333,
+            2.1667,
+            2.45
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            24.3356,
+            26.2518,
+            27.18
+          ],
+          "finish": [
+            2.2,
+            2.4833,
+            2.6917
+          ],
+          "first": [
+            2.2,
+            2.4833,
+            2.6917
+          ],
+          "gaps": [
+            9.3214,
+            10.53,
+            11.011
+          ],
+          "name_finish": [
+            2.3667,
+            2.8,
+            2.9333
+          ],
+          "name_first": [
+            2.3667,
+            2.8,
+            2.9333
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "pooled": {
+        "means": {
+          "action1": 1.4673,
+          "action2": 2.3873,
+          "action3": 1.2027,
+          "action4": 1.5647,
+          "action5": 1.8723,
+          "action6": 1.1991,
+          "action7": 1.6822,
+          "action8": 1.0627,
+          "action9": 2.1321,
+          "checks": 3.1792,
+          "city_finish": 2.2048,
+          "city_first": 2.2048,
+          "city_partial": 0.0,
+          "cores": 1.5861,
+          "cpu_s": 39.6103,
+          "do_bind": 0.1971,
+          "do_confirmation": 0.0159,
+          "do_dispatch": 10.1158,
+          "do_log": 0.0154,
+          "do_observe": 0.5544,
+          "do_ready": 0.0026,
+          "do_release": 0.0,
+          "do_result": 0.0004,
+          "do_targeting": 0.0121,
+          "do_typing": 0.4024,
+          "do_unattributed": 0.3341,
+          "elapsed": 24.8742,
+          "finish": 2.2857,
+          "first": 2.2857,
+          "focus_tail": 0.8238,
+          "gap": 0.9762,
+          "gap1": 1.337,
+          "gap2": 0.8636,
+          "gap3": 1.1027,
+          "gap4": 1.4693,
+          "gap5": 1.0185,
+          "gap6": 1.5815,
+          "gap7": 0.9355,
+          "gap8": 0.9484,
+          "gaps": 9.2565,
+          "holds": 2.1041,
+          "host": 3.329,
+          "inside": 14.5703,
+          "load": 2.2686,
+          "look": 1.6027,
+          "max_gap": 1.7111,
+          "move": 3.4956,
+          "name_finish": 2.3667,
+          "name_first": 2.3667,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 15.3429,
+          "partial": 0.0,
+          "preflight": 3.9655,
+          "pressure_ms_per_s": 70.494,
+          "scene": 1.8004,
+          "throttle_ms": 0.0,
+          "type_lead": 0.4857,
+          "wake_p95_ms": 0.4219
+        },
+        "n": 7,
+        "passed": 5,
+        "quartiles_s": {
+          "city_finish": [
+            1.95,
+            2.1667,
+            2.3667
+          ],
+          "city_first": [
+            1.95,
+            2.1667,
+            2.3667
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            22.9378,
+            24.4756,
+            26.9261
+          ],
+          "finish": [
+            1.9667,
+            2.3833,
+            2.4333
+          ],
+          "first": [
+            1.9667,
+            2.3833,
+            2.4333
+          ],
+          "gaps": [
+            8.0132,
+            8.8662,
+            10.6052
+          ],
+          "name_finish": [
+            1.9833,
+            2.3,
+            2.65
+          ],
+          "name_first": [
+            1.9833,
+            2.3,
+            2.65
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "mixed": {
+      "folio": {
+        "means": {
+          "action1": 1.501,
+          "action2": 2.3652,
+          "action3": 1.1267,
+          "action4": 1.5469,
+          "action5": 1.9339,
+          "action6": 2.0123,
+          "action7": 1.9055,
+          "action8": 1.6077,
+          "action9": 2.0891,
+          "checks": 3.5232,
+          "city_finish": 3.3333,
+          "city_first": 2.9417,
+          "city_partial": 0.3917,
+          "cores": 1.6123,
+          "cpu_s": 43.9827,
+          "do_bind": 0.1839,
+          "do_confirmation": 0.0147,
+          "do_dispatch": 10.9509,
+          "do_log": 0.015,
+          "do_observe": 0.5181,
+          "do_ready": 0.0142,
+          "do_release": 0.0,
+          "do_result": 0.0004,
+          "do_targeting": 0.021,
+          "do_typing": 0.9162,
+          "do_unattributed": 0.2399,
+          "elapsed": 26.7478,
+          "finish": 3.0208,
+          "first": 2.5708,
+          "focus_tail": 0.8708,
+          "gap": 1.0875,
+          "gap1": 1.1922,
+          "gap2": 0.762,
+          "gap3": 0.8977,
+          "gap4": 1.2684,
+          "gap5": 0.8157,
+          "gap6": 2.5481,
+          "gap7": 1.4048,
+          "gap8": 0.8398,
+          "gaps": 9.7287,
+          "holds": 2.1051,
+          "host": 3.6876,
+          "inside": 16.0882,
+          "load": 2.5935,
+          "look": 1.6005,
+          "max_gap": 2.5882,
+          "move": 3.7365,
+          "name_finish": 2.7083,
+          "name_first": 2.2,
+          "name_partial": 0.5083,
+          "overrun": 0.0,
+          "p99_ms": 15.0875,
+          "partial": 0.45,
+          "preflight": 4.1369,
+          "pressure_ms_per_s": 82.2034,
+          "scene": 1.9448,
+          "throttle_ms": 0.0,
+          "type_lead": 0.6125,
+          "wake_p95_ms": 1.0195
+        },
+        "n": 4,
+        "passed": 3,
+        "quartiles_s": {
+          "city_finish": [
+            2.275,
+            2.5333,
+            3.5917
+          ],
+          "city_first": [
+            1.9417,
+            2.1333,
+            3.1333
+          ],
+          "city_partial": [
+            0.3333,
+            0.3833,
+            0.4417
+          ],
+          "elapsed": [
+            22.5384,
+            24.5163,
+            28.7257
+          ],
+          "finish": [
+            2.275,
+            2.5667,
+            3.3125
+          ],
+          "first": [
+            1.9417,
+            2.175,
+            2.8042
+          ],
+          "gaps": [
+            7.448,
+            8.2378,
+            10.5186
+          ],
+          "name_finish": [
+            2.2917,
+            2.6167,
+            3.0333
+          ],
+          "name_first": [
+            1.9583,
+            2.1833,
+            2.425
+          ],
+          "name_partial": [
+            0.3333,
+            0.3833,
+            0.5583
+          ]
+        }
+      },
+      "harbor": {
+        "means": {
+          "action1": 1.6012,
+          "action2": 2.6611,
+          "action3": 1.5721,
+          "action4": 1.5205,
+          "action5": 1.9161,
+          "action6": 1.9636,
+          "action7": 1.7324,
+          "action8": 2.1766,
+          "action9": 2.6913,
+          "checks": 3.9905,
+          "city_finish": 3.125,
+          "city_first": 2.4583,
+          "city_partial": 0.6667,
+          "cores": 1.7368,
+          "cpu_s": 55.37,
+          "do_bind": 0.2427,
+          "do_confirmation": 0.0219,
+          "do_dispatch": 12.182,
+          "do_log": 0.026,
+          "do_observe": 0.701,
+          "do_ready": 0.003,
+          "do_release": 0.0001,
+          "do_result": 0.0006,
+          "do_targeting": 0.0263,
+          "do_typing": 0.9741,
+          "do_unattributed": 0.411,
+          "elapsed": 30.7523,
+          "finish": 3.1875,
+          "first": 2.6042,
+          "focus_tail": 0.875,
+          "gap": 1.0542,
+          "gap1": 1.7358,
+          "gap2": 1.3097,
+          "gap3": 1.303,
+          "gap4": 1.646,
+          "gap5": 1.1037,
+          "gap6": 1.641,
+          "gap7": 1.0231,
+          "gap8": 1.4704,
+          "gaps": 11.2326,
+          "holds": 2.105,
+          "host": 4.1616,
+          "inside": 17.835,
+          "load": 3.0945,
+          "look": 1.9011,
+          "max_gap": 1.9158,
+          "move": 3.17,
+          "name_finish": 3.25,
+          "name_first": 2.75,
+          "name_partial": 0.5,
+          "overrun": 0.0,
+          "p99_ms": 17.2775,
+          "partial": 0.5833,
+          "preflight": 4.7196,
+          "pressure_ms_per_s": 104.2487,
+          "scene": 2.2521,
+          "throttle_ms": 0.0,
+          "type_lead": 0.675,
+          "wake_p95_ms": 1.3313
+        },
+        "n": 4,
+        "passed": 2,
+        "quartiles_s": {
+          "city_finish": [
+            2.475,
+            2.8167,
+            3.4667
+          ],
+          "city_first": [
+            2.0583,
+            2.25,
+            2.65
+          ],
+          "city_partial": [
+            0.4167,
+            0.5667,
+            0.8167
+          ],
+          "elapsed": [
+            24.7076,
+            27.7147,
+            33.7594
+          ],
+          "finish": [
+            2.5958,
+            2.9167,
+            3.5083
+          ],
+          "first": [
+            2.1167,
+            2.4,
+            2.8875
+          ],
+          "gaps": [
+            8.4724,
+            9.0254,
+            11.7856
+          ],
+          "name_finish": [
+            2.3417,
+            3.0667,
+            3.975
+          ],
+          "name_first": [
+            1.9833,
+            2.5833,
+            3.35
+          ],
+          "name_partial": [
+            0.3583,
+            0.4833,
+            0.625
+          ]
+        }
+      },
+      "pooled": {
+        "means": {
+          "action1": 1.5511,
+          "action2": 2.5131,
+          "action3": 1.3494,
+          "action4": 1.5337,
+          "action5": 1.925,
+          "action6": 1.9879,
+          "action7": 1.819,
+          "action8": 1.8922,
+          "action9": 2.3902,
+          "checks": 3.7568,
+          "city_finish": 3.2292,
+          "city_first": 2.7,
+          "city_partial": 0.5292,
+          "cores": 1.6745,
+          "cpu_s": 49.6763,
+          "do_bind": 0.2133,
+          "do_confirmation": 0.0183,
+          "do_dispatch": 11.5665,
+          "do_log": 0.0205,
+          "do_observe": 0.6095,
+          "do_ready": 0.0086,
+          "do_release": 0.0001,
+          "do_result": 0.0005,
+          "do_targeting": 0.0236,
+          "do_typing": 0.9451,
+          "do_unattributed": 0.3255,
+          "elapsed": 28.7501,
+          "finish": 3.1042,
+          "first": 2.5875,
+          "focus_tail": 0.8729,
+          "gap": 1.0708,
+          "gap1": 1.464,
+          "gap2": 1.0359,
+          "gap3": 1.1003,
+          "gap4": 1.4572,
+          "gap5": 0.9597,
+          "gap6": 2.0945,
+          "gap7": 1.214,
+          "gap8": 1.1551,
+          "gaps": 10.4807,
+          "holds": 2.105,
+          "host": 3.9246,
+          "inside": 16.9616,
+          "load": 2.844,
+          "look": 1.7508,
+          "max_gap": 2.252,
+          "move": 3.4533,
+          "name_finish": 2.9792,
+          "name_first": 2.475,
+          "name_partial": 0.5042,
+          "overrun": 0.0,
+          "p99_ms": 16.1825,
+          "partial": 0.5167,
+          "preflight": 4.4283,
+          "pressure_ms_per_s": 93.2261,
+          "scene": 2.0984,
+          "throttle_ms": 0.0,
+          "type_lead": 0.6438,
+          "wake_p95_ms": 1.1754
+        },
+        "n": 8,
+        "passed": 5,
+        "quartiles_s": {
+          "city_finish": [
+            2.3,
+            2.65,
+            3.4667
+          ],
+          "city_first": [
+            1.9583,
+            2.2,
+            2.65
+          ],
+          "city_partial": [
+            0.3583,
+            0.4333,
+            0.525
+          ],
+          "elapsed": [
+            22.5429,
+            25.9594,
+            31.3587
+          ],
+          "finish": [
+            2.3208,
+            2.7667,
+            3.5083
+          ],
+          "first": [
+            1.9625,
+            2.2833,
+            2.8875
+          ],
+          "gaps": [
+            7.6162,
+            8.8471,
+            10.786
+          ],
+          "name_finish": [
+            2.2917,
+            2.65,
+            3.4417
+          ],
+          "name_first": [
+            1.9583,
+            2.2,
+            2.6667
+          ],
+          "name_partial": [
+            0.3333,
+            0.4,
+            0.625
+          ]
+        }
+      }
+    },
+    "verify": {
+      "folio": {
+        "means": {
+          "action1": 1.4597,
+          "action2": 2.9876,
+          "action3": 1.2303,
+          "action4": 1.6031,
+          "action5": 2.0868,
+          "action6": 1.1559,
+          "action7": 1.6538,
+          "action8": 1.1052,
+          "action9": 2.1106,
+          "checks": 3.2202,
+          "city_finish": 2.2556,
+          "city_first": 2.2556,
+          "city_partial": 0.0,
+          "cores": 1.6141,
+          "cpu_s": 42.0888,
+          "do_bind": 0.195,
+          "do_confirmation": 0.0163,
+          "do_dispatch": 10.9024,
+          "do_log": 0.0193,
+          "do_observe": 0.5466,
+          "do_ready": 0.0027,
+          "do_release": 0.0,
+          "do_result": 0.0006,
+          "do_targeting": 0.012,
+          "do_typing": 0.3963,
+          "do_unattributed": 0.3523,
+          "elapsed": 25.9245,
+          "finish": 2.2833,
+          "first": 2.2833,
+          "focus_tail": 0.8278,
+          "gap": 0.9667,
+          "gap1": 1.2557,
+          "gap2": 1.148,
+          "gap3": 1.1154,
+          "gap4": 1.6498,
+          "gap5": 0.9422,
+          "gap6": 1.541,
+          "gap7": 0.9843,
+          "gap8": 0.9424,
+          "gaps": 9.5788,
+          "holds": 2.1041,
+          "host": 3.4229,
+          "inside": 15.3929,
+          "load": 2.2217,
+          "look": 1.6774,
+          "max_gap": 1.6528,
+          "move": 3.7359,
+          "name_finish": 2.3111,
+          "name_first": 2.3111,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 12.4133,
+          "partial": 0.0,
+          "preflight": 4.0729,
+          "pressure_ms_per_s": 74.8066,
+          "scene": 1.7963,
+          "throttle_ms": 0.0,
+          "type_lead": 0.4889,
+          "wake_p95_ms": 0.3707
+        },
+        "n": 3,
+        "passed": 2,
+        "quartiles_s": {
+          "city_finish": [
+            2.0333,
+            2.2,
+            2.45
+          ],
+          "city_first": [
+            2.0333,
+            2.2,
+            2.45
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            24.7604,
+            27.458,
+            27.8554
+          ],
+          "finish": [
+            2.1333,
+            2.35,
+            2.4667
+          ],
+          "first": [
+            2.1333,
+            2.35,
+            2.4667
+          ],
+          "gaps": [
+            9.0173,
+            10.5468,
+            10.6243
+          ],
+          "name_finish": [
+            2.2167,
+            2.4667,
+            2.4833
+          ],
+          "name_first": [
+            2.2167,
+            2.4667,
+            2.4833
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "harbor": {
+        "means": {
+          "action1": 1.4368,
+          "action2": 2.1307,
+          "action3": 1.1432,
+          "action4": 1.3963,
+          "action5": 1.8522,
+          "action6": 1.8894,
+          "action7": 1.7356,
+          "action8": 1.1175,
+          "action9": 2.068,
+          "checks": 3.4424,
+          "city_finish": 2.1917,
+          "city_first": 2.1917,
+          "city_partial": 0.0,
+          "cores": 1.6528,
+          "cpu_s": 42.0994,
+          "do_bind": 0.1982,
+          "do_confirmation": 0.0217,
+          "do_dispatch": 9.9397,
+          "do_log": 0.0172,
+          "do_observe": 0.5347,
+          "do_ready": 0.0041,
+          "do_release": 0.0,
+          "do_result": 0.0004,
+          "do_targeting": 0.0151,
+          "do_typing": 0.5191,
+          "do_unattributed": 0.2229,
+          "elapsed": 25.1358,
+          "finish": 2.75,
+          "first": 2.75,
+          "focus_tail": 0.8583,
+          "gap": 1.225,
+          "gap1": 1.2242,
+          "gap2": 0.7583,
+          "gap3": 0.9358,
+          "gap4": 1.3339,
+          "gap5": 1.5582,
+          "gap6": 1.8591,
+          "gap7": 0.8825,
+          "gap8": 0.8367,
+          "gaps": 9.3886,
+          "holds": 2.1098,
+          "host": 3.6032,
+          "inside": 14.7699,
+          "load": 2.489,
+          "look": 1.5113,
+          "max_gap": 1.8753,
+          "move": 3.1691,
+          "name_finish": 3.3083,
+          "name_first": 3.3083,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 11.19,
+          "partial": 0.0,
+          "preflight": 3.9817,
+          "pressure_ms_per_s": 82.7947,
+          "scene": 1.9727,
+          "throttle_ms": 0.0,
+          "type_lead": 0.6667,
+          "wake_p95_ms": 0.5085
+        },
+        "n": 4,
+        "passed": 4,
+        "quartiles_s": {
+          "city_finish": [
+            1.9833,
+            2.0167,
+            2.225
+          ],
+          "city_first": [
+            1.9833,
+            2.0167,
+            2.225
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            21.9067,
+            24.6655,
+            27.8946
+          ],
+          "finish": [
+            1.9917,
+            2.6083,
+            3.3667
+          ],
+          "first": [
+            1.9917,
+            2.6083,
+            3.3667
+          ],
+          "gaps": [
+            7.4854,
+            8.8093,
+            10.7125
+          ],
+          "name_finish": [
+            2.0,
+            2.8167,
+            4.125
+          ],
+          "name_first": [
+            2.0,
+            2.8167,
+            4.125
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "pooled": {
+        "means": {
+          "action1": 1.4466,
+          "action2": 2.4979,
+          "action3": 1.1805,
+          "action4": 1.4849,
+          "action5": 1.9527,
+          "action6": 1.5751,
+          "action7": 1.7006,
+          "action8": 1.1123,
+          "action9": 2.0863,
+          "checks": 3.3472,
+          "city_finish": 2.219,
+          "city_first": 2.219,
+          "city_partial": 0.0,
+          "cores": 1.6362,
+          "cpu_s": 42.0949,
+          "do_bind": 0.1968,
+          "do_confirmation": 0.0194,
+          "do_dispatch": 10.3523,
+          "do_log": 0.0181,
+          "do_observe": 0.5398,
+          "do_ready": 0.0035,
+          "do_release": 0.0,
+          "do_result": 0.0005,
+          "do_targeting": 0.0138,
+          "do_typing": 0.4665,
+          "do_unattributed": 0.2784,
+          "elapsed": 25.4738,
+          "finish": 2.55,
+          "first": 2.55,
+          "focus_tail": 0.8452,
+          "gap": 1.1143,
+          "gap1": 1.2377,
+          "gap2": 0.9253,
+          "gap3": 1.0127,
+          "gap4": 1.4693,
+          "gap5": 1.2942,
+          "gap6": 1.7228,
+          "gap7": 0.9262,
+          "gap8": 0.882,
+          "gaps": 9.4701,
+          "holds": 2.1073,
+          "host": 3.5259,
+          "inside": 15.0369,
+          "load": 2.3744,
+          "look": 1.5825,
+          "max_gap": 1.7799,
+          "move": 3.412,
+          "name_finish": 2.881,
+          "name_first": 2.881,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 11.7143,
+          "partial": 0.0,
+          "preflight": 4.0208,
+          "pressure_ms_per_s": 79.3712,
+          "scene": 1.8971,
+          "throttle_ms": 0.0,
+          "type_lead": 0.5905,
+          "wake_p95_ms": 0.4494
+        },
+        "n": 7,
+        "passed": 6,
+        "quartiles_s": {
+          "city_finish": [
+            1.9667,
+            2.0333,
+            2.45
+          ],
+          "city_first": [
+            1.9667,
+            2.0333,
+            2.45
+          ],
+          "city_partial": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "elapsed": [
+            22.0921,
+            27.2097,
+            27.8554
+          ],
+          "finish": [
+            1.9833,
+            2.35,
+            2.9
+          ],
+          "first": [
+            1.9833,
+            2.35,
+            2.9
+          ],
+          "gaps": [
+            7.5083,
+            10.09,
+            10.6243
+          ],
+          "name_finish": [
+            2.0,
+            2.4667,
+            3.0667
+          ],
+          "name_first": [
+            2.0,
+            2.4667,
+            3.0667
+          ],
+          "name_partial": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    }
+  },
+  "attempts": 40,
+  "commit": "8a9f23df7b832a2ffd84501e24c0d96861f6d482",
+  "completed": 36,
+  "contrasts": {
+    "discard-flow": {
+      "folio": {
+        "delta": {
+          "action1": 0.0033,
+          "action2": 0.1331,
+          "action3": 0.4842,
+          "action4": 0.8379,
+          "action5": 0.8777,
+          "action6": -0.0095,
+          "action7": -0.0096,
+          "action8": -0.0331,
+          "action9": -0.0453,
+          "checks": 2.2686,
+          "city_finish": 0.0333,
+          "city_first": 0.0333,
+          "city_partial": 0.0,
+          "cores": 0.23,
+          "cpu_s": 19.2389,
+          "do_bind": 0.0331,
+          "do_confirmation": 0.0039,
+          "do_dispatch": 1.6603,
+          "do_log": 0.0016,
+          "do_observe": 0.1737,
+          "do_ready": 0.0046,
+          "do_release": 0.0001,
+          "do_result": 0.0001,
+          "do_targeting": 0.0027,
+          "do_typing": -0.0119,
+          "do_unattributed": 0.0785,
+          "elapsed": 6.9811,
+          "finish": 0.475,
+          "first": 0.475,
+          "focus_tail": 0.2417,
+          "gap": 0.2417,
+          "gap1": -0.0549,
+          "gap2": 1.4786,
+          "gap3": 0.7136,
+          "gap4": 2.6921,
+          "gap5": 0.0608,
+          "gap6": -0.0285,
+          "gap7": 0.0418,
+          "gap8": 0.0348,
+          "gaps": 4.9383,
+          "holds": 0.0024,
+          "host": 2.3669,
+          "inside": 2.2387,
+          "load": 0.8255,
+          "look": 0.6749,
+          "max_gap": 2.6587,
+          "move": 0.0097,
+          "name_finish": 0.9167,
+          "name_first": 0.9167,
+          "name_partial": 0.0,
+          "overrun": 0.0461,
+          "p99_ms": 14.195,
+          "partial": 0.0,
+          "preflight": 1.7844,
+          "pressure_ms_per_s": 53.8997,
+          "scene": 1.2753,
+          "throttle_ms": 0.0,
+          "type_lead": -0.0083,
+          "wake_p95_ms": 0.768
+        },
+        "n": 2,
+        "paired_run_ratios": [
+          [
+            10,
+            6,
+            1.4667
+          ],
+          [
+            21,
+            25,
+            1.0086
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.5691732020826312,
+          "elapsed": 1.3084613287364517,
+          "finish": 1.2415254237288134,
+          "first": 1.2415254237288134,
+          "gaps": 1.6534909512290576,
+          "inside": 1.1595179507884388,
+          "look": 1.5417924003444208,
+          "move": 1.0025888094586748
+        },
+        "wins": 0
+      },
+      "harbor": {
+        "delta": {
+          "action1": 0.0084,
+          "action2": -0.2803,
+          "action3": -0.0837,
+          "action4": -0.1504,
+          "action5": -0.0305,
+          "action6": -0.1399,
+          "action7": -0.1063,
+          "action8": 0.1364,
+          "action9": 0.0216,
+          "checks": -0.5434,
+          "city_finish": -0.0333,
+          "city_first": -0.0333,
+          "city_partial": 0.0,
+          "cores": -0.0002,
+          "cpu_s": -3.4759,
+          "do_bind": -0.0024,
+          "do_confirmation": -0.0025,
+          "do_dispatch": -0.5708,
+          "do_log": 0.0005,
+          "do_observe": 0.004,
+          "do_ready": -0.0008,
+          "do_release": -0.0,
+          "do_result": -0.0001,
+          "do_targeting": -0.0004,
+          "do_typing": 0.0233,
+          "do_unattributed": -0.2339,
+          "elapsed": -2.1593,
+          "finish": -0.2333,
+          "first": -0.2333,
+          "focus_tail": -0.0333,
+          "gap": -0.1778,
+          "gap1": -0.2832,
+          "gap2": -0.1139,
+          "gap3": -0.0186,
+          "gap4": -0.2925,
+          "gap5": -0.3025,
+          "gap6": -0.3314,
+          "gap7": -0.0621,
+          "gap8": -0.068,
+          "gaps": -1.4721,
+          "holds": 0.0034,
+          "host": -0.512,
+          "inside": -0.6248,
+          "load": 0.858,
+          "look": -0.334,
+          "max_gap": -0.5419,
+          "move": -0.0064,
+          "name_finish": -0.4333,
+          "name_first": -0.4333,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": -9.66,
+          "partial": 0.0,
+          "preflight": -0.4384,
+          "pressure_ms_per_s": -2.3009,
+          "scene": -0.2084,
+          "throttle_ms": 0.0,
+          "type_lead": -0.0222,
+          "wake_p95_ms": -0.1373
+        },
+        "n": 3,
+        "paired_run_ratios": [
+          [
+            5,
+            1,
+            1.0522
+          ],
+          [
+            26,
+            30,
+            0.6494
+          ],
+          [
+            33,
+            39,
+            1.0872
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 0.9156824471038149,
+          "elapsed": 0.9156304011775287,
+          "finish": 0.9041095890410958,
+          "first": 0.9041095890410958,
+          "gaps": 0.8534456590929685,
+          "inside": 0.95676336990759,
+          "look": 0.8118332600806405,
+          "move": 0.9979724487050179
+        },
+        "wins": 1
+      },
+      "pooled": {
+        "delta": {
+          "action1": 0.0064,
+          "action2": -0.1149,
+          "action3": 0.1435,
+          "action4": 0.2449,
+          "action5": 0.3328,
+          "action6": -0.0878,
+          "action7": -0.0676,
+          "action8": 0.0686,
+          "action9": -0.0051,
+          "checks": 0.5814,
+          "city_finish": -0.0067,
+          "city_first": -0.0067,
+          "city_partial": 0.0,
+          "cores": 0.0919,
+          "cpu_s": 5.61,
+          "do_bind": 0.0118,
+          "do_confirmation": 0.0,
+          "do_dispatch": 0.3216,
+          "do_log": 0.001,
+          "do_observe": 0.0719,
+          "do_ready": 0.0014,
+          "do_release": 0.0,
+          "do_result": -0.0,
+          "do_targeting": 0.0009,
+          "do_typing": 0.0092,
+          "do_unattributed": -0.1089,
+          "elapsed": 1.4969,
+          "finish": 0.05,
+          "first": 0.05,
+          "focus_tail": 0.0767,
+          "gap": -0.01,
+          "gap1": -0.1919,
+          "gap2": 0.5231,
+          "gap3": 0.2743,
+          "gap4": 0.9014,
+          "gap5": -0.1572,
+          "gap6": -0.2102,
+          "gap7": -0.0205,
+          "gap8": -0.0269,
+          "gaps": 1.0921,
+          "holds": 0.003,
+          "host": 0.6395,
+          "inside": 0.5206,
+          "load": 0.845,
+          "look": 0.0696,
+          "max_gap": 0.7383,
+          "move": 0.0,
+          "name_finish": 0.1067,
+          "name_first": 0.1067,
+          "name_partial": 0.0,
+          "overrun": 0.0184,
+          "p99_ms": -0.118,
+          "partial": 0.0,
+          "preflight": 0.4507,
+          "pressure_ms_per_s": 20.1794,
+          "scene": 0.385,
+          "throttle_ms": 0.0,
+          "type_lead": -0.0167,
+          "wake_p95_ms": 0.2248
+        },
+        "n": 5,
+        "paired_run_ratios": [
+          [
+            5,
+            1,
+            1.0522
+          ],
+          [
+            10,
+            6,
+            1.4667
+          ],
+          [
+            21,
+            25,
+            1.0086
+          ],
+          [
+            26,
+            30,
+            0.6494
+          ],
+          [
+            33,
+            39,
+            1.0872
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.146646197867044,
+          "elapsed": 1.061325893194514,
+          "finish": 1.022255192878338,
+          "first": 1.022255192878338,
+          "gaps": 1.120673669999726,
+          "inside": 1.0364456255473182,
+          "look": 1.0445108458245804,
+          "move": 1.0000015633407724
+        },
+        "wins": 1
+      }
+    },
+    "early-discard": {
+      "folio": {
+        "delta": {
+          "action1": 0.3155,
+          "action2": -0.1116,
+          "action3": -0.3769,
+          "action4": -0.8086,
+          "action5": -0.8972,
+          "action6": 0.0347,
+          "action7": 0.109,
+          "action8": 0.0546,
+          "action9": 0.012,
+          "checks": -1.951,
+          "city_finish": 0.05,
+          "city_first": 0.05,
+          "city_partial": 0.0,
+          "cores": -0.1534,
+          "cpu_s": -16.6558,
+          "do_bind": -0.023,
+          "do_confirmation": -0.0024,
+          "do_dispatch": -1.1848,
+          "do_log": -0.0017,
+          "do_observe": -0.1328,
+          "do_ready": -0.0042,
+          "do_release": -0.0001,
+          "do_result": -0.0,
+          "do_targeting": -0.002,
+          "do_typing": 0.0173,
+          "do_unattributed": -0.044,
+          "elapsed": -6.4959,
+          "finish": -0.4417,
+          "first": -0.4417,
+          "focus_tail": -0.225,
+          "gap": -0.2583,
+          "gap1": 0.0151,
+          "gap2": -1.5754,
+          "gap3": -0.5506,
+          "gap4": -2.801,
+          "gap5": -0.0895,
+          "gap6": -0.0103,
+          "gap7": -0.047,
+          "gap8": -0.0876,
+          "gaps": -5.1462,
+          "holds": 0.0003,
+          "host": -1.9927,
+          "inside": -1.6686,
+          "load": -0.722,
+          "look": -1.3245,
+          "max_gap": -2.6799,
+          "move": -0.0143,
+          "name_finish": -0.9333,
+          "name_first": -0.9333,
+          "name_partial": 0.0,
+          "overrun": -0.0461,
+          "p99_ms": -8.86,
+          "partial": 0.0,
+          "preflight": -1.7345,
+          "pressure_ms_per_s": -42.1934,
+          "scene": -1.141,
+          "throttle_ms": 0.0,
+          "type_lead": 0.0417,
+          "wake_p95_ms": -0.585
+        },
+        "n": 2,
+        "paired_run_ratios": [
+          [
+            8,
+            10,
+            0.7045
+          ],
+          [
+            23,
+            21,
+            0.9915
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 0.68597855241423,
+          "elapsed": 0.7806416081501621,
+          "finish": 0.8191126279863482,
+          "first": 0.8191126279863482,
+          "gaps": 0.5881440680325981,
+          "inside": 0.8974610945076261,
+          "look": 0.31033590014699436,
+          "move": 0.9961845386966561
+        },
+        "wins": 2
+      },
+      "harbor": {
+        "delta": {
+          "action1": -0.0298,
+          "action2": 0.4607,
+          "action3": 0.1708,
+          "action4": 0.1291,
+          "action5": 0.1037,
+          "action6": 0.0777,
+          "action7": 0.3,
+          "action8": 0.0194,
+          "action9": -0.0056,
+          "checks": 0.9786,
+          "city_finish": 0.2917,
+          "city_first": 0.2917,
+          "city_partial": 0.0,
+          "cores": 0.0656,
+          "cpu_s": 6.979,
+          "do_bind": 0.0205,
+          "do_confirmation": 0.0014,
+          "do_dispatch": 0.8969,
+          "do_log": 0.0016,
+          "do_observe": 0.0392,
+          "do_ready": 0.0002,
+          "do_release": 0.0,
+          "do_result": 0.0001,
+          "do_targeting": 0.0009,
+          "do_typing": -0.016,
+          "do_unattributed": 0.2864,
+          "elapsed": 2.9045,
+          "finish": 0.2,
+          "first": 0.2,
+          "focus_tail": 0.1125,
+          "gap": 0.0458,
+          "gap1": 0.155,
+          "gap2": 0.462,
+          "gap3": 0.2419,
+          "gap4": 0.7723,
+          "gap5": 0.0173,
+          "gap6": 0.1277,
+          "gap7": 0.0692,
+          "gap8": -0.1709,
+          "gaps": 1.6743,
+          "holds": 0.0012,
+          "host": 0.9248,
+          "inside": 1.2262,
+          "load": -0.6435,
+          "look": -0.3836,
+          "max_gap": 0.8221,
+          "move": 0.0026,
+          "name_finish": 0.1083,
+          "name_first": 0.1083,
+          "name_partial": 0.0,
+          "overrun": 0.0314,
+          "p99_ms": 2.2125,
+          "partial": 0.0,
+          "preflight": 0.8494,
+          "pressure_ms_per_s": 12.8099,
+          "scene": 0.5742,
+          "throttle_ms": 0.0,
+          "type_lead": 0.0417,
+          "wake_p95_ms": 0.14
+        },
+        "n": 4,
+        "paired_run_ratios": [
+          [
+            3,
+            5,
+            0.9587
+          ],
+          [
+            20,
+            18,
+            1.0588
+          ],
+          [
+            28,
+            26,
+            1.3717
+          ],
+          [
+            31,
+            33,
+            1.0247
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.1911762396679084,
+          "elapsed": 1.1260819672601152,
+          "finish": 1.0932038834951454,
+          "first": 1.0932038834951454,
+          "gaps": 1.200527553699173,
+          "inside": 1.0896659956769734,
+          "look": 0.7225476501851683,
+          "move": 1.0008147538891925
+        },
+        "wins": 1
+      },
+      "pooled": {
+        "delta": {
+          "action1": 0.0853,
+          "action2": 0.2699,
+          "action3": -0.0117,
+          "action4": -0.1835,
+          "action5": -0.2299,
+          "action6": 0.0634,
+          "action7": 0.2363,
+          "action8": 0.0311,
+          "action9": 0.0003,
+          "checks": 0.002,
+          "city_finish": 0.2111,
+          "city_first": 0.2111,
+          "city_partial": 0.0,
+          "cores": -0.0074,
+          "cpu_s": -0.8993,
+          "do_bind": 0.006,
+          "do_confirmation": 0.0002,
+          "do_dispatch": 0.203,
+          "do_log": 0.0005,
+          "do_observe": -0.0181,
+          "do_ready": -0.0012,
+          "do_release": -0.0,
+          "do_result": 0.0,
+          "do_targeting": -0.0001,
+          "do_typing": -0.0049,
+          "do_unattributed": 0.1763,
+          "elapsed": -0.229,
+          "finish": -0.0139,
+          "first": -0.0139,
+          "focus_tail": 0.0,
+          "gap": -0.0556,
+          "gap1": 0.1084,
+          "gap2": -0.2172,
+          "gap3": -0.0223,
+          "gap4": -0.4188,
+          "gap5": -0.0183,
+          "gap6": 0.0817,
+          "gap7": 0.0304,
+          "gap8": -0.1431,
+          "gaps": -0.5992,
+          "holds": 0.0009,
+          "host": -0.0477,
+          "inside": 0.2612,
+          "load": -0.6697,
+          "look": -0.6972,
+          "max_gap": -0.3453,
+          "move": -0.003,
+          "name_finish": -0.2389,
+          "name_first": -0.2389,
+          "name_partial": 0.0,
+          "overrun": 0.0056,
+          "p99_ms": -1.4783,
+          "partial": 0.0,
+          "preflight": -0.0119,
+          "pressure_ms_per_s": -5.5246,
+          "scene": 0.0025,
+          "throttle_ms": 0.0,
+          "type_lead": 0.0417,
+          "wake_p95_ms": -0.1017
+        },
+        "n": 6,
+        "paired_run_ratios": [
+          [
+            3,
+            5,
+            0.9587
+          ],
+          [
+            8,
+            10,
+            0.7045
+          ],
+          [
+            20,
+            18,
+            1.0588
+          ],
+          [
+            23,
+            21,
+            0.9915
+          ],
+          [
+            28,
+            26,
+            1.3717
+          ],
+          [
+            31,
+            33,
+            1.0247
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 0.9785971438707821,
+          "elapsed": 0.990923471685812,
+          "finish": 0.9938118811881188,
+          "first": 0.9938118811881188,
+          "gaps": 0.9384270007509312,
+          "inside": 1.01796572922055,
+          "look": 0.553581154445767,
+          "move": 0.9990949240812942
+        },
+        "wins": 3
+      }
+    },
+    "early-flow": {
+      "folio": {
+        "delta": {
+          "action1": 0.2254,
+          "action2": 0.309,
+          "action3": 0.0334,
+          "action4": 0.1632,
+          "action5": -0.0204,
+          "action6": -0.1301,
+          "action7": 0.0133,
+          "action8": -0.0398,
+          "action9": -0.154,
+          "checks": 0.2697,
+          "city_finish": -0.125,
+          "city_first": -0.125,
+          "city_partial": 0.0,
+          "cores": 0.0274,
+          "cpu_s": 1.5764,
+          "do_bind": -0.0144,
+          "do_confirmation": -0.0007,
+          "do_dispatch": 0.4939,
+          "do_log": -0.0007,
+          "do_observe": 0.0023,
+          "do_ready": 0.0,
+          "do_release": -0.0,
+          "do_result": -0.0,
+          "do_targeting": 0.0008,
+          "do_typing": -0.0411,
+          "do_unattributed": 0.2161,
+          "elapsed": 0.5985,
+          "finish": -0.1708,
+          "first": -0.1708,
+          "focus_tail": -0.0042,
+          "gap": -0.1375,
+          "gap1": 0.1768,
+          "gap2": 0.2335,
+          "gap3": 0.4305,
+          "gap4": -0.0171,
+          "gap5": -0.144,
+          "gap6": -0.2309,
+          "gap7": -0.1327,
+          "gap8": -0.2286,
+          "gaps": 0.0876,
+          "holds": 0.0034,
+          "host": 0.2603,
+          "inside": 0.3999,
+          "load": 0.1462,
+          "look": -0.5107,
+          "max_gap": 0.1902,
+          "move": -0.0021,
+          "name_finish": -0.2167,
+          "name_first": -0.2167,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 10.3875,
+          "partial": 0.0,
+          "preflight": 0.1658,
+          "pressure_ms_per_s": 5.6346,
+          "scene": 0.1282,
+          "throttle_ms": 0.0,
+          "type_lead": -0.0292,
+          "wake_p95_ms": 0.3485
+        },
+        "n": 4,
+        "paired_run_ratios": [
+          [
+            8,
+            6,
+            1.0333
+          ],
+          [
+            15,
+            17,
+            0.8462
+          ],
+          [
+            23,
+            25,
+            1.0
+          ],
+          [
+            36,
+            34,
+            0.8392
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.0410536486676354,
+          "elapsed": 1.0245932137280669,
+          "finish": 0.9214559386973182,
+          "first": 0.9214559386973182,
+          "gaps": 1.0101042483328886,
+          "inside": 1.027277963344818,
+          "look": 0.6534465029899671,
+          "move": 0.9994356258739223
+        },
+        "wins": 2
+      },
+      "harbor": {
+        "delta": {
+          "action1": -0.0184,
+          "action2": 0.352,
+          "action3": 0.1519,
+          "action4": 0.0301,
+          "action5": 0.1129,
+          "action6": -0.0911,
+          "action7": 0.2937,
+          "action8": 0.1156,
+          "action9": 0.0217,
+          "checks": 0.8291,
+          "city_finish": 0.2778,
+          "city_first": 0.2778,
+          "city_partial": 0.0,
+          "cores": 0.0906,
+          "cpu_s": 6.4993,
+          "do_bind": 0.0266,
+          "do_confirmation": -0.0007,
+          "do_dispatch": 0.574,
+          "do_log": 0.0024,
+          "do_observe": 0.0664,
+          "do_ready": -0.0007,
+          "do_release": 0.0,
+          "do_result": -0.0,
+          "do_targeting": 0.0008,
+          "do_typing": -0.0028,
+          "do_unattributed": 0.1508,
+          "elapsed": 2.0931,
+          "finish": -0.0056,
+          "first": -0.0056,
+          "focus_tail": 0.1111,
+          "gap": -0.1056,
+          "gap1": -0.0117,
+          "gap2": 0.5339,
+          "gap3": 0.3509,
+          "gap4": 0.7892,
+          "gap5": -0.2393,
+          "gap6": -0.0983,
+          "gap7": 0.0158,
+          "gap8": -0.2247,
+          "gaps": 1.1157,
+          "holds": 0.0053,
+          "host": 0.829,
+          "inside": 0.9686,
+          "load": 0.291,
+          "look": -0.6251,
+          "max_gap": 0.6119,
+          "move": -0.0029,
+          "name_finish": -0.2889,
+          "name_first": -0.2889,
+          "name_partial": 0.0,
+          "overrun": 0.0419,
+          "p99_ms": -4.6467,
+          "partial": 0.0,
+          "preflight": 0.7186,
+          "pressure_ms_per_s": 15.4314,
+          "scene": 0.5374,
+          "throttle_ms": 0.0,
+          "type_lead": -0.0111,
+          "wake_p95_ms": 0.1557
+        },
+        "n": 3,
+        "paired_run_ratios": [
+          [
+            3,
+            1,
+            1.0087
+          ],
+          [
+            28,
+            30,
+            0.8908
+          ],
+          [
+            31,
+            39,
+            1.1141
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.1576569787289714,
+          "elapsed": 1.0817819920927692,
+          "finish": 0.997716894977169,
+          "first": 0.997716894977169,
+          "gaps": 1.1110692216825409,
+          "inside": 1.0670295361556115,
+          "look": 0.6477870461075245,
+          "move": 0.9990993126683501
+        },
+        "wins": 1
+      },
+      "pooled": {
+        "delta": {
+          "action1": 0.1209,
+          "action2": 0.3274,
+          "action3": 0.0842,
+          "action4": 0.1061,
+          "action5": 0.0367,
+          "action6": -0.1134,
+          "action7": 0.1335,
+          "action8": 0.0268,
+          "action9": -0.0787,
+          "checks": 0.5094,
+          "city_finish": 0.0476,
+          "city_first": 0.0476,
+          "city_partial": 0.0,
+          "cores": 0.0545,
+          "cpu_s": 3.6863,
+          "do_bind": 0.0032,
+          "do_confirmation": -0.0007,
+          "do_dispatch": 0.5282,
+          "do_log": 0.0006,
+          "do_observe": 0.0298,
+          "do_ready": -0.0003,
+          "do_release": -0.0,
+          "do_result": -0.0,
+          "do_targeting": 0.0008,
+          "do_typing": -0.0247,
+          "do_unattributed": 0.1881,
+          "elapsed": 1.239,
+          "finish": -0.1,
+          "first": -0.1,
+          "focus_tail": 0.0452,
+          "gap": -0.1238,
+          "gap1": 0.096,
+          "gap2": 0.3622,
+          "gap3": 0.3963,
+          "gap4": 0.3285,
+          "gap5": -0.1848,
+          "gap6": -0.1741,
+          "gap7": -0.0691,
+          "gap8": -0.2269,
+          "gaps": 0.5282,
+          "holds": 0.0042,
+          "host": 0.504,
+          "inside": 0.6436,
+          "load": 0.2083,
+          "look": -0.5597,
+          "max_gap": 0.3709,
+          "move": -0.0024,
+          "name_finish": -0.2476,
+          "name_first": -0.2476,
+          "name_partial": 0.0,
+          "overrun": 0.018,
+          "p99_ms": 3.9443,
+          "partial": 0.0,
+          "preflight": 0.4027,
+          "pressure_ms_per_s": 9.8332,
+          "scene": 0.3036,
+          "throttle_ms": 0.0,
+          "type_lead": -0.0214,
+          "wake_p95_ms": 0.2659
+        },
+        "n": 7,
+        "paired_run_ratios": [
+          [
+            3,
+            1,
+            1.0087
+          ],
+          [
+            8,
+            6,
+            1.0333
+          ],
+          [
+            15,
+            17,
+            0.8462
+          ],
+          [
+            23,
+            25,
+            1.0
+          ],
+          [
+            28,
+            30,
+            0.8908
+          ],
+          [
+            31,
+            39,
+            1.1141
+          ],
+          [
+            36,
+            34,
+            0.8392
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.0930629072694087,
+          "elapsed": 1.0498110260618636,
+          "finish": 0.95625,
+          "first": 0.95625,
+          "gaps": 1.0570607403891457,
+          "inside": 1.044174786942887,
+          "look": 0.6507605699837488,
+          "move": 0.9993046813030645
+        },
+        "wins": 3
+      }
+    },
+    "early-verify": {
+      "folio": {
+        "delta": {
+          "action1": 0.2597,
+          "action2": -0.426,
+          "action3": -0.0031,
+          "action4": -0.0365,
+          "action5": -0.1839,
+          "action6": -0.1033,
+          "action7": 0.0112,
+          "action8": -0.0561,
+          "action9": -0.0934,
+          "checks": -0.267,
+          "city_finish": -0.2333,
+          "city_first": -0.2333,
+          "city_partial": 0.0,
+          "cores": -0.0422,
+          "cpu_s": -4.8166,
+          "do_bind": -0.0126,
+          "do_confirmation": -0.0014,
+          "do_dispatch": -0.4623,
+          "do_log": -0.0052,
+          "do_observe": -0.0076,
+          "do_ready": -0.0003,
+          "do_release": -0.0,
+          "do_result": -0.0002,
+          "do_targeting": -0.0002,
+          "do_typing": -0.0304,
+          "do_unattributed": -0.0337,
+          "elapsed": -2.2465,
+          "finish": -0.2833,
+          "first": -0.2833,
+          "focus_tail": -0.0167,
+          "gap": -0.2222,
+          "gap1": 0.0163,
+          "gap2": -0.3689,
+          "gap3": -0.0462,
+          "gap4": -0.3963,
+          "gap5": -0.2031,
+          "gap6": -0.2982,
+          "gap7": -0.2376,
+          "gap8": -0.2399,
+          "gaps": -1.7739,
+          "holds": 0.004,
+          "host": -0.3303,
+          "inside": -0.6315,
+          "load": 0.092,
+          "look": -0.9523,
+          "max_gap": -0.301,
+          "move": -0.0035,
+          "name_finish": -0.3333,
+          "name_first": -0.3333,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 4.25,
+          "partial": 0.0,
+          "preflight": -0.4383,
+          "pressure_ms_per_s": -5.5395,
+          "scene": -0.0983,
+          "throttle_ms": 0.0,
+          "type_lead": -0.0444,
+          "wake_p95_ms": 0.2
+        },
+        "n": 3,
+        "paired_run_ratios": [
+          [
+            8,
+            2,
+            1.0783
+          ],
+          [
+            23,
+            29,
+            0.8227
+          ],
+          [
+            36,
+            40,
+            0.7742
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 0.8855615360603565,
+          "elapsed": 0.913345814621711,
+          "finish": 0.875912408759124,
+          "first": 0.875912408759124,
+          "gaps": 0.8148060932841927,
+          "inside": 0.9589777872159935,
+          "look": 0.4323164625474597,
+          "move": 0.999063720656202
+        },
+        "wins": 2
+      },
+      "harbor": {
+        "delta": {
+          "action1": -0.0078,
+          "action2": 0.4156,
+          "action3": 0.1582,
+          "action4": 0.1499,
+          "action5": -0.0087,
+          "action6": -0.7499,
+          "action7": 0.1609,
+          "action8": 0.0163,
+          "action9": -0.0037,
+          "checks": 0.3531,
+          "city_finish": 0.2667,
+          "city_first": 0.2667,
+          "city_partial": 0.0,
+          "cores": -0.0077,
+          "cpu_s": 1.385,
+          "do_bind": 0.0066,
+          "do_confirmation": -0.0069,
+          "do_dispatch": 0.3176,
+          "do_log": -0.0008,
+          "do_observe": 0.0336,
+          "do_ready": -0.0016,
+          "do_release": 0.0,
+          "do_result": -0.0001,
+          "do_targeting": -0.0028,
+          "do_typing": -0.1318,
+          "do_unattributed": 0.2924,
+          "elapsed": 0.8051,
+          "finish": -0.4042,
+          "first": -0.4042,
+          "focus_tail": 0.0458,
+          "gap": -0.2875,
+          "gap1": 0.1268,
+          "gap2": 0.4248,
+          "gap3": 0.4097,
+          "gap4": 0.7559,
+          "gap5": -0.6699,
+          "gap6": -0.3835,
+          "gap7": 0.0956,
+          "gap8": -0.1242,
+          "gaps": 0.6353,
+          "holds": -0.0013,
+          "host": 0.3314,
+          "inside": 0.131,
+          "load": -0.2545,
+          "look": -0.5124,
+          "max_gap": 0.3523,
+          "move": 0.0027,
+          "name_finish": -1.075,
+          "name_first": -1.075,
+          "name_partial": 0.0,
+          "overrun": 0.0314,
+          "p99_ms": 4.325,
+          "partial": 0.0,
+          "preflight": 0.5547,
+          "pressure_ms_per_s": -1.9951,
+          "scene": 0.2555,
+          "throttle_ms": 0.0,
+          "type_lead": -0.1625,
+          "wake_p95_ms": 0.102
+        },
+        "n": 4,
+        "paired_run_ratios": [
+          [
+            3,
+            7,
+            0.5066
+          ],
+          [
+            20,
+            16,
+            1.05
+          ],
+          [
+            28,
+            24,
+            1.3136
+          ],
+          [
+            31,
+            35,
+            0.8601
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.03289873197778,
+          "elapsed": 1.0320288610528685,
+          "finish": 0.853030303030303,
+          "first": 0.853030303030303,
+          "gaps": 1.0676667320877635,
+          "inside": 1.008872571633898,
+          "look": 0.6609343174040642,
+          "move": 1.0008459064279664
+        },
+        "wins": 2
+      },
+      "pooled": {
+        "delta": {
+          "action1": 0.1069,
+          "action2": 0.0549,
+          "action3": 0.0891,
+          "action4": 0.07,
+          "action5": -0.0838,
+          "action6": -0.4728,
+          "action7": 0.0968,
+          "action8": -0.0147,
+          "action9": -0.0421,
+          "checks": 0.0874,
+          "city_finish": 0.0524,
+          "city_first": 0.0524,
+          "city_partial": 0.0,
+          "cores": -0.0225,
+          "cpu_s": -1.2728,
+          "do_bind": -0.0016,
+          "do_confirmation": -0.0046,
+          "do_dispatch": -0.0166,
+          "do_log": -0.0027,
+          "do_observe": 0.016,
+          "do_ready": -0.001,
+          "do_release": -0.0,
+          "do_result": -0.0001,
+          "do_targeting": -0.0016,
+          "do_typing": -0.0883,
+          "do_unattributed": 0.1526,
+          "elapsed": -0.5027,
+          "finish": -0.3524,
+          "first": -0.3524,
+          "focus_tail": 0.019,
+          "gap": -0.2595,
+          "gap1": 0.0794,
+          "gap2": 0.0847,
+          "gap3": 0.2143,
+          "gap4": 0.2621,
+          "gap5": -0.4699,
+          "gap6": -0.347,
+          "gap7": -0.0472,
+          "gap8": -0.1738,
+          "gaps": -0.3972,
+          "holds": 0.001,
+          "host": 0.0478,
+          "inside": -0.1957,
+          "load": -0.106,
+          "look": -0.7009,
+          "max_gap": 0.0723,
+          "move": 0.0,
+          "name_finish": -0.7571,
+          "name_first": -0.7571,
+          "name_partial": 0.0,
+          "overrun": 0.018,
+          "p99_ms": 4.2929,
+          "partial": 0.0,
+          "preflight": 0.1291,
+          "pressure_ms_per_s": -3.5141,
+          "scene": 0.1039,
+          "throttle_ms": 0.0,
+          "type_lead": -0.1119,
+          "wake_p95_ms": 0.144
+        },
+        "n": 7,
+        "paired_run_ratios": [
+          [
+            3,
+            7,
+            0.5066
+          ],
+          [
+            8,
+            2,
+            1.0783
+          ],
+          [
+            20,
+            16,
+            1.05
+          ],
+          [
+            23,
+            29,
+            0.8227
+          ],
+          [
+            28,
+            24,
+            1.3136
+          ],
+          [
+            31,
+            35,
+            0.8601
+          ],
+          [
+            36,
+            40,
+            0.7742
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 0.9697633120130675,
+          "elapsed": 0.9802647682091467,
+          "finish": 0.8618113912231559,
+          "first": 0.8618113912231559,
+          "gaps": 0.9580539563786575,
+          "inside": 0.9869827908090525,
+          "look": 0.5570764403774259,
+          "move": 1.0000096175873496
+        },
+        "wins": 4
+      }
+    },
+    "mixed-flow": {
+      "folio": {
+        "delta": {
+          "action1": 0.03,
+          "action2": -0.0288,
+          "action3": -0.0641,
+          "action4": -0.0019,
+          "action5": -0.003,
+          "action6": 0.8285,
+          "action7": 0.2449,
+          "action8": 0.5151,
+          "action9": -0.0924,
+          "checks": 0.4899,
+          "city_finish": 1.175,
+          "city_first": 0.7833,
+          "city_partial": 0.3917,
+          "cores": 0.0404,
+          "cpu_s": 5.583,
+          "do_bind": -0.0159,
+          "do_confirmation": -0.001,
+          "do_dispatch": 0.7646,
+          "do_log": -0.0005,
+          "do_observe": -0.0467,
+          "do_ready": 0.0119,
+          "do_release": 0.0,
+          "do_result": 0.0,
+          "do_targeting": 0.009,
+          "do_typing": 0.5092,
+          "do_unattributed": 0.0197,
+          "elapsed": 2.4128,
+          "finish": 0.8458,
+          "first": 0.3958,
+          "focus_tail": 0.0542,
+          "gap": 0.2042,
+          "gap1": -0.0438,
+          "gap2": -0.1127,
+          "gap3": -0.1447,
+          "gap4": -0.0739,
+          "gap5": -0.0622,
+          "gap6": 1.0645,
+          "gap7": 0.523,
+          "gap8": -0.0866,
+          "gaps": 1.0636,
+          "holds": 0.0006,
+          "host": 0.5119,
+          "inside": 1.4284,
+          "load": 0.1067,
+          "look": 0.1269,
+          "max_gap": 1.0935,
+          "move": 0.001,
+          "name_finish": 0.5167,
+          "name_first": 0.0083,
+          "name_partial": 0.5083,
+          "overrun": 0.0,
+          "p99_ms": 4.6375,
+          "partial": 0.45,
+          "preflight": 0.3908,
+          "pressure_ms_per_s": 13.5712,
+          "scene": 0.2208,
+          "throttle_ms": 0.0,
+          "type_lead": 0.1375,
+          "wake_p95_ms": 0.7113
+        },
+        "n": 4,
+        "paired_run_ratios": [
+          [
+            4,
+            6,
+            2.0083
+          ],
+          [
+            19,
+            17,
+            0.8182
+          ],
+          [
+            27,
+            25,
+            0.9914
+          ],
+          [
+            32,
+            34,
+            1.007
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.1453903536680956,
+          "elapsed": 1.0991478784920043,
+          "finish": 1.388888888888889,
+          "first": 1.181992337164751,
+          "gaps": 1.1227436626549268,
+          "inside": 1.097434664554801,
+          "look": 1.0860972222753007,
+          "move": 1.0002690711129436
+        },
+        "wins": 2
+      },
+      "harbor": {
+        "delta": {
+          "action1": 0.1344,
+          "action2": 0.3757,
+          "action3": 0.4717,
+          "action4": -0.0115,
+          "action5": 0.1815,
+          "action6": 0.4977,
+          "action7": 0.0527,
+          "action8": 1.3425,
+          "action9": 0.2448,
+          "checks": 0.9589,
+          "city_finish": 1.0556,
+          "city_first": 0.3111,
+          "city_partial": 0.7444,
+          "cores": 0.1226,
+          "cpu_s": 14.9584,
+          "do_bind": 0.0622,
+          "do_confirmation": 0.0057,
+          "do_dispatch": 2.1099,
+          "do_log": 0.0085,
+          "do_observe": 0.1807,
+          "do_ready": 0.0001,
+          "do_release": 0.0,
+          "do_result": 0.0002,
+          "do_targeting": 0.0153,
+          "do_typing": 0.5834,
+          "do_unattributed": -0.0818,
+          "elapsed": 5.4292,
+          "finish": 0.7667,
+          "first": 0.1611,
+          "focus_tail": 0.0611,
+          "gap": 0.0222,
+          "gap1": 0.3406,
+          "gap2": 0.5856,
+          "gap3": 0.2269,
+          "gap4": 0.1664,
+          "gap5": -0.0194,
+          "gap6": 0.0165,
+          "gap7": 0.0814,
+          "gap8": 0.6178,
+          "gaps": 2.0158,
+          "holds": 0.0014,
+          "host": 0.995,
+          "inside": 3.2896,
+          "load": 0.751,
+          "look": 0.2911,
+          "max_gap": 0.0528,
+          "move": -0.0055,
+          "name_finish": 0.4778,
+          "name_first": 0.0111,
+          "name_partial": 0.4667,
+          "overrun": 0.0,
+          "p99_ms": -6.2667,
+          "partial": 0.6056,
+          "preflight": 0.7504,
+          "pressure_ms_per_s": 26.7712,
+          "scene": 0.5254,
+          "throttle_ms": 0.0,
+          "type_lead": 0.0778,
+          "wake_p95_ms": 0.6903
+        },
+        "n": 3,
+        "paired_run_ratios": [
+          [
+            9,
+            1,
+            1.1304
+          ],
+          [
+            22,
+            30,
+            0.6782
+          ],
+          [
+            37,
+            39,
+            1.4698
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.3628521736852344,
+          "elapsed": 1.2121343182335726,
+          "finish": 1.3150684931506849,
+          "first": 1.0662100456621004,
+          "gaps": 1.2006814671983308,
+          "inside": 1.227637884070321,
+          "look": 1.1640369084476028,
+          "move": 0.9982799641002067
+        },
+        "wins": 1
+      },
+      "pooled": {
+        "delta": {
+          "action1": 0.0747,
+          "action2": 0.1446,
+          "action3": 0.1655,
+          "action4": -0.006,
+          "action5": 0.0761,
+          "action6": 0.6867,
+          "action7": 0.1626,
+          "action8": 0.8697,
+          "action9": 0.0521,
+          "checks": 0.6909,
+          "city_finish": 1.1238,
+          "city_first": 0.581,
+          "city_partial": 0.5429,
+          "cores": 0.0756,
+          "cpu_s": 9.601,
+          "do_bind": 0.0176,
+          "do_confirmation": 0.0019,
+          "do_dispatch": 1.3412,
+          "do_log": 0.0034,
+          "do_observe": 0.0508,
+          "do_ready": 0.0069,
+          "do_release": 0.0,
+          "do_result": 0.0001,
+          "do_targeting": 0.0117,
+          "do_typing": 0.541,
+          "do_unattributed": -0.0238,
+          "elapsed": 3.7055,
+          "finish": 0.8119,
+          "first": 0.2952,
+          "focus_tail": 0.0571,
+          "gap": 0.1262,
+          "gap1": 0.1209,
+          "gap2": 0.1866,
+          "gap3": 0.0145,
+          "gap4": 0.0291,
+          "gap5": -0.0439,
+          "gap6": 0.6153,
+          "gap7": 0.3338,
+          "gap8": 0.2153,
+          "gaps": 1.4717,
+          "holds": 0.0009,
+          "host": 0.7189,
+          "inside": 2.226,
+          "load": 0.3829,
+          "look": 0.1973,
+          "max_gap": 0.6475,
+          "move": -0.0018,
+          "name_finish": 0.5,
+          "name_first": 0.0095,
+          "name_partial": 0.4905,
+          "overrun": 0.0,
+          "p99_ms": -0.0357,
+          "partial": 0.5167,
+          "preflight": 0.5449,
+          "pressure_ms_per_s": 19.2283,
+          "scene": 0.3514,
+          "throttle_ms": 0.0,
+          "type_lead": 0.1119,
+          "wake_p95_ms": 0.7023
+        },
+        "n": 7,
+        "paired_run_ratios": [
+          [
+            4,
+            6,
+            2.0083
+          ],
+          [
+            9,
+            1,
+            1.1304
+          ],
+          [
+            19,
+            17,
+            0.8182
+          ],
+          [
+            22,
+            30,
+            0.6782
+          ],
+          [
+            27,
+            25,
+            0.9914
+          ],
+          [
+            32,
+            34,
+            1.007
+          ],
+          [
+            37,
+            39,
+            1.4698
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.2423861086549755,
+          "elapsed": 1.1489700798948113,
+          "finish": 1.3552083333333333,
+          "first": 1.1291666666666667,
+          "gaps": 1.1589907469506913,
+          "inside": 1.1527789107441504,
+          "look": 1.1230867744413267,
+          "move": 0.9994946062395529
+        },
+        "wins": 3
+      }
+    },
+    "mixed-verify": {
+      "folio": {
+        "delta": {
+          "action1": 0.0654,
+          "action2": -0.5718,
+          "action3": -0.0978,
+          "action4": -0.0549,
+          "action5": -0.1287,
+          "action6": 1.0841,
+          "action7": 0.3467,
+          "action8": 0.5939,
+          "action9": 0.0197,
+          "checks": 0.6648,
+          "city_finish": 1.4222,
+          "city_first": 1.0111,
+          "city_partial": 0.4111,
+          "cores": 0.046,
+          "cpu_s": 5.587,
+          "do_bind": -0.0042,
+          "do_confirmation": -0.0006,
+          "do_dispatch": 0.3783,
+          "do_log": -0.0034,
+          "do_observe": -0.0124,
+          "do_ready": 0.0122,
+          "do_release": -0.0,
+          "do_result": -0.0001,
+          "do_targeting": 0.0097,
+          "do_typing": 0.6029,
+          "do_unattributed": -0.0836,
+          "elapsed": 2.289,
+          "finish": 0.9833,
+          "first": 0.4944,
+          "focus_tail": 0.0667,
+          "gap": 0.2333,
+          "gap1": -0.0483,
+          "gap2": -0.3661,
+          "gap3": -0.1833,
+          "gap4": -0.3398,
+          "gap5": -0.103,
+          "gap6": 1.4464,
+          "gap7": 0.6458,
+          "gap8": -0.06,
+          "gaps": 0.9919,
+          "holds": 0.0016,
+          "host": 0.6538,
+          "inside": 1.2567,
+          "load": 0.31,
+          "look": 0.0494,
+          "max_gap": 1.3882,
+          "move": 0.0003,
+          "name_finish": 0.5444,
+          "name_first": -0.0222,
+          "name_partial": 0.5667,
+          "overrun": 0.0,
+          "p99_ms": 3.1367,
+          "partial": 0.4889,
+          "preflight": 0.3575,
+          "pressure_ms_per_s": 16.5,
+          "scene": 0.3058,
+          "throttle_ms": 0.0,
+          "type_lead": 0.1944,
+          "wake_p95_ms": 0.906
+        },
+        "n": 3,
+        "paired_run_ratios": [
+          [
+            4,
+            2,
+            2.0957
+          ],
+          [
+            27,
+            29,
+            0.8156
+          ],
+          [
+            32,
+            40,
+            0.929
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.1327427214517687,
+          "elapsed": 1.0882945402367448,
+          "finish": 1.4306569343065694,
+          "first": 1.2165450121654502,
+          "gaps": 1.1035495190066358,
+          "inside": 1.0816388670107464,
+          "look": 1.0294471469662314,
+          "move": 1.0000897268288154
+        },
+        "wins": 2
+      },
+      "harbor": {
+        "delta": {
+          "action1": 0.1644,
+          "action2": 0.5304,
+          "action3": 0.4289,
+          "action4": 0.1242,
+          "action5": 0.0639,
+          "action6": 0.0741,
+          "action7": -0.0032,
+          "action8": 1.0591,
+          "action9": 0.6233,
+          "checks": 0.5481,
+          "city_finish": 0.9333,
+          "city_first": 0.2667,
+          "city_partial": 0.6667,
+          "cores": 0.0841,
+          "cpu_s": 13.2705,
+          "do_bind": 0.0445,
+          "do_confirmation": 0.0001,
+          "do_dispatch": 2.2423,
+          "do_log": 0.0088,
+          "do_observe": 0.1663,
+          "do_ready": -0.001,
+          "do_release": 0.0001,
+          "do_result": 0.0002,
+          "do_targeting": 0.0112,
+          "do_typing": 0.455,
+          "do_unattributed": 0.1881,
+          "elapsed": 5.6165,
+          "finish": 0.4375,
+          "first": -0.1458,
+          "focus_tail": 0.0167,
+          "gap": -0.1708,
+          "gap1": 0.5115,
+          "gap2": 0.5515,
+          "gap3": 0.3672,
+          "gap4": 0.3121,
+          "gap5": -0.4545,
+          "gap6": -0.2181,
+          "gap7": 0.1406,
+          "gap8": 0.6337,
+          "gaps": 1.844,
+          "holds": -0.0048,
+          "host": 0.5585,
+          "inside": 3.0651,
+          "load": 0.6055,
+          "look": 0.3898,
+          "max_gap": 0.0406,
+          "move": 0.0009,
+          "name_finish": -0.0583,
+          "name_first": -0.5583,
+          "name_partial": 0.5,
+          "overrun": 0.0,
+          "p99_ms": 6.0875,
+          "partial": 0.5833,
+          "preflight": 0.7379,
+          "pressure_ms_per_s": 21.4541,
+          "scene": 0.2793,
+          "throttle_ms": 0.0,
+          "type_lead": 0.0083,
+          "wake_p95_ms": 0.8227
+        },
+        "n": 4,
+        "paired_run_ratios": [
+          [
+            9,
+            7,
+            0.5677
+          ],
+          [
+            14,
+            16,
+            1.3167
+          ],
+          [
+            22,
+            24,
+            1.0
+          ],
+          [
+            37,
+            35,
+            1.1347
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.3152190042048084,
+          "elapsed": 1.2234447384656841,
+          "finish": 1.1590909090909092,
+          "first": 0.9469696969696969,
+          "gaps": 1.1964103865959301,
+          "inside": 1.2075254252297165,
+          "look": 1.2579077349854786,
+          "move": 1.0002839957289509
+        },
+        "wins": 1
+      },
+      "pooled": {
+        "delta": {
+          "action1": 0.122,
+          "action2": 0.058,
+          "action3": 0.2032,
+          "action4": 0.0475,
+          "action5": -0.0187,
+          "action6": 0.507,
+          "action7": 0.1467,
+          "action8": 0.8597,
+          "action9": 0.3646,
+          "checks": 0.5981,
+          "city_finish": 1.1429,
+          "city_first": 0.5857,
+          "city_partial": 0.5571,
+          "cores": 0.0677,
+          "cpu_s": 9.9776,
+          "do_bind": 0.0236,
+          "do_confirmation": -0.0002,
+          "do_dispatch": 1.4435,
+          "do_log": 0.0036,
+          "do_observe": 0.0898,
+          "do_ready": 0.0047,
+          "do_release": 0.0,
+          "do_result": 0.0001,
+          "do_targeting": 0.0105,
+          "do_typing": 0.5184,
+          "do_unattributed": 0.0716,
+          "elapsed": 4.1904,
+          "finish": 0.6714,
+          "first": 0.1286,
+          "focus_tail": 0.0381,
+          "gap": 0.0024,
+          "gap1": 0.2716,
+          "gap2": 0.1582,
+          "gap3": 0.1313,
+          "gap4": 0.0327,
+          "gap5": -0.3038,
+          "gap6": 0.4953,
+          "gap7": 0.3571,
+          "gap8": 0.3364,
+          "gaps": 1.4788,
+          "holds": -0.0021,
+          "host": 0.5993,
+          "inside": 2.2901,
+          "load": 0.4789,
+          "look": 0.2439,
+          "max_gap": 0.6181,
+          "move": 0.0007,
+          "name_finish": 0.2,
+          "name_first": -0.3286,
+          "name_partial": 0.5286,
+          "overrun": 0.0,
+          "p99_ms": 4.8229,
+          "partial": 0.5429,
+          "preflight": 0.5749,
+          "pressure_ms_per_s": 19.3309,
+          "scene": 0.2907,
+          "throttle_ms": 0.0,
+          "type_lead": 0.0881,
+          "wake_p95_ms": 0.8584
+        },
+        "n": 7,
+        "paired_run_ratios": [
+          [
+            4,
+            2,
+            2.0957
+          ],
+          [
+            9,
+            7,
+            0.5677
+          ],
+          [
+            14,
+            16,
+            1.3167
+          ],
+          [
+            22,
+            24,
+            1.0
+          ],
+          [
+            27,
+            29,
+            0.8156
+          ],
+          [
+            32,
+            40,
+            0.929
+          ],
+          [
+            37,
+            35,
+            1.1347
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.237026144123029,
+          "elapsed": 1.164498430468541,
+          "finish": 1.2633053221288515,
+          "first": 1.0504201680672267,
+          "gaps": 1.1561560492685399,
+          "inside": 1.1522966232546032,
+          "look": 1.1541213020718335,
+          "move": 1.0001928352473466
+        },
+        "wins": 3
+      }
+    },
+    "verify-flow": {
+      "folio": {
+        "delta": {
+          "action1": -0.0207,
+          "action2": 0.575,
+          "action3": 0.0222,
+          "action4": 0.0455,
+          "action5": 0.1394,
+          "action6": -0.0115,
+          "action7": 0.0245,
+          "action8": 0.0595,
+          "action9": -0.107,
+          "checks": 0.1789,
+          "city_finish": 0.2,
+          "city_first": 0.2,
+          "city_partial": 0.0,
+          "cores": 0.0467,
+          "cpu_s": 3.782,
+          "do_bind": -0.0023,
+          "do_confirmation": -0.0001,
+          "do_dispatch": 0.7088,
+          "do_log": 0.0031,
+          "do_observe": -0.0297,
+          "do_ready": 0.0004,
+          "do_release": 0.0,
+          "do_result": 0.0002,
+          "do_targeting": -0.0002,
+          "do_typing": -0.0,
+          "do_unattributed": 0.1259,
+          "elapsed": 1.6363,
+          "finish": 0.1778,
+          "first": 0.1778,
+          "focus_tail": 0.0111,
+          "gap": 0.1389,
+          "gap1": 0.0052,
+          "gap2": 0.2415,
+          "gap3": 0.0556,
+          "gap4": 0.2722,
+          "gap5": 0.0865,
+          "gap6": 0.0878,
+          "gap7": 0.1794,
+          "gap8": 0.0525,
+          "gaps": 0.9808,
+          "holds": -0.0008,
+          "host": 0.2787,
+          "inside": 0.7269,
+          "load": -0.2273,
+          "look": 0.2053,
+          "max_gap": 0.1846,
+          "move": 0.0001,
+          "name_finish": 0.1556,
+          "name_first": 0.1556,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": 1.9667,
+          "partial": 0.0,
+          "preflight": 0.3662,
+          "pressure_ms_per_s": 7.2071,
+          "scene": 0.0987,
+          "throttle_ms": 0.0,
+          "type_lead": 0.0278,
+          "wake_p95_ms": 0.0807
+        },
+        "n": 3,
+        "paired_run_ratios": [
+          [
+            2,
+            6,
+            0.9583
+          ],
+          [
+            29,
+            25,
+            1.2155
+          ],
+          [
+            40,
+            34,
+            1.0839
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.0987297214819514,
+          "elapsed": 1.067370418684251,
+          "finish": 1.0844327176781003,
+          "first": 1.0844327176781003,
+          "gaps": 1.1140665550791056,
+          "inside": 1.049566235130843,
+          "look": 1.1394472353517242,
+          "move": 1.0000368998362217
+        },
+        "wins": 1
+      },
+      "harbor": {
+        "delta": {
+          "action1": -0.025,
+          "action2": -0.2284,
+          "action3": -0.0676,
+          "action4": -0.1763,
+          "action5": 0.105,
+          "action6": 0.9554,
+          "action7": 0.0566,
+          "action8": 0.1185,
+          "action9": -0.0041,
+          "checks": 0.3545,
+          "city_finish": -0.0111,
+          "city_first": -0.0111,
+          "city_partial": 0.0,
+          "cores": 0.084,
+          "cpu_s": 3.4825,
+          "do_bind": 0.0146,
+          "do_confirmation": 0.0072,
+          "do_dispatch": 0.1412,
+          "do_log": 0.0026,
+          "do_observe": 0.0054,
+          "do_ready": 0.0015,
+          "do_release": -0.0,
+          "do_result": 0.0,
+          "do_targeting": 0.0043,
+          "do_typing": 0.1745,
+          "do_unattributed": -0.2408,
+          "elapsed": 0.5476,
+          "finish": 0.5667,
+          "first": 0.5667,
+          "focus_tail": 0.0333,
+          "gap": 0.2833,
+          "gap1": -0.2154,
+          "gap2": -0.0887,
+          "gap3": -0.212,
+          "gap4": -0.276,
+          "gap5": 0.6231,
+          "gap6": 0.3406,
+          "gap7": -0.0859,
+          "gap8": -0.1222,
+          "gaps": -0.0363,
+          "holds": 0.0086,
+          "host": 0.3773,
+          "inside": 0.734,
+          "load": 0.3063,
+          "look": -0.174,
+          "max_gap": 0.0749,
+          "move": -0.007,
+          "name_finish": 1.1444,
+          "name_first": 1.1444,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": -10.5867,
+          "partial": 0.0,
+          "preflight": -0.0813,
+          "pressure_ms_per_s": 16.9957,
+          "scene": 0.213,
+          "throttle_ms": 0.0,
+          "type_lead": 0.25,
+          "wake_p95_ms": -0.05
+        },
+        "n": 3,
+        "paired_run_ratios": [
+          [
+            7,
+            1,
+            1.9913
+          ],
+          [
+            24,
+            30,
+            0.6782
+          ],
+          [
+            35,
+            39,
+            1.2953
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.0844765462058206,
+          "elapsed": 1.021395013799761,
+          "finish": 1.2328767123287672,
+          "first": 1.2328767123287672,
+          "gaps": 0.9963815525072738,
+          "inside": 1.050792704964954,
+          "look": 0.9019741497805056,
+          "move": 0.9978028435220221
+        },
+        "wins": 1
+      },
+      "pooled": {
+        "delta": {
+          "action1": -0.0228,
+          "action2": 0.1733,
+          "action3": -0.0227,
+          "action4": -0.0654,
+          "action5": 0.1222,
+          "action6": 0.472,
+          "action7": 0.0405,
+          "action8": 0.089,
+          "action9": -0.0555,
+          "checks": 0.2667,
+          "city_finish": 0.0944,
+          "city_first": 0.0944,
+          "city_partial": 0.0,
+          "cores": 0.0653,
+          "cpu_s": 3.6323,
+          "do_bind": 0.0061,
+          "do_confirmation": 0.0035,
+          "do_dispatch": 0.425,
+          "do_log": 0.0029,
+          "do_observe": -0.0122,
+          "do_ready": 0.0009,
+          "do_release": 0.0,
+          "do_result": 0.0001,
+          "do_targeting": 0.0021,
+          "do_typing": 0.0872,
+          "do_unattributed": -0.0575,
+          "elapsed": 1.0919,
+          "finish": 0.3722,
+          "first": 0.3722,
+          "focus_tail": 0.0222,
+          "gap": 0.2111,
+          "gap1": -0.1051,
+          "gap2": 0.0764,
+          "gap3": -0.0782,
+          "gap4": -0.0019,
+          "gap5": 0.3548,
+          "gap6": 0.2142,
+          "gap7": 0.0468,
+          "gap8": -0.0348,
+          "gaps": 0.4722,
+          "holds": 0.0039,
+          "host": 0.328,
+          "inside": 0.7305,
+          "load": 0.0395,
+          "look": 0.0157,
+          "max_gap": 0.1297,
+          "move": -0.0034,
+          "name_finish": 0.65,
+          "name_first": 0.65,
+          "name_partial": 0.0,
+          "overrun": 0.0,
+          "p99_ms": -4.31,
+          "partial": 0.0,
+          "preflight": 0.1425,
+          "pressure_ms_per_s": 12.1014,
+          "scene": 0.1558,
+          "throttle_ms": 0.0,
+          "type_lead": 0.1389,
+          "wake_p95_ms": 0.0153
+        },
+        "n": 6,
+        "paired_run_ratios": [
+          [
+            2,
+            6,
+            0.9583
+          ],
+          [
+            7,
+            1,
+            1.9913
+          ],
+          [
+            24,
+            30,
+            0.6782
+          ],
+          [
+            29,
+            25,
+            1.2155
+          ],
+          [
+            35,
+            39,
+            1.2953
+          ],
+          [
+            40,
+            34,
+            1.0839
+          ]
+        ],
+        "ratio": {
+          "cpu_s": 1.091341689363544,
+          "elapsed": 1.0437813682751962,
+          "finish": 1.164014687882497,
+          "first": 1.164014687882497,
+          "gaps": 1.0506574135044577,
+          "inside": 1.050174941281248,
+          "look": 1.009642835983223,
+          "move": 0.9990103886238263
+        },
+        "wins": 2
+      }
+    }
+  },
+  "decision": {
+    "early": {
+      "conditions": {
+        "all_clean": false,
+        "baseline": false,
+        "elapsed": false,
+        "gaps": false,
+        "layouts": false,
+        "pooled": false
+      },
+      "pass_all": false
+    },
+    "mixed": {
+      "conditions": {
+        "all_clean": false,
+        "baseline": false,
+        "cadence": false,
+        "elapsed": false,
+        "gaps": false,
+        "layouts": false,
+        "movement": false,
+        "pooled": false,
+        "responsive": false
+      },
+      "pass_all": false
+    },
+    "verify": {
+      "conditions": {
+        "all_clean": false,
+        "baseline": false,
+        "elapsed": false,
+        "gaps": false,
+        "layouts": false,
+        "pooled": false
+      },
+      "pass_all": false
+    }
+  },
+  "interruptions": [
+    11,
+    12,
+    13,
+    38
+  ],
+  "passed": 23,
+  "within_cell_correlations": {
+    "cores": {
+      "elapsed": 0.9492,
+      "first": 0.8551,
+      "gaps": 0.9083,
+      "p99_ms": 0.5195
+    },
+    "index": {
+      "elapsed": 0.2051,
+      "first": 0.1509,
+      "gaps": 0.1889,
+      "p99_ms": 0.1651
+    },
+    "load": {
+      "elapsed": 0.3806,
+      "first": 0.2218,
+      "gaps": 0.3539,
+      "p99_ms": 0.4396
+    },
+    "pressure_ms_per_s": {
+      "elapsed": 0.955,
+      "first": 0.8731,
+      "gaps": 0.9251,
+      "p99_ms": 0.5372
+    },
+    "wake_p95_ms": {
+      "elapsed": 0.7158,
+      "first": 0.7003,
+      "gaps": 0.7134,
+      "p99_ms": 0.3789
+    }
+  }
+}
