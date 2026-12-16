@@ -361,6 +361,20 @@ def classify_mutation(
     return "repeatable_edit"
 
 
+def focused_candidate(nm: Any) -> Candidate | None:
+    """Return the uniquely focused candidate from ``nm`` when focus is observed, else None."""
+    menu = getattr(nm, "menu", None)
+    if menu is None:
+        return None
+    states = getattr(nm, "control_states", None) or {}
+    focused = [
+        c
+        for c in menu.candidates
+        if (states.get(c.id) or {}).get("focused") is True or getattr(c, "focused", False) is True
+    ]
+    return focused[0] if len(focused) == 1 else None
+
+
 def once_only_key(
     *,
     op: str,
@@ -388,12 +402,19 @@ def once_only_key(
             "selection": _norm_selection(selection),
         }
     elif norm_op in ("key", "hotkey", "enter"):
+        chord = "return" if norm_op == "enter" else _norm_chord(keys)
         payload = {
             "op": "key",
             "location": _norm_location(location),
-            "chord": "return" if norm_op == "enter" else _norm_chord(keys),
+            "chord": chord,
             "selection": _norm_selection(selection),
         }
+        if chord == "return" and (target is not None or element_ref):
+            payload["recipient"] = {
+                "role": _norm(target.role) if target is not None else "",
+                "label": " ".join(target.label.split()) if target is not None else "",
+                "element_ref": element_ref or "",
+            }
     else:
         payload = {
             "op": norm_op,

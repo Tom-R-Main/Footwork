@@ -35,6 +35,7 @@ def _menu(
     page_text: str = "Item 42 details",
     snapshot_id: str = "obs-1",
     app: str = "Browser",
+    focused_id: int | None = None,
 ) -> native.NativeMenu:
     return native.NativeMenu(
         Menu(url, title, page_text, candidates, {}),
@@ -47,6 +48,9 @@ def _menu(
         False,
         False,
         frames={c.id: (20, 30 + c.id * 40, 120, 30) for c in candidates},
+        control_states={
+            c.id: {"enabled": True, **({"focused": True} if focused_id == c.id else {})} for c in candidates
+        },
         ambiguous_targets=frozenset(),
         text_scope_signature="scope-1",
     )
@@ -90,6 +94,7 @@ class FakeSurfaceBridge:
     fail_with: BaseException | None = None
     refuse_pre_dispatch: bool = False
     renumber_after_dispatch: bool = False
+    focused_id: int | None = None
     last: native.NativeMenu | None = None
 
     def _make_nm(self) -> native.NativeMenu:
@@ -117,6 +122,7 @@ class FakeSurfaceBridge:
             page_text=self.page_text,
             snapshot_id=f"obs-{self.snapshot_seq}",
             app=self.app,
+            focused_id=(self.focused_id + offset) if self.focused_id is not None else None,
         )
         self.last = nm
         return nm
@@ -156,6 +162,8 @@ class FakeSurfaceBridge:
             exc = self.fail_with
             self.fail_with = None
             raise exc
+        if op == "enter" and cand is not None:
+            self.focused_id = cand.id
         if op == "type" and cand is not None:
             for idx, item in enumerate(self.candidates):
                 if item.label == cand.label:
@@ -1180,14 +1188,28 @@ def test_key_and_hotkey_share_once_only_key_and_cross_lock(tmp_path, monkeypatch
 
 def test_enter_and_return_key_aliases_share_once_only_key_and_cross_lock(tmp_path, monkeypatch, capsys):
     loc = "https://app.test/items/42"
-    memo = Candidate(3, "Wire memo", "textbox", ("type", "enter"), value="", input_type="text")
-    k_enter_target = once_only_key(op="enter", location=loc, target=memo)
-    k_key_return = once_only_key(op="key", location=loc, keys=("Return",))
-    k_key_enter = once_only_key(op="key", location=loc, keys=("Enter",))
-    k_key_kp_enter = once_only_key(op="key", location=loc, keys=("KP_Enter",))
-    k_hotkey_return = once_only_key(op="hotkey", location=loc, keys=("return",))
-    assert k_enter_target == k_key_return == k_key_enter == k_key_kp_enter == k_hotkey_return
-    assert k_enter_target.startswith("key:")
+    alice = Candidate(3, "Reply to Alice", "textbox", ("type", "enter"), value="", input_type="text")
+    bob = Candidate(4, "Reply to Bob", "textbox", ("type", "enter"), value="", input_type="text")
+
+    # Different enter recipients produce distinct keys (no cross-field false lock)
+    k_alice_enter = once_only_key(op="enter", location=loc, target=alice)
+    k_bob_enter = once_only_key(op="enter", location=loc, target=bob)
+    assert k_alice_enter != k_bob_enter
+    assert k_alice_enter.startswith("key:")
+
+    # Targeted enter and focused-recipient Return aliases produce the EXACT same key
+    k_alice_key_return = once_only_key(op="key", location=loc, keys=("Return",), target=alice)
+    k_alice_key_enter = once_only_key(op="key", location=loc, keys=("Enter",), target=alice)
+    k_alice_key_kp = once_only_key(op="key", location=loc, keys=("KP_Enter",), target=alice)
+    k_alice_hotkey_return = once_only_key(op="hotkey", location=loc, keys=("return",), target=alice)
+    assert k_alice_enter == k_alice_key_return == k_alice_key_enter == k_alice_key_kp == k_alice_hotkey_return
+
+    # Untargeted Return (no focused recipient) stays distinct from targeted fields and matches Enter/Return aliases
+    assert once_only_key(op="key", location=loc, keys=("Return",)) == once_only_key(
+        op="key", location=loc, keys=("Enter",)
+    )
+    assert once_only_key(op="key", location=loc, keys=("Return",)) != k_alice_enter
+
     # Other key-name aliases canonicalize too
     assert once_only_key(op="key", location=loc, keys=("esc",)) == once_only_key(
         op="key", location=loc, keys=("escape",)
@@ -1199,12 +1221,15 @@ def test_enter_and_return_key_aliases_share_once_only_key_and_cross_lock(tmp_pat
     cands = [
         Candidate(1, "Selected row", "option", ("click",), selected=True),
         Candidate(2, "Delete", "button", ("click",)),
-        memo,
+        alice,
+        bob,
     ]
-    # 1. `do enter "Wire memo"` -> `do key Return`, `do key Enter`, `do hotkey Return` all lock
+    # 1. `do enter "Reply to Alice"` locks `do key Return`, `do key Enter`, `do hotkey Return`
+    # while "Reply to Alice" remains focused, but does NOT lock `do enter "Reply to Bob"`!
     state, bridge = _setup_session(tmp_path, monkeypatch, authorized=["Delete"], candidates=cands)
-    assert _cli(capsys, state, "do", "enter", "Wire memo", "--no-judge")[0] == 0
-    assert bridge.dispatches == [("enter", ("Wire memo", None))]
+    assert _cli(capsys, state, "do", "enter", "Reply to Alice", "--no-judge")[0] == 0
+    assert bridge.dispatches == [("enter", ("Reply to Alice", None))]
+    assert bridge.focused_id == alice.id
 
     for argv in (
         ("do", "key", "Return", "--no-judge"),
@@ -1215,30 +1240,51 @@ def test_enter_and_return_key_aliases_share_once_only_key_and_cross_lock(tmp_pat
         assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (argv, out, err)
     assert len(bridge.dispatches) == 1
 
-    # Fresh grant unlocks exactly one retry, then re-locks across routes
+    # Submitting a different field ("Reply to Bob") in the same window is NOT locked!
+    assert _cli(capsys, state, "do", "enter", "Reply to Bob", "--no-judge")[0] == 0
+    assert bridge.dispatches[-1] == ("enter", ("Reply to Bob", None))
+
+    # Moving focus back to "Reply to Alice": fresh grant unlocks exactly one Return retry, then re-locks
+    bridge.focused_id = alice.id
     assert _cli(capsys, state, "grant", "key", "Return")[0] == 0
     assert _cli(capsys, state, "do", "key", "Return", "--no-judge")[0] == 0
-    assert len(bridge.dispatches) == 2
-    code, out, err = _cli(capsys, state, "do", "enter", "Wire memo", "--no-judge", as_json=True)
+    assert len(bridge.dispatches) == 3
+    code, out, err = _cli(capsys, state, "do", "enter", "Reply to Alice", "--no-judge", as_json=True)
     assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
-    assert len(bridge.dispatches) == 2
+    assert len(bridge.dispatches) == 3
 
-    # 2. Reverse: `do key Return` locks `do enter "Wire memo"` (and preflight surfaces once_only_locked!)
+    # 2. Reverse: `do key Return` while "Reply to Alice" is focused locks `do enter "Reply to Alice"`
+    # and preflight for `enter "Reply to Alice"`, while leaving `enter "Reply to Bob"` unlocked!
     rev_dir = tmp_path / "reverse_enter"
     rev_dir.mkdir()
     state2, bridge2 = _setup_session(rev_dir, monkeypatch, authorized=["Delete"], candidates=cands)
+    bridge2.focused_id = alice.id
     assert _cli(capsys, state2, "do", "key", "Return", "--no-judge")[0] == 0
-    code, out, err = _cli(capsys, state2, "do", "enter", "Wire memo", "--no-judge", as_json=True)
+    code, out, err = _cli(capsys, state2, "do", "enter", "Reply to Alice", "--no-judge", as_json=True)
     assert code == 3 and json.loads(out)["error"]["code"] == "once_only_locked", (out, err)
     assert bridge2.dispatches == [("key", "Return")]
 
-    plan_path = rev_dir / "shot-enter.json"
-    plan_path.write_text(json.dumps({"schema": "shot/1", "steps": [{"op": "enter", "target": "Wire memo"}], "film": False}))
-    code, out, err = _cli(capsys, state2, "preflight", "--plan", str(plan_path), as_json=True)
+    plan_alice = rev_dir / "shot-enter-alice.json"
+    plan_alice.write_text(
+        json.dumps({"schema": "shot/1", "steps": [{"op": "enter", "target": "Reply to Alice"}], "film": False})
+    )
+    code, out, err = _cli(capsys, state2, "preflight", "--plan", str(plan_alice), as_json=True)
     assert code == 4, (out, err)
     report = json.loads(out)["data"]
     assert report["steps"][0]["once_only_locked"] is True
     assert report["first_blocker"]["code"] == "once_only_locked"
+
+    plan_bob = rev_dir / "shot-enter-bob.json"
+    plan_bob.write_text(
+        json.dumps({"schema": "shot/1", "steps": [{"op": "enter", "target": "Reply to Bob"}], "film": False})
+    )
+    code, out, err = _cli(capsys, state2, "preflight", "--plan", str(plan_bob), as_json=True)
+    assert code == 4, (out, err)  # enter has verify=unknown (verification_unavailable), NOT once_only_locked!
+    report_bob = json.loads(out)["data"]
+    assert report_bob["steps"][0]["once_only_locked"] is False
+    assert report_bob["steps"][0]["interact"] == "available"
+    assert _cli(capsys, state2, "do", "enter", "Reply to Bob", "--no-judge")[0] == 0
+    assert bridge2.dispatches == [("key", "Return"), ("enter", ("Reply to Bob", None))]
 
 
 def test_targeted_delete_click_scopes_once_only_lock_to_current_selection(tmp_path, monkeypatch, capsys):

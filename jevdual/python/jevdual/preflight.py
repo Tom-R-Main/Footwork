@@ -358,7 +358,13 @@ def _classify_step(state, nm, step, target, destination=None):
     """Deterministically classify a step and inspect once-only lock state without spending grants."""
     from . import grants
     from .arbiter import ArbiterPolicy
-    from .authorize import action_for, classify_mutation, is_fresh_once_only_grant, once_only_key
+    from .authorize import (
+        action_for,
+        classify_mutation,
+        focused_candidate,
+        is_fresh_once_only_grant,
+        once_only_key,
+    )
     from .completion import _records, once_only_dispatch
 
     if step.op in READS or step.op == "point":
@@ -377,13 +383,14 @@ def _classify_step(state, nm, step, target, destination=None):
     )
     mclass = classify_mutation(action, policy=pol, op=step.op, once_only=step.once_only)
     selection = tuple(sorted(c.label for c in nm.menu.candidates if c.selected))
+    key_target = target if target is not None else (focused_candidate(nm) if step.op in ("key", "hotkey") else None)
     key = once_only_key(
         op=step.op,
         location=session._location(state, nm),
-        target=target,
+        target=key_target,
         text=dest_text if step.op in ("drag", "move") else None,
         selection=selection,
-        element_ref=session._element_ref(nm, target),
+        element_ref=session._element_ref(nm, key_target),
     )
     prior = once_only_dispatch(_records(state.path), key, pending=state.pending, pending_step=state.step)
     if prior is not None:

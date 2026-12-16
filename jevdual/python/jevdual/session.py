@@ -3609,8 +3609,10 @@ async def cmd_do(args: Any) -> int:
     from jevdual.arbiter import ArbiterPolicy
     from jevdual.authorize import (
         Authorizer,
+        _norm_chord,
         action_for,
         classify_mutation,
+        focused_candidate,
         is_fresh_once_only_grant,
         once_only_key,
     )
@@ -4201,15 +4203,20 @@ async def cmd_do(args: Any) -> int:
             url=text if op == "navigate" else None,
             once_only=explicit_once_only,
         )
+        key_target = target
+        key_element_ref = file_ref_str
+        if op in ("key", "hotkey") and target is None and _norm_chord(keys) == "return":
+            key_target = focused_candidate(nm)
+            key_element_ref = _element_ref(nm, key_target)
         candidate_key = once_only_key(
             op=op,
             location=_location(state, nm),
-            target=target,
+            target=key_target,
             text=text if op in ("navigate", "drag", "move") else None,
             keys=keys,
             path=path,
             selection=selection,
-            element_ref=file_ref_str,
+            element_ref=key_element_ref,
         )
         from jevdual.completion import _records, once_only_dispatch, repeat_of
 
