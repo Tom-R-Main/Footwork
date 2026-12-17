@@ -266,6 +266,34 @@ a reason code, selector and observation coverage. These records do not count as 
 actions or create success receipts. Typed payloads are omitted. Click receipts and field readback
 do not prove server persistence; a saved form needs a separate save-and-reload check.
 
+For typed action status, use the [opt-in action result](action-result.md) (`--json --action-result`,
+`footwork.action/1`), which supports 11 `do` operations (`click`, `type`, `append`, `enter`, `scroll`,
+`hover`, `drag`, `key`, `hotkey`, `menu`, `navigate`) plus `status` while omitting typed text and
+secrets from `data.action` (`do move` and unsupported commands refuse with exit `2`,
+`action_result_unsupported`). A missing reply is never permission to submit an action again.
+
+To interrupt an active or queued session command without waiting for session, app, or desktop claims,
+run `footwork [--json] stop --session DIR [--operation ID]` (`footwork.stop/1`, advertised under
+`data.stop` in `schema` and `schema do`). It atomically writes a private `0o600` stop latch and revokes
+active coordination tokens. Acknowledgment is separate from settlement (`pending` vs
+`no_active_command`); inspect `status` and `control status` before assuming input has stopped.
+
+To verify an exported four-file recording proof offline with no `--session` and no lock claims, run:
+
+```sh
+footwork [--json] take verify EXPORT_DIR \
+  [--media FILE --capture FILE --frames FILE] \
+  [--backend auto|native|pure] [--allow-non-private]
+```
+
+`take verify` emits `footwork.proof_verdict/1` with `structural_only: true` using either the native
+Rust `jevdual._core` verifier (`2.90x`–`3.25x` faster p95 on medium and high-density takes in the
+[W6 profiling study](../results/w6-rust-boundary-v1-20261216/report.md)) or the selectable pure-Python
+twin (`--backend pure` or `JEVDUAL_PURE_PY=1`). It exits `0` when valid, `4` when invalid
+(`take_proof_invalid`, safe `error_kind` only), and `2` on invalid arguments. Rust hosts can embed
+`footwork-client` / `footwork-contracts` or call the standalone `footwork-ctl` and zero-Python
+`footwork-verify` binaries; see the [Rust client guide](rust-client.md).
+
 `--json` wraps command output and the underlying exit code for agents. JSON stdout appears once in `data`, with an empty `output`; ordinary text stays in `output`, stderr stays in `diagnostics`, and any non-zero exit populates `error: {code, message, hint?}` with `command_completed: false`. `--json look`, `--json apps`, `--json park`, and `--json point` automatically request `--format json` so structured payloads land in `data`; `--json start`, `--json status`, `--json keep-out`, and `--json done --no-judge` also populate secret-scrubbed structured `data` with empty `output` (while `--json menu` and `--json read` populate `data` alongside their summary output). `footwork schema` returns the brief catalog plus envelope schema by default, and `footwork schema COMMAND` omits the `-h/--help` row and null-valued optional metadata keys (`nargs`, `choices`, `help`, `default`) while always keeping `name`, `flags`, and `required`. On `browser cdp click/status/recover`, `--evidence summary` (default) returns compact operation records with `evidence_sha256` (hash of the full evidence dict), `custody`, `reply_code`, `guard`, and `execution_receipt.basis`; pass `--evidence full` for the uncompacted journal record. Read the underlying action receipt to determine effects: an exit code or successful transport alone does not prove that an action applied or a task completed. For a long-lived capability server, retain its MCP stdio protocol rather than wrapping the stream.
 
 `doctor` reports optional Jev Rust acceleration separately from the native CUA driver. The portable wheel uses the pure Python backend; that does not prevent desktop control. Native observations require Accessibility permission for the process hosting Footwork and report a permission blocker directly. Permission status describes prerequisites; it does not qualify a live capture or action. If startup fails, the session is not initialized; correct the reported cause and complete `start` before using `look` or `do`.

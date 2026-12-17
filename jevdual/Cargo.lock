@@ -241,6 +241,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef25905e51abafe4dcea6c15fec58c57b601cdbd0ee53d22ea1d3016c587d39b"
 
 [[package]]
+name = "footwork-client"
+version = "0.0.1"
+dependencies = [
+ "footwork-contracts",
+ "serde_json",
+]
+
+[[package]]
+name = "footwork-contracts"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -311,6 +328,7 @@ version = "0.0.1"
 dependencies = [
  "aho-corasick",
  "criterion",
+ "footwork-contracts",
  "pyo3",
  "sha2",
 ]

@@ -11,6 +11,7 @@ scenario first (the typesafe-computer-use rule: fix the loop, not the scenario).
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -7681,3 +7682,288 @@ def test_worker_collect_quarantines_only_the_bad_job(tmp_path, capsys, control, 
     assert "BODY" not in json.dumps(ledger.rows())
     assert cli.main(args) == 0
     assert json.loads(capsys.readouterr().out)["collected"] == [] and launches(fx) == before
+
+
+# ---- footwork.action/1 projection (FAR1) -----------------------------------------------------
+# The router's opt-in projection is compared with independent sources: the simulated driver's
+# presses, the logged receipt and the saved pending state. Console text is never the oracle.
+
+_ACTION_CASES = {
+    case["name"]: case
+    for case in json.loads(
+        (Path(__file__).parent / "fixtures" / "action_result_v1.json").read_text()
+    )["cases"]
+}
+_ACTION_STABLE = ("schema", "op", "phase", "dispatched", "effect", "code", "delivery")
+_ACTION_KEYS = {
+    "schema", "op", "phase", "dispatched", "effect", "code", "delivery", "session_ref", "operation_id",
+    "action_id", "take_id", "snapshot_id", "readback_snapshot_id",
+}
+
+
+@pytest.fixture
+def jfw(fw, capsys):
+    """One real ``footwork --json [--action-result] ...`` command; returns the decoded envelope."""
+
+    def run(*argv: str, opt_in: bool = True) -> dict:
+        extra = ["--settle", "0"] if argv[0] == "do" else []
+        prefix = ["--json", "--action-result"] if opt_in else ["--json"]
+        code = cli.main([*prefix, *argv, "--session", str(fw.session), *extra])
+        envelope = json.loads(capsys.readouterr().out)
+        assert envelope["exit_code"] == code and envelope["schema_version"] == "1"
+        return envelope
+
+    return run
+
+
+def _records(fw) -> list[dict]:
+    return [json.loads(line) for line in (fw.session / "session.jsonl").read_text().splitlines()]
+
+
+def _assert_case(envelope: dict, name: str, posts: int | None = None) -> dict:
+    """Compare stable fields with a shared hand-authored case; identities are checked against sources."""
+    case = _ACTION_CASES[name]
+    assert envelope["exit_code"] == case["exit_code"], envelope
+    if case["posts"] is not None:
+        assert posts == case["posts"]
+    data = envelope["data"]
+    if case["data"] is None:
+        assert data is None or "action" not in data, envelope
+        return {}
+    assert isinstance(data, dict) and isinstance(data.get("action"), dict), envelope
+    action = data["action"]
+    expected = case["data"]["action"]
+    for key in _ACTION_STABLE:
+        if key in expected:
+            assert action.get(key, "<absent>") == expected[key], (key, action)
+        elif key == "effect":  # code is optional; an effect must never appear where the case has none
+            assert key not in action, (key, action)
+    assert set(action) <= _ACTION_KEYS, action
+    assert all(isinstance(v, str) and v for k, v in action.items() if k not in ("dispatched",)), action
+    for key, value in case["data"].items():
+        if key == "action":
+            continue
+        if isinstance(value, dict):
+            assert {k: data[key].get(k) for k in value} == value, (key, data)
+        elif key != "operation_id":
+            assert data.get(key) == value, (key, data)
+    return action
+
+
+def test_action_result_legacy_ordinary_click_drops_the_logged_receipt(world, fw, jfw):
+    _, out, _ = fw("start", "Compute 7", "--app", "Calculator")
+    envelope = jfw("do", "click", str(_id(out, "7")), "--no-judge", opt_in=False)
+    _assert_case(envelope, "legacy", posts=len(world.presses))
+    receipt = [r for r in _records(fw) if r["kind"] == "receipt"][-1]
+    assert receipt["effect"] == "confirmed" and receipt["action"]["dispatched"] is True
+    assert envelope["data"] is None and envelope["error"] is None and envelope["output"]
+
+
+def test_action_result_ordinary_click_projects_the_logged_receipt(world, fw, jfw):
+    _, out, _ = fw("start", "Compute 7", "--app", "Calculator")
+    envelope = jfw("do", "click", str(_id(out, "7")), "--no-judge")
+    action = _assert_case(envelope, "ordinary", posts=len(world.presses))
+    receipt = [r for r in _records(fw) if r["kind"] == "receipt"][-1]
+    assert action["effect"] == receipt["effect"] and action["dispatched"] is receipt["action"]["dispatched"]
+    state = _state(fw)
+    assert action["readback_snapshot_id"] == state["last_snapshot"]
+    assert action["snapshot_id"] and action["snapshot_id"] != action["readback_snapshot_id"]
+    assert ("session_ref" in action) is bool(state.get("session_id"))
+    assert not state["pending"] and world.presses == ["7"]
+    assert envelope["error"] is None and envelope["output"]  # legacy console text is preserved, not parsed
+    assert set(envelope["data"]) == {"action"}
+
+
+def test_action_result_noop_click_keeps_suspected_noop(world, fw, jfw):
+    fw("start", "Clear the last digit", "--app", "Calculator")
+    envelope = jfw("do", "click", "Delete", "--no-judge", "--authorize", "Delete")
+    action = _assert_case(envelope, "noop", posts=len(world.presses))
+    receipt = [r for r in _records(fw) if r["kind"] == "receipt"][-1]
+    assert action["effect"] == receipt["effect"] == "suspected_noop"
+    assert action["delivery"] == "delivered"
+
+
+def test_action_result_waited_click_keeps_wait_and_receipt(world, fw, jfw, monkeypatch):
+    assert fw("start", "Check calculator", "--app", "Calculator")[0] == 0
+    original = world.get_window_state
+
+    async def delayed(inp):
+        snap = await original(inp)
+        if world.presses:
+            for element in snap["elements"]:
+                if element.get("label") == "8":
+                    element["label"] = "Filtered"
+        return snap
+
+    monkeypatch.setattr(world, "get_window_state", delayed)
+    envelope = jfw("do", "click", "label:7", "--no-judge", "--until", "Filtered", "--condition", "unique",
+                   "--timeout", "1")
+    action = _assert_case(envelope, "waited", posts=len(world.presses))
+    data = envelope["data"]
+    assert action["effect"] == data["receipt"]["effect"]
+    assert action["readback_snapshot_id"] == data["snapshot_id"] == _state(fw)["last_snapshot"]
+    assert [r for r in _records(fw) if r["kind"] == "receipt"][-1]["effect"] == action["effect"]
+
+
+def test_action_result_stale_snapshot_refuses_with_no_post(world, fw, jfw):
+    _, out, _ = fw("start", "Compute 7", "--app", "Calculator")
+    envelope = jfw("do", "click", str(_id(out, "7")), "--no-judge", "--snapshot-id", "not-the-current-one")
+    action = _assert_case(envelope, "stale", posts=len(world.presses))
+    assert envelope["error"]["code"] == "stale_ref"
+    attempted = [r for r in _records(fw) if r["kind"] == "attempted_action"][-1]
+    assert attempted["code"] == action["code"] and attempted["dispatched"] is False
+    assert "snapshot_id" not in action  # the caller-supplied id is not a decision observation
+
+
+def test_action_result_changed_target_refuses_before_input(world, fw, jfw):
+    _, out, _ = fw("start", "Compute 7", "--app", "Calculator")
+    seven = _id(out, "7")
+    world.relabels[seven] = "sin"
+    envelope = jfw("do", "click", str(seven), "--no-judge")
+    action = envelope["data"]["action"]
+    assert envelope["exit_code"] == 4 and world.presses == []
+    assert action["phase"] == "refused" and action["dispatched"] is False and action["effect"] == "refused"
+    assert action["code"] == envelope["error"]["code"]
+
+
+def test_action_result_unsatisfied_wait_retains_pending_without_effect(world, fw, jfw):
+    assert fw("start", "Check calculator", "--app", "Calculator")[0] == 0
+    envelope = jfw("do", "click", "label:7", "--no-judge", "--until", "Missing", "--timeout", "0.1")
+    action = envelope["data"]["action"]
+    assert envelope["exit_code"] == 6 and world.presses == ["7"]
+    assert action["phase"] == "pending" and action["dispatched"] is True and "effect" not in action
+    assert envelope["data"]["effect"] == "unverifiable" and "wait" in envelope["data"]
+    assert _state(fw)["pending"]["dispatched"] is True
+
+
+def test_action_result_lost_readback_retains_pending(world, fw, jfw, monkeypatch):
+    from jevdual.native import NativeBridge
+
+    assert fw("start", "Act once then lose readback", "--app", "Calculator")[0] == 0
+    failed, original_read, original_act = [False], world.get_window_state, NativeBridge.act
+
+    async def read(inp):
+        if failed[0]:
+            raise RuntimeError("private driver observation detail")
+        return await original_read(inp)
+
+    async def act(bridge, *args, **kwargs):
+        result = await original_act(bridge, *args, **kwargs)
+        failed[0] = True
+        return result
+
+    monkeypatch.setattr(world, "get_window_state", read)
+    monkeypatch.setattr(NativeBridge, "act", act)
+    envelope = jfw("do", "click", "All Clear", "--no-judge")
+    action = _assert_case(envelope, "lost", posts=len(world.presses))
+    assert action["code"] == "post_action_observation_unavailable"
+    pending = _state(fw)["pending"]
+    assert action["dispatched"] is pending["dispatched"] is True
+    assert not any(r["kind"] == "receipt" for r in _records(fw))
+    assert "private driver observation detail" not in json.dumps(envelope)
+
+
+def test_action_result_interrupted_once_only_status_and_lock(world, fw, jfw, monkeypatch):
+    import asyncio
+
+    from jevdual.native import NativeBridge
+
+    fw("start", "Compute", "--app", "Calculator")
+    original = NativeBridge.act
+
+    async def press_then_cancel(self, *args, **kwargs):
+        await original(self, *args, **kwargs)
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(NativeBridge, "act", press_then_cancel)
+    with pytest.raises(asyncio.CancelledError):
+        jfw("do", "click", "All Clear", "--no-judge", "--once-only")
+    assert world.presses == ["All Clear"]
+    pending = _state(fw)["pending"]
+    assert pending["dispatched"] is None and pending["mutation_class"] == "once_only"
+    envelope = jfw("status")
+    action = _assert_case(envelope, "interrupted")
+    assert envelope["data"]["pending"]["dispatched"] is None
+    legacy = jfw("status", opt_in=False)
+    assert "action" not in legacy["data"] and legacy["data"]["pending"] == envelope["data"]["pending"]
+    monkeypatch.setattr(NativeBridge, "act", original)
+    envelope = jfw("do", "click", "All Clear", "--no-judge", "--once-only")
+    action = envelope["data"]["action"]
+    assert envelope["exit_code"] == 3 and world.presses == ["All Clear"]
+    assert action["phase"] == "refused" and action["dispatched"] is False and action["code"] == "once_only_locked"
+    assert envelope["error"]["code"] == "once_only_locked"
+
+
+def test_action_result_pending_status_omits_private_identity(world, fw, jfw, monkeypatch):
+    from jevdual import session
+
+    fw("start", "Inspect status", "--app", "Calculator")
+    state = session.SessionState.load(fw.session)
+    state.secret_names = ["PRIVATE"]
+    state.pending = {"op": "click", "dispatched": None, "observation": "private-sentinel"}
+    state.save()
+    for value in ("private-sentinel", ""):
+        monkeypatch.setenv("FOOTWORK_SECRET_PRIVATE", value)
+        result = jfw("status")
+        assert "private-sentinel" not in json.dumps(result)
+        assert "snapshot_id" not in result["data"]["action"]
+        assert result["data"]["action"]["dispatched"] is None
+
+
+def test_action_result_status_without_pending_click_has_no_projection(world, fw, jfw):
+    _, out, _ = fw("start", "Compute 7", "--app", "Calculator")
+    fw("do", "click", str(_id(out, "7")), "--no-judge")
+    envelope = jfw("status")
+    assert envelope["exit_code"] == 0 and envelope["data"]["pending"] is None
+    assert "action" not in envelope["data"]
+
+
+def test_action_result_durable_replay_sends_no_extra_input(world, fw, jfw, monkeypatch, tmp_path):
+    from jevdual import session
+    from jevdual.session_operations import SessionOperations
+
+    authority = _durable_start(fw, monkeypatch, tmp_path)
+    first = jfw("do", "click", "All Clear", "--no-judge", "--token", "clear-once")
+    assert first["exit_code"] == 0 and first["data"]["action"]["phase"] == "resolved"
+    assert world.presses == ["All Clear"]
+
+    def unavailable(*args, **kwargs):
+        raise AssertionError("replay must not bind the app")
+
+    monkeypatch.setattr(session, "bind", unavailable)
+    envelope = jfw("do", "click", "All Clear", "--no-judge", "--token", "clear-once")
+    action = _assert_case(envelope, "replay", posts=len(world.presses) - 1)
+    with SessionOperations(authority) as operations:
+        op, = operations.status()
+    assert action["operation_id"] == op.id == envelope["data"]["operation_id"]
+    assert first["data"]["action"]["operation_id"] == op.id
+    assert action["session_ref"] == _state(fw)["session_id"]
+    assert world.presses == ["All Clear"]
+
+
+def test_action_result_projection_carries_no_untrusted_text(world, fw, jfw):
+    fw("start", "Compute 7", "--app", "Calculator")
+    envelope = jfw("do", "click", "All Clear", "--no-judge")
+    action = envelope["data"]["action"]
+    text = json.dumps(action)
+    assert "All Clear" not in text and str(fw.session) not in text and "Calculator" not in text
+    assert set(action) <= _ACTION_KEYS
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("do", "move", "file:item.txt", "Archive"),
+        ("do", "--authorize", "click", "move", "file:item.txt", "Archive"),
+        ("look",),
+        ("desktop", "do", "click", "5"),
+        ("do", "click", "5", "--help"),
+    ],
+)
+def test_action_result_unsupported_command_refuses_before_dispatch(world, fw, jfw, argv):
+    fw("start", "Compute", "--app", "Calculator")
+    before = (fw.session / "session.jsonl").read_text()
+    envelope = jfw(*argv)
+    assert envelope["exit_code"] == 2 and envelope["error"]["code"] == "action_result_unsupported"
+    assert envelope["data"] is None and world.presses == []
+    assert (fw.session / "session.jsonl").read_text() == before

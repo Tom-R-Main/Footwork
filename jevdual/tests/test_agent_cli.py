@@ -307,3 +307,187 @@ def test_windows_discovery_schema_and_desktop_route_are_read_only(capsys):
     assert seen == [['windows', '--pid', '77']]
     assert route(['browser', 'windows', '--pid', '77'], lambda args: pytest.fail('browser inventory routed')) == 2
     capsys.readouterr()
+
+
+# ---- footwork.action/1 opt-in (FAR1) ---------------------------------------------------------
+
+_ACTION = {"schema": "footwork.action/1", "op": "click", "phase": "resolved", "dispatched": True,
+           "effect": "confirmed"}
+
+
+def _owner(action, stdout="observation text", code=0, data=None):
+    """A stand-in command owner that records a projection the way session handlers do."""
+    from jevdual import session
+
+    seen = []
+
+    def legacy(args):
+        seen.append(args)
+        hook = session._CLI_RESULT_HOOK.get()
+        if hook is not None and hook.get("action_result") is True:
+            hook["action"] = action
+        if data is not None:
+            print(json.dumps(data))
+        else:
+            print(stdout)
+        return code
+
+    return legacy, seen
+
+
+def test_action_result_flag_is_consumed_only_directly_after_json(capsys):
+    legacy, seen = _owner(dict(_ACTION))
+    assert route(["--json", "--action-result", "do", "click", "5"], legacy) == 0
+    assert seen == [["do", "click", "5"]]
+    result = json.loads(capsys.readouterr().out)
+    assert result["data"] == {"action": _ACTION} and result["output"] == "observation text\n"
+    assert result["effect_verification"] == "not_asserted" and result["error"] is None
+
+    legacy, seen = _owner(dict(_ACTION))
+    route(["--json", "do", "type", "5", "--", "--action-result"], legacy)
+    assert seen == [["do", "type", "5", "--", "--action-result"]]
+    assert json.loads(capsys.readouterr().out)["data"] is None
+
+    legacy, seen = _owner(dict(_ACTION))
+    route(["--action-result", "--json", "do", "click", "5"], legacy)
+    assert seen == [["--action-result", "--json", "do", "click", "5"]]
+    capsys.readouterr()
+
+
+def test_action_result_absent_without_opt_in(capsys):
+    legacy, _ = _owner(dict(_ACTION))
+    assert route(["--json", "do", "click", "5"], legacy) == 0
+    assert json.loads(capsys.readouterr().out)["data"] is None
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["do", "move", "file:item.txt", "Archive"],
+        ["do", "--authorize", "click", "move", "file:item.txt", "Archive"],
+        ["do", "unknown", "5"],
+        ["look"],
+        ["desktop", "do", "click", "5"],
+        ["invoke"],
+        ["do", "click", "5", "-h"],
+        [],
+    ],
+)
+def test_action_result_rejects_unsupported_command_before_dispatch(argv, capsys):
+    legacy, seen = _owner(dict(_ACTION))
+    assert route(["--json", "--action-result", *argv], legacy) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert seen == [] and result["data"] is None
+    assert result["error"]["code"] == "action_result_unsupported"
+
+
+def test_action_result_accepts_click_with_option_values_named_like_operations(capsys):
+    legacy, seen = _owner(dict(_ACTION))
+    assert route(["--json", "--action-result", "do", "click", "5", "--authorize", "type",
+                  "--snapshot-id", "key"], legacy) == 0
+    assert seen == [["do", "click", "5", "--authorize", "type"]]
+    assert json.loads(capsys.readouterr().out)["data"]["action"]["phase"] == "resolved"
+
+
+def test_action_result_merges_after_legacy_classification(capsys):
+    refused = {"schema": "footwork.action/1", "op": "click", "phase": "refused", "dispatched": False,
+               "effect": "refused", "code": "stale_ref"}
+    legacy_data = {"effect": "refused", "dispatched": False, "code": "stale_ref"}
+    legacy, _ = _owner(refused, data=legacy_data, code=4)
+    assert route(["--json", "--action-result", "do", "click", "5"], legacy) == 4
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"]["code"] == "stale_ref"
+    assert result["data"] == {**legacy_data, "action": refused}
+
+
+@pytest.mark.parametrize("payload", [[1, 2], "text", 0, {"action": "legacy"}])
+def test_action_result_never_replaces_non_object_or_existing_data(payload, capsys):
+    legacy, _ = _owner(dict(_ACTION), data=payload)
+    route(["--json", "--action-result", "status"], legacy)
+    assert json.loads(capsys.readouterr().out)["data"] == payload
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        {**_ACTION, "phase": "refused", "dispatched": None, "effect": "refused"},
+        {**_ACTION, "phase": "refused", "effect": "refused"},
+        {**_ACTION, "effect": "driver_confirmed"},
+        {**_ACTION, "phase": "pending", "effect": "confirmed"},
+        {**_ACTION, "dispatched": False},
+        {**_ACTION, "dispatched": None},
+        {**_ACTION, "phase": "replayed", "effect": None},
+        {**_ACTION, "phase": "refused", "effect": "refused", "dispatched": False, "delivery": "delivered"},
+        {**_ACTION, "dispatched": "yes"},
+        {**_ACTION, "schema": "footwork.action/2"},
+        {**_ACTION, "op": "move"},
+        {**_ACTION, "op": "unknown"},
+        "confirmed",
+    ],
+)
+def test_action_result_drops_contradictory_projection(action, capsys):
+    legacy, _ = _owner(action)
+    route(["--json", "--action-result", "do", "click", "5"], legacy)
+    assert json.loads(capsys.readouterr().out)["data"] is None
+
+
+def test_action_result_keeps_only_allowlisted_identity_strings(capsys):
+    action = {**_ACTION, "operation_id": "op-7", "session_ref": "", "action_id": 4, "text": "typed secret",
+              "path": "/private/session", "label": "Delete", "evidence": {"x": 1}, "token": "t"}
+    legacy, _ = _owner(action)
+    route(["--json", "--action-result", "do", "click", "5"], legacy)
+    projected = json.loads(capsys.readouterr().out)["data"]["action"]
+    assert projected == {**_ACTION, "operation_id": "op-7"}
+
+
+def test_action_result_is_advertised_by_schema(capsys):
+    from jevdual.agent_cli import ACTION_OPS
+
+    advertised = {
+        "schema": "footwork.action/1",
+        "prefix": ["--json", "--action-result"],
+        "ops": list(ACTION_OPS),
+        "commands": [*[f"do {op}" for op in ACTION_OPS], "status"],
+    }
+    for argv in (["--json", "schema"], ["--json", "schema", "do"]):
+        assert route(argv, lambda args: 0) == 0
+        assert json.loads(capsys.readouterr().out)["data"]["action_result"] == advertised
+    route(["--json", "schema", "look"], lambda args: 0)
+    assert "action_result" not in json.loads(capsys.readouterr().out)["data"]
+
+
+def test_cooperative_stop_capability_is_advertised_and_routed(capsys):
+    expected_stop = {
+        "schema": "footwork.stop/1",
+        "command": "stop",
+        "cooperative_pre_dispatch": True,
+        "cancellable_gestures": ["move", "drag"],
+    }
+    for argv in (["--json", "schema"], ["--json", "schema", "do"]):
+        assert route(argv, lambda args: 0) == 0
+        data = json.loads(capsys.readouterr().out)["data"]
+        assert data["stop"] == expected_stop
+    assert route(["--json", "schema", "look"], lambda args: 0) == 0
+    assert "stop" not in json.loads(capsys.readouterr().out)["data"]
+
+    assert route(["--json", "schema", "stop"], lambda args: 99) == 0
+    stop_schema = json.loads(capsys.readouterr().out)["data"]
+    assert stop_schema["command"] == ["stop"]
+    arg_names = {row["name"] for row in stop_schema["arguments"]}
+    assert {"session", "operation"} <= arg_names
+
+    assert route(["--json", "tools"], lambda args: 99) == 0
+    tools = json.loads(capsys.readouterr().out)["data"]
+    assert "stop" in tools["commands"]
+    assert "stop" in tools["surfaces"]["desktop"]["commands"]
+    assert "stop" in tools["surfaces"]["browser"]["commands"]
+
+    seen = []
+    assert route(["desktop", "stop", "--session", "/nonexistent/session"], lambda args: seen.append(args) or 0) == 0
+    assert seen == [["stop", "--session", "/nonexistent/session"]]
+
+    seen.clear()
+    assert route(["--json", "--action-result", "stop", "--session", "/nonexistent/session"], lambda args: seen.append(args) or 0) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert seen == [] and result["data"] is None
+    assert result["error"]["code"] == "action_result_unsupported"

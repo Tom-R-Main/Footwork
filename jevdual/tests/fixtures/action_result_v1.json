@@ -1,0 +1,143 @@
+{
+  "source": "simulated",
+  "cases": [
+    {
+      "name": "legacy",
+      "posts": 1,
+      "exit_code": 0,
+      "data": null
+    },
+    {
+      "name": "ordinary",
+      "posts": 1,
+      "exit_code": 0,
+      "data": {
+        "action": {
+          "schema": "footwork.action/1",
+          "op": "click",
+          "phase": "resolved",
+          "dispatched": true,
+          "effect": "confirmed",
+          "snapshot_id": "before",
+          "readback_snapshot_id": "after"
+        }
+      }
+    },
+    {
+      "name": "waited",
+      "posts": 1,
+      "exit_code": 0,
+      "data": {
+        "wait": {
+          "satisfied": true
+        },
+        "receipt": {
+          "dispatched": true,
+          "effect": "confirmed"
+        },
+        "action": {
+          "schema": "footwork.action/1",
+          "op": "click",
+          "phase": "resolved",
+          "dispatched": true,
+          "effect": "confirmed",
+          "readback_snapshot_id": "after"
+        }
+      }
+    },
+    {
+      "name": "stale",
+      "posts": 0,
+      "exit_code": 4,
+      "data": {
+        "code": "stale_ref",
+        "dispatched": false,
+        "effect": "refused",
+        "action": {
+          "schema": "footwork.action/1",
+          "op": "click",
+          "phase": "refused",
+          "dispatched": false,
+          "effect": "refused",
+          "code": "stale_ref"
+        }
+      }
+    },
+    {
+      "name": "noop",
+      "posts": 1,
+      "exit_code": 0,
+      "data": {
+        "action": {
+          "schema": "footwork.action/1",
+          "op": "click",
+          "phase": "resolved",
+          "dispatched": true,
+          "delivery": "delivered",
+          "effect": "suspected_noop"
+        }
+      }
+    },
+    {
+      "name": "partial",
+      "posts": 1,
+      "exit_code": 0,
+      "data": {
+        "action": {
+          "schema": "footwork.action/1",
+          "op": "click",
+          "phase": "resolved",
+          "dispatched": true,
+          "effect": "partial"
+        }
+      }
+    },
+    {
+      "name": "lost",
+      "posts": 1,
+      "exit_code": 6,
+      "data": {
+        "action": {
+          "schema": "footwork.action/1",
+          "op": "click",
+          "phase": "pending",
+          "dispatched": true
+        }
+      }
+    },
+    {
+      "name": "interrupted",
+      "posts": null,
+      "exit_code": 0,
+      "data": {
+        "pending": {
+          "op": "click",
+          "dispatched": null
+        },
+        "action": {
+          "schema": "footwork.action/1",
+          "op": "click",
+          "phase": "pending",
+          "dispatched": null
+        }
+      }
+    },
+    {
+      "name": "replay",
+      "posts": 0,
+      "exit_code": 0,
+      "data": {
+        "replay": true,
+        "operation_id": "op-7",
+        "action": {
+          "schema": "footwork.action/1",
+          "op": "click",
+          "phase": "replayed",
+          "dispatched": true,
+          "operation_id": "op-7",
+          "session_ref": "session-2"
+        }
+      }
+    }
+  ]
+}

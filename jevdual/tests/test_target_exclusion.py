@@ -344,7 +344,7 @@ def test_start_auto_refuses_when_launched_from_demogeek_without_env(
             {"pid": 99, "ppid": 1, "exe": "/Applications/DemoGeek.app/Contents/MacOS/demogeek-shell", "comm": "demogeek-shell", "bundle_id": DEMOGEEK_BUNDLE_ID, "app_name": "DemoGeek"}
         ],
     )
-    target_exclusion._ANCESTOR_CACHE.clear()
+    monkeypatch.setattr(target_exclusion, "_ANCESTOR_CACHE", {})
 
     s_dg = tmp_path / "dg"
     code, env = _run_json(capsys, ["start", "click approve", "--app", "DemoGeek", "--session", str(s_dg)])
@@ -360,6 +360,8 @@ def test_start_auto_refuses_when_launched_from_demogeek_without_env(
     saved = json.loads((s_calc / "session.json").read_text())
     assert saved["excluded_targets"]["host_detected"] is True
     assert DEMOGEEK_BUNDLE_ID in saved["excluded_targets"]["bundle_ids"]
+    # Patched _walk_ancestors must not populate the process-wide ancestor cache.
+    assert target_exclusion._ANCESTOR_CACHE == {}
 
 
 def test_do_and_look_refuse_preexisting_session_and_survive_env_unset(

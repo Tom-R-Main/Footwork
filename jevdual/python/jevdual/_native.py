@@ -50,6 +50,7 @@ FUNCTIONS: dict[str, tuple[str, str]] = {
     "snapshot_lookup": ("jevdual._pure.snapshot_lookup", "snapshot_lookup"),  # R2
     "element_hashes": ("jevdual._pure.element_hashes", "element_hashes"),  # R3
     "evidence_match": ("jevdual._pure.evidence_match", "evidence_match"),  # R4
+    "take_proof": ("jevdual._pure.take_proof", "verify_take_proof_bytes"),  # W6/R3
 }
 
 _resolved: dict[str, tuple[str, Callable[..., Any]]] = {}

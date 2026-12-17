@@ -43,6 +43,7 @@ LEGACY = (
     "grant",
     "snapshot-file",
     "status",
+    "stop",
     "drag-points",
     "glide",
     "llm",
@@ -62,6 +63,7 @@ SESSION = {
     "snapshot-file",
     "check-file",
     "status",
+    "stop",
 }
 
 
@@ -374,6 +376,26 @@ def _surface_help(surface: str) -> str:
     )
 
 
+def _is_take_verify(args: list[str]) -> bool:
+    """Return True when ``args`` targets offline ``take verify`` (which requires no session)."""
+    if not args or args[0] != "take":
+        return False
+    value_flags = {"--session", "--text", "--media", "--frames", "--capture", "--output", "--export-dir", "--backend"}
+    idx = 1
+    while idx < len(args):
+        tok = args[idx]
+        if tok == "--":
+            return idx + 1 < len(args) and args[idx + 1] == "verify"
+        if tok in value_flags:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        return tok == "verify"
+    return False
+
+
 def _surface_args(surface: str, args: list[str]) -> list[str]:
     if not args or args == ["--help"] or args == ["-h"]:
         print(_surface_help(surface))
@@ -413,7 +435,7 @@ def _surface_args(surface: str, args: list[str]) -> list[str]:
                 code="desktop_app_required",
                 hint="footwork apps",
             )
-    if command in SESSION and not any(a in ("--help", "-h") for a in args):
+    if command in SESSION and not _is_take_verify(args) and not any(a in ("--help", "-h") for a in args):
         from .session import SessionState, session_dir
 
         session = None
@@ -499,9 +521,106 @@ def _invocation(args: list[str]) -> list[str]:
     return [cmd, *cmd_args]
 
 
+ACTION_RESULT_FLAG = "--action-result"
+ACTION_OPS = (
+    "click",
+    "type",
+    "append",
+    "enter",
+    "scroll",
+    "hover",
+    "drag",
+    "key",
+    "hotkey",
+    "menu",
+    "navigate",
+)
+_ACTION_OP_SET = frozenset(ACTION_OPS)
+ACTION_RESULT = {
+    "schema": "footwork.action/1",
+    "prefix": ["--json", ACTION_RESULT_FLAG],
+    "ops": list(ACTION_OPS),
+    "commands": [*[f"do {op}" for op in ACTION_OPS], "status"],
+}
+STOP_CAPABILITY = {
+    "schema": "footwork.stop/1",
+    "command": "stop",
+    "cooperative_pre_dispatch": True,
+    "cancellable_gestures": ["move", "drag"],
+}
+_ACTION_PHASES = ("resolved", "refused", "pending", "replayed")
+_ACTION_EFFECTS = {
+    "resolved": ("confirmed", "partial", "unverifiable", "suspected_noop"),
+    "refused": ("refused",),
+}
+_ACTION_STRINGS = (
+    "code", "delivery", "session_ref", "operation_id", "action_id", "take_id", "snapshot_id", "readback_snapshot_id",
+)
+
+
+def _action_result_command(args: list[str]) -> None:
+    """Admit ``--action-result`` only for a bare qualified ``do <op>`` or ``status``, judged by the parsed command."""
+    from .cli import build_parser
+
+    refused = RoutingError(
+        "--action-result supports only qualified `do <op>` commands and `status`",
+        code="action_result_unsupported",
+        hint="footwork --json schema do",
+    )
+    if not args or args[0] not in ("do", "status") or any(a in ("-h", "--help") for a in args):
+        raise refused
+    forwarded, _ = _extract_cli_extensions(args)
+    parsed = build_parser().parse_args(forwarded)
+    if parsed.cmd != args[0]:
+        raise refused
+    if parsed.cmd == "do":
+        words = list(getattr(parsed, "words", None) or [])
+        if not words or words[0] not in _ACTION_OP_SET:
+            raise refused
+
+
+def _action_projection(raw: Any) -> dict[str, Any] | None:
+    """Re-check the owner's projection; anything outside the allowlist is dropped, never repaired."""
+    if not isinstance(raw, dict) or raw.get("schema") != ACTION_RESULT["schema"]:
+        return None
+    op = raw.get("op")
+    if not isinstance(op, str) or op not in _ACTION_OP_SET:
+        return None
+    phase, dispatched = raw.get("phase"), raw.get("dispatched")
+    if phase not in _ACTION_PHASES or not (dispatched is True or dispatched is False or dispatched is None):
+        return None
+    if phase == "refused" and dispatched is not False:
+        return None
+    out: dict[str, Any] = {"schema": raw["schema"], "op": op, "phase": phase, "dispatched": dispatched}
+    effect = raw.get("effect")
+    if phase == "resolved" and (dispatched is False or (effect == "confirmed" and dispatched is not True)):
+        return None
+    if phase in _ACTION_EFFECTS:
+        if effect not in _ACTION_EFFECTS[phase]:
+            return None
+        out["effect"] = effect
+    elif effect is not None:
+        return None
+    for key in _ACTION_STRINGS:
+        value = raw.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        if key == "delivery":
+            if value == "delivered" and dispatched is False:
+                return None
+            if value != "delivered" or dispatched is not True:
+                continue
+        out[key] = value
+    if phase == "replayed" and "operation_id" not in out:
+        return None
+    return out
+
+
 def _schema(args: list[str]) -> dict:
     if not args:
         return {
+            "action_result": ACTION_RESULT,
+            "stop": STOP_CAPABILITY,
             "catalog": brief_catalog(catalog()),
             "envelope": {
                 "schema_version": "1",
@@ -608,6 +727,8 @@ def _schema(args: list[str]) -> dict:
             result["operations"] = grant_ops
         else:
             result["operations"] = DO_OPERATIONS
+            result["action_result"] = ACTION_RESULT
+            result["stop"] = STOP_CAPABILITY
     return result
 
 
@@ -902,10 +1023,16 @@ def _dispatch(
     return _call_legacy(args, legacy, json_mode, result_hook)
 
 
+_SECRET_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
 def _redact_arguments(text: str, args: list[str]) -> str:
+    import os
+
     from .session import scrub_secret_text
 
     explicit: list[str] = []
+    env_secrets: list[str] = []
     for index, arg in enumerate(args):
         value = (
             args[index + 1]
@@ -919,8 +1046,14 @@ def _redact_arguments(text: str, args: list[str]) -> str:
             secret = value.split("=", 1)[1] if "=" in value else value
             if secret:
                 explicit.append(secret)
+        for match in _SECRET_PLACEHOLDER_RE.finditer(arg):
+            env_val = os.environ.get(f"FOOTWORK_SECRET_{match.group(1)}")
+            if env_val and len(env_val) >= 3:
+                env_secrets.append(env_val)
     if explicit:
         text = scrub_secret_text(text, explicit, replacement="[REDACTED]", min_len=1)
+    if env_secrets:
+        text = scrub_secret_text(text, env_secrets, replacement="{secret}", min_len=3)
     return text
 
 
@@ -1207,17 +1340,25 @@ def _classify_error(
 def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     json_mode = bool(args and args[0] == "--json")
+    action_result = False
     if json_mode:
         args = args[1:]
+        # Opt-in only in exactly this position; later tokens belong to the command and its payload.
+        if args and args[0] == ACTION_RESULT_FLAG:
+            action_result, args = True, args[1:]
     json_mode = json_mode or bool(args and args[0] == "invoke")
     output, diagnostics = io.StringIO(), io.StringIO()
     caught: BaseException | None = None
     result_hook: dict[str, Any] | None = {} if json_mode else None
+    if action_result and result_hook is not None:
+        result_hook["action_result"] = True
     with contextlib.ExitStack() as stack:
         if json_mode:
             stack.enter_context(contextlib.redirect_stdout(output))
             stack.enter_context(contextlib.redirect_stderr(diagnostics))
         try:
+            if action_result:
+                _action_result_command(args)
             if args and args[0] == "invoke":
                 args = _invocation(args[1:])
             code = _dispatch(args, legacy, json_mode, result_hook)
@@ -1266,6 +1407,11 @@ def route(argv: list[str] | None, legacy: Callable[[list[str]], int]) -> int:
             error_obj = _classify_error(code, stderr, caught, args, stdout=stdout, data=data)
         if error_obj is not None:
             error_obj = {k: _redact_arguments(str(v), args) for k, v in error_obj.items()}
+        if action_result and result_hook and (data is None or isinstance(data, dict)):
+            # Added after legacy capture and classification, so neither depends on the projection.
+            projection = _action_projection(result_hook.get("action"))
+            if projection is not None and (data is None or "action" not in data):
+                data = {**(data or {}), "action": _redact_value(projection, args)}
         _emit(
             {
                 "schema_version": "1",

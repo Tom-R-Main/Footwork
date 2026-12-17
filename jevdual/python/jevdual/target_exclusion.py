@@ -616,6 +616,9 @@ def _walk_ancestors(start_pid: int) -> list[dict[str, Any]]:
     return ancestors
 
 
+_DEFAULT_WALK_ANCESTORS = _walk_ancestors
+
+
 def _is_demogeek_process(rec: Mapping[str, Any]) -> bool:
     bid = str(rec.get("bundle_id") or "").strip().casefold()
     if bid == DEMOGEEK_BUNDLE_ID:
@@ -662,6 +665,8 @@ def detect_host_exclusions(
         ancestors = list(ancestor_probe(os.getpid() if pid is None else pid))
     elif pid is not None:
         ancestors = _walk_ancestors(pid)
+    elif _walk_ancestors is not _DEFAULT_WALK_ANCESTORS:
+        ancestors = list(_walk_ancestors(os.getpid()))
     else:
         cache_key = (os.getpid(), os.getppid())
         cached = _ANCESTOR_CACHE.get(cache_key)

@@ -111,6 +111,184 @@ def _record_cli_error(
             hook["data"] = data
 
 
+ACTION_RESULT_SCHEMA = "footwork.action/1"
+ACTION_RESULT_OPS = (
+    "click",
+    "type",
+    "append",
+    "enter",
+    "scroll",
+    "hover",
+    "drag",
+    "key",
+    "hotkey",
+    "menu",
+    "navigate",
+)
+_ACTION_RESULT_OP_SET = frozenset(ACTION_RESULT_OPS)
+STOP_REQUEST_SCHEMA = "footwork.stop/1"
+STOP_REQUEST_FILE = "stop-request.json"
+_ACTION_RESOLVED_EFFECTS = frozenset({"confirmed", "partial", "unverifiable", "suspected_noop"})
+_ACTION_RESULT_CODES = _PRE_DISPATCH_REFUSAL_CODES | frozenset(
+    {
+        "action_refused",
+        "authorization_required",
+        "change_baseline_unavailable",
+        "coordination_refused",
+        "display_scale_changed",
+        "excluded_target",
+        "excluded_target_policy_invalid",
+        "fullscreen_operator_only",
+        "grant_expired",
+        "grant_mismatch",
+        "human_active",
+        "judgment_unavailable",
+        "once_only_locked",
+        "outside_window",
+        "post_action_observation_unavailable",
+        "private_input_off_camera",
+        "protected_region",
+        "readiness_timeout",
+        "release_uncertain",
+        "requires_desktop",
+        "resource_changed",
+        "result_already_present",
+        "result_unconfirmed",
+        "row_operator_only",
+        "scene_changed",
+        "screen_locked",
+        "selector_not_found",
+        "selector_not_observed",
+        "session_busy",
+        "stop_interrupted",
+        "stop_requested",
+        "take_ended",
+        "target_already_present",
+        "target_ambiguous",
+        "target_changed",
+        "token_conflict",
+    }
+)
+_ACTION_CODE_ALIASES: dict[str, str] = {
+    "busy": "session_busy",
+    "footprint_covers_protected": "protected_region",
+    "journal_in_use": "session_busy",
+    "linux_scene_changed": "scene_changed",
+    "native_scope_changed": "resource_changed",
+    "native_scope_unavailable": "resource_changed",
+    "path_crosses_keepout": "protected_region",
+    "path_crosses_protected": "protected_region",
+    "path_outside_window": "outside_window",
+    "pointer_moved_idle": "human_active",
+    "scale_changed": "display_scale_changed",
+    "scale_unknown": "display_scale_changed",
+    "target_in_keepout": "protected_region",
+    "target_in_protected": "protected_region",
+    "target_outside_window": "outside_window",
+}
+_ACTION_RESULT_IDS = (
+    "session_ref", "operation_id", "action_id", "take_id", "snapshot_id", "readback_snapshot_id",
+)
+
+
+def _action_code_for(raw_code: Any) -> str | None:
+    if not isinstance(raw_code, str) or not raw_code.strip():
+        return None
+    normalized = _ACTION_CODE_ALIASES.get(raw_code.strip(), raw_code.strip())
+    return normalized if normalized in _ACTION_RESULT_CODES else None
+
+
+def _action_command_op(args: Any) -> str | None:
+    if getattr(args, "cmd", None) != "do":
+        return None
+    words = getattr(args, "words", None)
+    if isinstance(words, (list, tuple)) and words and isinstance(words[0], str) and words[0] in _ACTION_RESULT_OP_SET:
+        return words[0]
+    return None
+
+
+def _is_click_command(args: Any) -> bool:
+    return _action_command_op(args) == "click"
+
+
+def _coordination_action_code(exc: BaseException, *, in_bind: bool = False) -> str:
+    msg = str(exc).casefold()
+    if "grant expired" in msg or "grant ended or revoked" in msg:
+        return "grant_expired"
+    if any(
+        marker in msg
+        for marker in (
+            "outside the grant",
+            "grant belongs to another",
+            "grant is bound to another",
+            "unknown grant",
+        )
+    ):
+        return "grant_mismatch"
+    if in_bind and any(marker in msg for marker in ("browser", "page", "window", "identity")):
+        return "resource_changed"
+    return "coordination_refused"
+
+
+def _record_action_result(
+    phase: str,
+    dispatched: Any,
+    *,
+    op: str = "click",
+    effect: Any = None,
+    code: Any = None,
+    **ids: Any,
+) -> None:
+    """Opt-in ``footwork.action/1`` projection of one qualified action, kept apart from legacy CLI data.
+
+    Every value comes from the command owner's own records at the point it is decided. Missing
+    information stays absent: an unknown dispatch is ``None``, never ``False``.
+    """
+    hook = _CLI_RESULT_HOOK.get()
+    if hook is None or hook.get("action_result") is not True:
+        return
+    if not isinstance(op, str) or op not in _ACTION_RESULT_OP_SET:
+        return
+    sent = dispatched if dispatched is True or dispatched is False else None
+    if phase == "refused" and sent is not False:
+        return  # a refusal needs explicit evidence that nothing was sent
+    record: dict[str, Any] = {
+        "schema": ACTION_RESULT_SCHEMA, "op": op, "phase": phase, "dispatched": sent,
+    }
+    if phase == "refused":
+        record["effect"] = "refused"
+    elif phase == "resolved":
+        if effect not in _ACTION_RESOLVED_EFFECTS:
+            return
+        record["effect"] = effect
+    mapped_code = _action_code_for(code)
+    if mapped_code is not None:
+        record["code"] = mapped_code
+    for key in _ACTION_RESULT_IDS:
+        value = ids.get(key)
+        if isinstance(value, str) and value:
+            record[key] = value
+    if sent is True and ids.get("delivery") == "delivered":
+        record["delivery"] = "delivered"
+    hook["action"] = record
+
+
+def _action_ids(state: SessionState, **ids: Any) -> dict[str, Any]:
+    if not (_CLI_RESULT_HOOK.get() or {}).get("action_result"):
+        return {}
+    take = state.take.get("id") if isinstance(state.take, dict) else None
+    fields = {"session_ref": state.session_id or None, "take_id": take, **ids}
+    if not state.secret_names:
+        return fields
+    return {
+        key: value
+        for key, value in fields.items()
+        if isinstance(value, str)
+        and not _unscrubbable_secret_names(state)
+        and _scrub_text(state, value) == value
+    }
+
+
 def _infer_refusal_code(raw_code: str | None, summary: str | None) -> str:
     code = (raw_code or "").strip()
     if code and _REFUSAL_SLUG_RE.fullmatch(code):
@@ -427,6 +605,7 @@ class SessionState:
     filmed: dict[str, Any] = field(default_factory=dict)
     take: dict[str, Any] = field(default_factory=dict)
     coordination_token: str = ""
+    display_scale: float | None = None
     last_browser_fingerprints: dict[str, dict[str, Any]] = field(default_factory=dict)
     excluded_targets: dict[str, Any] = field(default_factory=dict)
 
@@ -516,6 +695,202 @@ def session_dir(arg: str | None) -> Path:
     return Path(arg or os.environ.get("FOOTWORK_SESSION") or "runs/session")
 
 
+def _display_scale_for_rect(rect: tuple[float, float, float, float] | list[float]) -> float | None:
+    """Return the finite positive backing scale for the display containing ``rect``'s centre, or None."""
+    try:
+        from jevdual.pointer_trace import display_geometry
+
+        displays = display_geometry()
+    except Exception:  # noqa: BLE001 - display geometry may be unavailable on headless platforms
+        return None
+    if not isinstance(displays, list) or not displays:
+        return None
+    cx = float(rect[0]) + float(rect[2]) / 2.0
+    cy = float(rect[1]) + float(rect[3]) / 2.0
+    for disp in displays:
+        bounds = disp.get("bounds") if isinstance(disp, dict) else None
+        scale = disp.get("backing_scale") if isinstance(disp, dict) else None
+        if (
+            isinstance(bounds, (list, tuple))
+            and len(bounds) == 4
+            and isinstance(scale, (int, float))
+            and not isinstance(scale, bool)
+            and math.isfinite(float(scale))
+            and float(scale) > 0
+        ):
+            bx, by, bw, bh = (float(v) for v in bounds)
+            if bx <= cx < bx + bw and by <= cy < by + bh:
+                return float(scale)
+    return None
+
+
+def _write_stop_request(directory: Path, *, operation_id: str | None) -> dict[str, Any]:
+    """Atomically write a private ``0o600`` cooperative stop latch inside ``directory``."""
+    from jevdual.pointer_trace import uptime_raw_ns
+
+    stop_path = directory / STOP_REQUEST_FILE
+    if stop_path.is_symlink():
+        raise NativeBridgeError("stop_path_unsafe", "stop-request.json must not be a symlink")
+    latch: dict[str, Any] = {
+        "schema": STOP_REQUEST_SCHEMA,
+        "stop_id": str(uuid.uuid4()),
+        "requested_ns": uptime_raw_ns(),
+        "operation_id": operation_id,
+    }
+    tmp_path = directory / f".stop-request-{uuid.uuid4().hex}.tmp"
+    try:
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        except BaseException:
+            os.close(fd)
+            raise
+        with os.fdopen(fd, "wb") as stream:
+            stream.write((json.dumps(latch, sort_keys=True) + "\n").encode("utf-8"))
+            stream.flush()
+        os.replace(tmp_path, stop_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    return latch
+
+
+def _consume_stop_request(
+    directory: Path, *, operation_id: str | None = None
+) -> dict[str, Any] | None:
+    """Atomically consume a matching cooperative stop latch, leaving non-matching ones intact."""
+    from jevdual import drag
+
+    peek = drag.read_stop_request(directory, operation_id)
+    if peek is None:
+        return None
+    stop_path = directory / STOP_REQUEST_FILE
+    claimed = directory / f".stop-consumed-{uuid.uuid4().hex}.tmp"
+    try:
+        os.replace(stop_path, claimed)
+    except FileNotFoundError:
+        return None
+    try:
+        if claimed.is_symlink():
+            return {"schema": STOP_REQUEST_SCHEMA, "stop_id": "malformed", "operation_id": None}
+        try:
+            raw = json.loads(claimed.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return {"schema": STOP_REQUEST_SCHEMA, "stop_id": "malformed", "operation_id": None}
+        if not isinstance(raw, dict) or raw.get("schema") != STOP_REQUEST_SCHEMA:
+            return {"schema": STOP_REQUEST_SCHEMA, "stop_id": "malformed", "operation_id": None}
+        req_op = raw.get("operation_id")
+        if req_op is not None and (not isinstance(req_op, str) or req_op != operation_id):
+            # Another stop targeting a different operation raced in; restore if slot is empty.
+            if not stop_path.exists():
+                with contextlib.suppress(OSError):
+                    os.replace(claimed, stop_path)
+            return None
+        return raw
+    finally:
+        claimed.unlink(missing_ok=True)
+
+
+def _refund_grant(directory: Path, grant_id: str) -> None:
+    loaded = grants.load(directory)
+    for item in loaded:
+        if item.id == grant_id:
+            item.uses_left += 1
+            grants.save(directory, loaded)
+            return
+
+
+def _refuse_release_uncertain_state(state: SessionState, *, op: str) -> int:
+    orphaned = state.pending.get("orphaned_token") if isinstance(state.pending, dict) else None
+    hint = (
+        f"run `footwork control recover {orphaned} --input-cleaned` then `footwork status --reconcile`"
+        if orphaned
+        else "inspect held inputs and reconcile with `footwork status --reconcile` before acting again"
+    )
+    msg = (
+        "release_uncertain: a prior gesture could not confirm input release; "
+        f"refusing {op} until explicitly reconciled ({hint})"
+    )
+    print(f"not applied: release_uncertain: {msg}", file=sys.stderr)
+    state.log(
+        {
+            "kind": "attempted_action",
+            "schema_version": "1",
+            "op": op,
+            "dispatched": False,
+            "code": "release_uncertain",
+            "reason": msg,
+        }
+    )
+    if op in _ACTION_RESULT_OP_SET:
+        _record_action_result("refused", False, op=op, code="release_uncertain", **_action_ids(state))
+    _record_cli_error(
+        "release_uncertain",
+        msg,
+        hint=hint,
+        data={
+            "effect": "refused",
+            "dispatched": False,
+            "code": "release_uncertain",
+            "op": op,
+            "release_uncertain": True,
+            **({"orphaned_token": orphaned} if orphaned else {}),
+        },
+    )
+    return 4
+
+
+def _refuse_stop_requested(
+    state: SessionState,
+    *,
+    op: str,
+    stop_id: str,
+    requested_selector: str | None,
+    chosen_snapshot: str,
+    snapshot_id: str,
+    operation_id: str | None = None,
+) -> int:
+    msg = f"stop_requested: cooperative stop {stop_id} intercepted {op} before dispatch; nothing dispatched"
+    print(f"stopped: stop_requested: {msg}", file=sys.stderr)
+    state.log(
+        {
+            "kind": "attempted_action",
+            "schema_version": "1",
+            "op": op,
+            "dispatched": False,
+            "code": "stop_requested",
+            "stop_id": stop_id,
+            "reason": msg,
+            "requested_selector": requested_selector,
+            "previous_observation": chosen_snapshot,
+            "observation": snapshot_id,
+            **({"operation_id": operation_id} if operation_id else {}),
+        }
+    )
+    if op in _ACTION_RESULT_OP_SET:
+        _record_action_result(
+            "refused",
+            False,
+            op=op,
+            code="stop_requested",
+            **_action_ids(state, operation_id=operation_id, snapshot_id=snapshot_id),
+        )
+    _record_cli_error(
+        "stop_requested",
+        msg,
+        hint="inspect session status before issuing another action",
+        data={
+            "effect": "refused",
+            "dispatched": False,
+            "code": "stop_requested",
+            "stop_id": stop_id,
+            "op": op,
+            "snapshot_id": snapshot_id,
+            **({"operation_id": operation_id} if operation_id else {}),
+        },
+    )
+    return 7
+
+
 def _refuse_excluded_target(exc: Any, *, prefix: str = "") -> int:
     msg = str(exc)
     line = f"{prefix}: excluded_target: {msg}" if prefix else f"excluded_target: {msg}"
@@ -550,6 +925,12 @@ async def run_command(args: Any) -> int:
     from jevdual.coordination import CoordinationError, Coordinator, activated, app_resource
     from jevdual.target_exclusion import ExcludedTargetPolicyError, ExcludedTargetRefusal
 
+    # Cooperative stop must never wait on a session, app, or desktop claim held by an active command.
+    if args.cmd == "stop":
+        return await args.fn(args)
+    # Offline take-proof verification needs no session, app, or desktop claim.
+    if args.cmd == "take" and getattr(args, "boundary", None) == "verify":
+        return await args.fn(args)
     # cmd_start normally runs inside both the session and desktop claims. Resolve any
     # declared recording rate before requesting either resource, even on a busy desktop.
     if args.cmd == "start" and getattr(args, "capture_fps", None) is not None:
@@ -583,8 +964,26 @@ async def run_command(args: Any) -> int:
     owner = str(directory)
     from urllib.parse import quote
 
-    async with registry.claim(owner, ["session/" + quote(owner, safe="")]):
+    try:
+        session_cm = registry.claim(owner, ["session/" + quote(owner, safe="")])
+        await session_cm.__aenter__()
+    except CoordinationError as exc:
+        if (req_op := _action_command_op(args)) is not None:
+            meta_path = directory / "session.json"
+            sref = None
+            if meta_path.exists():
+                with contextlib.suppress(OSError, ValueError):
+                    sref = json.loads(meta_path.read_text()).get("session_id") or None
+            _record_action_result(
+                "refused", False, op=req_op, code=_coordination_action_code(exc), session_ref=sref
+            )
+        from jevdual.cli import _stopped
+
+        return _stopped(args, exc)
+    try:
         args._session_owned = True
+        entered_handler = False
+        raw: dict[str, Any] = {}
         try:
             metadata = directory / "session.json"
             raw = json.loads(metadata.read_text()) if metadata.exists() else {}
@@ -618,6 +1017,19 @@ async def run_command(args: Any) -> int:
                 resources = [app_resource(app, window=window)]
             posture = getattr(args, "mode", None) or raw.get("posture", "background_only")
             mutating = args.cmd in {"start", "do", "park", "point"} or (args.cmd == "s1" and args.act)
+            if (
+                mutating
+                and args.cmd != "start"
+                and isinstance(raw.get("pending"), dict)
+                and raw["pending"].get("release_uncertain") is True
+            ):
+                state = SessionState.load(directory)
+                op_name = (
+                    str(args.words[0])
+                    if args.cmd == "do" and getattr(args, "words", None)
+                    else str(args.cmd)
+                )
+                return _refuse_release_uncertain_state(state, op=op_name)
             if mutating and args.cmd != "start" and raw.get("mode") == "browser" and not raw.get("browser_target"):
                 raise CoordinationError("legacy browser session lacks a persistent page identity; start a fresh session")
             browser_start = args.cmd == "start" and getattr(args, "browser", False)
@@ -634,12 +1046,20 @@ async def run_command(args: Any) -> int:
                 async with registry.claim(owner, resources, reservation=reservation) as claim:
                     with activated(claim):
                         return await args.fn(args)
-            # Status is disk/journal inspection and remains available after revocation.
-            if args.cmd == "status" and not getattr(args, "reconcile", False):
+            # Status is disk/journal inspection and remains available after revocation or orphaned release.
+            if args.cmd == "status" and (
+                not getattr(args, "reconcile", False)
+                or (
+                    not raw.get("authority")
+                    and isinstance(raw.get("pending"), dict)
+                    and raw["pending"].get("release_uncertain") is True
+                )
+            ):
                 return await _run_authority_command(args)
             async with registry.claim(owner, resources, reservation=reservation) as claim:
                 args._coordination_claim = claim
                 with activated(claim):
+                    entered_handler = True
                     if args.cmd in {"park", "point"} and (raw.get("browser_target") or {}).get("private_grant"):
                         from jevdual.browser_target import resolve
 
@@ -681,6 +1101,18 @@ async def run_command(args: Any) -> int:
         except Exception as exc:  # noqa: BLE001 - record failures while still owning session state
             if getattr(args, "_created_reservation", ""):
                 registry.revoke(args._created_reservation)
+            if (
+                not entered_handler
+                and isinstance(exc, CoordinationError)
+                and (req_op := _action_command_op(args)) is not None
+            ):
+                _record_action_result(
+                    "refused",
+                    False,
+                    op=req_op,
+                    code=_coordination_action_code(exc),
+                    session_ref=raw.get("session_id") or None,
+                )
             if args.cmd == "preflight":
                 _record_cli_error("preflight_unavailable", "read-only session inspection unavailable")
                 print("preflight_unavailable: read-only session inspection unavailable", file=sys.stderr)
@@ -690,6 +1122,8 @@ async def run_command(args: Any) -> int:
             return _stopped(args, exc)
         finally:
             args._session_owned = False
+    finally:
+        await session_cm.__aexit__(None, None, None)
 
 
 async def _run_authority_command(args: Any) -> int:
@@ -747,6 +1181,20 @@ async def _run_authority_command(args: Any) -> int:
                 args._authority_owned = False
                 args._operations = None
     except JournalError as exc:
+        from jevdual.capability.journal import Busy, JournalLocked, TokenConflict
+
+        if (
+            isinstance(exc, (TokenConflict, Busy, JournalLocked))
+            and (req_op := _action_command_op(args)) is not None
+        ):
+            _record_action_result(
+                "refused",
+                False,
+                op=req_op,
+                code="token_conflict" if isinstance(exc, TokenConflict) else "session_busy",
+                session_ref=raw.get("session_id") or None,
+                operation_id=getattr(exc, "op_id", None),
+            )
         print(f"not admitted: {getattr(exc, 'code', 'journal_error')}: {exc}", file=sys.stderr)
         return 7
 
@@ -2146,18 +2594,23 @@ def finish_observation(
     receipt = receipt_for(state, nm, secret_value=secret_value, focus_changed=focus_changed)
     nm = scrub(state, nm, secret_value)
     if receipt is not None and state.pending is not None:
-        word = receipt["effect"]
-        line = state.pending.get("line", "action")
-        state.memory.append(f"step {state.step}: {line} -> {word}")
-        if state.pending.get("action_id"):
-            from jevdual.take_events import active
+        if state.pending.get("release_uncertain") is True:
+            # Fresh window readback cannot prove a possibly held button was released;
+            # retain release_uncertain until explicitly cleared/reconciled.
+            receipt = None
+        else:
+            word = receipt["effect"]
+            line = state.pending.get("line", "action")
+            state.memory.append(f"step {state.step}: {line} -> {word}")
+            if state.pending.get("action_id"):
+                from jevdual.take_events import active
 
-            receipt["action_id"] = state.pending["action_id"]
-            if (current := active()) and current.id == state.pending["action_id"]:
-                current.effect = word
-        state.log({"kind": "receipt", "action": state.pending, **receipt})
-        state.pending = None
-        state.row_intent = None
+                receipt["action_id"] = state.pending["action_id"]
+                if (current := active()) and current.id == state.pending["action_id"]:
+                    current.effect = word
+            state.log({"kind": "receipt", "action": state.pending, **receipt})
+            state.pending = None
+            state.row_intent = None
     state.remember(nm)
     if generation is not None:
         state.visual_generation = generation
@@ -2401,6 +2854,7 @@ def _filmed_setup(state: SessionState, args: Any) -> str | None:
             return "the rest position is inside the keep-out"
     _configure_performance(filmed, args)
     state.filmed = filmed.to_record()
+    state.display_scale = _display_scale_for_rect(filmed.window)
     print(
         f"filmed take: content {content.w:.0f}x{content.h:.0f} at {content.x:.0f},{content.y:.0f}; "
         f"keep-out {filmed.keep_out}; rest {filmed.rest}"
@@ -2744,7 +3198,16 @@ async def cmd_start(args: Any) -> int:
             except ExcludedTargetRefusal as exc:
                 return _refuse_excluded_target(exc, prefix="not starting")
     directory = session_dir(args.session)
-    names = ("session.json", "session.jsonl", "pointer-gestures.jsonl", "take-events.jsonl", carry.CARRIES, carry.SNAPSHOTS, grants.GRANTS)
+    names = (
+        "session.json",
+        "session.jsonl",
+        "pointer-gestures.jsonl",
+        "take-events.jsonl",
+        STOP_REQUEST_FILE,
+        carry.CARRIES,
+        carry.SNAPSHOTS,
+        grants.GRANTS,
+    )
     prior = directory / "session.json"
     durable = bool(getattr(args, "authority", None)) or (prior.exists() and SessionState.load(directory).authority)
     try:
@@ -2959,7 +3422,16 @@ async def _start_new(args: Any) -> int:
     d.mkdir(parents=True, exist_ok=True)
     # a new session inherits nothing: no carried value or destination snapshot from an older one in
     # the same directory can be used as if it were read in this one (secondary audit: stale carries)
-    for old in ("session.json", "session.jsonl", "pointer-gestures.jsonl", "take-events.jsonl", carry.CARRIES, carry.SNAPSHOTS, grants.GRANTS):
+    for old in (
+        "session.json",
+        "session.jsonl",
+        "pointer-gestures.jsonl",
+        "take-events.jsonl",
+        STOP_REQUEST_FILE,
+        carry.CARRIES,
+        carry.SNAPSHOTS,
+        grants.GRANTS,
+    ):
         (d / old).unlink(missing_ok=True)
     if getattr(args, "browser", False):
         return await _start_browser(args, d)
@@ -3968,6 +4440,9 @@ async def cmd_do(args: Any) -> int:
         is_fresh_once_only_grant,
         once_only_key,
     )
+    from jevdual.capability.journal import Busy, TokenConflict
+    from jevdual.coordination import CoordinationError, abandon_current
+    from jevdual.drag import ButtonMayBeDown, stop_latch_context
     from jevdual.native import NativeBridgeError
 
     state = SessionState.load(session_dir(args.session))
@@ -3989,21 +4464,61 @@ async def cmd_do(args: Any) -> int:
     condition = getattr(args, "condition", None) or "appeared"
     wait_timeout = getattr(args, "timeout", None) or 10.0
     request = _operation_request(args)
+    req_op = _action_command_op(args)
     if operations is not None:
         token = token or uuid.uuid4().hex
-        prior = operations.by_request(state.session_id, token, request)
+        try:
+            prior = operations.by_request(state.session_id, token, request)
+        except TokenConflict as exc:
+            if req_op is not None:
+                _record_action_result(
+                    "refused", False, op=req_op, code="token_conflict", **_action_ids(state, operation_id=exc.op_id)
+                )
+            raise
         if prior is not None:
             _project_operation(state, operations, prior)
-            print(json.dumps({**operations.receipt(prior), "replay": True}, sort_keys=True))
+            replayed = operations.receipt(prior)
+            original = replayed.get("projection") if isinstance(replayed.get("projection"), dict) else {}
+            replayed_op = original.get("op")
+            if isinstance(replayed_op, str) and replayed_op in _ACTION_RESULT_OP_SET:
+                # The original operation's own dispatch evidence; no effect is inferred on replay.
+                _record_action_result(
+                    "replayed",
+                    original.get("dispatched"),
+                    op=replayed_op,
+                    **_action_ids(
+                        state,
+                        operation_id=prior.id,
+                        action_id=original.get("action_id"),
+                        take_id=original.get("take_id"),
+                        snapshot_id=original.get("observation"),
+                    ),
+                )
+            print(json.dumps({**replayed, "replay": True}, sort_keys=True))
             return 0
-        operations.assert_available()
-        _check_native_binding(state)
+        try:
+            operations.assert_available()
+        except Busy as exc:
+            if req_op is not None:
+                _record_action_result(
+                    "refused", False, op=req_op, code="session_busy", **_action_ids(state, operation_id=exc.op_id)
+                )
+            raise
+        try:
+            _check_native_binding(state)
+        except NativeBridgeError as exc:
+            if req_op is not None and getattr(exc, "dispatched", False) is False:
+                _record_action_result("refused", False, op=req_op, code=exc.reason, **_action_ids(state))
+            raise
         print(f"operation token: {token}")
     elif token is not None:
         print("--token requires a durable session started with --authority", file=sys.stderr)
         return 2
     explicit_once_only = bool(getattr(args, "once_only", False))
     op, cid, raw_text, keys, path = parse_do(args.words)
+    action_op = op if op in _ACTION_RESULT_OP_SET else None
+    if isinstance(state.pending, dict) and state.pending.get("release_uncertain") is True:
+        return _refuse_release_uncertain_state(state, op=op)
     if ready and (cid is None or str(cid).startswith("file:")):
         print("do: --ready requires a control target", file=sys.stderr)
         return 2
@@ -4027,6 +4542,8 @@ async def cmd_do(args: Any) -> int:
                 "previous_observation": state.last_snapshot,
             }
         )
+        if action_op is not None:
+            _record_action_result("refused", False, op=action_op, code="stale_ref", **_action_ids(state))
         _record_cli_error(
             "stale_ref",
             msg,
@@ -4097,6 +4614,8 @@ async def cmd_do(args: Any) -> int:
         try:
             carried = carry.load(src, ref)
         except carry.CarryError as exc:
+            if action_op is not None:
+                _record_action_result("refused", False, op=action_op, code="action_refused", **_action_ids(state))
             print(str(exc), file=sys.stderr)
             return 4
         raw_text = carried.text
@@ -4107,6 +4626,8 @@ async def cmd_do(args: Any) -> int:
     if (profiled or getattr(state, "take", None) or condition == "changed") and (secret_used or state.secret_names):
         message = "Private entry must finish off camera before the recorded session starts."
         print(message, file=sys.stderr)
+        if action_op is not None:
+            _record_action_result("refused", False, op=action_op, code="private_input_off_camera", **_action_ids(state))
         _record_cli_error("private_input_off_camera", message, data={"dispatched": False})
         return 4
     if secret_used:
@@ -4126,10 +4647,32 @@ async def cmd_do(args: Any) -> int:
             state, value, text if secret_used else None
         )
     phases = Phases()
+    action_fields: dict[str, Any] | None = None
+    action_sent: bool | None = None
+    own_readback = False
     with span("bind"):
-        driver, bridge = await bind(state)
+        try:
+            driver, bridge = await bind(state)
+        except NativeBridgeError as exc:
+            if action_op is not None and getattr(exc, "dispatched", False) is False:
+                _record_action_result("refused", False, op=action_op, code=exc.reason, **_action_ids(state))
+            raise
+        except CoordinationError as exc:
+            if action_op is not None:
+                _record_action_result(
+                    "refused",
+                    False,
+                    op=action_op,
+                    code=_coordination_action_code(exc, in_bind=True),
+                    **_action_ids(state),
+                )
+            raise
     try:
         if op == "navigate" and not callable(getattr(bridge, "navigate", None)):
+            if action_op is not None:
+                _record_action_result(
+                    "refused", False, op=action_op, code="navigate_unsupported_on_native", **_action_ids(state)
+                )
             if operations is not None:
                 print("not admitted: this native adapter does not support navigate", file=sys.stderr)
                 _record_cli_error(
@@ -4177,25 +4720,39 @@ async def cmd_do(args: Any) -> int:
         numeric_selector = isinstance(cid, int)
         selected_browser_fp: dict[str, Any] | None = None
         requested_selector = str(cid) if cid is not None else None
-        if ready:
-            with span("ready"):
-                readiness = await target_wait.wait_for(bridge, cid, ready, wait_timeout, action=True)
-                state.log({"kind": "wait_ready", **readiness.record()})
-                if not readiness.satisfied:
-                    message = f"readiness_timeout: {readiness.reason}. No input sent."
-                    print(message, file=sys.stderr)
-                    _record_cli_error("readiness_timeout", message,
-                                      data={"dispatched": False, "wait": readiness.record()})
-                    return 6
-                nm, receipt = finish_observation(state, readiness.observation)
-        else:
-            with span("observe"):
-                nm, receipt = await observe(state, bridge)
+        try:
+            if ready:
+                with span("ready"):
+                    readiness = await target_wait.wait_for(bridge, cid, ready, wait_timeout, action=True)
+                    state.log({"kind": "wait_ready", **readiness.record()})
+                    if not readiness.satisfied:
+                        message = f"readiness_timeout: {readiness.reason}. No input sent."
+                        print(message, file=sys.stderr)
+                        if action_op is not None:
+                            _record_action_result(
+                                "refused", False, op=action_op, code="readiness_timeout", **_action_ids(state)
+                            )
+                        _record_cli_error("readiness_timeout", message,
+                                          data={"dispatched": False, "wait": readiness.record()})
+                        return 6
+                    nm, receipt = finish_observation(state, readiness.observation)
+            else:
+                with span("observe"):
+                    nm, receipt = await observe(state, bridge)
+        except NativeBridgeError as exc:
+            if action_op is not None and getattr(exc, "dispatched", False) is False:
+                _record_action_result("refused", False, op=action_op, code=exc.reason, **_action_ids(state))
+            raise
         phases.switch("targeting")
         if until is not None:
             prior_reason = target_wait.baseline_refusal(nm, until, condition)
             if prior_reason:
                 print(f"{prior_reason}: no input sent", file=sys.stderr)
+                if action_op is not None:
+                    _record_action_result(
+                        "refused", False, op=action_op, code=prior_reason,
+                        **_action_ids(state, snapshot_id=nm.snapshot_id),
+                    )
                 _record_cli_error(prior_reason, "the requested result cannot establish a new observation",
                                   data={"dispatched": False, "code": prior_reason})
                 return 4
@@ -4228,6 +4785,11 @@ async def cmd_do(args: Any) -> int:
                 record["requested_destination"] = destination
             safe_record = _safe_operation_value(state, record, text if secret_used else None)
             state.log(safe_record)
+            if action_op is not None:
+                _record_action_result(
+                    "refused", False, op=action_op, code=code,
+                    **_action_ids(state, snapshot_id=nm.snapshot_id),
+                )
             _record_cli_error(
                 code,
                 str(safe_record.get("reason") or reason),
@@ -4242,6 +4804,20 @@ async def cmd_do(args: Any) -> int:
             )
             return 4
 
+        if (
+            state.display_scale is not None
+            and state.filmed
+            and isinstance(state.filmed.get("window"), (list, tuple))
+            and len(state.filmed["window"]) == 4
+        ):
+            current_scale = _display_scale_for_rect(tuple(state.filmed["window"]))
+            if current_scale is not None and abs(current_scale - state.display_scale) > 1e-6:
+                scale_msg = (
+                    f"display_scale_changed: display backing scale changed from "
+                    f"{state.display_scale:g} to {current_scale:g}; nothing dispatched"
+                )
+                print(scale_msg, file=sys.stderr)
+                return targeting_refused("display_scale_changed", scale_msg)
         if receipt:
             print(f"receipt (previous action): {receipt['text']}")
         elif before is not None:
@@ -4451,6 +5027,14 @@ async def cmd_do(args: Any) -> int:
 
         if op == "drag":
             if state.mode != "native" or not callable(getattr(bridge, "drag", None)):
+                if action_op is not None:
+                    _record_action_result(
+                        "refused",
+                        False,
+                        op=action_op,
+                        code="unsupported_operation",
+                        **_action_ids(state, snapshot_id=nm.snapshot_id),
+                    )
                 print("not admitted: drag is a native route (footwork start --app ...)", file=sys.stderr)
                 return 2
             destination, why = resolve_destination(nm, text or "")
@@ -4514,6 +5098,11 @@ async def cmd_do(args: Any) -> int:
                 state.log({"kind": "paused", "code": "judgment_unavailable", "op": op, "reason": reason})
                 state.save()
                 print(f"paused before dispatch: {reason}")
+                if action_op is not None:
+                    _record_action_result(
+                        "refused", False, op=action_op, code="judgment_unavailable",
+                        **_action_ids(state, snapshot_id=nm.snapshot_id),
+                    )
                 _record_cli_error(
                     "judgment_unavailable",
                     reason,
@@ -4626,6 +5215,8 @@ async def cmd_do(args: Any) -> int:
             else None
         )
         authorization_basis = "existing_policy"
+        granted = None
+        why: list[str] = []
         if hit:
             # package H: a grant for exactly this effect on exactly this resource clears the pause once
             proposal = _proposal(
@@ -4664,7 +5255,17 @@ async def cmd_do(args: Any) -> int:
                 for w in why:
                     print(f"  not cleared by {w}")
         if hit:
-            error_code = "once_only_locked" if once_only_locked else "authorization_required"
+            if once_only_locked:
+                error_code = "once_only_locked"
+            elif hit.startswith("judgment unavailable"):
+                error_code = "judgment_unavailable"
+            elif why:
+                if any("no uses left" not in w and "expired" not in w for w in why):
+                    error_code = "grant_mismatch"
+                else:
+                    error_code = "grant_expired"
+            else:
+                error_code = "authorization_required"
             state.memory.append(f"step {state.step + 1}: {line} -> paused before dispatch ({hit[:80]})")
             pause_rec: dict[str, Any] = {
                 "kind": "paused",
@@ -4687,6 +5288,11 @@ async def cmd_do(args: Any) -> int:
                     f"to allow exactly this, once: {grant_cmd}   "
                     f"(broad: --authorize {label!r}, any {label!r} anywhere)"
                 )
+            if action_op is not None:
+                _record_action_result(
+                    "refused", False, op=action_op, code=error_code,
+                    **_action_ids(state, snapshot_id=nm.snapshot_id),
+                )
             _record_cli_error(
                 error_code,
                 hit,
@@ -4700,12 +5306,29 @@ async def cmd_do(args: Any) -> int:
                 },
             )
             return 3
+        stop_req = _consume_stop_request(state.path, operation_id=token)
+        if stop_req is not None:
+            if operations is None and granted is not None:
+                _refund_grant(state.path, granted.id)
+            return _refuse_stop_requested(
+                state,
+                op=op,
+                stop_id=str(stop_req.get("stop_id") or ""),
+                requested_selector=requested_selector,
+                chosen_snapshot=chosen_snapshot,
+                snapshot_id=nm.snapshot_id,
+            )
         state.step += 1
         if operations is not None:
             from jevdual.session_operations import native_binding as binding
             from jevdual.session_operations import native_resource
 
-            _check_native_binding(state)
+            try:
+                _check_native_binding(state)
+            except NativeBridgeError as exc:
+                if action_op is not None and getattr(exc, "dispatched", False) is False:
+                    _record_action_result("refused", False, op=action_op, code=exc.reason, **_action_ids(state))
+                raise
             prepared = {
                 "step": state.step,
                 "line": line,
@@ -4751,21 +5374,52 @@ async def cmd_do(args: Any) -> int:
             authorization_basis = _safe_operation_value(
                 state, authorization_basis, text if secret_used else None
             )
-            operation = operations.admit(
-                session_id=state.session_id,
-                token=token,
-                request=request,
-                resource=native_resource(state.native_binding),
-                observation=nm.snapshot_id,
-                target=str(target.id) if target is not None else None,
-                move=op,
-                proposal=proposal,
-                grant_resource=binding(state.native_binding),
-                grant_filter=durable_grant_filter,
-                authorization_basis=authorization_basis,
-                projection=prepared,
-            )
+            try:
+                operation = operations.admit(
+                    session_id=state.session_id,
+                    token=token,
+                    request=request,
+                    resource=native_resource(state.native_binding),
+                    observation=nm.snapshot_id,
+                    target=str(target.id) if target is not None else None,
+                    move=op,
+                    proposal=proposal,
+                    grant_resource=binding(state.native_binding),
+                    grant_filter=durable_grant_filter,
+                    authorization_basis=authorization_basis,
+                    projection=prepared,
+                )
+            except (TokenConflict, Busy) as exc:
+                if action_op is not None:
+                    _record_action_result(
+                        "refused",
+                        False,
+                        op=action_op,
+                        code="token_conflict" if isinstance(exc, TokenConflict) else "session_busy",
+                        **_action_ids(state, operation_id=exc.op_id, snapshot_id=nm.snapshot_id),
+                    )
+                raise
             print(f"operation: {operation.id}")
+            op_stop_req = _consume_stop_request(state.path, operation_id=operation.id)
+            if op_stop_req is not None:
+                operations.start(operation.id)
+                operations.finish(
+                    operation.id,
+                    dispatched=False,
+                    effect="refused",
+                    evidence={**prepared, "dispatched": False, "code": "stop_requested"},
+                    error="stop_requested",
+                    phase="not_sent",
+                )
+                return _refuse_stop_requested(
+                    state,
+                    op=op,
+                    stop_id=str(op_stop_req.get("stop_id") or ""),
+                    requested_selector=requested_selector,
+                    chosen_snapshot=chosen_snapshot,
+                    snapshot_id=nm.snapshot_id,
+                    operation_id=operation.id,
+                )
             operations.start(operation.id)
         from jevdual.native_row import intent as row_intent_for
         state.row_intent = row_intent_for(target, operation=op) if target is not None and target.native_row_control is not None else None
@@ -4799,63 +5453,142 @@ async def cmd_do(args: Any) -> int:
         eff = None
         dispatched = None  # a missing acknowledgement cannot establish no-send
         infobar_dispatches = getattr(bridge, "dispatches", None)
+        latch_op_id = operation.id if operation is not None else token
         try:
-            if file_target is not None:
-                if op not in ("type", "move"):
-                    raise NativeBridgeError(
-                        "file_operation_unsupported", "owned file selectors support type to rename or move"
-                    )
-                eff = await bridge.act_file(nm, op, "file:" + file_target.binding.path, text)
-            elif op == "navigate":
-                eff = await bridge.navigate(text or "")
-            elif op == "hotkey":
-                eff = await bridge.hotkey(nm, list(keys))
-            elif op == "key":
-                eff = await bridge.key(nm, keys[-1], list(keys[:-1]))
-            elif op == "menu":
-                eff = await bridge.menu(nm, list(path))
-            elif op == "drag":
-                assert target is not None and destination is not None
-                eff = await bridge.drag(nm, target.id, destination.id)
-            elif op == "scroll" and target is None:
-                eff = await bridge.scroll(nm, text or "down")
-            else:
-                assert target is not None
-                route_arg = getattr(args, "route", None)
-                browser_exp_kw = (
-                    {"expected_target": selected_browser_fp}
-                    if (
-                        state.mode == "browser"
-                        and selected_browser_fp is not None
-                        and callable(getattr(bridge, "_validate_target", None))
-                    )
-                    else {}
-                )
-                if op in ("type", "append") and (
-                    (state.mode == "browser" and callable(getattr(bridge, "_validate_target", None)))
-                    or (state.mode == "native" and paced)
-                ):
-                    browser_exp_kw["secret"] = secret_used
-                if target.native_window_control is not None or target.native_row_control is not None or target.native_infobar_control is not None:
-                    eff = await bridge.act(nm, op, target.id, text, operator_window_control=True)
-                elif route_arg and state.mode == "browser":
-                    eff = await bridge.act(
-                        nm,
-                        op,
-                        target.id,
-                        text,
-                        route="dom_event" if route_arg == "dom" else "trusted",
-                        **browser_exp_kw,
-                    )
-                elif web_text_delivery:
-                    eff = await bridge.act(nm, op, target.id, text, web_text_delivery=web_text_delivery,
-                                           **({"web_text_range": web_text_range} if web_text_range is not None else {}))
-                elif click_delivery:
-                    eff = await bridge.act(nm, op, target.id, text, click_delivery=click_delivery)
+            with stop_latch_context(state.path, latch_op_id):
+                if file_target is not None:
+                    if op not in ("type", "move"):
+                        raise NativeBridgeError(
+                            "file_operation_unsupported", "owned file selectors support type to rename or move"
+                        )
+                    eff = await bridge.act_file(nm, op, "file:" + file_target.binding.path, text)
+                elif op == "navigate":
+                    eff = await bridge.navigate(text or "")
+                elif op == "hotkey":
+                    eff = await bridge.hotkey(nm, list(keys))
+                elif op == "key":
+                    eff = await bridge.key(nm, keys[-1], list(keys[:-1]))
+                elif op == "menu":
+                    eff = await bridge.menu(nm, list(path))
+                elif op == "drag":
+                    assert target is not None and destination is not None
+                    eff = await bridge.drag(nm, target.id, destination.id)
+                elif op == "scroll" and target is None:
+                    eff = await bridge.scroll(nm, text or "down")
                 else:
-                    eff = await bridge.act(nm, op, target.id, text, **browser_exp_kw)
+                    assert target is not None
+                    route_arg = getattr(args, "route", None)
+                    browser_exp_kw = (
+                        {"expected_target": selected_browser_fp}
+                        if (
+                            state.mode == "browser"
+                            and selected_browser_fp is not None
+                            and callable(getattr(bridge, "_validate_target", None))
+                        )
+                        else {}
+                    )
+                    if op in ("type", "append") and (
+                        (state.mode == "browser" and callable(getattr(bridge, "_validate_target", None)))
+                        or (state.mode == "native" and paced)
+                    ):
+                        browser_exp_kw["secret"] = secret_used
+                    if target.native_window_control is not None or target.native_row_control is not None or target.native_infobar_control is not None:
+                        eff = await bridge.act(nm, op, target.id, text, operator_window_control=True)
+                    elif route_arg and state.mode == "browser":
+                        eff = await bridge.act(
+                            nm,
+                            op,
+                            target.id,
+                            text,
+                            route="dom_event" if route_arg == "dom" else "trusted",
+                            **browser_exp_kw,
+                        )
+                    elif web_text_delivery:
+                        eff = await bridge.act(nm, op, target.id, text, web_text_delivery=web_text_delivery,
+                                               **({"web_text_range": web_text_range} if web_text_range is not None else {}))
+                    elif click_delivery:
+                        eff = await bridge.act(nm, op, target.id, text, click_delivery=click_delivery)
+                    else:
+                        eff = await bridge.act(nm, op, target.id, text, **browser_exp_kw)
             ended_at = time.time()
             bridge_returned = True
+            if (
+                getattr(eff, "error_code", None) == "drag_aborted:stop_requested"
+                or "aborted:stop_requested" in (getattr(eff, "summary", None) or "")
+            ):
+                stop_req = _consume_stop_request(state.path, operation_id=latch_op_id)
+                stop_id = str(stop_req.get("stop_id") or "") if stop_req is not None else None
+                if getattr(bridge, "filmed", None) is not None:
+                    state.filmed = bridge.filmed.to_record()
+                eff_dispatched = bool(getattr(eff, "dispatched", True))
+                stop_summary = getattr(eff, "summary", None) or "gesture stopped cooperatively"
+                stop_pending: dict[str, Any] = {
+                    "step": state.step,
+                    "line": line,
+                    "driver_effect": "unverifiable",
+                    "dispatched": eff_dispatched,
+                    "dispatched_at": started_at,
+                    "partial": True,
+                    "code": "stop_interrupted",
+                    "release_status": "released",
+                    "release_uncertain": False,
+                    "error": f"stop_interrupted: {stop_summary[:140]}",
+                    "op": op,
+                    "target_id": target.id if target is not None else None,
+                    "target_label": target.label if target is not None else None,
+                    "mode": state.mode,
+                    "app": state.app,
+                    "mutation_class": mutation_class,
+                    **({"once_only_key": lock_key} if lock_key is not None else {}),
+                    **({"stop_id": stop_id} if stop_id else {}),
+                    **({"operation_id": operation.id} if operation is not None else {}),
+                }
+                state.pending = stop_pending
+                state.log({"kind": "do_interrupted", **stop_pending})
+                state.save()
+                if operations is not None and operation is not None:
+                    operations.finish(
+                        operation.id,
+                        dispatched=eff_dispatched,
+                        effect="unverifiable",
+                        evidence=_safe_operation_value(state, stop_pending, text if secret_used else None),
+                        error=stop_pending["error"],
+                        phase="ambiguous" if eff_dispatched else "not_sent",
+                    )
+                msg = (
+                    f"stop_interrupted: {stop_summary}; owned input released, "
+                    "application outcome remains unconfirmed"
+                )
+                print(f"stopped: stop_interrupted: {msg}", file=sys.stderr)
+                if action_op is not None:
+                    _record_action_result(
+                        "pending",
+                        eff_dispatched,
+                        op=action_op,
+                        code="stop_interrupted",
+                        **_action_ids(
+                            state,
+                            operation_id=operation.id if operation is not None else None,
+                            snapshot_id=nm.snapshot_id,
+                        ),
+                    )
+                _record_cli_error(
+                    "stop_interrupted",
+                    msg,
+                    hint="inspect session status before acting again",
+                    data={
+                        "phase": "pending",
+                        "dispatched": eff_dispatched,
+                        "partial": True,
+                        "code": "stop_interrupted",
+                        "release_status": "released",
+                        "release_uncertain": False,
+                        "op": op,
+                        **({"stop_id": stop_id} if stop_id else {}),
+                        **({"operation_id": operation.id} if operation is not None else {}),
+                    },
+                )
+                return 7
             driver_effect = eff.effect
             dispatched = getattr(eff, "dispatched", True)
             if _is_pre_dispatch_driver_refusal(eff):
@@ -4883,6 +5616,100 @@ async def cmd_do(args: Any) -> int:
                     error = f"{', '.join(marks)}: {eff.summary[:400]}"
                 elif marks:
                     filmed_note = f"{', '.join(marks)}: {eff.summary[:400]}"
+        except ButtonMayBeDown as exc:
+            from jevdual.coordination import abandon_current
+
+            orphaned_token = abandon_current()
+            stop_req = _consume_stop_request(state.path, operation_id=latch_op_id)
+            stop_id = str(stop_req.get("stop_id") or "") if stop_req is not None else None
+            err_code = "stop_interrupted" if stop_req is not None else "release_uncertain"
+            if getattr(bridge, "filmed", None) is not None:
+                state.filmed = bridge.filmed.to_record()
+            recover_cmd = (
+                f"footwork control recover {orphaned_token} --input-cleaned"
+                if orphaned_token
+                else "inspect held inputs before acting again"
+            )
+            detail = str(exc)
+            if orphaned_token and recover_cmd not in detail:
+                detail = f"left button may be down; desktop stays claimed until: {recover_cmd} ({detail})"
+            uncertain_pending: dict[str, Any] = {
+                "step": state.step,
+                "line": line,
+                "driver_effect": "unverifiable",
+                "dispatched": True,
+                "dispatched_at": started_at,
+                "partial": True,
+                "code": err_code,
+                "release_status": "uncertain",
+                "release_uncertain": True,
+                "error": f"{err_code}: {detail}"[:160],
+                "op": op,
+                "target_id": target.id if target is not None else None,
+                "target_label": target.label if target is not None else None,
+                "mode": state.mode,
+                "app": state.app,
+                "mutation_class": mutation_class,
+                **({"once_only_key": lock_key} if lock_key is not None else {}),
+                **({"orphaned_token": orphaned_token} if orphaned_token else {}),
+                **({"stop_id": stop_id} if stop_id else {}),
+                **({"operation_id": operation.id} if operation is not None else {}),
+            }
+            state.pending = uncertain_pending
+            state.log({"kind": "do_interrupted", **uncertain_pending})
+            if stop_req is None:
+                state.log(
+                    {
+                        "kind": "receipt",
+                        "action": uncertain_pending,
+                        "effect": "unverifiable",
+                        "dispatched": True,
+                        "evidence": f"{err_code}: {detail}"[:300],
+                        "text": f"unverifiable: {err_code}: {detail}"[:300],
+                    }
+                )
+            state.save()
+            if operations is not None and operation is not None:
+                operations.finish(
+                    operation.id,
+                    dispatched=True,
+                    effect="unverifiable",
+                    evidence=_safe_operation_value(state, uncertain_pending, text if secret_used else None),
+                    error=uncertain_pending["error"],
+                    phase="ambiguous",
+                )
+            print(f"dispatched {line}: driver says unverifiable ({err_code}: {detail})")
+            print(f"stopped: {err_code}: {detail}", file=sys.stderr)
+            if action_op is not None:
+                _record_action_result(
+                    "pending",
+                    True,
+                    op=action_op,
+                    code=err_code,
+                    **_action_ids(
+                        state,
+                        operation_id=operation.id if operation is not None else None,
+                        snapshot_id=nm.snapshot_id,
+                    ),
+                )
+            _record_cli_error(
+                err_code,
+                detail,
+                hint=recover_cmd,
+                data={
+                    "phase": "pending",
+                    "dispatched": True,
+                    "partial": True,
+                    "code": err_code,
+                    "release_status": "uncertain",
+                    "release_uncertain": True,
+                    "op": op,
+                    **({"orphaned_token": orphaned_token} if orphaned_token else {}),
+                    **({"stop_id": stop_id} if stop_id else {}),
+                    **({"operation_id": operation.id} if operation is not None else {}),
+                },
+            )
+            return 7
         except (NativeBridgeError, RuntimeError) as exc:
             dispatched = getattr(exc, "dispatched", None)
             if state.row_intent is not None and dispatched is False:
@@ -4903,8 +5730,9 @@ async def cmd_do(args: Any) -> int:
                     dispatched = None
             driver_effect = "not dispatched" if dispatched is False else "unverifiable"
             error = f"{getattr(exc, 'reason', 'error')}: {exc}"[:160]
-        except BaseException:
+        except BaseException as exc:
             film = getattr(bridge, "filmed", None)
+            interrupted_dispatched = True if getattr(exc, "dispatched", None) is True else None
             if film is not None and profiled:
                 film.take_ended = film.take_ended or "input_interrupted"
                 state.filmed = film.to_record()
@@ -4913,7 +5741,7 @@ async def cmd_do(args: Any) -> int:
                     state.pending = {
                         "step": state.step,
                         "line": f"{op} (interrupted)", "op": op, "driver_effect": "unverifiable",
-                        "error": "input interrupted", "dispatched": None, "dispatched_at": started_at,
+                        "error": "input interrupted", "dispatched": interrupted_dispatched, "dispatched_at": started_at,
                         "mode": state.mode,
                         "target_id": target.id if target else None,
                         "mutation_class": mutation_class,
@@ -4922,11 +5750,13 @@ async def cmd_do(args: Any) -> int:
                     }
                     state.log({"kind": "do_interrupted", **state.pending})
                 state.save()
-            elif operations is None and mutation_class == "once_only":
+            elif operations is None:
+                if film is not None:
+                    state.filmed = film.to_record()
                 state.pending = {
                     "step": state.step,
                     "line": f"{line} (interrupted)", "op": op, "driver_effect": "unverifiable",
-                    "error": "input interrupted", "dispatched": None, "dispatched_at": started_at,
+                    "error": "input interrupted", "dispatched": interrupted_dispatched, "dispatched_at": started_at,
                     "mode": state.mode,
                     "target_id": target.id if target else None,
                     "target_label": target.label if target is not None else None,
@@ -4938,7 +5768,7 @@ async def cmd_do(args: Any) -> int:
             if operations is not None and operation is not None:
                 operations.finish(
                     operation.id,
-                    dispatched=None,
+                    dispatched=interrupted_dispatched,
                     effect="unverifiable",
                     evidence=prepared,
                     error="input interrupted; execution outcome unknown",
@@ -5069,6 +5899,23 @@ async def cmd_do(args: Any) -> int:
                 current.delivery(state.pending)
         state.log({"kind": "do", **state.pending})
         state.save()
+        # This action's own saved record and decision observation, for the opt-in projection only.
+        if action_op is not None and (_CLI_RESULT_HOOK.get() or {}).get("action_result"):
+            action_sent = state.pending.get("dispatched")
+            action_fields = _action_ids(
+                state,
+                operation_id=state.pending.get("operation_id"),
+                action_id=state.pending.get("action_id"),
+                snapshot_id=nm.snapshot_id,
+            )
+            count = getattr(eff, "delivered_count", None)
+            if (
+                action_sent is True
+                and type(count) is int
+                and count > 0
+                and getattr(eff, "delivery_basis", None) == "sdk_delivery_count"
+            ):
+                action_fields["delivery"] = "delivered"
         verb = "not dispatched" if dispatched is False else "dispatched"
         print(
             f"{verb} {line}: driver says {driver_effect}{(' (' + error + ')') if error else ''} in {exec_ms / 1000:.1f}s"
@@ -5093,6 +5940,10 @@ async def cmd_do(args: Any) -> int:
                     # Keep pending for explicit reconciliation. A late response must
                     # never trigger an automatic second submission.
                     message = f"result_unconfirmed: {waited.reason}. Input sent. Inspect before retrying."
+                    if action_fields is not None and action_op is not None:
+                        _record_action_result(
+                            "pending", action_sent, op=action_op, code="result_unconfirmed", **action_fields
+                        )
                     _record_cli_error("result_unconfirmed", message, data={
                         "dispatched": True, "effect": "unverifiable", "wait": waited.record(),
                     })
@@ -5129,6 +5980,14 @@ async def cmd_do(args: Any) -> int:
                 "dispatched": state.pending.get("dispatched"),
                 "operation_id": state.pending.get("operation_id"),
             })
+            if action_fields is not None and action_op is not None:
+                _record_action_result(
+                    "pending",
+                    action_sent,
+                    op=action_op,
+                    code="post_action_observation_unavailable",
+                    **action_fields,
+                )
             print("post-action observation unavailable; application outcome remains unverified.")
             print(f"pending action retained (dispatched={state.pending.get('dispatched')!r}); "
                   "no application-effect receipt was produced. Do not retry input until reconciled.")
@@ -5142,6 +6001,8 @@ async def cmd_do(args: Any) -> int:
                 print("Read retained delivery evidence with footwork status; reconcile the owned browser "
                       "attachment before explicitly starting a fresh session. No replacement tab was selected.")
             return 6
+        # The fresh observation reconciled this action's pending record, so ``receipt`` is its own.
+        own_readback = receipt is not None and state.pending is None
         if waited is not None:
             with span("hold"):
                 if fast_focus and receipt and receipt.get("code") == "field_focus_changed":
@@ -5162,6 +6023,10 @@ async def cmd_do(args: Any) -> int:
                     state.log({"kind": "reading_hold", **waited.record()})
                 _record_cli_data({"wait": waited.record(), "receipt": receipt, "snapshot_id": nm.snapshot_id})
         elif until is not None and dispatched is not False:
+            if action_fields is not None and action_op is not None:
+                _record_action_result(
+                    "pending", action_sent, op=action_op, code="result_unconfirmed", **action_fields
+                )
             _record_cli_error("result_unconfirmed", "input delivery uncertain, no verified result",
                               data={"dispatched": dispatched, "effect": "unverifiable"})
             return 6
@@ -5173,6 +6038,19 @@ async def cmd_do(args: Any) -> int:
     was_pre_dispatch_refusal = dispatched is False or (
         receipt is not None and receipt.get("effect") == "refused" and receipt.get("dispatched") is False
     )
+    if action_fields is not None and action_op is not None:
+        if own_readback:
+            action_fields.update(_action_ids(state, readback_snapshot_id=nm.snapshot_id))
+        if not own_readback:
+            _record_action_result("pending", action_sent, op=action_op, **action_fields)
+        elif not was_pre_dispatch_refusal:
+            _record_action_result(
+                "resolved",
+                receipt.get("dispatched", action_sent),
+                op=action_op,
+                effect=receipt.get("effect"),
+                **action_fields,
+            )
     if was_pre_dispatch_refusal:
         refusal_code = _infer_refusal_code(
             getattr(eff, "error_code", None) if eff is not None else None,
@@ -5181,6 +6059,8 @@ async def cmd_do(args: Any) -> int:
         if profiled or _CLI_JSON_MODE.get() or refusal_code in _ALWAYS_NONZERO_REFUSAL_CODES:
             reason_msg = error or (receipt.get("evidence") if receipt else "") or "action refused before dispatch"
             print(f"not applied: {refusal_code}: {reason_msg}", file=sys.stderr)
+            if action_fields is not None and action_op is not None:
+                _record_action_result("refused", False, op=action_op, code=refusal_code, **action_fields)
             _record_cli_error(
                 refusal_code,
                 reason_msg,
@@ -5199,7 +6079,12 @@ async def cmd_do(args: Any) -> int:
     ):
         code = "typing_unverified" if paced else "scroll_unverified"
         reason = "Input may have landed. Inspect the bound application before acting again."
-        _record_cli_error(code, reason, data={"dispatched": dispatched, "effect": "unverifiable", "receipt": receipt})
+        err_data: dict[str, Any] = {"dispatched": dispatched, "receipt": receipt}
+        if isinstance(receipt, dict) and isinstance(receipt.get("effect"), str):
+            err_data["effect"] = receipt["effect"]
+        elif action_fields is None:
+            err_data["effect"] = "unverifiable"
+        _record_cli_error(code, reason, data=err_data)
         print(f"{code}: {reason}", file=sys.stderr)
         return 5
     return 0
@@ -5584,6 +6469,77 @@ async def _cmd_done_verified(args: Any, state: SessionState) -> int:
     return 5
 
 
+def _pending_code_from_log(state: SessionState) -> str | None:
+    """Derive retained pending failure code from trailing session log events without mutating pending."""
+    log_path = state.path / "session.jsonl"
+    if not log_path.exists():
+        return None
+    try:
+        lines = log_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for raw_line in reversed(lines):
+        if not raw_line.strip():
+            continue
+        try:
+            rec = json.loads(raw_line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        kind = rec.get("kind")
+        if kind == "post_action_observation_unavailable":
+            return "post_action_observation_unavailable"
+        if kind == "result_wait" and rec.get("satisfied") is False:
+            return "result_unconfirmed"
+        if kind in ("do", "do_interrupted", "receipt", "execution_resolution"):
+            return rec.get("code") if isinstance(rec.get("code"), str) else None
+    return None
+
+
+def _record_pending_action(state: SessionState) -> None:
+    """Expose a retained qualified action as pending from the saved record alone; no effect is inferred."""
+    pending = state.pending
+    if isinstance(pending, dict):
+        pending_op = pending.get("op")
+        if isinstance(pending_op, str) and pending_op in _ACTION_RESULT_OP_SET:
+            code = pending.get("code")
+            if not code and pending.get("release_uncertain") is True:
+                code = "release_uncertain"
+            if not code:
+                code = _pending_code_from_log(state)
+            _record_action_result(
+                "pending",
+                pending.get("dispatched"),
+                op=pending_op,
+                code=code if isinstance(code, str) else None,
+                **_action_ids(
+                    state,
+                    operation_id=pending.get("operation_id"),
+                    action_id=pending.get("action_id"),
+                    snapshot_id=pending.get("observation"),
+                ),
+            )
+
+
+_record_pending_click = _record_pending_action
+
+
+def _orphaned_desktop_token(state: SessionState) -> str | None:
+    pending = state.pending
+    if not isinstance(pending, dict) or pending.get("release_uncertain") is not True:
+        return None
+    orphaned_token = pending.get("orphaned_token")
+    if not isinstance(orphaned_token, str) or not orphaned_token:
+        return None
+    from jevdual.coordination import Coordinator
+
+    for row in Coordinator().status().get("requests", []):
+        if row.get("token") == orphaned_token and row.get("state") == "orphaned":
+            return orphaned_token
+    return None
+
+
 async def cmd_status(args: Any) -> int:
     state = SessionState.load(session_dir(args.session))
     operations = _operations(args, state)
@@ -5597,6 +6553,21 @@ async def cmd_status(args: Any) -> int:
         else:
             items = operations.status(state.session_id)
         if getattr(args, "reconcile", False):
+            still_orphaned = _orphaned_desktop_token(state)
+            if still_orphaned is not None:
+                hint = f"footwork control recover {still_orphaned} --input-cleaned"
+                msg = (
+                    f"release_uncertain: desktop claim {still_orphaned} is still orphaned; "
+                    f"verify held inputs and run `{hint}` before reconciling"
+                )
+                print(msg, file=sys.stderr)
+                _record_cli_error(
+                    "release_uncertain",
+                    msg,
+                    hint=hint,
+                    data={"release_uncertain": True, "orphaned_token": still_orphaned},
+                )
+                return 4
             reconciled = []
             for prior in items:
                 item = operations.reconcile(prior.id)
@@ -5620,6 +6591,17 @@ async def cmd_status(args: Any) -> int:
                 _project_operation(state, operations, item)
                 reconciled.append(item)
             items = reconciled
+            if isinstance(state.pending, dict) and state.pending.get("release_uncertain") is True:
+                prior_pending = dict(state.pending)
+                state.pending = None
+                state.log(
+                    {
+                        "kind": "execution_resolution",
+                        "reason": "release_uncertain_reconciled",
+                        "prior_pending": prior_pending,
+                    }
+                )
+                state.save()
         print(
             json.dumps(
                 {
@@ -5632,10 +6614,44 @@ async def cmd_status(args: Any) -> int:
                 sort_keys=True,
             )
         )
+        if not selected or (state.pending or {}).get("operation_id") == selected:
+            _record_pending_action(state)
         return 0
     if getattr(args, "reconcile", False) or getattr(args, "operation", None):
-        print("reconciliation requires a durable session started with --authority", file=sys.stderr)
-        return 2
+        if (
+            getattr(args, "reconcile", False)
+            and not getattr(args, "operation", None)
+            and isinstance(state.pending, dict)
+            and state.pending.get("release_uncertain") is True
+        ):
+            still_orphaned = _orphaned_desktop_token(state)
+            if still_orphaned is not None:
+                hint = f"footwork control recover {still_orphaned} --input-cleaned"
+                msg = (
+                    f"release_uncertain: desktop claim {still_orphaned} is still orphaned; "
+                    f"verify held inputs and run `{hint}` before reconciling"
+                )
+                print(msg, file=sys.stderr)
+                _record_cli_error(
+                    "release_uncertain",
+                    msg,
+                    hint=hint,
+                    data={"release_uncertain": True, "orphaned_token": still_orphaned},
+                )
+                return 4
+            prior_pending = dict(state.pending)
+            state.pending = None
+            state.log(
+                {
+                    "kind": "execution_resolution",
+                    "reason": "release_uncertain_reconciled",
+                    "prior_pending": prior_pending,
+                }
+            )
+            state.save()
+        else:
+            print("reconciliation requires a durable session started with --authority", file=sys.stderr)
+            return 2
     if _CLI_JSON_MODE.get():
         withhold = bool(_unscrubbable_secret_names(state))
         status_payload: dict[str, Any] = {
@@ -5660,6 +6676,7 @@ async def cmd_status(args: Any) -> int:
             ),
         }
         _record_cli_data(_safe_operation_value(state, status_payload), clear_output=True)
+    _record_pending_action(state)
     print(
         f"{state.status}: {state.app} window {state.window_id} ({state.posture}), step {state.step}, "
         f"task {state.task!r}"
@@ -5669,6 +6686,61 @@ async def cmd_status(args: Any) -> int:
         print(" ", m)
     if state.pending:
         print("pending receipt for:", state.pending["line"])
+    return 0
+
+
+async def cmd_stop(args: Any) -> int:
+    """Signal a cooperative stop for a session without requiring app, desktop, or session claims."""
+    from urllib.parse import quote
+
+    from jevdual.coordination import CoordinationError, Coordinator
+
+    directory = session_dir(args.session).resolve()
+    if not directory.is_dir():
+        raise NativeBridgeError(
+            "session_not_found",
+            f"No initialized session at {directory}; start must complete successfully before using this session.",
+        )
+    state = SessionState.load(directory)
+    if state.dir and Path(state.dir).resolve() != directory:
+        raise CoordinationError("session directory binding changed; refusing stop outside the owned session")
+    raw_op = getattr(args, "operation", None)
+    operation_id = raw_op.strip() if isinstance(raw_op, str) and raw_op.strip() else None
+
+    latch = _write_stop_request(directory, operation_id=operation_id)
+
+    registry = Coordinator()
+    revoked_tokens: list[str] = []
+    token = state.coordination_token or ""
+    if token:
+        rec = registry.reservation_record(token)
+        if rec is not None and rec.get("state") == "active":
+            with contextlib.suppress(CoordinationError):
+                registry.revoke(token)
+                revoked_tokens.append(token)
+
+    owner = str(directory)
+    session_resource = "session/" + quote(owner, safe="")
+    active_claim = False
+    for row in registry.status().get("requests", []):
+        if row.get("state") in ("active", "waiting") and (
+            row.get("owner") == owner or session_resource in (row.get("resources") or [])
+        ):
+            active_claim = True
+            break
+
+    settlement = "pending" if (revoked_tokens or active_claim) else "no_active_command"
+    payload: dict[str, Any] = {
+        "schema": STOP_REQUEST_SCHEMA,
+        "acknowledged": True,
+        "stop_id": latch["stop_id"],
+        "session_ref": state.session_id or None,
+        "operation_id": operation_id,
+        "revoked_tokens": revoked_tokens,
+        "settlement": settlement,
+    }
+    _record_cli_data(payload, clear_output=True)
+    print(f"stop acknowledged ({latch['stop_id']}): settlement={settlement}")
     return 0
 
 
