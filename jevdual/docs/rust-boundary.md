@@ -80,10 +80,10 @@ library MSRV `rust-version = "1.85"`) with three crates and a strict PyO3 bounda
 | `crates/footwork-contracts` | Plain Rust CLI envelope/action/observation/preflight/status/stop/take decoders, standalone 4-file offline proof verifier, and additive optional features (`annotations`, `sync`; withdrawable via `--no-default-features`). | None | `footwork-verify` standalone binary. |
 | `crates/footwork-client` | Single-authority local Rust client over the installed `footwork` CLI (`#![forbid(unsafe_code)]`, zero `std::fs` session inspection, single-in-flight and reconciliation guards). | None | `footwork-ctl` standalone binary. |
 
-- **Unified CI toolchain (`1.97.1`):** CI (`ci.yml`, `capability-package.yml`) and the
-  vendored CUA reference build (`vendor/cua-driver`) standardize on Rust `1.97.1`, while
-  keeping workspace library MSRV at `1.85` (all non-dev dependencies satisfy `<= 1.85`;
-  `criterion` benchmark dev-dependency uses `1.86`).
+- **Unified toolchain (`1.97.1`):** `jevdual/rust-toolchain.toml`, CI (`ci.yml`,
+  `capability-package.yml`), and the vendored CUA reference build (`vendor/cua-driver`)
+  standardize on Rust `1.97.1`, while keeping workspace library MSRV at `1.85` (all
+  non-dev dependencies satisfy `<= 1.85`; `criterion` benchmark dev-dependency uses `1.86`).
 - **Portable Python vs standalone Rust:** `scripts/build_capability_wheel.py` and the light
   bundle ship a pure-Python wheel requiring no Rust compiler (`JEVDUAL_PURE_PY=1` and
   extension-absent installs stay tested). Rust hosts can embed `footwork-client` or
