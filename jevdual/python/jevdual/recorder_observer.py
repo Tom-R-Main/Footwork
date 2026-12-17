@@ -388,6 +388,7 @@ class PreviewQueue:
         self._capacity = _require_pos_int(capacity, "capacity")
         self._lock = threading.Lock()
         self._buf: deque[PreviewFrame] = deque()
+        self._min_generation = 0
         self._enqueued_count = 0
         self._coalesced_count = 0
         self._consumed_count = 0
@@ -427,14 +428,17 @@ class PreviewQueue:
     def __len__(self) -> int:
         return self.pending_count
 
-    def put(self, frame: PreviewFrame) -> bool:
-        """Enqueue a preview frame without blocking, coalescing the oldest pending frame if full.
+    def put_if_current(self, frame: PreviewFrame) -> tuple[bool, bool]:
+        """Enqueue ``frame`` only if its generation has not been retired.
 
-        Returns ``True`` when an obsolete pending frame was coalesced/replaced, ``False`` otherwise.
+        Returns ``(accepted, coalesced)``. Retired frames (``display_generation < min_generation``)
+        are rejected atomically under the queue lock without mutating queue state.
         """
         if not isinstance(frame, PreviewFrame):
             raise TypeError("frame must be a PreviewFrame")
         with self._lock:
+            if frame.display_generation < self._min_generation:
+                return False, False
             coalesced = False
             if len(self._buf) >= self._capacity:
                 self._buf.popleft()
@@ -449,7 +453,16 @@ class PreviewQueue:
             self._last_enqueued_ns = frame.enqueued_ns
             if self._first_unconsumed_enqueued_ns is None:
                 self._first_unconsumed_enqueued_ns = frame.enqueued_ns
-            return coalesced
+            return True, coalesced
+
+    def put(self, frame: PreviewFrame) -> bool:
+        """Enqueue a preview frame without blocking, coalescing the oldest pending frame if full.
+
+        Frames from retired generations are dropped without modifying the queue.
+        Returns ``True`` when an obsolete pending frame was coalesced/replaced, ``False`` otherwise.
+        """
+        _, coalesced = self.put_if_current(frame)
+        return coalesced
 
     def get_nowait(self, *, consumed_ns: int | None = None) -> PreviewFrame | None:
         """Pop the oldest buffered preview frame without blocking, or return ``None`` if empty."""
@@ -471,7 +484,8 @@ class PreviewQueue:
         """Evict buffered frames from retired generations and reset segment preview tracking."""
         _require_nonneg_int(min_generation, "min_generation")
         with self._lock:
-            kept = deque(f for f in self._buf if f.display_generation >= min_generation)
+            self._min_generation = max(self._min_generation, min_generation)
+            kept = deque(f for f in self._buf if f.display_generation >= self._min_generation)
             evicted = len(self._buf) - len(kept)
             self._buf = kept
             self._segment_enqueued_count = len(kept)
@@ -1799,9 +1813,11 @@ class RecorderObserver:
             )
             self._invalidations.append(invalidation)
             callback = self._on_spatial_invalidation
-
-        if mode == "new_segment":
+            # Atomically retire stale preview frames under self._lock (strict lock order:
+            # RecorderObserver._lock -> PreviewQueue._lock) so a concurrent submit_preview()
+            # cannot insert a retired-generation frame after retirement completes.
             self.preview_queue.retire_generation(new_generation)
+
         if mode == "end_take":
             self.stop_latch.request_stop(reason="geometry_change_end_take", timestamp_ns=ts)
         if callback is not None:
@@ -1861,8 +1877,11 @@ class RecorderObserver:
                     f"preview generation {frame.display_generation} exceeds active generation "
                     f"{self._display_generation}",
                 )
-        self.preview_queue.put(frame)
-        return True
+            accepted, _ = self.preview_queue.put_if_current(frame)
+            if not accepted:
+                self._discarded_stale_events += 1
+                return False
+            return True
 
     def enqueue_evidence(self, record: EvidenceRecord) -> EvidenceOverflow | None:
         """Submit required take evidence to ``required_evidence_queue`` without silently dropping."""
@@ -1896,9 +1915,9 @@ class RecorderObserver:
 
     def health_snapshot(self) -> CaptureHealthSnapshot:
         """Capture an immutable point-in-time snapshot of observed timestamps and counters."""
-        preview_stats = self.preview_queue.stats()
         evidence_incomplete = self.required_evidence_queue.evidence_incomplete
         with self._lock:
+            preview_stats = self.preview_queue.stats()
             fin = self._finalization
             return CaptureHealthSnapshot(
                 stage=self._stage,

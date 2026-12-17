@@ -1373,3 +1373,69 @@ def test_combined_verdict_recording_qualified_requires_encoding_or_finalized_sta
         assert verdict.application_proven is True
         assert verdict.recording_qualified is True
 
+
+def test_preview_queue_rejects_retired_generation_after_retire() -> None:
+    q = PreviewQueue(capacity=2)
+    assert q.put_if_current(PreviewFrame("cap-q", 0, 1, 100, 100)) == (True, False)
+    evicted = q.retire_generation(1)
+    assert evicted == 1
+    assert q.pending_count == 0
+
+    # A stale gen-0 frame arriving directly after retire_generation(1) must never enter the queue.
+    assert q.put_if_current(PreviewFrame("cap-q", 0, 2, 200, 200)) == (False, False)
+    q.put(PreviewFrame("cap-q", 0, 3, 250, 250))
+    assert q.pending_count == 0
+    assert q.peek_latest() is None
+
+    # A current gen-1 frame is accepted normally.
+    assert q.put_if_current(PreviewFrame("cap-q", 1, 4, 300, 300)) == (True, False)
+    assert q.pending_count == 1
+    assert q.peek_latest().display_generation == 1
+
+
+def test_submit_preview_synchronized_with_concurrent_geometry_retirement() -> None:
+    """Two-thread stress and end_take check: retired gen-0 frames never survive gen-1 retirement."""
+    for mode in ("new_segment", "end_take"):
+        for iteration in range(60):
+            obs = RecorderObserver("cap-race", display_generation=0, geometry=_geom(display_id=1, scale=2.0))
+            barrier = threading.Barrier(2)
+            submit_results: list[bool] = []
+
+            def submit_gen0(
+                observer: RecorderObserver = obs,
+                start: threading.Barrier = barrier,
+                out: list[bool] = submit_results,
+                idx: int = iteration,
+            ) -> None:
+                start.wait(timeout=2.0)
+                out.append(observer.submit_preview(PreviewFrame("cap-race", 0, idx, 1 * SEC, 1 * SEC)))
+
+            def advance_geometry(
+                observer: RecorderObserver = obs,
+                start: threading.Barrier = barrier,
+                change_mode: str = mode,
+            ) -> None:
+                start.wait(timeout=2.0)
+                observer.on_geometry_change(
+                    1,
+                    _geom(display_id=1, scale=1.5),
+                    mode=change_mode,
+                    timestamp_ns=2 * SEC,
+                )
+
+            t_submit = threading.Thread(target=submit_gen0)
+            t_geom = threading.Thread(target=advance_geometry)
+            t_submit.start()
+            t_geom.start()
+            t_submit.join(timeout=5.0)
+            t_geom.join(timeout=5.0)
+
+            assert len(submit_results) == 1
+            assert obs.display_generation == 1
+            queued = obs.preview_queue.get_nowait(consumed_ns=3 * SEC)
+            assert queued is None, f"retired frame leaked into active generation 1 queue ({mode}): {queued}"
+            if submit_results[0] is False:
+                assert obs.discarded_stale_events >= 1
+
+
+
