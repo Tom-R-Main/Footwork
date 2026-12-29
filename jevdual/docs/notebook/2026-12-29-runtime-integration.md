@@ -20,3 +20,15 @@ Test: Pin the matching uv release in that job and run the builder and network-de
 Predicts: The standalone check passes outside the workspace and preserves the other package profiles.
 Against: A private checkout is required, the runner cannot build or mount the image, or the public CLI and isolated module disagree.
 Refs: ../.github/workflows/capability-package.yml
+
+## FWRINU2 · update · 2026-12-29 00:14
+Resolves: FWRIN2 = inconclusive
+Observed: The local equivalent of the independent CI step built and mounted the second image and passed all standalone checks without a consumer checkout. The hosted runner has yet to verify this on macOS 15.
+Next: Require the pull request packaging checks to pass before merging.
+Refs: results/private-runtime-integration-20261229/report.md, 573c1888
+
+## FWRINS1 · summary · 2026-12-29 00:14
+Established: Isolating the private desktop packaging from unrelated features required adapting a test to the public CLI. The same runtime inputs passed both local checks. Only the optional consumer probe used the companion repository.
+Uncertain: Hosted macOS behavior and end-to-end application qualification are separate checks. This is still an unsigned internal artifact.
+Decision: Hand off the branch to CI and the installed CLI to downstream integration. Keep product publication separate.
+Refs: 68ac8ae4, 573c1888, results/private-runtime-integration-20261229/results.json

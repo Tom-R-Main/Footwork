@@ -1,0 +1,22 @@
+{
+  "with_helper": {
+    "source_commit": "68ac8ae438ea82cbc93daeec28b1832cdb9a17c7",
+    "version": "0.0.1",
+    "python": "3.14.10",
+    "desktop": true,
+    "artifact_controls": true,
+    "network_denied": true,
+    "film_probe": "c437b91265a879eea1e7e05a09757099f2938025",
+    "sha256": "18d98527d27b9433d4adfed7959c6ba63a7d03c4509c4122d900c5301877fd47"
+  },
+  "independent": {
+    "source_commit": "573c18887e9ed139927cb6ddb3e769c5c0a6297d",
+    "version": "0.0.1",
+    "python": "3.14.10",
+    "desktop": true,
+    "artifact_controls": true,
+    "network_denied": true,
+    "film_probe": null,
+    "sha256": "10e647616a553848d1d5f42d129e32e5f71baad51919f0b7213f9115ad3005ec"
+  }
+}
