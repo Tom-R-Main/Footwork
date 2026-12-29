@@ -36,12 +36,22 @@ def test_private_identity_is_verified_and_optional(tmp_path):
     with zipfile.ZipFile(private) as z:
         z.extractall(tmp_path / "installed")
     probe = subprocess.run(
-        [sys.executable, "-I", "-c",
-         "import sys,os;sys.path.insert(0,sys.argv[1]);from jevdual.cli import main;"
-         "assert os.environ['CUA_DRIVER_EMBEDDED']=='1';assert os.environ['CUA_DRIVER_RS_UPDATE_CHECK']=='false';"
-         "raise SystemExit(main(['--json','version']))", str(tmp_path / "installed")],
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            (
+                "import sys,os;sys.path.insert(0,sys.argv[1]);from jevdual.cli import main;"
+                "assert os.environ['CUA_DRIVER_EMBEDDED']=='1';assert os.environ['CUA_DRIVER_RS_UPDATE_CHECK']=='false';"
+                "raise SystemExit(main(['--json','version']))"
+            ),
+            str(tmp_path / "installed"),
+        ],
         env={**os.environ, "CUA_DRIVER_EMBEDDED": "0", "CUA_DRIVER_RS_UPDATE_CHECK": "true"},
-        cwd=tmp_path, check=True, capture_output=True, text=True,
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
     )
     assert json.loads(probe.stdout)["data"]["source_commit"] == commit
 
@@ -58,7 +68,9 @@ def test_installer_refuses_tamper_and_preserves_prior_install(tmp_path):
     dest = tmp_path / "Footwork Test"
 
     def install():
-        return subprocess.run(["/bin/zsh", "-f", str(installer), str(dest)], capture_output=True, text=True)
+        return subprocess.run(
+            ["/bin/zsh", "-f", str(installer), str(dest)], check=False, capture_output=True, text=True
+        )
 
     refusal = install()
     assert refusal.returncode and "checksum" in refusal.stderr

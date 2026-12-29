@@ -33,7 +33,7 @@ def digest(data: bytes) -> str:
     return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
 
 
-def inventory(root: Path) -> tuple[str, dict[str, bytes]]:
+def inventory(root: Path, *, source_commit: str | None = None) -> tuple[str, dict[str, bytes]]:
     project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
     name = re.sub(r"[-_.]+", "_", project["name"])
     version = project["version"]
@@ -62,6 +62,10 @@ def inventory(root: Path) -> tuple[str, dict[str, bytes]]:
                 raise ValueError("Source symlinks cannot be packaged")
             if path.is_file() and path.suffix == ".py":
                 files[path.relative_to(root / "python").as_posix()] = path.read_bytes()
+    if source_commit is not None:
+        if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+            raise ValueError("Expected a full Git revision")
+        files["jevdual/_build_info.py"] = f"SOURCE_COMMIT = {source_commit!r}\n".encode()
     license_path = root.parent / "LICENSE"
     if source.is_symlink() or license_path.is_symlink():
         raise ValueError("Package roots and license must not be symlinks")
@@ -98,8 +102,8 @@ def inventory(root: Path) -> tuple[str, dict[str, bytes]]:
     return f"{name}-{version}-py3-none-any.whl", files
 
 
-def verify(wheel: Path, root: Path) -> dict:
-    expected_name, expected = inventory(root)
+def verify(wheel: Path, root: Path, *, source_commit: str | None = None) -> dict:
+    expected_name, expected = inventory(root, source_commit=source_commit)
     if wheel.name != expected_name:
         raise ValueError("Wheel filename does not match project identity")
     with zipfile.ZipFile(wheel) as archive:
@@ -138,8 +142,8 @@ def verify(wheel: Path, root: Path) -> dict:
     }
 
 
-def build(root: Path, output: Path) -> Path:
-    filename, files = inventory(root)
+def build(root: Path, output: Path, *, source_commit: str | None = None) -> Path:
+    filename, files = inventory(root, source_commit=source_commit)
     output.mkdir(parents=True, exist_ok=True)
     wheel = output / filename
     # Exclusive creation avoids replacing a previous artifact silently.
@@ -153,7 +157,7 @@ def build(root: Path, output: Path) -> Path:
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             archive.writestr(info, data)
-    verify(wheel, root)
+    verify(wheel, root, source_commit=source_commit)
     return wheel
 
 
