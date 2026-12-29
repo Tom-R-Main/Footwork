@@ -40,3 +40,17 @@ Test: Run the existing session MCP handshake and Calculator scenario against the
 Predicts: The six session tools are available and a guarded click changes the simulated display.
 Against: Missing agent-only imports, incomplete schemas, or a zero exit without an observed display change.
 Refs: tests/test_core_host_seams.py, tests/fixtures/native_world.py
+
+## PRVRTU4 · update · 2026-12-28 23:24
+Resolves: PRVRT3 = failed
+Observed: The handshake reached tools/list but the six-name prediction contradicted the seventh registered act_batch operation.
+Inferred: The module header had a stale enumeration. The executable catalog is the reference.
+Next: Compare the complete ordered list and every schema before exercising the simulated action.
+Refs: python/jevdual/session_mcp.py, tests/test_core_host_seams.py
+
+## PRVRT4 · prediction · 2026-12-28 23:24
+Revises: PRVRT3
+Hypothesis: The installed server advertises all seven registered operations and can support a desktop scenario with its packaged dependencies.
+Test: Repeat the offline stdio probe with the seven-tool expectation, then run the simulated Calculator scenario.
+Predicts: Every entry matches the contract, including act_batch, and the simulated click changes the display.
+Against: Any schema mismatch, missing dependency or unchanged display.
