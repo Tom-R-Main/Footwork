@@ -27,3 +27,16 @@ Test: Repeat the same private install gate from the advertised directory and com
 Predicts: Both CLI names resolve, python3 resolves exactly as before and the actual helper and both doctor modes still work.
 Against: A linker error, stale configuration, changed python3 selection, or helper refusal.
 Refs: scripts/private_install.zsh, scripts/check_private_runtime.py
+
+## PRVRTU3 · update · 2026-12-28 23:23
+Resolves: PRVRT2 = held
+Observed: The first image fails the new PATH scenario. The second passes the full install checks, including both launcher names, system python3 resolution, configuration, doctor and the downstream helper.
+Next: Exercise the session MCP handshake and a simulated action against the installed package.
+Refs: f710159f, fd4303e9
+
+## PRVRT3 · prediction · 2026-12-28 23:23
+Hypothesis: The packaged desktop extras suffice for the session MCP catalog and a guarded local desktop command, independently of the research environment.
+Test: Run the existing session MCP handshake and Calculator scenario against the installed artifact with network denied, loading only the simulated driver fixture and its data from tests.
+Predicts: The six session tools are available and a guarded click changes the simulated display.
+Against: Missing agent-only imports, incomplete schemas, or a zero exit without an observed display change.
+Refs: tests/test_core_host_seams.py, tests/fixtures/native_world.py
