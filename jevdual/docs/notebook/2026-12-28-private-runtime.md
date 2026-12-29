@@ -54,3 +54,17 @@ Hypothesis: The installed server advertises all seven registered operations and 
 Test: Repeat the offline stdio probe with the seven-tool expectation, then run the simulated Calculator scenario.
 Predicts: Every entry matches the contract, including act_batch, and the simulated click changes the display.
 Against: Any schema mismatch, missing dependency or unchanged display.
+
+## PRVRTU5 · update · 2026-12-28 23:24
+Resolves: PRVRT4 = failed
+Observed: All seven schemas matched. The click dispatched, but target 2 is All Clear and left the initial zero unchanged.
+Inferred: The parity fixture's target is a control index, not a digit. The effect oracle correctly rejected dispatch alone.
+Next: Select the digit by AX role and label, then clear as a second control.
+Refs: tests/fixtures/native/calculator.json
+
+## PRVRT5 · prediction · 2026-12-28 23:24
+Revises: PRVRT4
+Hypothesis: Clicking the digit button and then clearing it produces two independently observable display transitions.
+Test: Reobserve before each guarded action, use the simulated AXButton for the digit and All Clear, and read the underlying calculator state.
+Predicts: Zero changes to two, then returns to zero, with both actions dispatched.
+Against: Any refusal or wrong value.
