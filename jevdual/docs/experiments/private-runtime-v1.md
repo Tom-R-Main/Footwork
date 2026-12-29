@@ -9,3 +9,7 @@ Primary metric: binary pass on every listed positive and negative check. Any fai
 ## Amendment 2026-12-28
 
 The first image at eae81c35 passed the primary check. Repeat on the product-only PATH directory under the same decision rule. Also require unchanged python3 resolution, the capability launcher and private configuration paths. Preserve the original outcome separately.
+
+## Result
+
+The initial and revised images passed the registered feasibility checks on this host. The second also passed the product-only PATH and configuration extension. See [the report and limits](../../results/private-runtime-v1-20261228/report.md). This supports continuing private-runtime qualification.
