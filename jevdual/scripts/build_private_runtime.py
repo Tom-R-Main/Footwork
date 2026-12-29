@@ -48,7 +48,23 @@ def stage_python(tmp: Path, payload: Path) -> Path:
             "__pycache__",
             "*.pyc",
             "pkgconfig",
+            # This standalone build links Python statically. The development
+            # dylib embeds the build directory in its install name.
+            f"libpython{MINOR}.dylib",
         ),
+    )
+    # uv expands build-time config values to its private staging directory.
+    # Resolve those values against the installed base for both venv and base launches.
+    (config,) = (runtime / "lib" / f"python{MINOR}").glob("_sysconfigdata_*.py")
+    template = config.read_text().replace(str(base), "@FOOTWORK_BASE@")
+    config.write_text(
+        template
+        + """
+import sys
+for key, value in build_time_vars.items():
+    if isinstance(value, str):
+        build_time_vars[key] = value.replace("@FOOTWORK_BASE@", sys.base_prefix)
+"""
     )
     shutil.copy2(base / "BUILD", runtime / "BUILD")
     if capture(str(exe), "-I", "-B", "-c", "import platform;print(platform.python_version())") != PYTHON:

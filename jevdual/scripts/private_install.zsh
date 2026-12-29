@@ -26,6 +26,9 @@ dest=$PWD
 /usr/bin/tar -xzf "$source_dir/payload.tar.gz"
 "$dest/runtime/bin/python3.14" -I -B -m venv --copies --without-pip "$dest"
 [[ -f bin/python3.14 && ! -L bin/python3.14 && -O bin/python3.14 ]]
-"$dest/bin/footwork" --version
-print -r -- "Installed in $dest. Add $dest/bin to PATH for this shell:"
-printf 'export PATH=%q:"$PATH"\n' "$dest/bin"
+mkdir commands
+ln -s ../bin/footwork commands/footwork
+ln -s ../bin/footwork-capability commands/footwork-capability
+"$dest/commands/footwork" --version
+print -r -- "Installed in $dest. Add $dest/commands to PATH for this shell:"
+printf 'export PATH=%q:"$PATH"\n' "$dest/commands"
