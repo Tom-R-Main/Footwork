@@ -339,10 +339,17 @@ def _emit(value: dict) -> None:
     print(json.dumps(value, ensure_ascii=False))
 
 
+def _identity() -> dict:
+    from . import __version__
+    from ._build_info import SOURCE_COMMIT
+
+    return {"version": __version__, "source_commit": SOURCE_COMMIT}
+
+
 def _help() -> None:
     print(
         "usage: footwork [--json] COMMAND ...\n\n"
-        "Agent discovery: tools [--detail brief|full] (or catalog), schema [COMMAND ...], doctor [--detail brief|full]\n"
+        "Agent discovery: version, tools [--detail brief|full] (or catalog), schema [COMMAND ...], doctor [--detail brief|full]\n"
         "JSON input: invoke --input FILE (or - for stdin), request {command,args}\n"
         "Browser: browser start TASK --url URL --session DIR; browser look/do/read/done/status ...\n"
         "Owned headless browser: browser cdp {start,look,click,status,recover,stop,guide}; typing disabled\n"
@@ -853,7 +860,8 @@ def _doctor(args: list[str], result_hook: dict[str, Any] | None = None) -> int:
                     if isinstance(x11.get("hint"), str) and x11["hint"]:
                         err["hint"] = x11["hint"]
                     result_hook["error"] = err
-        _emit(_doctor_brief(result) if detail == "brief" else result)
+        data = _doctor_brief(result) if detail == "brief" else result
+        _emit({**data, **_identity()})
     return code
 
 
@@ -974,6 +982,13 @@ def _dispatch(
         _help()
         return 0
     command, rest = args[0], args[1:]
+    if args in (["--version"], ["version"]):
+        info = _identity()
+        if json_mode:
+            _emit(info)
+        else:
+            print(f"footwork {info['version']}" + (f" ({info['source_commit'][:12]})" if info["source_commit"] else ""))
+        return 0
     if command in ("tools", "catalog"):
         detail = _parse_tools_detail(rest)
         full = catalog()

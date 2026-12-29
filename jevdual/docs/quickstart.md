@@ -7,6 +7,9 @@ call a model provider.
 
 ## Install a bundle
 
+For internal macOS arm64 testing with no user-installed Python, see the
+[private runtime candidate](private-runtime.md). The light and full bundles below use host Python.
+
 You need an existing Python 3.11 or newer, below Python 4. A bundle contains the Footwork wheel,
 an installer and a SHA256 manifest. A light bundle omits CUA and browser-use and supports the
 owned headless browser routes. A full bundle adds the pinned native CUA wheel for one host platform

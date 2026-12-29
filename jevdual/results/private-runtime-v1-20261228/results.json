@@ -1,0 +1,103 @@
+{
+  "first": {
+    "source_commit": "eae81c35cd81e6add89e835fb175320cf3c70ab1",
+    "version": "0.0.1",
+    "python": "3.14.10",
+    "desktop": true,
+    "artifact_controls": true,
+    "network_denied": true,
+    "film_probe": "c437b91265a879eea1e7e05a09757099f2938025",
+    "sha256": "522c5f7d021ed5e605a6861ff780161d0a937f7367c5a3e84cbe3c7c9423ec9c",
+    "image_bytes": 61857218
+  },
+  "product_only_path": {
+    "source_commit": "fd4303e9f907f7b7210312e07e9d3fc183e4426e",
+    "version": "0.0.1",
+    "python": "3.14.10",
+    "desktop": true,
+    "artifact_controls": true,
+    "network_denied": true,
+    "film_probe": "c437b91265a879eea1e7e05a09757099f2938025",
+    "sha256": "2dcc56cea92d220bd7534f1c542145d6f93be7bfbac7e14b4ee88adb52ca8d80",
+    "image_bytes": 53607813
+  },
+  "host": {
+    "arch": "arm64",
+    "os": "macOS",
+    "version": "26.7.3"
+  },
+  "installer_input": {
+    "version": "0.0.1",
+    "source_commit": "fd4303e9f907f7b7210312e07e9d3fc183e4426e",
+    "profile": "desktop",
+    "python": "3.14.10",
+    "python_build": "20261124",
+    "uv": "uv 0.13.10 (e3e7c1eac 2026-11-24 aarch64-apple-darwin)",
+    "uv_lock_sha256": "f0c7b7334301cb89830768b9b045a7f1e000028b775f7123d084757158dc7425",
+    "wheels": {
+      "jevdual-0.0.1-py3-none-any.whl": "bac5a5f0305b3ea695c5dbdb2a3f5785695bfc583dfef33bb1cc5e3e4ccf5d72",
+      "cua_driver-0.46.0+footwork.5486b624.cleanup2.focus1.helptag1.connected4.locate10.row4.trace2.parent1.edge1.focus3-py3-none-macosx_13_0_arm64.whl": "b11aa00fd13baa3beebdbc6e73fd0174f842f5a6aa01e7595997e3e06f7bdcb7"
+    }
+  },
+  "current_client": {
+    "action_result": {
+      "commands": [
+        "do click",
+        "do type",
+        "do append",
+        "do enter",
+        "do scroll",
+        "do hover",
+        "do drag",
+        "do key",
+        "do hotkey",
+        "do menu",
+        "do navigate",
+        "status"
+      ],
+      "prefix": [
+        "--json",
+        "--action-result"
+      ],
+      "schema": "footwork.action/1"
+    },
+    "stop": {
+      "cancellable_gestures": [
+        "move",
+        "drag"
+      ],
+      "command": "stop",
+      "cooperative_pre_dispatch": true,
+      "schema": "footwork.stop/1"
+    },
+    "supported_ops": [
+      "click",
+      "type",
+      "append",
+      "enter",
+      "scroll",
+      "hover",
+      "drag",
+      "key",
+      "hotkey",
+      "menu",
+      "navigate"
+    ],
+    "supports_action_result_click": true,
+    "supports_action_result_status": true,
+    "supports_cooperative_stop": true
+  },
+  "pinned_consumer": {
+    "toolchain": "1.95.0",
+    "contract_rev": "ad9e9271ea5fb924039fe5f0783755e83a0f0727",
+    "features": [
+      "annotations"
+    ],
+    "result": "pinned consumer click/stop supported, operations: [Click, Type, Append, Enter, Scroll, Hover, Drag, Key, Hotkey, Menu, Navigate]"
+  },
+  "local_smoke": [
+    "session MCP ['observe', 'preflight', 'act', 'act_batch', 'status', 'stop', 'inspect_target']",
+    "simulated calculator 0 -> 2 True",
+    "simulated calculator 2 -> 0 True"
+  ]
+}
