@@ -1,6 +1,6 @@
 # Private runtime for the desktop CLI
 
-## PR1 · prediction · 2026-12-28 23:09
+## PRVRT1 · prediction · 2026-12-28 23:09
 Question: Can a user run desktop Footwork and the DemoGeek discovery and filming probes without installing Python?
 Hypothesis: A private standalone CPython base and a new local environment created from that base at the destination can satisfy both isolated module and console launches.
 Test: Build the desktop distribution, install in a fresh path with spaces under an empty home, remove build inputs from the launch environment, run a clean-shell CLI and the actual downstream filming probe. Inspect interpreter origins and test tampering and collisions.
