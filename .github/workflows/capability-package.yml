@@ -73,7 +73,8 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: false
-          version: "0.12.5"
+          # The private desktop build uses the CPython 3.14.10 catalog.
+          version: ${{ matrix.python == '3.14' && '0.13.10' || '0.12.5' }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.97.1
@@ -105,6 +106,13 @@ jobs:
           python scripts/build_agent_bundle.py --profile full --cua-wheel "$GITHUB_WORKSPACE"/output/ci-cua/*.whl --output "$GITHUB_WORKSPACE/output/ci-agent-bundle"
           python "$GITHUB_WORKSPACE/output/ci-agent-bundle/install.py" --profile full --python "$(command -v python)" --venv "$GITHUB_WORKSPACE/output/ci-agent-installed"
           python scripts/unified_cli_check.py --python "$GITHUB_WORKSPACE/output/ci-agent-installed/bin/python" --tools
+      - name: Verify private desktop installation and interpreter isolation
+        if: runner.os == 'macOS' && runner.arch == 'ARM64' && matrix.python == '3.14'
+        run: |
+          output="$RUNNER_TEMP/footwork-private"
+          python scripts/build_private_runtime.py --output "$output"
+          python scripts/check_private_runtime.py "$output"/*.dmg \
+            --sha256 "$(cut -d' ' -f1 "$output/SHA256SUMS")" --commit "$(git rev-parse HEAD)"
       - name: Build standalone release Rust CLI binaries
         if: matrix.python == '3.12'
         run: |

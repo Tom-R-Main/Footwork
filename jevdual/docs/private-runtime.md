@@ -4,7 +4,7 @@ This is an **internal, unsigned macOS arm64 build**. The host needs macOS 15 or 
 
 ## Build
 
-Use a clean, trusted source revision on Apple Silicon with the normal development toolchain, pinned CUA Rust compiler and uv supporting the specified managed Python. The builder needs network access to populate caches. From the repository root, choose a fresh directory outside the checkout.
+Use a clean, trusted source revision on Apple Silicon with the normal development toolchain, pinned CUA Rust compiler and uv 0.13.10, which includes the specified managed Python. The builder needs network access to populate caches. From the repository root, choose a fresh directory outside the checkout.
 
 ```sh
 python3 jevdual/scripts/build_private_runtime.py --output "$HOME/FootworkCandidate"
@@ -37,5 +37,7 @@ footwork --json schema do
 A failed install may leave a partial directory. Never activate it. For this internal build, quit clients and finish all sessions before switching or removing an installation. To uninstall, remove the PATH entry and discard only that install directory. Session records and browser profiles live separately.
 
 ## Release boundary
+
+The [original feasibility report](../results/private-runtime-v1-20261228/report.md) describes a feature-branch prototype. Its session MCP and warm worker checks do not establish those features on main. The integration check builds again from the checked-out revision and verifies the public desktop commands.
 
 The public release still needs independent distribution and license review, signed native payloads, notarization, authenticated post-build metadata, clean-machine qualification, observed network behavior, permission and rollback exercises, and downstream recording/import tests. This candidate keeps the existing product version until a release is qualified. It does not modify the existing wheel or light/full bundle defaults.
