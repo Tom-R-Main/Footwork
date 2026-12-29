@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import platform
 import subprocess
 import sys
 import zipfile
@@ -16,13 +17,15 @@ wheel = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(wheel)
 
 
-def test_version_is_a_cli_contract():
-    from jevdual import __version__, agent_cli
+def test_version_is_a_cli_contract(capsys):
+    from jevdual import __version__, cli
 
-    code, result = agent_cli.execute_json_envelope(["version"], lambda _: 2)
-    assert code == 0
-    assert result["data"]["version"] == __version__
-    assert result["data"]["source_commit"] is None
+    assert cli.main(["--version"]) == 0
+    assert capsys.readouterr().out.strip() == f"footwork {__version__}"
+    assert cli.main(["--json", "version"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["command_completed"]
+    assert result["data"] == {"version": __version__, "source_commit": None}
 
 
 def test_private_identity_is_verified_and_optional(tmp_path):
@@ -56,7 +59,10 @@ def test_private_identity_is_verified_and_optional(tmp_path):
     assert json.loads(probe.stdout)["data"]["source_commit"] == commit
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS private installer")
+@pytest.mark.skipif(
+    sys.platform != "darwin" or platform.machine() != "arm64" or int(platform.mac_ver()[0].split(".")[0]) < 15,
+    reason="private installer requires macOS 15+ on arm64",
+)
 def test_installer_refuses_tamper_and_preserves_prior_install(tmp_path):
     import hashlib
 
