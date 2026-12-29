@@ -16,7 +16,7 @@ def _import_backend(tmp_path: Path, extension: str | None = None, *, disabled: b
     source = Path(__file__).resolve().parents[1] / "python/jevdual"
     package = tmp_path / "jevdual"
     package.mkdir()
-    for name in ("__init__.py", "_native.py"):
+    for name in ("__init__.py", "_native.py", "_build_info.py"):
         shutil.copyfile(source / name, package / name)
     if extension is not None:
         (package / "_core.py").write_text(extension)
