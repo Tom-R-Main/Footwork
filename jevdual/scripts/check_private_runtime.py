@@ -52,10 +52,10 @@ def check(mount: Path, home: Path, expected: str, demogeek: Path | None) -> dict
         "unsafe dev interpreter",
     )
     # Exercise an ordinary PATH symlink with a conflicting working directory and Python path.
-    links = home / "links"
-    links.mkdir()
+    before = run("/bin/sh", "-c", "command -v python3")
+    links = dest / "commands"
     console = links / "footwork"
-    console.symlink_to(bindir / "footwork")
+    require(links.is_dir(), "missing product-only commands directory")
     (home / "footwork.py").write_text("raise RuntimeError('shadowed')\n")
     env.update(
         PATH=f"{links}:{SYSTEM}",
@@ -66,6 +66,8 @@ def check(mount: Path, home: Path, expected: str, demogeek: Path | None) -> dict
     )
     resolved = Path(run("/bin/sh", "-c", "command -v footwork").strip()).resolve()
     require(resolved == bindir / "footwork", "PATH discovery failed")
+    require(run("/bin/sh", "-c", "command -v python3") == before, "private Python shadows system")
+    require("usage" in run(links / "footwork-capability", "--help").lower(), "capability unavailable")
     manifest = json.loads((dest / "footwork-build.json").read_text())
     require(manifest["source_commit"] == expected, "wrong artifact source")
     version = json.loads(run(console, "--json", "version"))["data"]
@@ -79,8 +81,8 @@ def check(mount: Path, home: Path, expected: str, demogeek: Path | None) -> dict
             "-B",
             "-c",
             """
-import json, os, sys, jevdual, cua_driver, Quartz, ApplicationServices, mcp, orjson
-print(json.dumps([sys.prefix, sys.base_prefix, jevdual.__file__, cua_driver.__file__, Quartz.__file__,
+import json, os, sys, sysconfig, jevdual, cua_driver, Quartz, ApplicationServices, mcp, orjson
+print(json.dumps([sys.prefix, sys.base_prefix, sysconfig.get_config_var("LIBDIR"), jevdual.__file__, cua_driver.__file__, Quartz.__file__,
                   mcp.__file__, orjson.__file__, os.environ['CUA_DRIVER_EMBEDDED'],
                   os.environ['CUA_DRIVER_RS_TELEMETRY_ENABLED'], os.environ['CUA_DRIVER_RS_UPDATE_CHECK']]))
 """,
