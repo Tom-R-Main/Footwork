@@ -68,3 +68,15 @@ Hypothesis: Clicking the digit button and then clearing it produces two independ
 Test: Reobserve before each guarded action, use the simulated AXButton for the digit and All Clear, and read the underlying calculator state.
 Predicts: Zero changes to two, then returns to zero, with both actions dispatched.
 Against: Any refusal or wrong value.
+
+## PRVRTU6 · update · 2026-12-28 23:30
+Resolves: PRVRT5 = held
+Observed: The simulated display changed from zero to two and back. The installed MCP server returned all seven tool schemas. The offline suite reported the five fixture failures plus two timing failures during concurrent builds. The corrected fixture and the worker tests all passed on focused rerun with the original assertions.
+Next: Retain the artifact as an internal candidate and keep live qualification separate.
+Refs: results/private-runtime-v1-20261228/report.md, 1aee63d4, fd4303e9
+
+## PRVRTS1 · summary · 2026-12-28 23:30
+Established: The private interpreter removes the need for a host Python setup on this installation path. The artifact passes the registered checks and the downstream helper and contract probes without modifying the downstream checkout.
+Uncertain: Live macOS input, independent fresh-machine qualification, signing, notarization, absence of attempted network traffic, managed upgrades and downstream recording import remain unqualified.
+Decision: Continue the private-runtime approach for the first release. Keep the current disk image internal.
+Refs: fd4303e9, fd84f287, docs/private-runtime.md

@@ -13,3 +13,9 @@ The primary feasibility gate passed on this Apple Silicon development Mac. See [
 ## Limits
 
 The developer machine already has Python and development tools. These checks establish isolated runtime origins on this host. They do not establish a pristine OS installation, zero attempted network connections, native live input, signed distribution, application-level DemoGeek compatibility or verified media import. No customer build, public release or downstream pin was changed.
+
+## Regression checks
+
+The non-browser, non-live pytest run reported 9,625 passes, 386 skips, 237 deselections and seven failures. Five were caused by the minimal backend test fixture omitting the new build module. Two were timing-sensitive worker assertions, including the fivefold cross-session speedup threshold. The corrected backend fixture, private runtime, core host seams and notebook tests passed together on a focused rerun (30 passed). No timing threshold was changed. The full suite was not repeated after the fixture correction.
+
+The locked Rust workspace passed, and the Rust-enabled contract suite reported 118 passes and one skip. These are development checks independent of the installer gate.
